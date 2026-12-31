@@ -227,25 +227,6 @@ def test_check_band_accepts_the_band_and_one_band_lower_only_when_mitigated():
     assert model.check_band(3, "全体", "防いでいる", gap) is None
 
 
-def test_config_harm_guide_defaults_and_custom_scale():
-    assert model.config_from({}, None).harm_guide == model.HARM_GUIDE
-    # 既定の帯の端が尺度に無く harm_guide を書いていなければ、帯を確かめない（空）
-    custom = {"scale": [1, 2, 4, 8, 16], "dependents_steps": [[0, 1]], "auto_threshold": 8, "large_min_size": 8}
-    assert model.config_from(custom, None).harm_guide == {}
-    written = model.config_from({**custom, "harm_guide": {"重い": [8, 16], "軽い": [1, 2]}}, None)
-    assert written.harm_guide == {"重い": (8, 16), "軽い": (1, 2)}
-    with pytest.raises(model.ConfigError, match="harm_guide"):
-        model.config_from({**custom, "harm_guide": {"全体": [13, 20]}}, None)
-    with pytest.raises(model.ConfigError, match="下限を上限以下"):
-        model.config_from({"harm_guide": {"全体": [20, 13]}}, None)
-
-
-def test_without_a_harm_guide_the_impact_is_kept_without_a_band_check():
-    cfg = model.config_from({"scale": [1, 2, 4, 8, 16], "dependents_steps": [[0, 1]], "auto_threshold": 8, "large_min_size": 8}, None)
-    raw = {**_raw(1, "d"), "ubv": {"step": 16, "why": "x", "impact": "表示"}, "tc": _col(1), "rr_oe": _col(1), "size": _col(1)}
-    assert model.parse_estimate(raw, cfg, given=True).impact == "表示"
-
-
 def _table(rows: list[dict]) -> str:
     ms = {"rows": rows, "large_slot": None, "boundary": None}
     return (

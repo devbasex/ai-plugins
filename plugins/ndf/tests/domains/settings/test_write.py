@@ -100,7 +100,7 @@ def test_unset_removes_the_value_and_a_second_unset_writes_nothing(place: Place,
         (("set", "backlog.capacity", "many", "--scope", "repo"), "invalid"),  # JSON でない
         (("set", "backlog.capacity", "true", "--scope", "repo"), "invalid"),  # 型が違う
         (("set", "backlog.quality.ratio", "2", "--scope", "repo"), "invalid"),  # 範囲の外
-        (("set", "review.fixer_sessions", "true", "--scope", "repo"), "invalid"),  # 書いた後のファイルがスキーマに合わない
+        (("set", "review.not_written", '["体裁"]', "--scope", "repo"), "invalid"),  # 書いた後のファイルがスキーマに合わない
         (("set", "worktree.follow_branch", "true", "--scope", "pc"), "refused"),  # 置けないスコープ
         (("set", "queue.concurrency", "3", "--scope", "container"), "refused"),  # 廃止したコンテナのスコープ
         (("set", "worktree.deps.run", '["make"]', "--scope", "repo"), "refused"),  # コマンドのキー
@@ -131,14 +131,14 @@ def test_a_stale_revision_is_refused_and_the_current_one_is_written(place: Place
     path = place.put("backlog.json", {"capacity": 20})
     listed = _run(capsys, "list", "--scope", "repo", "--root", str(place.root))
     seen = listed["metrics"]["revisions"]["repo"][".ndf/backlog.json"]
-    place.put("backlog.json", {"capacity": 20, "scale": [1, 2]})  # 読んだ後に別の人が書いた
+    place.put("backlog.json", {"capacity": 20, "auto_threshold": 5})  # 読んだ後に別の人が書いた
     before = place.files()
     argv = ("set", "backlog.capacity", "30", "--scope", "repo", "--root", str(place.root), "--if-revision")
     got = _run(capsys, *argv, seen)
     assert got["cause"]["kind"] == "refused" and got["metrics"]["revision"] != seen
     assert place.files() == before
     ok = _run(capsys, *argv, got["metrics"]["revision"])
-    assert ok["status"] == "ok" and place.read(path) == {"version": 1, "capacity": 30, "scale": [1, 2]}
+    assert ok["status"] == "ok" and place.read(path) == {"version": 1, "capacity": 30, "auto_threshold": 5}
     assert ok["items"][0]["revision"] == core.revision_of(path.read_bytes())
 
 

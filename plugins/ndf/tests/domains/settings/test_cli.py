@@ -218,7 +218,7 @@ def test_schema_returns_every_key_with_what_a_screen_needs(capsys):
     )
     assert limit["description"] and limit["description_en"]
     assert not rows["release.steps"]["settable"] and not rows["project.branch_strategy"]["settable"]
-    assert rows["review.fixer_sessions"]["settable"] and rows["review.fixer_sessions"]["scopes"] == ["repo"]
+    assert rows["review.focus"]["settable"] and rows["review.focus"]["scopes"] == ["repo"]
 
 
 def test_issue_7563_schema_narrows_to_one_key_or_one_section(capsys):

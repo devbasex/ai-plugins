@@ -8,7 +8,6 @@ from pathlib import Path
 
 import pytest
 
-from ndf.contracts import limits
 from ndf.domains.records import glossary
 from ndf.domains.records import glossary_decide as gd
 
@@ -100,9 +99,10 @@ def test_check_skips_documents_git_ignores_because_they_are_not_tracked(tmp_path
     assert {r["path"] for r in glossary.render(root, check=True)} == {"docs/words/flow.md", "docs/words/empty.md"}
 
 
-def test_layout_reads_document_dir_and_max_lines(tmp_path: Path) -> None:
+def test_layout_reads_document_dir_and_ignores_max_lines(tmp_path: Path) -> None:
+    """上限の行数は NDF が決める値で、設定に書いても変わらない（#7760）。"""
     root = _root(tmp_path, _g(), document_dir="docs/terms", max_lines=10)
-    assert glossary.layout(root) == gd.Layout("glossary.json", "docs/words.md", "docs/terms", 10)
+    assert glossary.layout(root) == gd.Layout("glossary.json", "docs/words.md", "docs/terms", 500)
 
 
 def test_layout_without_ndf_settings_raises(tmp_path: Path) -> None:
@@ -128,9 +128,9 @@ def test_layout_reports_unreadable_json_and_a_ndf_settings_without_source_or_doc
         assert str(exc.value) == "用語集の設定に source と document が無い"
 
 
-def test_layout_falls_back_to_the_defaults_for_a_non_int_max_lines(tmp_path: Path) -> None:
-    root = _decl_only(tmp_path, json.dumps({"source": "glossary.json", "document": "docs/g.md", "max_lines": "9"}).encode("utf-8"))
-    assert glossary.layout(root) == gd.Layout("glossary.json", "docs/g.md", "docs/g", int(limits.value(glossary.MAX_LINES, "count")))
+def test_layout_falls_back_to_the_defaults(tmp_path: Path) -> None:
+    root = _decl_only(tmp_path, json.dumps({"source": "glossary.json", "document": "docs/g.md"}).encode("utf-8"))
+    assert glossary.layout(root) == gd.Layout("glossary.json", "docs/g.md", "docs/g", 500)
 
 
 def test_load_reports_a_missing_or_malformed_source(tmp_path: Path) -> None:

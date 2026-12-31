@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/review.schema.json",
   "title": "レビューの観点の設定（.ndf/review.json）",
-  "description": "レビューで必ず見る観点の並びと、指摘の基準・見送り・返信を差し替えるプロファイル。ndf cross-review run は、メインディレクトリ（レビュー対象の worktree を作った元の clone）の .ndf/review.json を開き、シンボリックリンクならリンク先を読む。レビュー対象の worktree にある .ndf/review.json は、メインディレクトリの設定がそこを指すリンクである場合を除いて読まない。fixer_sessions が true で、設定ファイルの実体がレビュー対象の worktree の中にある場合、ndf cross-review run は相手役も修正担当も起動せずに invalid で停止する。メインディレクトリの .ndf ディレクトリか review.json がシンボリックリンクなら、limits は読まない（リンク先は問わない）。バージョンごとのキーの必須・許可・禁止の条件は、このスキーマの allOf を参照する。ndf cross-review run が読むキーは、このスキーマの x-ndf-read-by を参照する",
+  "description": "レビューで必ず見る観点の並びと、指摘の基準・見送り・返信を差し替えるプロファイル。ndf cross-review run は、メインディレクトリ（レビュー対象の worktree を作った元の clone）の .ndf/review.json を開き、シンボリックリンクならリンク先を読む。レビュー対象の worktree にある .ndf/review.json は、メインディレクトリの設定がそこを指すリンクである場合を除いて読まない。バージョンごとのキーの必須・許可・禁止の条件は、このスキーマの allOf を参照する。ndf cross-review run が読むキーは、このスキーマの x-ndf-read-by を参照する",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -28,20 +28,14 @@
       "items": {
         "type": "string",
         "pattern": "\\S"
+      },
+      "x-ndf": {
+        "public": "fact"
       }
-    },
-    "fixer_sessions": {
-      "type": "boolean",
-      "default": false,
-      "description": "version 1 だけで書ける。真なら ndf cross-review run の修正担当が 2 ラウンド目から前のラウンドの会話を続け（#4013）、claude の設定の保存先の projects/<作業ディレクトリのキー>/<会話の ID>.jsonl に会話の記録が残る。止めるのは Claude の会話の記録だけで、値によらず状態の保存先の round<n>-fix.out・round<n>-fix-new.out の stream-json（修正担当が Tool で読んだファイルの中身と未公開の指摘を含む）は残る"
     },
     "copy_dup": {
       "$ref": "#/$defs/copy_dup",
       "description": "ndf cross-review run の修正担当に、copy-dup の関数の指摘を直す前に読ませる README のセクション（#5233）。code は対象のディレクトリ（/ で終わる）、readme はリポジトリの根から README への相対のパス、section は読ませるセクションの ATX 見出しの行。メインディレクトリのこのキーは読まず、取得元（PR のベースリポジトリ）と通信の検証を確かめて取得した PR のマージ先のコミットの .ndf/review.json から読む。設定の値はマージ先へマージした後の起動から効く。設定した README は、読ませるセクションの範囲を 1 行ずつの判定で決めるため、次の 3 つの書き方に従う。見出しはすべて ATX 見出し（行頭の `#` で始まる見出し）で書く。HTML コメントは `<!--` で始め、`-->` で閉じる。コードのフェンスは、行頭にバッククォート（`` ` ``）かチルダ（`~`）を 3 つ以上並べて開き、開いたときと同じ文字を開いたとき以上の数だけ並べた行で閉じる。code と readme は、/ で始めず、空・.・.. の要素と : を含めない。どの値にも ' と改行などの制御文字を含めない（形が違えば項目を足さず、注意を 1 行残す）"
-    },
-    "limits": {
-      "$ref": "#/$defs/limits",
-      "description": "version 1 だけで書ける。cross-review のラウンドの数と費用と時間の上限（#2468・#5120）。limits はオブジェクトです。design_rounds・code_rounds・extension_rounds は 1 以上の整数、seconds と usd は 0 より大きい数です。design_rounds は設計 PR の通常ラウンドの数、code_rounds は設計 PR 以外の通常ラウンドの数、extension_rounds は予備延長枠の基本の大きさ（1 つの区分で延長ラウンドを回せる数のもと。区分名を指定しないレビューでは承認者が修正を求めた回数を足す）、seconds はラウンドにかかった時間の合計の上限（秒。小数も書ける）、usd は計測できた Claude の費用の合計の上限（米ドル。小数も書ける）。0 や負の数は書けず、費用を 0 にする設定は無い。どのキーも省け、省いたキーは NDF の既定（contracts/limits/ の cross-review.max-rounds.design・cross-review.max-rounds・cross-review.extension-rounds・cross-review.max-seconds・cross-review.max-usd）を使う。旧版の limits.rounds は廃止した（ndf settings migrate が消す）。.ndf と review.json がどちらもシンボリックリンクでない場合に限り、ndf cross-review run と ndf cross-review review-scope は limits を検証し、形が違えば invalid で停止する（run は相手役を起動する前に停止する）。どちらかがシンボリックリンクなら、リンク先は PR が書き換えられることがあるので、リンク先によらずキーの有無も値も見ずに既定を使い、形が違っても停止しない。上限を変えたいときは、.ndf と review.json を通常のディレクトリとファイルとして置いてから書く。今の実装は 5 つの値を読み込んで検証するだけで、実行には使わない。通常ラウンドの上限は、今は引き続き ndf cross-review run の引数 --max-rounds か、引数を省いたときの従来の既定で決まり、design_rounds・code_rounds を書いても変わらない。設定したラウンドの数・秒・費用で実行を止める処理は後の変更で追加する"
     },
     "profile": {
       "$ref": "#/$defs/profile",
@@ -49,17 +43,26 @@
     },
     "criteria": {
       "$ref": "#/$defs/criteria",
-      "description": "version 3 で全プロファイルに足す指摘の基準（番号 → 文）。番号はプロファイルか既定の基準と重ならない"
+      "description": "version 3 で全プロファイルに足す指摘の基準（番号 → 文）。番号はプロファイルか既定の基準と重ならない",
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "not_written": {
       "$ref": "#/$defs/not_written",
-      "description": "version 3 で全プロファイルに足す、書かないものの並び"
+      "description": "version 3 で全プロファイルに足す、書かないものの並び",
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "profiles": {
       "type": "array",
       "description": "version 3 のプロファイルの候補。PR の変更ファイルのパスが paths に当たる先頭の 1 つを選ぶ。name は重ならず、paths を持たない候補は高々 1 つで末尾に置く",
       "items": {
         "$ref": "#/$defs/profile_entry"
+      },
+      "x-ndf": {
+        "public": "fact"
       }
     }
   },
@@ -93,27 +96,6 @@
           ]
         }
       }
-    },
-    {
-      "if": {
-        "not": {
-          "properties": {
-            "version": {
-              "const": 1
-            }
-          }
-        }
-      },
-      "then": {
-        "properties": {
-          "fixer_sessions": {
-            "not": {}
-          },
-          "limits": {
-            "not": {}
-          }
-        }
-      }
     }
   ],
   "$defs": {
@@ -130,51 +112,26 @@
         "code": {
           "type": "string",
           "pattern": "^(?![^\\n]*\\n)(?!(?:[^/]*/)*\\.\\.?/)[^/'\\x00-\\x1f\\x7f:]+(?:/[^/'\\x00-\\x1f\\x7f:]+)*/$",
-          "description": "コピーの重複を調べるコードのパス"
+          "description": "コピーの重複を調べるコードのパス",
+          "x-ndf": {
+            "public": "fact"
+          }
         },
         "readme": {
           "type": "string",
           "pattern": "^(?![^\\n]*\\n)(?!(?:[^/]*/)*\\.\\.?(?:/|$))[^/'\\x00-\\x1f\\x7f:]+(?:/[^/'\\x00-\\x1f\\x7f:]+)*$",
-          "description": "コピーの重複の規則を書いた文書のパス"
+          "description": "コピーの重複の規則を書いた文書のパス",
+          "x-ndf": {
+            "public": "fact"
+          }
         },
         "section": {
           "type": "string",
           "pattern": "^(?![^\\n]*\\n)#{1,6} [^'\\x00-\\x1f\\x7f]*[^'\\s\\x00-\\x1f\\x7f][^'\\x00-\\x1f\\x7f]*$",
-          "description": "規則の文書の見出し"
-        }
-      }
-    },
-    "limits": {
-      "type": "object",
-      "description": "上限。design_rounds・code_rounds・extension_rounds はラウンドの数（1 以上の整数）、seconds はラウンドにかかった秒の和、usd は読めた claude の費用の和（ドル）。seconds と usd は正の有限の数（倍精度の最大値以下）だけを受ける。1e309 のように JSON の読み込みで無限大になる値は maximum で拒む",
-      "additionalProperties": false,
-      "properties": {
-        "design_rounds": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "設計 PR の通常ラウンドの数の上限。今の実装は読んで確かめるだけで使わない"
-        },
-        "code_rounds": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "設計 PR 以外の通常ラウンドの数の上限。今の実装は読んで確かめるだけで使わない"
-        },
-        "extension_rounds": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "予備延長枠の基本の大きさ（ラウンドの数）。今の実装は読んで確かめるだけで使わない"
-        },
-        "seconds": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 1.7976931348623157e+308,
-          "description": "ラウンドにかかった時間の合計の上限（秒）。今の実装は読んで確かめるだけで使わない"
-        },
-        "usd": {
-          "type": "number",
-          "exclusiveMinimum": 0,
-          "maximum": 1.7976931348623157e+308,
-          "description": "計測できた Claude の費用の合計の上限（米ドル）。今の実装は読んで確かめるだけで使わない"
+          "description": "規則の文書の見出し",
+          "x-ndf": {
+            "public": "fact"
+          }
         }
       }
     },
@@ -259,22 +216,40 @@
       "additionalProperties": false,
       "properties": {
         "criteria": {
-          "$ref": "#/$defs/criteria"
+          "$ref": "#/$defs/criteria",
+          "x-ndf": {
+            "public": "fact"
+          }
         },
         "not_written": {
-          "$ref": "#/$defs/not_written"
+          "$ref": "#/$defs/not_written",
+          "x-ndf": {
+            "public": "fact"
+          }
         },
         "waive_kinds": {
-          "$ref": "#/$defs/waive_kinds"
+          "$ref": "#/$defs/waive_kinds",
+          "x-ndf": {
+            "public": "fact"
+          }
         },
         "reply": {
-          "$ref": "#/$defs/reply"
+          "$ref": "#/$defs/reply",
+          "x-ndf": {
+            "public": "fact"
+          }
         },
         "categories": {
-          "$ref": "#/$defs/categories"
+          "$ref": "#/$defs/categories",
+          "x-ndf": {
+            "public": "fact"
+          }
         },
         "replace_auto_categories": {
-          "$ref": "#/$defs/replace_auto_categories"
+          "$ref": "#/$defs/replace_auto_categories",
+          "x-ndf": {
+            "public": "fact"
+          }
         }
       }
     },
@@ -325,7 +300,7 @@
   "x-ndf-read-by": [
     {
       "by": "ndf cross-review run",
-      "when": "相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions と limits だけを読み、version 2・3 は invalid で止める（#3941・#4013・#2468）。copy_dup は修正担当を起動するときに、取得元を確かめた PR のマージ先のコミットから読む（#5233）"
+      "when": "相手役と修正担当へ重点（基準 3）を渡すとき。version 1 の focus だけを読み、version 2・3 は invalid で止める（#3941）。copy_dup は修正担当を起動するときに、取得元を確かめた PR のマージ先のコミットから読む（#5233）"
     }
   ],
   "examples": [
@@ -334,22 +309,6 @@
       "focus": [
         "処理の回数と所要時間"
       ]
-    },
-    {
-      "version": 1,
-      "focus": [],
-      "fixer_sessions": true
-    },
-    {
-      "version": 1,
-      "focus": [],
-      "limits": {
-        "design_rounds": 5,
-        "code_rounds": 10,
-        "extension_rounds": 15,
-        "seconds": 3600,
-        "usd": 20
-      }
     },
     {
       "version": 3,

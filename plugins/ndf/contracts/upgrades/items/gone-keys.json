@@ -1,0 +1,7 @@
+{
+  "since": "12.21.5",
+  "gain": "公開の設定から外したキーが残って、`ndf` のコマンドと `ndf supervisor` が止まることが無くなる",
+  "steps": "NDF が値を決めるようにしたか、読む所の無かった設定 44 個を外した。書いてあると `ndf` のコマンドが止まり、`ndf supervisor` はそのリポジトリの新しい起動を始めない（`ndf supervisor --status` の `gone_keys` に、残っているキーと理由が出る）。止まったら次の順に打つ。1. `ndf settings migrate --root <リポジトリ>` で、消すキーと書いてある値の差分を見る。値が変わると困るキーがあれば、消す前に NDF のリポジトリの Issue に、値と困っていることを書く。2. 利用者が差分を承認してから、`ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>` で消し、変えた `.ndf/` のファイルをベースブランチへマージする。`ndf supervisor` は計画のリポジトリのメインディレクトリを読むので、マージした後にそこを最新にすると、次の読み直しで再び始める。3. ユーザー・所有PC・個人設定に書いてあれば、止まったときの文が示す `ndf settings unset <キー> --scope <スコープ>` で消す。4. `ndf settings upgrades --root <リポジトリ>` で残りが無いことを確かめ、`ndf settings upgrades --root <リポジトリ> --done gone-keys` で記録する",
+  "approval": true,
+  "keys": {}
+}
