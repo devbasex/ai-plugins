@@ -23,8 +23,8 @@ _DESIGN_STEM, _MARKDOWN = "-design", ".md"
 DESIGN_SUFFIX = _DESIGN_STEM + _MARKDOWN
 DETAIL_SUFFIX = _DESIGN_STEM + "-detail" + _MARKDOWN
 # 新しい形のファイルの名前。旧い接尾辞から先頭の `-` を除いたもの（分けた設計書 `design-<主題>.md` は設計書の正規表現で受ける）
-UNITS_FILE, PLAN_FILE, REQUIREMENTS_FILE, DESIGN_FILE, DETAIL_FILE = (
-    s.removeprefix("-") for s in (UNITS_SUFFIX, PLAN_SUFFIX, REQUIREMENTS_SUFFIX, DESIGN_SUFFIX, DETAIL_SUFFIX)
+PLAN_FILE, REQUIREMENTS_FILE, DESIGN_FILE, DETAIL_FILE = (
+    s.removeprefix("-") for s in (PLAN_SUFFIX, REQUIREMENTS_SUFFIX, DESIGN_SUFFIX, DETAIL_SUFFIX)
 )
 # 番号の 1 つ（ASCII の数字だけで、先頭に 0 を付けない。`\d` は全角数字にも当たる）と、その並び（昇順を `-` でつなぐ）
 _ONE_NUMBER = r"[1-9][0-9]*"

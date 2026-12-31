@@ -161,6 +161,30 @@ def test_vitest_without_target_files_is_always_wrapped(project, ndf_bin, text, a
         assert decided is None
 
 
+def test_folder_test_waits_even_when_tests_run_on_ci_only(project, ndf_bin, monkeypatch):
+    # 全体テストは断るが、フォルダーを挙げたテストは断らずに順番を待たせる（#7784）
+    suites = [{"name": "fake", "runner": "fakerun", "command": "fakerun ."}]
+    (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites, "ci": {"only": True}}}))
+    (project / "tests").mkdir()
+
+    words = _wrapped_words(bash_gate.decide(_payload(project, "fakerun tests"), str(ndf_bin), environ={}))
+    _no_wait(monkeypatch)
+    with _whole_test_held(project):
+        assert command.main(words[2:]) == causes.exit_code("wait_timeout")
+
+
+def test_queued_and_light_tests_can_be_counted_afterwards(project, ndf_bin, tmp_path, capsys):
+    for text in ("fakerun tests/test_a.py", "ls tests"):  # 軽いテストは記録に残し、テストでないコマンドは残さない
+        assert bash_gate.decide(_payload(project, text), str(ndf_bin), environ={}) is None
+    assert command.main(["run", "--", "fakerun tests/test_a.py"]) == 0
+    assert command.main(["run", "--", "fakerun tests/unit"]) == 0
+    capsys.readouterr()
+
+    assert command.main(["report"]) == 0
+    metrics = json.loads(capsys.readouterr().out)["metrics"]
+    assert (metrics["runs"], metrics["waited_runs"], metrics["light_runs"]) == (1, 0, 2)
+
+
 def test_whole_test_is_refused_with_a_reason_when_tests_run_on_ci_only(project, ndf_bin):
     suites = [{"name": "fake", "runner": "fakerun", "command": "fakerun ."}]
     (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites, "ci": {"only": True}}}))

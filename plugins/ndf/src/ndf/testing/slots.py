@@ -13,7 +13,7 @@
     ├── slot-0.json  slot-1.json …   # 今のオーナーの記述（started_at・worktree・pid・weight_mib）
     ├── pool.lock                    # スロットを取る判定の排他
     ├── stop.json                    # 最後にメモリで止めた時刻
-    └── events.jsonl                 # スロットの記録（重い処理 1 本の終わりに 1 行）
+    └── events.jsonl                 # スロットの記録（重い処理 1 本の終わりと、待たせない軽いテスト 1 本に 1 行）
 
 使い方（実行の関数は `Popen` の前後だけを包む）:
 
@@ -283,6 +283,7 @@ def gate(
     cwd = Path(cwd)
     kind = _heavy_kind(command, cwd, options)
     if kind is None:
+        record_light(command, cwd, options)
         yield Held()
         return
     limits = options.limits or limits_mod.load_limits(cwd)
@@ -295,10 +296,25 @@ def _heavy_kind(command: str | Sequence[str], cwd: Path, options: GateOptions) -
     静的解析は、呼び手が suite を渡さないときだけ設定（`lint_slots`）から判定する。"""
     if options.kind:
         return options.kind
-    scripts = declared.composer_scripts(cwd)
-    if options.suites is not None:
-        return weight.classify(command, options.suites, scripts=scripts)
-    return weight.classify(command, declared.load_suites(cwd), scripts=scripts) or limits_mod.lint_kind(command, cwd)
+    kind = _classified(command, cwd, options.suites)
+    return kind if kind or options.suites is not None else limits_mod.lint_kind(command, cwd)
+
+
+def _classified(command: str | Sequence[str], cwd: Path, suites: Sequence[Mapping[str, object]] | None, scoped: bool = False) -> str | None:
+    """`cwd` で打つコマンドのテストとしての重さ（`weight.classify`）。`suites` が None なら設定から読む。"""
+    held = declared.load_suites(cwd) if suites is None else suites
+    return weight.classify(command, held, scoped=scoped, scripts=declared.composer_scripts(cwd), folders=declared.folder_check(cwd))
+
+
+def record_light(command: str | Sequence[str], cwd: Path, options: GateOptions | None = None) -> None:
+    """スロットを取らずに流す軽いテストを、待たなかった実行として記録する（#7784）。テストでないコマンドと、入れ子・CI では何もしない。"""
+    options = GateOptions() if options is None else options
+    env = os.environ if options.environ is None else options.environ
+    if _skip_gate(env) or _classified(command, cwd, options.suites, scoped=True) is None:
+        return
+    directory = _prepare_directory(options, env)
+    if isinstance(directory, Path):
+        _record(directory, cwd, records.LIGHT, Held(measured=False), records.NOT_QUEUED)
 
 
 def _hold_prepared(prepared: Path | Held, cwd: Path, limits: limits_mod.Limits, options: GateOptions, kind: str) -> Iterator[Held]:

@@ -42,7 +42,7 @@
         "scoped": {
           "type": "boolean",
           "default": false,
-          "description": "一部のファイルだけに絞った軽いテストも、順番を待たせるか。false なら、全体テストなど重いテストだけを待たせる",
+          "description": "4 つまでのファイルに絞った軽いテストも、順番を待たせるか。false なら、全体テストや、フォルダーか 5 つ以上のファイルを挙げたテストなど、重いテストだけを待たせる",
           "x-ndf": {
             "scopes": [
               "pc",
@@ -51,7 +51,7 @@
             "merge": "pc_first",
             "applies": "now",
             "since": "12.4.41",
-            "description_en": "Whether tests narrowed to some files also wait for their turn"
+            "description_en": "Whether light tests narrowed to at most 4 files also wait for their turn. Tests given a folder or more files always wait"
           }
         },
         "memory_floor_mib": {

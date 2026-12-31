@@ -45,7 +45,7 @@ def test_classify(command, kind):
         ("vitest run run", None, "scope"),  # 2 つ目の語は絞り込みの語
         ("npx playwright test e2e/a.spec.ts", None, "scope"),
         # サブコマンドを持たない実行器では、同じ綴りの語も対象
-        ("pytest test", None, "scope"),
+        ("pytest test", None, "scope"),  # フォルダーかを確かめる関数を渡さなければ、名前だけでは決めない
     ],
 )
 def test_runner_subcommand_is_not_a_target(command, kind, scoped_kind):
@@ -118,7 +118,7 @@ RUNNERS = [{"runner": "pytest"}, {"runner": "vitest"}]
         (["pytest", "--jobs", "3"], DECLARED, "scope"),
         (["pytest", "-n4"], DECLARED, "scope"),
         (["make", "-j8", "test"], [{"runner": "make"}], "scope"),  # -j へ数を続けた形も -j 8 と同じ
-        (["make", "-jx", "out/test"], [{"runner": "make"}], None),
+        (["make", "-jx", "out/test"], [{"runner": "make"}], "scope"),  # -jx は並列の指定でない。拡張子の無いパスはフォルダーと読む
         (["pytest", "--numprocesses=2", "a"], DECLARED, "scope"),
         (["pytest", "--maxWorkers=2"], DECLARED, "scope"),
         (["pytest", "-j"], DECLARED, "scope"),
@@ -295,3 +295,47 @@ def _composer_scripts(directory):
 def test_composer_script_is_judged_by_its_contents(command, kind, scoped_kind):
     assert weight.classify(command, [PHPUNIT], scripts=_composer_scripts) == kind
     assert weight.classify(command, [PHPUNIT], scoped=True, scripts=_composer_scripts) == scoped_kind
+
+
+# --- フォルダーと、ファイルの数（#7784） ---
+
+
+@pytest.mark.parametrize(
+    ("command", "kind"),
+    [
+        ("npx vitest run apps/web/test infra/test a.test.ts", "scope"),  # 起きたことの形
+        ("docker compose exec -T app pytest backend/tests", "scope"),  # 外から確かめられないパス
+        ("pytest tests", "scope"),  # パスに見えない名前も、フォルダーがあれば当たる
+        ("cd sub && pytest unit", "scope"),  # 移動先から見る
+        ("pytest unit", None),
+        ("pytest tests/v1.2 -q", "scope"),
+        ("pytest a.b/", "scope"),
+        ("vitest run 'src/*.test.ts'", "scope"),
+        ("vitest run --root apps/web", "scope"),  # 対象を絞っていない
+        # ファイルだけなら待たない
+        ("vitest run apps/web/test/a.test.ts:12 b.test.ts", None),
+        ("vitest run --root apps/web src/a.test.ts", None),
+        ("vitest run a.test.ts -t 'GET /users'", None),
+        ("pytest -c sub/pyproject.toml --rootdir sub sub/test_a.py", None),
+        ("pytest 'tests/test_a.py::test_b[x/y]'", None),
+        ("phpunit --filter ATest::testB tests/ATest.php", None),
+    ],
+)
+def test_folder_target_is_heavy_and_file_targets_are_not(command, kind):
+    folders = {"tests", "sub", "sub/unit"}.__contains__
+    suites = [{"runner": "vitest"}, {"runner": "pytest"}, {"runner": "phpunit"}]
+    assert weight.classify(command, suites, folders=folders) == kind
+
+
+@pytest.mark.parametrize("runner", ["vitest run", "pytest"])
+def test_files_over_the_limit_are_heavy(runner):
+    suites = [{"runner": "vitest"}, {"runner": "pytest"}]
+    files = [f"tests/a{i}.py" for i in range(weight.LIGHT_FILES + 1)]
+    assert weight.classify(f"{runner} {' '.join(files[:-1])}", suites) is None
+    assert weight.classify(f"{runner} {' '.join(files)}", suites) == "scope"
+    # 同じファイルの中のテストは、いくつ挙げても 1 つ
+    assert weight.classify(f"{runner} {' '.join(f'a.py::t{i}' for i in range(9))}", suites) is None
+
+
+def test_npm_script_named_like_a_folder_is_not_a_folder_target():
+    assert weight.classify("npm run dev", [{"runner": "npm"}], folders=lambda path: True) is None

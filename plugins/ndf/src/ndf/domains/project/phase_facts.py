@@ -237,10 +237,11 @@ def _file_facts(git: Git, tips: Tips, template: Mapping[str, str], has_content: 
     defined: set[str] = set()
     for tree in _file_trees(git, tips, template):
         made = [p for p in tree.files if not set(p.split("/")[:-1]) & set(rules["vendored"])]
-        own = {p for p, blob in tree.files.items() if blob is None or p not in template or template[p] != blob}
+        own = _own_files(tree, template)
+        mine = own.intersection(made)
         files = max(files, len(own))
-        programs = max(programs, sum(p in own and Path(p).suffix.lower() in rules["program_extensions"] for p in made))
-        deploy |= {p for p in made if p in own and _matches_name(p, rules["deploy_files"])}
+        programs = max(programs, sum(Path(p).suffix.lower() in rules["program_extensions"] for p in mine))
+        deploy |= {p for p in mine if _matches_name(p, rules["deploy_files"])}
         found = {p for p in made if _matches_name(p, rules["package_files"])}
         defined |= found
         packages |= {p for p in found & own if not _never_published(p, tree)}
@@ -249,6 +250,11 @@ def _file_facts(git: Git, tips: Tips, template: Mapping[str, str], has_content: 
     names = {DEPLOY_FILES: deploy, PACKAGE_FILES: packages, ANY_PACKAGE_FILES: defined}
     listed = {name: Fact(sorted(found)[: rules["max_names"]], more=len(found) > rules["max_names"]) for name, found in names.items()}
     return {FILES: Fact(files), PROGRAM_FILES: Fact(programs), **listed}
+
+
+def _own_files(tree: _Tree, template: Mapping[str, str]) -> set[str]:
+    """ひな型 `template` と同じ中身のものを除いた、木のファイル。"""
+    return {p for p, blob in tree.files.items() if blob is None or p not in template or template[p] != blob}
 
 
 def _file_trees(git: Git, tips: Tips, template: Mapping[str, str]) -> Iterator[_Tree]:
