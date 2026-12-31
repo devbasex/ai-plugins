@@ -6,6 +6,8 @@
 
 流している Issue（実行が終わっていない・記録が進行中か承認待ち）は、期間を過ぎても消さない。
 
+終わった実行の途中の状態の写し（`COPIES`）は、期間を待たずに消す（`drop_copies`。#7851）。工程ごとに記録の全体が 2 つずつ残り、DB の大半を占めるためである。
+
 続ける会話の会話の記録のファイルは、会話が終わってから `talks.KEEP` の日数を過ぎたら消す（`drop_talks`。#6565）。
 Issue の会話のキーが閉じるのは、記録が進行中でも承認待ちでもなくなった時（`closed_at`）である。
 会話の記録を消せなかった Issue は、その周では退避しない（退避すると会話の記録を指せなくなる）。ほかの Issue の片付けは止めない（#6623）。
@@ -13,9 +15,11 @@ Issue の会話のキーが閉じるのは、記録が進行中でも承認待�
 
 from __future__ import annotations
 
+import sqlite3
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Collection, Mapping, NamedTuple, Optional
+from typing import Any, Collection, Iterable, Mapping, NamedTuple, Optional
 
 from ndf.core import durable
 from ndf.domains.run import flow, record, talks
@@ -24,6 +28,8 @@ from ndf.domains.run import flow, record, talks
 LIVE = (flow.RUNNING, flow.WAITING)
 # 記録が済んだ状態。ほか（止まり・一部だけ済んだものを含む）は続きがある
 FINISHED = (flow.DONE, flow.CLOSED)
+# 途中の状態の写しを持つ DBOS の表（イベントの書くたびの値と、ステップの出力）。読むのは、途中の実行の流し直しと `ERROR` の実行の fork だけ
+COPIES = ("workflow_events_history", "operation_outputs")
 
 
 def _expired(last: record.Last, updated_ms: Optional[int], cutoff: datetime) -> bool:
@@ -91,6 +97,54 @@ def prune(folder: Path, now: Optional[datetime] = None, days: Optional[int] = No
         ids = [r.workflow_id for r in rows if (got := record._issue_and_turn(r.workflow_id)) is not None and got[0] in gone]
         client.delete_workflows(ids, delete_children=False)
     return gone
+
+
+def _never_resumed(rows: Iterable[Any]) -> set[str]:
+    """DBOS の実行 `rows` のうち、もう流し直さない実行の ID。
+
+    成功した実行と、次の回がある終わった実行である。最後の回が `ERROR` なら、次の `ndf run` が写しを使って fork する（`record.run_turn`）。"""
+    turns = {r.workflow_id: got for r in rows if (got := record._issue_and_turn(r.workflow_id)) is not None}
+    last = {number: turn for number, turn in sorted(turns.values())}
+    return {
+        r.workflow_id
+        for r in rows
+        if (got := turns.get(r.workflow_id)) is not None
+        and (r.status == "SUCCESS" or (r.status not in durable.WAITING and got[1] < last[got[0]]))
+    }
+
+
+def _delete_copies(conn: sqlite3.Connection, workflow_id: str) -> None:
+    with conn:
+        for table in COPIES:
+            conn.execute(f"DELETE FROM {table} WHERE workflow_uuid = ?", (workflow_id,))  # noqa: S608 表の名前は定数
+
+
+def _shrink(conn: sqlite3.Connection) -> None:
+    """空いた所がファイルの半分を超えたら、ファイルを縮める。半分までは、次の書き込みが使い回す。"""
+    pages, free = (conn.execute(f"PRAGMA {name}").fetchone()[0] for name in ("page_count", "freelist_count"))
+    if free * 2 > pages:
+        conn.execute("VACUUM")
+        conn.execute("PRAGMA busy_timeout=1000")  # 次の行は、ほかの読み手を待つ間も書き込みを止める。待ち切れなければ後の書き込みが縮める
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+
+
+def drop_copies(folder: Path) -> int:
+    """もう流し直さない実行の途中の状態の写しを消し、消した実行の数を返す。記録の DB が無ければ何もしない。
+
+    最後の記録（イベント・入力・出力）は残すので、読み出しと次の回は変わらない。
+    流している実行の書き込みを長く止めないよう、1 つの実行ごとに書き込みを確定する。"""
+    if not (folder / record.FILE).is_file():
+        return 0
+    with durable.records_reader(record.database_url(folder)) as client:
+        settled = _never_resumed(client.list_workflows(workflow_id_prefix=[record.PREFIX], load_input=False, load_output=False))
+    with closing(sqlite3.connect(folder / record.FILE, timeout=30)) as conn:
+        conn.execute("PRAGMA secure_delete=OFF")  # 消した所を 0 で書き直すと、消す量と同じだけ書き込む
+        conn.execute("PRAGMA synchronous=NORMAL")  # 確定ごとにディスクを待たない。電源が落ちて消したことが失われても、次の周で消し直す
+        held = {i for table in COPIES for (i,) in conn.execute(f"SELECT DISTINCT workflow_uuid FROM {table}")}  # noqa: S608 表の名前は定数
+        for workflow_id in sorted(held & settled):
+            _delete_copies(conn, workflow_id)
+        _shrink(conn)
+    return len(held & settled)
 
 
 def keep_unfinished(folder: Path) -> list[int]:

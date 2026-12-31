@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import sqlite3
+from contextlib import closing
 from pathlib import Path
 from typing import Any, Iterable, Optional, Sequence
 
@@ -10,7 +12,7 @@ import pytest
 from ndf.adapters.github_create import Assignees
 from ndf.adapters.github import Pull
 from ndf.adapters.secret_lines import redact
-from ndf.domains.run import flow, issue_comments, steps
+from ndf.domains.run import flow, issue_comments, record, steps
 from ndf.domains.run.outside import Answer, Failed, Mode, Outside, Review
 from ndf.domains.run.spend import Spend
 from strategy_fixture import section
@@ -953,6 +955,9 @@ def test_サブコマンドは承認で止まって材料を返し_approve_で�
     assert run_cli.main(["7", "--approve"]) == 0
     out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (out["status"], out["items"][0]["pr"]) == ("ok", 70)
+    with closing(sqlite3.connect(repo / ".ndf/run" / record.FILE)) as conn:
+        kept = conn.execute("SELECT DISTINCT workflow_uuid FROM workflow_events_history").fetchall()
+    assert f"{record.PREFIX}7-1" not in {i for (i,) in kept}  # 始めの片付けが、承認で止まって終えた回の途中の写しを消した（#7851）
     with pytest.raises(SystemExit):
         run_cli.main(["7", "--reject", "遅い"])  # 終わった Issue は承認を待っていない
 
