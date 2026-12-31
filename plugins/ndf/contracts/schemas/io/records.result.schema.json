@@ -313,6 +313,28 @@
             "additionalProperties": {"type": "string"},
             "description": "テーマの文書のセクションの id（contracts/domains/theme.json の行）→ 本文（theme check）"
           },
+          "theme_decisions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["text", "decided_by", "reasons"],
+              "properties": {
+                "text": {"type": "string"},
+                "decided_by": {"enum": ["principal", "ai", "not_marked"]},
+                "reasons": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["text", "by"],
+                    "properties": {"text": {"type": "string"}, "by": {"enum": ["principal", "ai", "not_marked"]}}
+                  }
+                }
+              }
+            },
+            "description": "決めたことの箇条ごとの、決めた人と、理由を言った人。principal は本人、ai は AI、not_marked はマーカーが無く分からない（theme.json の行の id）（theme check）"
+          },
           "missing_parts": {
             "type": "array",
             "items": {"type": "string"},

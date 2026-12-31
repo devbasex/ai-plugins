@@ -70,6 +70,37 @@ def test_a_complete_theme_is_read_into_its_sections(repo: Path, capsys, last_res
     assert (item["missing_parts"], item["unknown_sections"], item["invalid_fields"]) == ([], [], [])
 
 
+def test_each_decision_tells_who_decided_and_whose_reason_it_is(repo: Path, capsys, last_result) -> None:
+    marked = """## 決めたことと理由
+- 2026-12-18 [本人] 請求から始める
+  - 理由: [AI] 件数が一番多い
+- 2026-12-17 [AI] 配送は後にする
+  - 理由：[AI] 件数が少ない
+- [本人] 担当者が送る
+  - 補足: 送る前に読む
+  - 理由: [本人] 影響が大きい
+"""
+    _write(repo, "work/theme.md", _FULL.replace("## 決めたことと理由\n", marked))
+    item = _check(repo, capsys, last_result, "work")["work/theme.md"]
+    assert item["theme_decisions"] == [
+        {"text": "2026-12-18 請求から始める", "decided_by": "principal", "reasons": [{"text": "件数が一番多い", "by": "ai"}]},
+        {"text": "2026-12-17 配送は後にする", "decided_by": "ai", "reasons": [{"text": "件数が少ない", "by": "ai"}]},
+        {"text": "担当者が送る", "decided_by": "principal", "reasons": [{"text": "影響が大きい", "by": "principal"}]},
+        {
+            "text": "2026-12-15 返事の下書きは AI、送るのは担当者にする",
+            "decided_by": "not_marked",
+            "reasons": [{"text": "誤った返事を出したときの影響が大きい", "by": "not_marked"}],
+        },
+    ]
+
+
+def test_a_theme_without_marks_is_not_reported_as_incomplete(repo: Path, capsys, last_result) -> None:
+    _write(repo, "work/theme.md", _FULL)
+    item = _check(repo, capsys, last_result, "work")["work/theme.md"]
+    assert [d["decided_by"] for d in item["theme_decisions"]] == ["not_marked"]
+    assert (item["missing_parts"], item["unknown_sections"], item["invalid_fields"]) == ([], [], [])
+
+
 def test_missing_sections_and_head_are_reported_without_stopping(repo: Path, capsys, last_result) -> None:
     _write(repo, "work/theme.md", "## ねらい\n考える。\n")
     item = _check(repo, capsys, last_result, "work")["work/theme.md"]

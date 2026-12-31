@@ -10,6 +10,9 @@ from pathlib import Path
 
 import pytest
 
+from ndf.contracts import facts
+from ndf.domains.records import theme
+
 SKILLS = Path(__file__).resolve().parents[2] / "skills"
 CALL = re.compile(r"(?:^|(?<=\s))!`([^`]+)`", re.M)
 # 設計書（nd-factory の mission-freedom.md の「ai-plugins で要る変更」）の表の Skill ごとの、縛りの文の一部
@@ -91,3 +94,39 @@ def test_AIに渡る頭書きに_行いの縛りの語が無い(name: str) -> No
     head = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8").split("---\n")[1]
     passed = [] if "disable-model-invocation: true" in head else re.findall(r"^(?:description|when_to_use): .*$", head, re.M)
     assert [w for line in passed for w in RESTRAINT_WORDS.findall(line)] == []
+
+
+def _theme_marks(mission: str) -> dict[str, tuple[str, list[str], list[str]]]:
+    """Skill `theme` の、行を書き分ける表の 回答 → (書く所, 決めたことのマーカー, 理由のマーカー)。"""
+    rows = (
+        _opened("theme", mission).split("| 回答 | 書く所 | 決めたことのマーカー | 理由のマーカー |\n")[1].split("\n\n")[0].splitlines()[1:]
+    )
+    cells = [[c.strip() for c in row.strip("|").split("|")] for row in rows]
+    return {
+        answer: (place, re.findall(r"`(\[.+?\])`", decided), re.findall(r"`(\[.+?\])`", reason)) for answer, place, decided, reason in cells
+    }
+
+
+def test_テーマの回答のどの行も_決めたことのマーカーが縛りの有無によらず_1_つに決まる() -> None:
+    usual, mission = _theme_marks(""), _theme_marks("1")
+    known = {text for r in facts.rows("theme") if r["kind"] == "mark" for text in r["headings"].values()}
+    assert list(usual) == list(mission)
+    for answer in usual:
+        decided = [table[answer][1] for table in (usual, mission) if table[answer][1]]
+        assert all(len(marks) == 1 for marks in decided) and len({m[0] for m in decided}) <= 1, answer
+        assert {m for table in (usual, mission) for marks in table[answer][1:] for m in marks} <= known
+    # 縛りの無い形で「決めたことと理由」に足す行には、どれもマーカーがある
+    assert [a for a, (place, decided, reason) in mission.items() if "「決めたことと理由」" in place and not (decided and reason)] == []
+
+
+@pytest.mark.parametrize("mission", ["", "1"])
+def test_AIの案に後から同意した回答は_本人が決めた行として足す(mission: str) -> None:
+    [(place, decided, _)] = [row for answer, row in _theme_marks(mission).items() if "それでよい" in answer]
+    assert "「決めたことと理由」の一番上" in place and decided == ["[本人]"]
+
+
+def test_テーマの例の行は_マーカーを読める形で書いてある() -> None:
+    example = re.search(r"```markdown\n(.*?)```", _opened("theme", ""), re.S)
+    assert example is not None
+    decisions = theme.read("theme.md", example[1], theme.shape()).decisions
+    assert [(d["decided_by"], [r["by"] for r in d["reasons"]]) for d in decisions] == [("principal", ["principal"])] * 2
