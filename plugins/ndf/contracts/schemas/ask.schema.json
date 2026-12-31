@@ -1090,6 +1090,11 @@
             }
           }
         },
+        "about_issue": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "棚卸しの質問（ndf-ask:stocktake）のとき、承認を渡す Issue の番号。渡す形には無く、直せない。題を直しても、承認はこの Issue へ渡す（#7824）"
+        },
         "reason_of": {
           "type": "object",
           "additionalProperties": false,

@@ -90,17 +90,23 @@ JSON
 
 | 質問 | 直せる | 足すだけ（消すことも替えることもできない） |
 | --- | --- | --- |
-| 取り返しのつかない操作の許し（`ndf-ask:irreversible`・`ndf-ask:redline:<番号>`・`ndf-ask:guard`）と、学ぶ問い | なし | なし |
-| 検証リクエスト | `background`・`why_you`・`cost`・`preparation`・`steps` の文・`rollback` | `materials` |
-| 承認の依頼（`asks_for` が `approval`）と、`ndf supervisor`・`ndf run` が組んだ質問・会話の外から出した質問 | `background`・`blocked`・`changes_if` | `findings`・`evidence`・`materials` |
-| ほかの質問 | `background`・`happens_next`・`blocked`・`findings`・`evidence`・`materials`・`recommendation`・`changes_if`・`reversible`・`options` の説明 | — |
+| 取り返しのつかない操作の許し（`ndf-ask:irreversible`・`ndf-ask:redline:<番号>`・`ndf-ask:guard`）と、学ぶ問い・設定の値を選ぶ質問 | なし | なし |
+| 検証リクエスト | `title`・`background`・`why_you`・`cost`・`preparation`・`steps` の文・`rollback` | `materials` |
+| 書かれたとおりの内容で決めてもらう Issue の承認（`ndf-supervisor:issue-approval`）。3 つの欄を持つものだけで、無いものはどこも直せない | `premise`・`problem`・`changes_if` | `findings`・`evidence`・`materials` |
+| ほかの承認の依頼（`asks_for` が `approval`）と、`ndf supervisor`・`ndf run` が組んだ質問・会話の外から出した質問 | `question`・`background`・`blocked`・`changes_if` | `findings`・`evidence`・`materials` |
+| ほかの質問 | `question`・`background`・`happens_next`・`blocked`・`findings`・`evidence`・`materials`・`recommendation`・`changes_if`・`reversible`・`options` の説明 | — |
+
+- 題は `question`（検証リクエストでは `title`）である。題を直しても、対象と、承認を渡す Issue は変わらない。前の題は「直した経緯」に残る
+- 3 つの欄（`premise`・`problem`・`to_decide`）を持つ質問では、表の `background` と `blocked` の代わりに `premise` と `problem` を直す。`to_decide` を直せるのは「ほかの質問」だけである
+- 3 つの欄の無い質問へ 3 つの欄を足せるのは、「ほかの質問」だけである。3 つをまとめて足す
 
 **表に無い所を変えるときは、`ndf ask retract <ID> --reason <理由>` で取り下げ、新しい質問を出し直す。** 人が読んだものと違う中身への回答にしないためである。次のどれかに当たる場合である。
 
-- どの質問でも: 対象（`target`）・質問の文（`question`）・頼んでいること（`asks_for`）・区分（`source`）・選択肢の名前か数
-- 承認の依頼と、`ndf supervisor`・`ndf run` が組んだ質問: 上に加えて、すぐ起きること（`happens_next`）・選択肢の説明・戻し方（`reversible`）・推奨（`recommendation`）を変えるときと、分かったこと・根拠・資料を消すか替えるとき
-- 検証リクエスト: 題（`title`）・対象・すぐ起きること（`purpose`）・確かめる条件（`condition`）・操作の手順（`operation_steps`）・受け入れテストの ID（`acceptance_test_id`）・手順の数を変えるときと、今ある資料を消すか替えるとき
-- 取り返しのつかない操作の許しと学ぶ問い: どこを変えるときも（資料を足すだけでも）
+- どの質問でも: 対象（`target`）・頼んでいること（`asks_for`）・区分（`source`）・選択肢の名前か数
+- 承認の依頼と、`ndf supervisor`・`ndf run` が組んだ質問: 上に加えて、決めたいこと（`to_decide`）・すぐ起きること（`happens_next`）・選択肢の説明・戻し方（`reversible`）・推奨（`recommendation`）を変えるときと、分かったこと・根拠・資料を消すか替えるとき
+- 検証リクエスト: 対象・決めたいこと（`to_decide`）・すぐ起きること（`purpose`）・確かめる条件（`condition`）・操作の手順（`operation_steps`）・受け入れテストの ID（`acceptance_test_id`）・手順の数を変えるときと、今ある資料を消すか替えるとき
+- 書かれたとおりの内容で決めてもらう Issue の承認: 承認の依頼の行に加えて、質問の文（`question`）を変えるとき。3 つの欄の無いものは、どこを変えるときも
+- 取り返しのつかない操作の許し・学ぶ問い・設定の値を選ぶ質問: どこを変えるときも（資料を足すだけでも）
 
 オーガナイザーの受け付けにあって、まだ人へ出していない質問は `ndf ask forward` で直して出す。
 

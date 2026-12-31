@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.core import tracker
-from ndf.domains.ask.files import VERIFICATION
+from ndf.domains.ask.files import VERIFICATION, request_name
 from ndf.domains.ask.summary import PURPOSE, SUBJECT, is_headed
 
 KIND, SOURCE = VERIFICATION, "ndf-ask:verification"
@@ -47,7 +47,7 @@ def is_request(given: Any) -> bool:
 def stored(given: Mapping[str, Any]) -> dict[str, Any]:
     """出す検証リクエストを、残す形（`ask.schema.json` の `verification` の、ID と状態の前まで）にする。"""
     request = {k: v for k, v in given.items() if k != "kind"}
-    return {"kind": KIND, "source": SOURCE, "question": f"検証リクエスト: {given['title']}", "request": request, "options": list(OPTIONS)}
+    return {"kind": KIND, "source": SOURCE, "question": request_name(given["title"]), "request": request, "options": list(OPTIONS)}
 
 
 def split_ref(ref: str) -> tuple[str, int]:

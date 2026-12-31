@@ -6,12 +6,13 @@
 | 質問 | 直せる | 足すだけ |
 | --- | --- | --- |
 | 取り返しのつかない操作の許し・守りの質問・学ぶ問い・設定の選択 | なし | なし |
-| 検証リクエスト | 背景・理由・かかる時間・準備・手順の文・戻し方 | 資料 |
-| 承認の依頼と、NDF が組んだ質問 | 背景・決めないと止まるもの・推奨が変わる条件 | 分かったこと・根拠・資料 |
-| ほか | 対象・質問の文・選択肢の名前と数のほか | — |
+| 検証リクエスト | 題・背景・理由・かかる時間・準備・手順の文・戻し方 | 資料 |
+| Issue の承認（`issue_ask.SOURCE`。6 見出しの形だけ） | 推奨が変わる条件 | 分かったこと・根拠・資料 |
+| ほかの承認の依頼と、NDF が組んだ質問 | 質問の文・背景・決めないと止まるもの・推奨が変わる条件 | 分かったこと・根拠・資料 |
+| ほか | 対象・選択肢の名前と数のほか | — |
 
 依頼の 6 見出しの形（`is_headed`）では、「背景」「決めないと止まるもの」の代わりに `premise` と `problem` を直せる。「決めたいこと」は「ほか」の質問だけで
-直せる。前の形へは、「ほか」の質問だけが 3 つの欄をまとめて足せる（#7795）。
+直せる。前の形へは、「ほか」の質問だけが 3 つの欄をまとめて足せる（#7795）。題を直せるので、質問の対象を題から読まない（#7824）。
 
 直しは `revised-<n>.json` に 1 回ずつ残し、上書きしない。重ねるのは `files.viewed` である。
 """
@@ -30,6 +31,7 @@ from ndf.domains.ask import (
     evidence,
     files,
     intake,
+    issue_ask,
     kids,
     materials,
     prepare,
@@ -55,10 +57,12 @@ class _Scope(NamedTuple):
     adds: frozenset[str]
 
 
-_REQUEST = _Scope(frozenset((BACKGROUND, "why_you", "cost", "preparation", "steps", "rollback")), frozenset((MATERIALS,)))
-_APPROVAL = _Scope(frozenset((BACKGROUND, BLOCKED, "changes_if")), frozenset(("findings", "evidence", MATERIALS)))
+_REQUEST = _Scope(frozenset(("title", BACKGROUND, "why_you", "cost", "preparation", "steps", "rollback")), frozenset((MATERIALS,)))
+_FACTS = frozenset(("findings", "evidence", MATERIALS))
+_ISSUE_APPROVAL = _Scope(frozenset(("changes_if",)), _FACTS)
+_APPROVAL = _Scope(frozenset(("question", BACKGROUND, BLOCKED, "changes_if")), _FACTS)
 # どの質問でも直せない項目（選択肢の名前と数は `_changed_frame` が見る）
-_NEVER = frozenset((ASKS_FOR, TARGET, "question"))
+_NEVER = frozenset((ASKS_FOR, TARGET))
 
 
 class Why(NamedTuple):
@@ -80,7 +84,11 @@ def unrevisable(question: Mapping[str, Any]) -> Optional[str]:
     """中身を見ずに断る理由。直してよい質問なら None。"""
     if question["state"] != files.WAITING:
         return "回答を待っている質問ではない"
-    if approval_proof.asks_irreversible(question):
+    if question["source"] == issue_ask.SOURCE:
+        # 承認の証拠では取り返しのつかない操作と同じに扱うが、6 見出しの形なら、承認する中身のほかの説明を直せる
+        if not is_headed(question):
+            return f"3 つの欄（{'・'.join(SUBJECT)}）の無い Issue の承認の質問は直せない。{_ASK_AGAIN}"
+    elif approval_proof.asks_irreversible(question):
         return f"取り返しのつかない操作の許しを求める質問は、資料を足すだけでも直せない。{_ASK_AGAIN}"
     if files.is_learn(question):
         return f"学ぶ問いは直せない。{_ASK_AGAIN}"
@@ -107,6 +115,8 @@ def _revisable(question: Mapping[str, Any]) -> _Scope:
 def _scope_by_kind(question: Mapping[str, Any]) -> _Scope:
     if question.get("kind") == verify.KIND:
         return _REQUEST
+    if question["source"] == issue_ask.SOURCE:
+        return _ISSUE_APPROVAL
     is_choice = question.get(ASKS_FOR) == "choice" and not approval_proof.is_human_only(question)
     if not is_choice or _is_built_by_ndf(question):
         return _APPROVAL
