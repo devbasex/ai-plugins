@@ -17,8 +17,8 @@ from ndf.domains.project import check
 from ndf.domains.project import phase_facts as pf
 from ndf.domains.project.phase_facts import Fact, Facts
 from ndf.domains.project.phase_judge import NAMES, Judged, fact_phrase, few
+from ndf.domains.project.setting_questions import IN_REPO, KEPT
 
-KEEP = "今のままにする"
 _UNSEEN = "GitHub に跡を残さずに公開したもの（手での配置・外部のサービスなど）は調べられない。あれば、推す値は合わない"
 
 
@@ -39,10 +39,10 @@ def phase_draft(project: Mapping[str, Any], facts: Facts, judged: Judged) -> dic
         "question": "このリポジトリの段階を、どれにするか",
         PROBLEM: "止まる作業は無い。回答が来るまでは今の設定のまま進める",
         TO_DECIDE: "このリポジトリの段階を、どれにするか。決まると、本番へ入れる前に人の承認を待つかを、段階に合わせられる",
-        HAPPENS_NEXT: f"選んだ値だけを設定のファイル（project.json）の phase に書き、Pull Request で入れる。「{KEEP}」なら何も書かない",
+        HAPPENS_NEXT: f"選んだ値だけを設定のファイル（project.json）の phase に書き、Pull Request で入れる。「{KEPT}」なら何も書かない。{IN_REPO}",
         "findings": [f"調べた結果: {judged.reason}", *_fact_lines(facts), _UNSEEN],
-        "options": [*options, {"label": KEEP, "changes": f"設定を変えない。{now}"}],
-        shape.RECOMMENDATION: {"option": KEEP if judged.recommended is None else labels[judged.recommended], "reason": judged.why},
+        "options": [*options, {"label": KEPT, "changes": f"設定を変えない。{now}"}],
+        shape.RECOMMENDATION: {"option": KEPT if judged.recommended is None else labels[judged.recommended], "reason": judged.why},
         setting_choice.FIELD: {
             "key": setting_choice.PHASE,
             "writes": [{"option": label, setting_choice.VALUE: value} for value, label in labels.items()],

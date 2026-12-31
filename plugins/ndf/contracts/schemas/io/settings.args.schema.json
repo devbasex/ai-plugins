@@ -288,6 +288,42 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "setup",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "answer": {
+          "type": "string",
+          "enum": [
+            "yes",
+            "no"
+          ],
+          "description": "yes は行う、no は行わない",
+          "x-ndf-positional": true
+        },
+        "--reason": {
+          "type": "string",
+          "description": "そう決めた理由。質問への回答に人の文があれば、その文を残す"
+        },
+        "--choice": {
+          "type": "string",
+          "description": "人が回答した質問（区分 ndf-ask:setting）の ID。AI の会話の中では必ず渡す"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根。省けば今の場所"
+        }
+      },
+      "required": [
+        "subcommand",
+        "answer"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "unset",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

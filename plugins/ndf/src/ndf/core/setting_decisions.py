@@ -1,6 +1,7 @@
 """設定の決定（#7718。設計は issues/7718/design.md）: キーごとに、決めた・まだ決めていない・決めなくてよいのどれかに分け、数を返す。
 
-記録・今の値・前提の今の値は呼び手が渡す。ここはファイルも git も読まない。
+記録・今の値・前提の今の値は呼び手が渡す。ここは設定のファイルも git も読まない。値がスキーマに合うかの検査（`value_errors`）は
+`jsonschema` に依存するので、hook も読む `ndf.core.settings` でなくここに置く。
 """
 
 from __future__ import annotations
@@ -10,6 +11,9 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple, Optional
 
+from jsonschema import Draft202012Validator
+
+from ndf import contracts
 from ndf.core import settings
 
 DECIDED, UNDECIDED, NOT_NEEDED = "decided", "undecided", "not_needed"
@@ -55,6 +59,15 @@ class Judged:
     now: Value
     row: Optional[Mapping[str, Any]] = None
     review: tuple[str, ...] = field(default=())
+
+
+def value_errors(value: Any, found: settings.Definition) -> list[str]:
+    """値がキーのスキーマの全体に合わない所（`<場所>: <理由>`）。空なら合う。"""
+    schema = settings.file_schema(found.file)
+    node = {**found.schema, "$defs": schema["$defs"]} if "$defs" in schema else found.schema
+    errors = contracts.validator_errors(Draft202012Validator(node), value)
+    wrong = settings.shape_error(value, found.schema)
+    return errors if wrong is None or errors else [wrong]
 
 
 def record_home(found: settings.Definition) -> str:

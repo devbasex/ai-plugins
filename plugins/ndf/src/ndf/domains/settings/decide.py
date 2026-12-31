@@ -1,4 +1,5 @@
 """`ndf settings decide`: 設定の今の値を、決めた者・根拠・前提とともに記録する（#7718）。設定の値は書かない。
+`ndf settings setup`: 「NDF の設定を行うか」への人の回答を記録する（#7910）。どちらも、作業場所の `.ndf/upgrades.json` に書く。
 
 AI の会話の中では、人が決めるキー・人が決めた値・決めた者の分からない値の変更・書いてあるコマンドの変更を断る。リポジトリの設定が変わったかは、
 ベースブランチから分かれた所のコミットと比べる。1 つでも断る理由があれば、何も書かない。
@@ -6,7 +7,7 @@ AI の会話の中では、人が決めるキー・人が決めた値・決め�
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -16,7 +17,7 @@ from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
 from ndf.core import branch_strategy, settings, start_point, upgrades
 from ndf.core import setting_decisions as core
-from ndf.domains.ask import window_kind
+from ndf.domains.ask import setting_choice, window_kind
 from ndf.domains.records import jsonl
 from ndf.domains.settings import decisions, scopes, write
 from ndf.domains.settings.decisions import SCHEMA, Survey, decision_item, personal_path, read_personal
@@ -83,6 +84,11 @@ def _prior(survey: Survey, before: Optional[upgrades.Repo], found: settings.Defi
 # --- 記録する ---
 
 
+def _refuse_secret(reason: str, what: str) -> None:
+    if secret_lines.contains_secret(reason):
+        raise write.Refused("refused", f"{what} の根拠が秘密（token・API キー）の形に当たるので記録しない")
+
+
 class _Recorder:
     """決定を確かめて行にする。"""
 
@@ -98,8 +104,7 @@ class _Recorder:
         reason = asked.reason.strip()
         if not reason:
             raise write.Refused("invalid", f"{found.key} の根拠が空である")
-        if secret_lines.contains_secret(reason):
-            raise write.Refused("refused", f"{found.key} の根拠が秘密（token・API キー）の形に当たるので記録しない")
+        _refuse_secret(reason, found.key)
         if found.rules.no_decision is not None:
             raise write.Refused("refused", f"{found.key} は決めなくてよい（{found.rules.no_decision}）")
         if core.record_home(found) != settings.REPO and settings.in_container(self.survey.env):
@@ -181,3 +186,47 @@ def decide_keys(root: Path, key: Optional[str], reason: Optional[str], file: Opt
         return record_decisions(root, asked, by)
     except (write.Refused, *STOPS) as exc:
         return write.refused_result(exc)
+
+
+# --- 「NDF の設定を行うか」 ---
+
+
+def record_setup(root: Path, answer: str, reason: Optional[str], choice: Optional[str]) -> dict[str, Any]:
+    """「NDF の設定を行うか」への回答 `answer` を、理由と、まだ決めていない数とともに記録する。人の端末か、質問 `choice` での人の選択が
+    あるときだけ受ける。断る理由があれば、何も書かずに止まる。"""
+    try:
+        survey = Survey(root)
+        name, said, spend = _setup_answer(survey, answer, choice)
+        why = next((one.strip() for one in (said, reason) if one is not None and one.strip()), None)
+        if why is not None:
+            _refuse_secret(why, "「NDF の設定を行うか」")
+        undecided = core.state_counts(survey.judged_in(True))[core.UNDECIDED]
+        row = {
+            **{"choice": answer, "by": {"kind": core.HUMAN, "name": name}, "undecided": undecided},
+            **({"reason": why} if why is not None else {}),
+            **{"at": jsonl.now(), scopes.NDF_VERSION: identity.version_of(identity.ROOT)},
+        }
+        spend()
+        change_record(survey.top, survey.main, lambda before: before._replace(setup=row))
+    except setting_choice.Refused as exc:
+        return write.refused_result(write.Refused("refused", str(exc)))
+    except (write.Refused, *STOPS) as exc:
+        return write.refused_result(exc)
+    summary = f"{setting_choice.setup_text(answer)}。まだ決めていない設定は {undecided} 個"
+    return result.result(scopes.TOOL, result.OK, summary, [], {**scopes.stamp(), "setup": answer, core.UNDECIDED: undecided})
+
+
+def _setup_answer(survey: Survey, answer: str, choice: Optional[str]) -> tuple[str, Optional[str], Callable[[], None]]:
+    """回答した人の名前・回答に添えた文・人の選択を使用済みにする処理。"""
+    if choice is not None:
+        picked = setting_choice.claim_setup(survey.main, answer, choice)
+        said = picked.question["answer"]
+        return said["by"] or write.writer_name(None), said["note"], picked.spend
+    if window_kind.ai_session(survey.env):
+        raise write.Refused(
+            "refused",
+            "「NDF の設定を行うか」は人が決める。AI の会話の中からは、人の選択なしに記録しない。人が自分の端末で "
+            f"`ndf settings setup {answer} --reason <理由>` を打つか、質問で人が選んだ後に "
+            f"`{setting_choice.CHOICE_OPTION} <質問の ID>` を付けて打つ",
+        )
+    return write.writer_name(None), None, lambda: None

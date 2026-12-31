@@ -166,6 +166,10 @@
         "value": {
           "description": "今の値。書いていなければ既定の値で、マシンの CPU とメモリから決まる既定では null"
         },
+        "question": {
+          "type": "string",
+          "description": "キーが属する設定の質問の ID（contracts/data/setting-questions.json）。決めなくてよいキーには無い"
+        },
         "by": {
           "type": "object",
           "description": "決めた者（kind は human か ai）"

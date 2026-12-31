@@ -24,6 +24,7 @@ from ndf.adapters import secret_lines
 from ndf.contracts import internal, limits, result
 from ndf.core import places
 from ndf.core import settings as core
+from ndf.core.setting_decisions import value_errors
 from ndf.domains.ask import setting_choice
 from ndf.domains.records import jsonl
 from ndf.domains.settings import scopes
@@ -199,15 +200,6 @@ def check_value(value: Any, found: core.Definition) -> None:
     errors = value_errors(value, found)
     if errors:
         raise Refused("invalid", f"{found.key} の値がスキーマに合わない: {'; '.join(errors)}")
-
-
-def value_errors(value: Any, found: core.Definition) -> list[str]:
-    """値がキーのスキーマの全体に合わない所（`<場所>: <理由>`）。空なら合う。"""
-    schema = core.file_schema(found.file)
-    node = {**found.schema, "$defs": schema["$defs"]} if "$defs" in schema else found.schema
-    errors = contracts.validator_errors(Draft202012Validator(node), value)
-    wrong = core.shape_error(value, found.schema)
-    return errors if wrong is None or errors else [wrong]
 
 
 # --- ファイル ---

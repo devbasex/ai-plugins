@@ -314,6 +314,21 @@
     },
     "setting_choice": {
       "type": "object",
+      "description": "設定の値を選ぶ質問（ndf-ask:setting）が持つ、選択肢ごとに書く値。choices があれば複数の設定を 1 件で選ぶ形（#7910）、無ければ 1 つの設定を選ぶ形（#7649）",
+      "if": {
+        "required": [
+          "choices"
+        ]
+      },
+      "then": {
+        "$ref": "#/$defs/setting_choices"
+      },
+      "else": {
+        "$ref": "#/$defs/one_setting_choice"
+      }
+    },
+    "one_setting_choice": {
+      "type": "object",
       "additionalProperties": false,
       "required": [
         "key",
@@ -360,6 +375,94 @@
                 "type": "string",
                 "pattern": "^[0-9a-f]{64}$",
                 "description": "project.branch_strategy に書く差分のハッシュ（ndf project branch-strategy が返す digest）"
+              }
+            }
+          }
+        }
+      }
+    },
+    "setting_choices": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "question",
+        "choices"
+      ],
+      "description": "複数の設定を 1 件で選ぶ質問の、質問の名前と、選択肢ごとに書く設定（#7910）",
+      "properties": {
+        "question": {
+          "type": "string",
+          "pattern": "^[a-z_]+$",
+          "description": "質問の名前。contracts/data/setting-questions.json の質問の ID か、gaps（足りない点）・setup（NDF の設定を行うか）・given（会話で指定した値）"
+        },
+        "choices": {
+          "type": "array",
+          "minItems": 1,
+          "description": "選択肢ごとの、書く設定の一覧。何も書かない選択肢は載せない",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "minProperties": 2,
+            "maxProperties": 2,
+            "required": [
+              "option"
+            ],
+            "description": "選択肢 1 つ。writes・setup のどちらか 1 つを持つ",
+            "properties": {
+              "option": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "選択肢の名前（options の label のどれか）"
+              },
+              "writes": {
+                "type": "array",
+                "minItems": 1,
+                "description": "選ぶと決まる設定。今の値のままと決めるものも載せる",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "minProperties": 3,
+                  "maxProperties": 3,
+                  "required": [
+                    "key",
+                    "scope"
+                  ],
+                  "description": "設定 1 つ。value・unset・digest のどれか 1 つを持つ",
+                  "properties": {
+                    "key": {
+                      "type": "string",
+                      "pattern": "\\S",
+                      "description": "設定のキー"
+                    },
+                    "scope": {
+                      "enum": [
+                        "repo",
+                        "pc",
+                        "local"
+                      ],
+                      "description": "書くスコープ"
+                    },
+                    "value": {
+                      "description": "書く値（JSON の値）"
+                    },
+                    "unset": {
+                      "const": true,
+                      "description": "書かずに既定のままにする（書いてあれば消す）"
+                    },
+                    "digest": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{64}$",
+                      "description": "project.branch_strategy に書く差分のハッシュ（ndf project branch-strategy が返す digest）"
+                    }
+                  }
+                }
+              },
+              "setup": {
+                "enum": [
+                  "yes",
+                  "no"
+                ],
+                "description": "質問 setup の選択肢だけが持つ、「NDF の設定を行うか」の回答"
               }
             }
           }

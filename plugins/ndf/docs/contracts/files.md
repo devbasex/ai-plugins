@@ -24,7 +24,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `ask-revised` | `ndf-ask` state:ask | `<id>/revised-<n>.json` | exchange | — | ndf ask revise（RN3。人へ出した後の <n> 回目の直し。変えた項目の新しい値・理由・言語・直した会話。追記だけで、上書きしない。#7578） | kept | 内部（予告なく変えてよい） |
 | `ask-settled` | `ndf-ask` state:ask | `<id>/settled.json` | exchange | — | ndf ask answer・retract（RN3。回答か取り下げ。先に書いた 1 つだけが効く。#5995） | kept | 内部（予告なく変えてよい） |
 | `ask-spent` | `ndf-ask` state:ask | `<id>/spent.json` | exchange | — | hook の beginner-outbound（守りの質問の許しを使ったマーカー。書いた後は同じ許しで通さない。#6703） | kept | 内部（予告なく変えてよい） |
-| `ask-spent-setting` | `ndf-ask` state:ask | `<id>/spent-<n>.json` | exchange | — | ndf settings set・ndf project branch-strategy（設計の承認を、1 つのリポジトリの 1 つの設定に使ったマーカー。<n> はリポジトリとキーから作る短い ID。先に書いた 1 回だけが通る。#7711） | kept | 内部（予告なく変えてよい） |
+| `ask-spent-setting` | `ndf-ask` state:ask | `<id>/spent-<n>.json` | exchange | — | ndf settings set・setup・ndf project branch-strategy（設計の承認を 1 つのリポジトリの 1 つの設定に、複数の設定を選ぶ質問を 1 つのキーに使ったマーカー。<n> はリポジトリとキーかキーから作る短い ID。先に書いた 1 回だけが通る。#7711） | kept | 内部（予告なく変えてよい） |
 | `ask-told` | `ndf-ask` state:ask | `<id>/told.json` | exchange | — | ndf supervisor（RN2。回答を窓口の会話へ知らせる事象が計画に残ったマーカー。書いた後は知らせ直さない。#7633） | kept | 内部（予告なく変えてよい） |
 | `backlog` | `ndf` repo:.ndf | `backlog.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `backlog-before` | `backlog-state` main:.ndf/backlog/state（NDF_UPKEEP_STATE_DIR で差し替え） | `<repo>/before-<id>.json` | record | — | 棚卸し（M6） | kept | 内部（予告なく変えてよい） |
@@ -108,7 +108,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `status-signal-plan` | `status-signal` env:.（NDF_STATUS_SIGNAL_DIR で差し替え） | `plan.json` | exchange | — | ndf supervisor（計画の見える状態が変わったとき。形は schemas/status-signal.schema.json。1 日より古いものは次に置くときに消す。#7710） | replaced | 公開 |
 | `status-signal-run` | `status-signal` env:.（NDF_STATUS_SIGNAL_DIR で差し替え） | `run-<digest>-<n>.json` | exchange | — | ndf run（実行 1 件の見える状態が変わったとき。<digest> はクローンの場所の要約値。形は schemas/status-signal.schema.json。1 日より古いものは次に置くときに消す。#7710） | replaced | 公開 |
 | `tickets-root` | `state-root` state:. | `tickets/` | record | — | チケットの読み書き（#5418。<所有者>/<リポジトリ>/ の下に、書き込みの記録 writes.jsonl・下書き drafts/・チケットのコピー copies/<接続先>/・受け入れ条件の確認の記録 acceptance/<接続先>/ を置く。所有者だけが読める） | kept | 内部（予告なく変えてよい） |
-| `upgrades` | `ndf` repo:.ndf | `upgrades.json` | record | 追跡 | ndf settings upgrades（#6855）・ndf settings decide（#7718） | kept | 内部（予告なく変えてよい） |
+| `upgrades` | `ndf` repo:.ndf | `upgrades.json` | record | 追跡 | ndf settings upgrades（#6855）・ndf settings decide（#7718）・ndf settings setup（#7910） | kept | 内部（予告なく変えてよい） |
 | `usage-log-file` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `usage.jsonl` | record | — | 使用量の使用量ログ（M7） | kept | 内部（予告なく変えてよい） |
 | `worker-append-lock` | `state-root` state:. | `worker-append.lock` | exchange | — | worker の報告の追記（C5） | kept | 内部（予告なく変えてよい） |
 | `worktree` | `ndf` repo:.ndf | `worktree.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |

@@ -9,13 +9,12 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from typing import Any, NamedTuple, Optional
 
 from ndf.core import setting_questions as table
 from ndf.core import settings
-from ndf.core.setting_decisions import Now, Value
-from ndf.domains.settings import write
+from ndf.core.setting_decisions import AI, Now, Value, decider_of, value_errors
 
 # どの質問にもある選択肢「今のままにする」
 KEEP = "keep"
@@ -67,7 +66,7 @@ def values_for(question_id: str, option: Optional[str], given: Given) -> Answere
         raise ValueError(f"質問 {question_id} に選択肢 {option} は無い")
     values: dict[str, Value] = {}
     undecided: dict[str, str] = {}
-    changes = []
+    changes: list[Change] = []
     for key, now in given.now.items():
         if table.owning_questions(key, questions.values()) != [question_id]:
             raise ValueError(f"設定のキー {key} は質問 {question_id} に属さない")
@@ -79,15 +78,31 @@ def values_for(question_id: str, option: Optional[str], given: Given) -> Answere
             comparing = question["values"][key]["stricter"] if key in question["values"] else "written"
             loosens = option is not None and options[option].get("loosens") is True
             new = _with_existing(_Row(found, comparing, now.value), _table_value(found, source, given), loosens)
-            if new.set and new != now.value and write.value_errors(new.value, found):
+            if new.set and new != now.value and value_errors(new.value, found):
                 raise UndecidedError(INVALID)
         except UndecidedError as why:
             undecided[key] = str(why)
             continue
         values[key] = new
-        if new != now.value:
-            changes.append(Change(key, now.value, new, _change_kind(_Row(found, comparing, now.value), new)))
-    return Answered(values, undecided, sorted(changes, key=lambda c: KINDS.index(c.kind)))
+        changes += value_changes(key, now.value, new)
+    return Answered(values, undecided, in_shown_order(changes))
+
+
+def value_changes(key: str, now: Value, new: Value) -> list[Change]:
+    """値が変わるときだけ 1 件。どちらが厳しいかは、キーが属する質問の表の比べ方で決める。AI が決めるキーは守りでないので「ほか」にする。"""
+    if new == now:
+        return []
+    found = settings.definition(key)
+    if decider_of(found) == AI:
+        return [Change(key, now, new, CHANGED)]
+    questions = table.question_table()
+    (owner,) = table.owning_questions(key, questions.values())
+    return [Change(key, now, new, _change_kind(_Row(found, questions[owner]["values"][key]["stricter"], now), new))]
+
+
+def in_shown_order(changes: Iterable[Change]) -> list[Change]:
+    """消える守り・緩む守り・ほかの順。"""
+    return sorted(changes, key=lambda c: KINDS.index(c.kind))
 
 
 def _source_for(question: table.Question, key: str, option: Optional[str]) -> Mapping[str, Any]:

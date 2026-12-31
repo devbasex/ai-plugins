@@ -380,6 +380,7 @@ def test_phase_returns_a_question_which_ask_accepts_and_stops_nothing(
         "このリポジトリの段階を、どれにするか",
     )
     assert {w["value"] for w in question["setting"]["writes"]} == {"initial", "early", "production"}
+    assert ".ndf/upgrades.json" in question["happens_next"] and "公開のリポジトリ" in question["happens_next"]
     initial = next(o for o in question["options"] if "initial" in o["label"])
     assert approval_route.said_of({"phase": "initial"}) in initial["changes"]
     assert any(f"コミット {commits} 個" in row for row in question["findings"])

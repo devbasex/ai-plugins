@@ -12,7 +12,6 @@ from ndf.core import settings, upgrades
 from ndf.core.setting_digest import definition_digest
 from ndf.domains.project import phase_facts as pf
 from ndf.domains.settings import survey as sv
-from ndf.domains.settings import write
 
 TABLE = contracts.load_json(sv.TABLE)
 RULES = {rule["id"]: rule for rule in TABLE["mismatches"]}
@@ -29,7 +28,7 @@ def now(key: str, *value: Any) -> core.Now:
     """キーの今の値（渡さなければ既定のまま）。"""
     found = settings.definition(key)
     seen = core.Value(True, value[0]) if value else core.Value(False, settings.default_of(found))
-    return core.Now(seen, definition_digest(found), bool(value) and bool(write.value_errors(value[0], found)))
+    return core.Now(seen, definition_digest(found), bool(value) and bool(core.value_errors(value[0], found)))
 
 
 def decided(at: core.Now, **premises: Any) -> dict[str, Any]:
