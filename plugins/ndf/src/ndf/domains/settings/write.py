@@ -31,7 +31,7 @@ from ndf.domains.settings import scopes
 INDENT = 2
 # 排他の待ちの上限（短い書き込み）
 LOCK_LIMIT = "locks.append"
-# 新しく作るファイルの中身（どのスコープのファイルも、形のバージョンを持つ）
+# 新しく作るファイルの中身。形のバージョンを受けないリポジトリのファイル（estimate.json・runtimes.json）では空にする（`_new_file`）
 NEW_FILE = {"version": 1}
 # 消すことを表す値（`write_value` へ渡す）
 UNSET: Any = object()
@@ -215,12 +215,17 @@ def settings_lock(path: Path, main: Optional[Path]) -> FileLock:
     return FileLock(str(folder / name), timeout=limits.seconds(LOCK_LIMIT))
 
 
-def _load_for_write(path: Path) -> tuple[Optional[bytes], dict[str, Any]]:
-    """ファイルの中身（無ければ None と新しいファイルの中身）。JSON のオブジェクトでなければ `Refused`。"""
+def _new_file(whole: Optional[dict[str, Any]]) -> dict[str, Any]:
+    """新しく作るファイルの中身。ファイルの全体のスキーマ `whole` があれば、スキーマが受けるキーだけにする。"""
+    return {k: v for k, v in NEW_FILE.items() if whole is None or k in whole["properties"]}
+
+
+def _load_for_write(path: Path, whole: Optional[dict[str, Any]] = None) -> tuple[Optional[bytes], dict[str, Any]]:
+    """ファイルの中身（無ければ None と新しいファイルの中身 `_new_file`）。JSON のオブジェクトでなければ `Refused`。"""
     try:
         raw = path.read_bytes()
     except FileNotFoundError:
-        return None, dict(NEW_FILE)
+        return None, _new_file(whole)
     try:
         data = json.loads(raw)
     except ValueError as exc:
@@ -259,7 +264,7 @@ def write_value(
     """書く先 `place` の位置へ `value` を置く（`value` が `UNSET` なら除く）。ファイルの中身のハッシュが `if_revision` と違えば `Refused`。
     `before_write` は、確かめが全部通り、ファイルを替える直前に呼ぶ。"""
     with settings_lock(place.path, opened.main if place.scope in (core.REPO, core.LOCAL) else None):
-        raw, data = _load_for_write(place.path)
+        raw, data = _load_for_write(place.path, place.whole)
         revision = None if raw is None else core.revision_of(raw)
         if if_revision is not None and if_revision != revision:
             shown = "無い" if revision is None else revision

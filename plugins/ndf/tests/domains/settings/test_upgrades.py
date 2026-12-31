@@ -11,7 +11,7 @@ import pytest
 from ndf import contracts
 from ndf.contracts import result
 from ndf.core import upgrades as core
-from ndf.domains.settings import upgrades
+from ndf.domains.settings import cli, upgrades
 
 RECORD = ".ndf/upgrades.json"
 
@@ -71,6 +71,21 @@ def test_記録の無いリポジトリで初めの組が一度に当たり_2_�
     assert _run(repo)["status"] == "ok"
     assert _run(repo, shown["metrics"]["digest"])["status"] == "ok"
     assert _files(repo) == after
+
+
+def test_コマンドのエントリポイントが返すどの判定の項目も結果のスキーマに合う(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """結果がスキーマに合うかは、`tests/conftest.py` の `_checked_emit` が出力のたびに確かめ、合わなければ落とす。"""
+
+    def shown(*argv: str) -> dict[str, Any]:
+        cli.main(["upgrades", "--root", str(repo), *argv])
+        return json.loads(capsys.readouterr().out.splitlines()[-1])
+
+    first = shown()
+    assert first["status"] == "gate"
+    assert shown("--apply", first["metrics"]["digest"])["status"] == "ok"
+    last = shown("--decline", "mvv", "--reason", "方針を別の文書に置いている")
+    seen = {*_states(first).values(), *_states(last).values()}
+    assert seen == {core.OPEN, core.ELSEWHERE, *core.SETTLED}
 
 
 def test_示した後に設定が変わっていれば何も書かない(repo: Path) -> None:
