@@ -274,7 +274,9 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
 
 ## 守りに関わる設定は人が選ぶ
 
-**`phase` と `branch_strategy` の値は、AI が決めて書かない。** 承認をどこまで任せるかを決める設定なので、人が選んだ値だけを書く。
+**人が決めるキーの値は、AI が決めて書かない。** 承認・確かめ・外への公開・受ける Issue の範囲を緩められる設定なので、人が選んだ値だけを書く。
+どのキーかは `ndf settings decisions` の `decider`（`human`）が返す。`phase` と `branch_strategy` は下の手順で、ほかのキーは
+[会話で人が値を指定したとき](#会話で人が値を指定したとき) の手順で聞く。
 例外は、新しいかほとんど空と決まった処理で確かめたリポジトリに、NDF が書く `phase` の `initial` だけである（`ndf project phase --setup`）。
 緩める変更にも、厳しくする変更にも、消すときにも当たる。AI の中から打った書き込みは、人が選んだ記録（`--choice <質問の ID>`）が無いか、
 値が違うか、使用済みなら、設定を変えずに断る。人が自分の端末で打つ書き込みと、差分を示すだけの実行には、記録は必要ない。
@@ -291,6 +293,9 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
    - ほかの会話（Codex など）と、記録したと伝わらなかったとき: 人に質問の中身と回答の仕方を伝える。人が自分の端末で
      `ndf ask answer <質問の ID> --option <選択肢の名前>` を打つ
 4. 回答が来たら、選ばれた値を `--choice <質問の ID>` を付けて書く。1 つの記録で書けるのは 1 回だけである
+   - `phase` は、`ndf settings set`・`unset` が値と決定を一度に残す
+   - `branch_strategy` は、`ndf project branch-strategy` が値だけを書くので、書いた後に `ndf settings decide project.branch_strategy` へ同じ質問の ID を渡して、
+     決定を残す。打たないと、だれが・なぜ決めたかが残らない
 
 ```json
 {"setting": {"key": "project.phase", "writes": [{"option": "立ち上げにする", "value": "early"}, {"option": "段階を消す", "unset": true}]}}
@@ -300,7 +305,41 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
 ```bash
 ndf settings set project.phase early --scope repo --choice <質問の ID>
 ndf project branch-strategy write --answers "$TMP/strategy-answers.json" --digest <ハッシュ> --choice <質問の ID>
+ndf settings decide project.branch_strategy --choice <同じ質問の ID>
 ```
+
+### 会話で人が値を指定したとき
+
+人が会話で「このパスだけ守って」のように値を頼んだときと、AI が値の案を示すときは、その値を選択肢に持つ質問を 1 件出す。
+会話の文だけでは記録にならないが、人が端末でコマンドを打つ必要は無い。
+
+当たるのは、`phase` と `branch_strategy` を除く人が決めるキーと、AI が決めるキーのうち、人が決めた値・決めた者の分からない値を変えるか消すときである。
+AI が決めたほかの値は、質問なしで `--reason <理由>` を付けて決め直せる。
+
+1. 上の手順の 2 と同じ形で質問を出し、`setting` には次の形で、選択肢ごとにキー・スコープ・値を書く
+   - 選択肢は「この値にする」と「今のままにする」の 2 つを基本とし、値の候補が複数あるときだけ増やす
+   - 消すときは `value` の代わりに `"unset": true` を書く。「今のままにする」にも今の値（書いていなければ `"unset": true`）を書くと、
+     選ばれたときに、その値に決めたことを残せる
+   - 一緒に決めるキーは、`writes` に並べて 1 件にまとめる
+2. 上の手順の 3 と同じに聞く
+3. 選ばれた値を、キーごとに 1 回だけ書く。値と、人が決めたという決定が一度に残る。値かスコープが違えば断られる
+
+```json
+{"setting": {"question": "given", "choices": [
+  {"option": "この値にする", "writes": [{"key": "pace.boundary_paths", "scope": "repo", "value": ["auth/**"]}]},
+  {"option": "今のままにする", "writes": [{"key": "pace.boundary_paths", "scope": "repo", "unset": true}]}
+]}}
+```
+
+```bash
+ndf settings set pace.boundary_paths '["auth/**"]' --scope repo --choice <質問の ID>
+ndf settings unset pace.boundary_paths --scope repo --choice <質問の ID>
+# 値を変えずに、今の値に決めたことだけを残す（「今のままにする」が選ばれた・人がファイルを直した）
+ndf settings decide pace.boundary_paths --choice <質問の ID>
+```
+
+`ndf settings set` が書かないキー（コマンドになるキー。`worktree.testenv` など）は、同じ質問で選ばれた値を `.ndf/` のファイルに書いて
+Pull Request に入れ、`ndf settings decide <キー> --choice <質問の ID>` で決定を残す。
 
 ### 移す先の設定を、設計の承認で決める
 
@@ -329,6 +368,7 @@ ndf settings set project.phase early --scope repo --choice <設計の承認の�
 # values.json は {"values": <decide.settings のブランチ戦略の value>}
 ndf project branch-strategy write --result "$TMP/values.json"
 ndf project branch-strategy write --result "$TMP/values.json" --digest <ハッシュ> --choice <設計の承認の質問の ID>
+ndf settings decide project.branch_strategy --choice <設計の承認の質問の ID>
 ```
 
 書けるのは、表にあるリポジトリ（リモートの `owner/name`）へ、設定ごとに 1 回だけである。AI が記録した承認・値の違い・承認の後の変更要求・

@@ -25,6 +25,10 @@
           "type": "string",
           "description": "決定をまとめて渡す JSON のファイル（decisions に key・reason・premises）。1 つでも記録できなければ、どれも書かない"
         },
+        "--choice": {
+          "type": "string",
+          "description": "人が今の値を選んだ質問の ID。AI の会話の中から、人が決めるキーと、変えるには人に聞く値を記録するときに必要。使用済みでもよい"
+        },
         "--by": {
           "type": "string",
           "description": "決めた者として記録に残す名前。省けば、人なら OS の利用者の名前、AI の会話の中なら AI"
@@ -266,9 +270,13 @@
           "type": "string",
           "description": "書いた人として記録に残す名前。省けば OS の利用者の名前"
         },
+        "--reason": {
+          "type": "string",
+          "description": "その値にした理由。渡すと、値の変更と、その理由を根拠にした決定を一度に残す"
+        },
         "--choice": {
           "type": "string",
-          "description": "人が値を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の中から project.phase を書くか消すときに必要"
+          "description": "人が値を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の会話の中から、人が決めるキーと、変えるには人に聞く値を書くか消すときに必要。決定も残る"
         },
         "--root": {
           "type": "string",
@@ -351,9 +359,13 @@
           "type": "string",
           "description": "書いた人として記録に残す名前。省けば OS の利用者の名前"
         },
+        "--reason": {
+          "type": "string",
+          "description": "その値にした理由。渡すと、値の変更と、その理由を根拠にした決定を一度に残す"
+        },
         "--choice": {
           "type": "string",
-          "description": "人が値を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の中から project.phase を書くか消すときに必要"
+          "description": "人が値を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の会話の中から、人が決めるキーと、変えるには人に聞く値を書くか消すときに必要。決定も残る"
         },
         "--root": {
           "type": "string",

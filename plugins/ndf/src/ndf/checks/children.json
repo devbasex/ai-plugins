@@ -739,6 +739,7 @@
         "ndf.domains.settings.cli",
         "ndf.domains.settings.decide",
         "ndf.domains.settings.decisions",
+        "ndf.domains.settings.gate",
         "ndf.domains.settings.migration",
         "ndf.domains.settings.scopes",
         "ndf.domains.settings.sub_move",

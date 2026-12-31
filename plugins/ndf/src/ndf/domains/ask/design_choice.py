@@ -38,8 +38,9 @@ def holds_settings(question: Mapping[str, Any]) -> bool:
     return "decide" in question and design_settings.SETTINGS in question["decide"]
 
 
-def usable_approval(folder: Path, question: Mapping[str, Any], root: Path, key: str, value: Any) -> Approved:
-    """質問 `question` の承認で、`root` のリポジトリの `key` へ `value` を書いてよいか。だめなら `Unusable`。"""
+def usable_approval(folder: Path, question: Mapping[str, Any], root: Path, key: str, value: Any, again: bool = False) -> Approved:
+    """質問 `question` の承認で、`root` のリポジトリの `key` へ `value` を書いてよいか。だめなら `Unusable`。
+    `again` は、値を書かずに根拠として読み直すときに渡し、使用済みの承認も受ける。"""
     ident, decided = question["id"], question["decide"]
     settings = decided[design_settings.SETTINGS]
     answer = _human_approval(question)
@@ -55,7 +56,7 @@ def usable_approval(folder: Path, question: Mapping[str, Any], root: Path, key: 
     _check_unchanged(pull, settings["path"], row)
     mark = hashlib.sha256(f"{repository.lower()}\0{key}".encode()).hexdigest()[:12]
     spent = files.numbered_file(folder, files.SPENT_SETTING, ident, mark)
-    if spent.exists():
+    if spent.exists() and not again:
         raise Unusable(f"質問 {ident} の承認は、{repository} の {key} にもう使った")
     record = {
         "question": ident,

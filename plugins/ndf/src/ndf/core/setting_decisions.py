@@ -22,6 +22,8 @@ STATES = (DECIDED, UNDECIDED, NOT_NEEDED)
 HUMAN, AI = "human", "ai"
 # 決定の行の、前から書いてある値を AI が残すと決めたマーカー
 EXISTING = "existing"
+# 人が決めるキーを、AI が人の選択なしに決められない理由
+HUMAN_KEY = "人が決めるキーである"
 # 前提の名前の接頭辞（ほかの設定の値。`setting:project.phase` など）
 SETTING_PREMISE = "setting:"
 # 決定の行の、前提の欄の名前
@@ -139,7 +141,7 @@ class Prior(NamedTuple):
 def ai_refusal(found: settings.Definition, now: Value, prior: Prior, rows: Iterable[Optional[Mapping[str, Any]]]) -> Optional[str]:
     """AI が今の値を決めたと記録できない理由。記録できるなら None。`rows` は、そのキーの今までの決定。"""
     if decider_of(found) == HUMAN:
-        return "人が決めるキーである"
+        return HUMAN_KEY
     if any(row is not None and row["by"]["kind"] == HUMAN for row in rows):
         return "人が決めた値である"
     if not prior.value.set or now == prior.value:

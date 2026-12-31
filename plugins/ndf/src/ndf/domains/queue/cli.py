@@ -348,7 +348,7 @@ def _parser() -> argparse.ArgumentParser:
         default=argparse.SUPPRESS,  # all（None）と、渡さないことを分ける
         metavar="範囲",
         help="打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。その clone の個人設定の queue.scope に書く。"
-        "all で外す。別の値を渡すと変わる",
+        "all で外す。別の値を渡すと変わる。AI の会話の中で値を変えるときは、人に選んでもらってから ndf settings set で書く",
     )
     p.add_argument("--account", metavar="名前", help="判断の AI を起動する中継の登録済みアカウント。省けば起動ごとに登録簿から選ぶ")
     p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る")
@@ -837,7 +837,8 @@ def main(argv: list[str]) -> int:
     try:
         return _dispatch(argv)
     except (settings.SettingsError, write.Refused) as exc:
-        return result.emit(result.stopped(TOOL, "invalid", f"設定を読めない・書けない: {exc}"))
+        kind = exc.kind if isinstance(exc, write.Refused) else "invalid"
+        return result.emit(result.stopped(TOOL, kind, f"設定を読めない・書けない: {exc}"))
     except write.Unrecorded as exc:
         return result.emit(write.unrecorded_result(TOOL, exc))
     finally:
@@ -937,6 +938,8 @@ def _dispatch(argv: list[str]) -> int:
         return done
     warnings: list[str] = []
     if args.detached is None:  # tmux の中の起動し直しで、後から変えた値を戻さない
+        if "scope" in args:
+            scope.refuse_ai_change(str(main_dir), args.scope, os.environ)  # 断るときに、窓口もほかの設定も変えない
         warnings = [*_claim_window(folder, main_dir), *phase_start.settle_for_plan(main_dir)]
         _save_settings(args, main_dir)
     if args.resume:

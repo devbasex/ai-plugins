@@ -5,8 +5,8 @@
     ndf settings schema [<キーか区分>]                              キーの定義の一覧（省けば全部のキー）
     ndf settings list [--scope <スコープ>] [--root <リポジトリ>]    効いている値・決めたスコープ・使わなかった値
     ndf settings get <キー> [--root <リポジトリ>]                   1 つのキーの同じもの
-    ndf settings set <キー> <値> [<キー> <値> ...] --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--choice <質問の ID>] [--root <リポジトリ>]
-    ndf settings unset <キー> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--choice <質問の ID>] [--root <リポジトリ>]
+    ndf settings set <キー> <値> [<キー> <値> ...] --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--reason <理由> | --choice <質問の ID>] [--root <リポジトリ>]
+    ndf settings unset <キー> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--reason <理由> | --choice <質問の ID>] [--root <リポジトリ>]
     ndf settings receive --scope user|pc [--by <人>] < コピーの全体
 
     ndf settings move-sub-repository --main <メインリポジトリ> [--by <人>] [--root <サブリポジトリ>]
@@ -18,7 +18,7 @@
 
     ndf settings decisions [--state <状態>] [--scope repo|pc] [--root <リポジトリ>]
                                                                    キーごとの、決めた・まだ決めていない・決めなくてよいと数（`decisions`。#7718）
-    ndf settings decide <キー> --reason <理由> | --file <JSON> [--by <名前>] [--root <リポジトリ>]
+    ndf settings decide <キー> --reason <理由> | --file <JSON> [--choice <質問の ID>] [--by <名前>] [--root <リポジトリ>]
                                                                    今の値を、決めた者と根拠とともに記録する（`decide`。#7718）
 
     ndf settings setup yes|no [--reason <理由>] [--choice <質問の ID>] [--root <リポジトリ>]
@@ -48,7 +48,7 @@ from ndf.contracts import result
 from ndf.core import setting_decisions
 from ndf.core import settings as core
 from ndf.domains.ask import setting_choice
-from ndf.domains.settings import decide, decisions, migration, scopes, sub_move, upgrades, write
+from ndf.domains.settings import decide, decisions, gate, migration, scopes, sub_move, upgrades, write
 from ndf.testing import capacity  # noqa: F401 マシンから決まる既定（`resources.test_slots.*`）を設定の部品へ登録する
 from ndf.values import SHA256_HEX
 
@@ -86,7 +86,8 @@ def _parser() -> argparse.ArgumentParser:
     writable = [s for s in core.SCOPES if s not in (core.DEFAULT, core.LAUNCH, core.USER)] + [core.CONTAINER]
     revision = "list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る"
     by = "書いた人として記録に残す名前。省けば OS の利用者の名前"
-    chosen = "人が値を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の中から project.phase を書くか消すときに必要"
+    chosen = "人が値を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の会話の中から、人が決めるキーと、変えるには人に聞く値を書くか消すときに必要。決定も残る"
+    why = "その値にした理由。渡すと、値の変更と、その理由を根拠にした決定を一度に残す"
     st = sub.add_parser("set", help="キーの値を、1 つのスコープのファイルへ確かめてから書く。同じファイルのキーは、まとめて渡せる")
     st.add_argument("key", help="キーの名前（例: worktree.follow_branch）")
     st.add_argument("value", help="値。文字列のキーならそのまま、ほかは JSON として読む")
@@ -101,6 +102,7 @@ def _parser() -> argparse.ArgumentParser:
         one.add_argument("--scope", required=True, choices=scopes_of, help="書くスコープ")
         one.add_argument("--if-revision", help=revision)
         one.add_argument("--by", help=by)
+        one.add_argument("--reason", help=why)
         one.add_argument(setting_choice.CHOICE_OPTION, metavar="質問の ID", help=chosen)
         one.add_argument("--root", default=".", help=here)
     rc = sub.add_parser("receive", help="ユーザーか所有PC の設定のコピーの全体を標準入力から受け取って置き換える")
@@ -124,6 +126,11 @@ def _add_decision_commands(sub: argparse._SubParsersAction[argparse.ArgumentPars
     dc.add_argument("--reason", help="その値にした根拠")
     dc.add_argument(
         "--file", help="決定をまとめて渡す JSON のファイル（decisions に key・reason・premises）。1 つでも記録できなければ、どれも書かない"
+    )
+    dc.add_argument(
+        setting_choice.CHOICE_OPTION,
+        metavar="質問の ID",
+        help="人が今の値を選んだ質問の ID。AI の会話の中から、人が決めるキーと、変えるには人に聞く値を記録するときに必要。使用済みでもよい",
     )
     dc.add_argument("--by", help="決めた者として記録に残す名前。省けば、人なら OS の利用者の名前、AI の会話の中なら AI")
     dc.add_argument("--root", default=".", help="リポジトリの根。省けば今の場所")
@@ -157,10 +164,9 @@ def _run_subcommand(argv: list[str]) -> int:
     if args.cmd == "get":
         return result.emit(scopes.got(root, args.key))
     if args.cmd == "set":
-        terms = write.Terms(args.if_revision, args.by, args.choice)
-        return result.emit(write.set_value(root, args.key, args.value, args.scope, terms, args.more))
+        return result.emit(gate.set_checked(root, args.key, args.value, args.scope, _write_terms(args), args.more))
     if args.cmd == "unset":
-        return result.emit(write.unset_value(root, args.key, args.scope, write.Terms(args.if_revision, args.by, args.choice)))
+        return result.emit(gate.unset_checked(root, args.key, args.scope, _write_terms(args)))
     if args.cmd in (decisions.NAME, "decide", setting_choice.SETUP):
         return result.emit(_on_decisions(root, args))
     if args.cmd == sub_move.NAME:
@@ -168,12 +174,16 @@ def _run_subcommand(argv: list[str]) -> int:
     return result.emit(_by_digest(root, args))
 
 
+def _write_terms(args: argparse.Namespace) -> gate.Asked:
+    return gate.Asked(args.if_revision, args.by, args.reason, args.choice)
+
+
 def _on_decisions(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     """設定の決定のサブコマンド（`decisions`・`decide`・`setup`）。"""
     if args.cmd == decisions.NAME:
         return decisions.decision_list(root, args.scope, args.state)
     if args.cmd == "decide":
-        return decide.decide_keys(root, args.key, args.reason, args.file, args.by)
+        return decide.decide_keys(root, args.key, args.reason, args.file, args.by, args.choice)
     return decide.record_setup(root, args.answer, args.reason, args.choice)
 
 

@@ -72,10 +72,12 @@ AI が開発コンテナの中にいて、`curl` が URL に届かないとき�
 
 ## 4. 確かめの環境として登録する
 
-`ndf verify`（マージの後の確かめ）がこの環境を使えるよう、設定 `verify.environments` に足す。リポジトリの根で打つ。
+`ndf verify`（マージの後の確かめ）がこの環境を使えるよう、設定 `verify.environments` に足す。AI が使ってよい環境は人が決めるので、
+足した後の全体の値を質問で示し、人が選んだら `--choice` を付けて書く。質問の出し方は、Skill `development-workflow` の
+`references/project-analysis.md` の「会話で人が値を指定したとき」にある。リポジトリの根で打つ。
 
 ```bash
-ndf settings set --scope repo verify.environments '{"local-env": {"about": "所有PC の中のローカル検証環境。画面と API を、見本のデータで確かめる。本番のデータと秘密の値は入っていない", "reach": "リポジトリの根で ndf local-env up を打ち、返った URL を headless の Chromium か curl で開く。終わったら ndf local-env stop を打つ", "parallel": 1}}'
+ndf settings set --scope repo verify.environments '{"local-env": {"about": "所有PC の中のローカル検証環境。画面と API を、見本のデータで確かめる。本番のデータと秘密の値は入っていない", "reach": "リポジトリの根で ndf local-env up を打ち、返った URL を headless の Chromium か curl で開く。終わったら ndf local-env stop を打つ", "parallel": 1}}' --choice <質問の ID>
 ```
 
 - `verify.environments` にもう環境があるときは、`ndf settings get verify.environments` で今の値を読み、それに `local-env` を足した全体を渡す。渡した値で置き換わるためである

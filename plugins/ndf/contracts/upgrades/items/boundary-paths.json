@@ -2,7 +2,7 @@
   "since": "12.4.49",
   "initial": true,
   "gain": "壊すと影響の大きい所（課金・認証・データの移行など）を触れる変更だけが、人の承認を待つ",
-  "steps": "影響の大きい所のパスを挙げて人に示し、承認を受けてから `ndf settings set pace.boundary_paths '[\"<glob>\"]' --scope repo` を worktree で打つ。承認を待たせる所が無ければ、行わない理由とともに記録する",
+  "steps": "影響の大きい所のパスの案を、理由とともに区分 `ndf-ask:setting` の質問で人に示す（Skill development-workflow の references/project-analysis.md の「会話で人が値を指定したとき」）。人が選んだら `ndf settings set pace.boundary_paths '[\"<glob>\"]' --scope repo --choice <質問の ID>` を worktree で打つ。承認を待たせる所が無ければ、行わない理由とともに記録する",
   "approval": true,
   "set_any": [
     "pace.boundary_paths"

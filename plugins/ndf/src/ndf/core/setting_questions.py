@@ -13,6 +13,8 @@ SCHEMA = contracts.schema_path("setting-questions")
 Question = Mapping[str, Any]
 # 名前の前の部分だけでキーを受け持つ行の、末尾の記号
 REST = "*"
+# 人が値を選んだ質問の ID を渡す、設定を書くコマンドの引数
+CHOICE_OPTION = "--choice"
 
 
 class QuestionError(contracts.ContractError):

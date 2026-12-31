@@ -1,13 +1,15 @@
 """`ndf settings decide`: 設定の今の値を、決めた者・根拠・前提とともに記録する（#7718）。設定の値は書かない。
 `ndf settings setup`: 「NDF の設定を行うか」への人の回答を記録する（#7910）。どちらも、作業場所の `.ndf/upgrades.json` に書く。
 
-AI の会話の中では、人が決めるキー・人が決めた値・決めた者の分からない値の変更・書いてあるコマンドの変更を断る。リポジトリの設定が変わったかは、
-ベースブランチから分かれた所のコミットと比べる。1 つでも断る理由があれば、何も書かない。
+AI の会話の中では、人が決めるキー・人が決めた値・決めた者の分からない値の変更・書いてあるコマンドの変更を、質問で人が選んだ値（`--choice`）と
+今の値が同じときだけ受ける（#7937）。リポジトリの設定が変わったかは、ベースブランチから分かれた所のコミットと比べる。1 つでも断る理由があれば、何も書かない。
+値を書いて決定も残す `ndf settings set`・`unset` は `gate` が受け持ち、決定の行はここが作る。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from functools import cached_property
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -15,14 +17,16 @@ from ndf import contracts, identity
 from ndf.adapters import secret_lines
 from ndf.adapters.git import Git, GitError
 from ndf.contracts import result
-from ndf.core import branch_strategy, settings, start_point, upgrades
+from ndf.core import branch_strategy, setting_questions, settings, start_point, upgrades
 from ndf.core import setting_decisions as core
-from ndf.domains.ask import setting_choice, window_kind
+from ndf.domains.ask import files, setting_choice, shape, window_kind
 from ndf.domains.records import jsonl
 from ndf.domains.settings import decisions, scopes, write
 from ndf.domains.settings.decisions import SCHEMA, Survey, decision_item, personal_path, read_personal
 from ndf.domains.settings.upgrades import change_record, with_fresh
 
+# 設計の承認を根拠にした決定の、質問の名前
+DESIGN = "design_approval"
 STOPS = (upgrades.UpgradeError, settings.SettingsError, contracts.ContractError, GitError, start_point.StartPointError)
 
 
@@ -30,7 +34,7 @@ class Asked(NamedTuple):
     """記録を頼まれた決定 1 つ。"""
 
     key: str
-    reason: str
+    reason: Optional[str]
     premises: Sequence[str] = ()
 
 
@@ -84,49 +88,103 @@ def _prior(survey: Survey, before: Optional[upgrades.Repo], found: settings.Defi
 # --- 記録する ---
 
 
+def keeps_record(found: settings.Definition, env: Mapping[str, str]) -> bool:
+    """キー `found` の決定を、ここから残せるか。PC の中に残す決定は、作り直すと消えるコンテナの中では残さない。"""
+    return core.record_home(found) == settings.REPO or not settings.in_container(env)
+
+
 def _refuse_secret(reason: str, what: str) -> None:
     if secret_lines.contains_secret(reason):
         raise write.Refused("refused", f"{what} の根拠が秘密（token・API キー）の形に当たるので記録しない")
 
 
-class _Recorder:
+def _answer_part(question: Mapping[str, Any], more: str) -> dict[str, Any]:
+    """質問 `question` での人の選択を根拠にした、決定の行の欄。人の文が無ければ `more` を添える。"""
+    said = question["answer"]
+    given = question.get(setting_choice.FIELD)
+    if given is None:
+        name = DESIGN
+    elif setting_choice.NAME in given:
+        name = given[setting_choice.NAME]
+    else:
+        (name,) = setting_questions.owning_questions(given[setting_choice.KEY], setting_questions.question_table().values())
+    pushed = question[shape.RECOMMENDATION]["option"] if question.get(shape.RECOMMENDATION) else said["option"]
+    note = said["note"] or more
+    return {
+        "by": {"kind": core.HUMAN, "name": said["by"] or write.writer_name(None)},
+        "reason": f"質問「{files.asked_text(question)}」に「{said['option']}」と回答した{f'。{note}' if note else ''}",
+        "answer": {"question": name, "option": said["option"], "id": question["id"]},
+        **({"rejected": pushed} if pushed != said["option"] else {}),
+    }
+
+
+class Recorder:
     """決定を確かめて行にする。"""
 
     def __init__(self, survey: Survey, by: Optional[str]) -> None:
         self.survey = survey
         self.ai = window_kind.ai_session(survey.env)
         self.by = {"kind": core.AI, "name": by or "AI"} if self.ai else {"kind": core.HUMAN, "name": write.writer_name(by)}
-        self.before = _before_work(survey) if self.ai else None
 
-    def row(self, asked: Asked) -> dict[str, Any]:
-        """決定の行。記録できなければ `Refused`。"""
+    @cached_property
+    def _before(self) -> Optional[upgrades.Repo]:
+        return _before_work(self.survey)
+
+    def row(self, asked: Asked, choice: Optional[str]) -> dict[str, Any]:
+        """今の値の決定の行。`choice` は、人が今の値を選んだ質問の ID。記録できなければ `Refused`。"""
         found = settings.definition(asked.key)
-        reason = asked.reason.strip()
-        if not reason:
-            raise write.Refused("invalid", f"{found.key} の根拠が空である")
-        _refuse_secret(reason, found.key)
-        if found.rules.no_decision is not None:
-            raise write.Refused("refused", f"{found.key} は決めなくてよい（{found.rules.no_decision}）")
-        if core.record_home(found) != settings.REPO and settings.in_container(self.survey.env):
-            detail = f"{found.key} の決定は PC の中に残すので、コンテナの中では記録しない（作り直すと消えるため）。PC で打つ"
-            raise write.Refused("refused", detail)
         now = self.survey.now(found)
         if now.value.set:
             write.check_value(now.value.value, found)
+        if choice is not None:
+            scopes_of = core.SCOPES_OF[core.record_home(found)]
+            question = setting_choice.chosen_question(self.survey.main, found.key, now.value, scopes_of, choice)
+            return self.made(found, now, asked, question, False)
         existing = self.ai and self._existing(found, now.value)
+        return self.made(found, now, asked, None, existing)
+
+    def made(
+        self, found: settings.Definition, now: core.Now, asked: Asked, question: Optional[Mapping[str, Any]], existing: bool
+    ) -> dict[str, Any]:
+        """値 `now` の決定の行。`question` は、人がその値を選んだ質問。根拠が空・秘密の形か、決定を残せない所なら `Refused`。"""
+        why = "" if asked.reason is None else asked.reason.strip()
+        part = {"by": self.by, "reason": why} if question is None else _answer_part(question, why)
+        if not part["reason"]:
+            raise write.Refused("invalid", f"{found.key} の根拠が空である")
+        _refuse_secret(part["reason"], found.key)
+        if found.rules.no_decision is not None:
+            raise write.Refused("refused", f"{found.key} は決めなくてよい（{found.rules.no_decision}）")
+        if not keeps_record(found, self.survey.env):
+            detail = f"{found.key} の決定は PC の中に残すので、コンテナの中では記録しない（作り直すと消えるため）。PC で打つ"
+            raise write.Refused("refused", detail)
         return {
-            **{"set": now.value.set, "value": now.value.value, "by": self.by, "reason": reason},
+            **{"set": now.value.set, "value": now.value.value, **part},
             **({core.EXISTING: True} if existing else {}),
             **{"at": jsonl.now(), scopes.NDF_VERSION: identity.version_of(identity.ROOT), core.DEFINITION: now.definition},
             "premises": self._premises(found, asked.premises),
         }
 
+    def refusal(self, found: settings.Definition, new: core.Value, priors: Iterable[core.Prior]) -> Optional[str]:
+        """AI が、`priors` の値の後に `new` を決めてはいけない理由。決めてよければ None。"""
+        if core.decider_of(found) == core.HUMAN:
+            return core.HUMAN_KEY
+        rows = (self.survey.row(found), self.survey.elsewhere(found))
+        return next((why for p in priors if (why := core.ai_refusal(found, new, p, (*rows, p.row))) is not None), None)
+
+    def prior(self, found: settings.Definition) -> core.Prior:
+        """作業の前の値と決定。"""
+        return _prior(self.survey, self._before if core.record_home(found) == settings.REPO else None, found)
+
     def _existing(self, found: settings.Definition, now: core.Value) -> bool:
         """AI が記録してよいかを確かめ、決めた者の分からない値を残す決定かを返す。"""
-        prior = _prior(self.survey, self.before, found)
-        why = core.ai_refusal(found, now, prior, (self.survey.row(found), prior.row, self.survey.elsewhere(found)))
+        prior = self.prior(found)
+        why = self.refusal(found, now, [prior])
         if why is not None:
-            detail = f"{found.key} は、{why}。AI の会話の中からは記録しない。人が自分の端末で `ndf settings decide {found.key} --reason <理由>` を打つ"
+            detail = (
+                f"{found.key} は、{why}。AI の会話の中からは、人が質問で今の値を選んだときだけ記録する。"
+                f"`ndf settings decide {found.key} {setting_choice.CHOICE_OPTION} <質問の ID>` を打つか、"
+                f"人が自分の端末で `ndf settings decide {found.key} --reason <理由>` を打つ"
+            )
             raise write.Refused("refused", detail)
         return core.is_existing(now, prior)
 
@@ -160,30 +218,45 @@ def _put_personal(survey: Survey, home: str, rows: Mapping[str, Any]) -> None:
         write.replace_file(path, write.settings_text(data))
 
 
-def record_decisions(root: Path, asked: Sequence[Asked], by: Optional[str]) -> dict[str, Any]:
-    """`asked` の全部を確かめてから、決定を残す所ごとに記録する。"""
-    survey = Survey(root)
-    recorder = _Recorder(survey, by)
-    rows: dict[str, dict[str, Any]] = {}
-    for one in asked:
-        rows.setdefault(core.record_home(settings.definition(one.key)), {})[one.key] = recorder.row(one)
-    for home, fresh in rows.items():
+def put_rows(survey: Survey, rows: Mapping[str, dict[str, Any]]) -> None:
+    """キー → 決定の行を、決定を残す所ごとに記録する。"""
+    by_home: dict[str, dict[str, Any]] = {}
+    for key, row in rows.items():
+        by_home.setdefault(core.record_home(settings.definition(key)), {})[key] = row
+    for home, fresh in by_home.items():
         if home == settings.REPO:
             _put_shared(survey, fresh)
         else:
             _put_personal(survey, home, fresh)
+
+
+def shown_decisions(root: Path, keys: Iterable[str]) -> list[dict[str, Any]]:
+    """記録した後の、`keys` の結果 JSON の項目。"""
     after = Survey(root)
-    items = [decision_item(after.judged(settings.definition(one.key))) for one in asked]
+    return [decision_item(after.judged(settings.definition(key))) for key in keys]
+
+
+def record_decisions(root: Path, asked: Sequence[Asked], by: Optional[str], choice: Optional[str]) -> dict[str, Any]:
+    """`asked` の全部を確かめてから記録する。"""
+    survey = Survey(root)
+    recorder = Recorder(survey, by)
+    put_rows(survey, {one.key: recorder.row(one, choice) for one in asked})
+    items = shown_decisions(root, [one.key for one in asked])
     return result.result(scopes.TOOL, result.OK, f"設定の決定を {len(items)} 個のキーで記録した", items, scopes.stamp())
 
 
-def decide_keys(root: Path, key: Optional[str], reason: Optional[str], file: Optional[str], by: Optional[str]) -> dict[str, Any]:
-    """引数の決定を記録する。断る理由があれば、何も書かずに止まる。"""
+def decide_keys(
+    root: Path, key: Optional[str], reason: Optional[str], file: Optional[str], by: Optional[str], choice: Optional[str] = None
+) -> dict[str, Any]:
+    """引数の決定を記録する。`choice` は、人が今の値を選んだ質問の ID。断る理由があれば、何も書かずに止まる。"""
     try:
-        if (key is None) == (file is None) or (key is None) != (reason is None):
-            raise write.Refused("invalid", "<キー> と --reason の組か、--file のどちらか 1 つを渡す")
-        asked = asked_decisions(Path(file)) if file is not None else [Asked(str(key), str(reason))]
-        return record_decisions(root, asked, by)
+        alone = key is not None and file is None and (reason is not None or choice is not None)
+        if not alone and (key is not None or file is None or reason is not None):
+            raise write.Refused("invalid", f"<キー> と --reason（か {setting_choice.CHOICE_OPTION}）の組か、--file のどちらか 1 つを渡す")
+        asked = asked_decisions(Path(file)) if file is not None else [Asked(str(key), reason)]
+        return record_decisions(root, asked, by, choice)
+    except setting_choice.Refused as exc:
+        return write.refused_result(write.Refused("refused", f"{exc}。何も記録していない"))
     except (write.Refused, *STOPS) as exc:
         return write.refused_result(exc)
 

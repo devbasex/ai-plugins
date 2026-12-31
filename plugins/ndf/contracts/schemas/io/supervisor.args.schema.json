@@ -18,7 +18,7 @@
         },
         "--scope": {
           "type": "string",
-          "description": "打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。その clone の個人設定の queue.scope に書く。all で外す。別の値を渡すと変わる"
+          "description": "打った所のリポジトリの、流してよい Issue の範囲（milestone:<題>・label:<名前>）。その clone の個人設定の queue.scope に書く。all で外す。別の値を渡すと変わる。AI の会話の中で値を変えるときは、人に選んでもらってから ndf settings set で書く"
         },
         "--account": {
           "type": "string",
