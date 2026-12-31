@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import holds, issue_rows, plan, referee, shape, status, verify_cycle
+from ndf.domains.queue import debt_first, holds, issue_rows, open_pulls, plan, referee, shape, status, verify_cycle
 from ndf.domains.queue.scope import ALL, AUTHORS
 
 
@@ -75,6 +75,28 @@ def test_現状固定_blocked_は流し直すものを全部出し_残りを件�
     rows = issue_rows.issue_rows(entry, {})
     assert rows[0] == ("blocked", 124, issue_rows.REQUEUE_WHY)
     assert rows[1:] == [("blocked", n, None) for n in range(100, 120)]
+
+
+def test_現状固定_キューの_Issue_の理由は_範囲の外_計画で流す_PR_起票からの日数_止めている不具合の順に採る() -> None:
+    """NOTE: 現状固定。期待値は仕様からでなく、#7925 の時点のコードの出力から取った。"""
+    entry = {
+        **shape.new_entry(),
+        AUTHORS: ALL,
+        "queue": [5, 4, 3, 2, 1],
+        debt_first.STOPPING_BUGS: [{"issue": n, "why": "落ちる"} for n in (2, 3, 4, 5)],
+        debt_first.DEBTS: [
+            {"issue": n, "filed_at": "2026-01-01T00:00:00+00:00", "begun_at": "2026-01-03T00:00:00+00:00"} for n in (3, 4, 5)
+        ],
+        open_pulls.PLANNED: [{"pr": n, "why": "先に入れる"} for n in (4, 5)],
+        shape.ADMISSION: [{"issue": 5, "why": "却下"}],
+    }
+    assert issue_rows.issue_rows(entry, {}) == [
+        ("queued", 5, '流してよい範囲の外なので始まらない。流すなら ndf supervisor --ask "#5 を流す"'),
+        ("queued", 4, "先に入れる"),
+        ("queued", 3, "起票から 2 日で始まった"),
+        ("queued", 2, "動作を止めている不具合なので、リファクタリングより前に流す: 落ちる"),
+        ("queued", 1, None),
+    ]
 
 
 @pytest.mark.parametrize(
