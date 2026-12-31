@@ -20,6 +20,8 @@ HUMAN, AI = "human", "ai"
 EXISTING = "existing"
 # 前提の名前の接頭辞（ほかの設定の値。`setting:project.phase` など）
 SETTING_PREMISE = "setting:"
+# 決定の行の、前提の欄の名前
+PREMISES = "premises"
 # 見直す理由。前提は、この後ろに前提の名前を付ける。`DEFINITION` は、決定の行で定義のダイジェストを持つ欄の名前でもある
 PREMISE, DEFINITION, BROKEN, VALUE = "premise:", "definition", "invalid", "value"
 # 決定を残す所 → その所の値を持つスコープ
@@ -74,7 +76,7 @@ def value_in(row: Mapping[str, Any]) -> Value:
 
 def review_reasons(row: Mapping[str, Any], now: Now, premises: Mapping[str, Any]) -> tuple[str, ...]:
     """決定 `row` を見直す理由。`premises` は読めた前提の今の値で、読めない前提は変わったとみなさない。"""
-    changed = [f"{PREMISE}{name}" for name, then in row["premises"].items() if name in premises and premises[name] != then]
+    changed = [f"{PREMISE}{name}" for name, then in row[PREMISES].items() if name in premises and premises[name] != then]
     if not row["set"] and row[DEFINITION] != now.definition:
         changed.append(DEFINITION)
     if now.broken:

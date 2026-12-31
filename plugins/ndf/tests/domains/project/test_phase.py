@@ -415,3 +415,48 @@ def test_the_settings_record_keeps_an_optional_reason(local: World) -> None:
     path = places.file_path("settings-changes", local.top)
     kept = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
     assert ["reason" in r for r in kept] == [False, True]
+
+
+# --- 設定の調べが使う事実（#7909） ---
+
+
+def _setting_facts(world: World, commit: str = "main") -> dict[str, pf.Fact]:
+    return pf.collect_setting_facts(world.top, commit, time.monotonic() + 60, world.hub, "o/r")
+
+
+def test_setting_facts_show_kinds_with_the_first_file(world: World) -> None:
+    world.commit(
+        "src/a.py", "tests/test_a.py", "tests/test_b.py", "docs/a.md", "web/package-lock.json", "node_modules/x/yarn.lock", "fly.toml"
+    )
+    world.commit(".github/workflows/ci.yml", text="run: uv run pytest -q\n")
+    world.commit(".github/workflows/lint.yml", text="run: ruff check\n")
+    facts = _setting_facts(world)
+    assert {name: facts[name].value for name in pf.FOR_SETTINGS} == {
+        pf.LANGUAGES: {"python": "src/a.py"},
+        pf.LOCK_FILES: {"npm": "web/package-lock.json"},
+        pf.CI_FILES: {"github-actions": ".github/workflows/ci.yml"},
+        pf.TEST_FILES: {"python": "tests/test_a.py"},
+        pf.TEST_WORKFLOWS: {"github-actions": ".github/workflows/ci.yml"},
+        pf.DOC_PLACES: {"docs": "docs/a.md"},
+        pf.RELEASE_FILES: {"deploy": "fly.toml"},
+    }
+    assert facts[pf.RELEASES] == pf.Fact(0)
+
+
+def test_ci_that_does_not_test_or_release_is_only_ci(world: World) -> None:
+    world.commit(".github/workflows/lint.yml", text="run: ruff check\n")
+    facts = _setting_facts(world)
+    assert [facts[name].value for name in (pf.TEST_WORKFLOWS, pf.RELEASE_FILES)] == [{}, {}]
+
+
+def test_setting_facts_of_an_unreadable_commit_are_unread(world: World) -> None:
+    world.commit("a.py")
+    facts = _setting_facts(world, "no-such-branch")
+    assert not any(facts[name].read for name in pf.FOR_SETTINGS) and facts[pf.RELEASES].read
+
+
+def test_setting_facts_stay_out_of_the_phase_facts(world: World) -> None:
+    world.commit("a.py", "tests/test_a.py", "uv.lock")
+    world.push()
+    assert set(world.facts()) == {pf.PHASE, pf.DECLINED, pf.AUTO_WRITTEN, *pf.FROM_GIT, *pf.FROM_GITHUB}
+    assert world.judged().verdict == pj.NEW

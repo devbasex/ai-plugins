@@ -220,6 +220,18 @@ def test_前提の設定が変わると_それを持つキーだけがまだ決�
     assert place.shown(WRITTEN)["state"] == "decided"
 
 
+def test_開発の状況との食い違いとリポジトリの事実の前提は_まだ一覧に出ない(place: Place) -> None:
+    """設定の調べ（#7909）は、見回りがつなぐまで `decisions` の出力を変えない。"""
+    place.decide(PLAIN)
+    before = place.run("decisions")
+    rows = place.record()
+    rows["decisions"][PLAIN]["premises"] = {"tests": [], "release": "none"}
+    place.put(RECORD, rows)
+    for name in ("test_a.py", "uv.lock", "fly.toml"):
+        (place.root / name).write_text("x\n", encoding="utf-8")
+    assert place.run("decisions") == before
+
+
 @pytest.mark.parametrize(("value", "review"), [(30, ["value"]), (-1, ["invalid", "value"])])
 def test_記録せずに変えた値と_スキーマに合わない値は見直しになる(place: Place, value: int, review: list[str]) -> None:
     place.decide(WRITTEN)

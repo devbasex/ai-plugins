@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/contracts/data/phase-setup.json",
+  "name": "pytest",
+  "kind": "not-a-violation",
+  "reason": "CI のファイルがテストを流すかを見分ける、言語ごとのテストのコマンドの表の 1 つ。どのリポジトリでも pytest を使うとは仮定しない",
+  "count": 1
+}
