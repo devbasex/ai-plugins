@@ -75,7 +75,6 @@
     ],
     "limit_constants": [
       {"name": "ndf.adapters.private_rows.WRITE_ATTEMPTS", "kind": "implementation", "reason": "追記だけの記録へ 1 行を書ききれなかったときに、同じ行を 1 回の write で書き直す回数（#1959）。書ききれないのは空きが無いときなどで、待ちや運用の方針ではない"},
-      {"name": "ndf.adapters.llm.ATTEMPTS", "kind": "implementation", "reason": "判断の呼び出しの、初回を含む試行回数の上限（回答の形が合わないときの打ち直しは 1 回まで）。形の確かめの設計（docs/ndf/detail/ai-launch.md の「決めたことと理由」）で 2 回に固定した値で、運用で変えない"},
       {"name": "ndf.core.durable_locks.PG_HEARTBEAT_SECONDS", "kind": "implementation", "reason": "ロックを持つ接続が idle_session_timeout（PG_IDLE_SESSION_MS）に切られないよう打つ問い合わせの間隔。接続の設定と組で決まる"},
       {"name": "ndf.domains.records.doc_site.DIAGRAM_TIMEOUT", "kind": "implementation", "reason": "mermaid の図を 1 枚描くコマンド（ブラウザを起動する mermaid-cli）が止まったときに CI を待たせ続けない安全網（#6172）。待ちや運用の方針ではない"},
       {"name": "ndf.domains.queue.ndf_bug.LABEL_MAX", "kind": "external", "reason": "GitHub のラベルの名前の長さの上限の字数（GitHub の仕様）。起票元のラベル（#5897）を切り詰める"},

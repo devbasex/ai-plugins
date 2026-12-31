@@ -263,7 +263,6 @@
         "ndf.adapters.cli",
         "ndf.adapters.cli_floor",
         "ndf.adapters.launch_slot",
-        "ndf.adapters.llm",
         "ndf.adapters.login_files",
         "ndf.adapters.run_log",
         "ndf.adapters.keychain",
