@@ -220,7 +220,7 @@
               "issues": {"type": "array", "items": {"type": "integer"}},
               "since": {"type": "string", "description": "待ち始めた時刻（UTC の ISO 8601）"},
               "reason": {"type": "string", "description": "kind が base のとき: マージを止めている理由。outage のとき: 接続できない相手の文。test_slot のとき: スロットを使っている実行の文"},
-              "place": {"enum": ["tracker", "ai"], "description": "kind が outage のとき: 接続できない相手（tracker は Issue の管理先、ai は AI の API）"}
+              "place": {"enum": ["tracker", "ai", "tracker_unreadable"], "description": "kind が outage のとき: 接続できない相手（tracker は Issue の管理先、ai は AI の API）。tracker_unreadable は、接続はできるが上限か一時的な失敗で読めない管理先（#7855）"}
             },
             "additionalProperties": false
           },
@@ -273,7 +273,7 @@
               "step": {"type": ["string", "null"], "description": "emergency_stop・issue_approval: 止めた工程（着手の前なら claim）"},
               "is_content": {"type": "boolean", "description": "issue_approval: 題と本文のために止まったか。偽なら、コメントか守りのファイルの承認を待つ"},
               "by": {"type": "object", "description": "emergency_stop: 止めた側（コマンド・PID・会話）"},
-              "place": {"enum": ["tracker", "ai"], "description": "outage: 接続できなかった相手（Issue の管理先・AI の API）"},
+              "place": {"enum": ["tracker", "ai"], "description": "outage: 接続できなかった相手（Issue の管理先・AI の API）。上限か一時的な失敗で Issue を読めなかったときも tracker"},
               "cause": {"type": "string", "description": "process_ended: 終わった原因（受けたシグナルの名前か、例外の型と文）"}
             }
           },

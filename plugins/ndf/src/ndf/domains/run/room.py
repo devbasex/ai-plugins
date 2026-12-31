@@ -24,7 +24,7 @@ from shutil import which
 
 from ndf.contracts import limits
 from ndf.core import disk_space, places
-from ndf.domains.run import report, stale
+from ndf.domains.run import report, stale, trackers
 from ndf.domains.run.flow import Job
 from ndf.domains.run.outside import Failed
 from ndf.domains.worktree import sweep
@@ -99,8 +99,8 @@ def ensure_room(job: Job, dirs: Sequence[Path]) -> list[str]:
 
 def _sweep_merged(job: Job) -> list[str]:
     try:
-        return sweep.kept_notes(
-            sweep.sweep(job.main, job.outside.pull_reader(), partial(report.branch_in_use, job.folder, main=job.main), job.main)
-        )
+        in_use = partial(report.branch_in_use, job.folder, main=job.main)
+        closed = trackers.closed_tickets(job.main, job.outside.pull_reader)
+        return sweep.kept_notes(sweep.sweep(job.main, job.outside.pull_reader(), in_use, job.main, closed=closed))
     except Exception as exc:  # noqa: BLE001 外部コマンド: 片付けに失敗しても、次の手順で空きを作る
         return [f"空きを作る片付けに失敗した: {exc}"]

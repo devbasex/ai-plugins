@@ -6,7 +6,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+import sys
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional, Protocol
 
@@ -177,6 +178,22 @@ def _redmine(main: Path, code: GitHubIssues) -> Tracker:
 
 # `issues.primary` の値 → アダプターを作る関数（メインディレクトリ・コードのリポジトリの Issue の操作）
 ADAPTERS: dict[str, Callable[[Path, GitHubIssues], Tracker]] = {tracker.REDMINE: _redmine}
+
+
+def closed_tickets(main: Path, hub: Callable[[], github.GitHub]) -> Optional[Callable[[Iterable[int]], set[int]]]:
+    """片付け（`worktree.sweep`）に渡す、Redmine のチケットのうち閉じた番号を返す関数。読めなければ閉じていないとみなして残す。
+    管理先が GitHub なら、片付けが自分で読むので None。"""
+    if tracker.kind_of(main) != tracker.REDMINE:
+        return None
+
+    def closed(numbers: Iterable[int]) -> set[int]:
+        try:
+            return {f["issue"] for f in open_tracker(main, hub).issue_facts(sorted(numbers)) if f["closed"]}
+        except FAILURES as exc:
+            print(f"チケットが閉じたかを読めないので、作業場所を片付けずに残す: {exc}", file=sys.stderr, flush=True)
+            return set()
+
+    return closed
 
 
 def open_tracker(main: Path, hub: Callable[[], github.GitHub], repo: Optional[str] = None) -> Tracker:

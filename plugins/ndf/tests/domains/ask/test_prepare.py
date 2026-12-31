@@ -13,7 +13,7 @@ from ask_forms import ASKED, HEADED_NAMES, OLD_ASKED, OUTPUT, URL_TARGET, issue_
 from ndf import contracts, place_paths
 from ndf.adapters import github_pulls
 from ndf.core import places
-from ndf.domains.ask import cli, files, intake, shape, wording
+from ndf.domains.ask import cli, files, first_read, intake, shape, wording
 from ndf.domains.ask.summary import SUBJECT
 
 API = "/repos/o/r"
@@ -276,10 +276,10 @@ def test_根拠が_20_件を超える量は_切らずに断る(repo: Path, capsy
 
 
 def test_分かったことが_20_件を超える量は_切らずに断る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    # 3 つの欄・頼んでいること・対象・すぐ起きること・ID の 7 行と、確かめていない対象の 1 行が足される
-    assert len(_shown(capsys, _given(findings=["分かった"] * 12))["findings"]) == 20
+    # 3 つの欄・頼んでいること・対象・すぐ起きること・ID の 7 行と、確かめていない対象の 1 行が足される。確かめていないマーカーの 1 行が付いても切れないよう、通じて付かなくても 1 件を空ける（#7827）
+    assert len(_shown(capsys, _given(findings=["分かった"] * 11))["findings"]) == 19
     _run(capsys, "retract", _run(capsys, "list")["items"][0]["id"], "--reason", "x")
-    got = _open(capsys, _given(findings=["分かった"] * 13))
+    got = _open(capsys, _given(findings=["分かった"] * 12))
     assert [(row["name"], row["found"]) for row in got["items"]] == [("findings", "21 件")]
     assert len(_run(capsys, "list", "--all")["items"]) == 1
 
@@ -287,10 +287,12 @@ def test_分かったことが_20_件を超える量は_切らずに断る(repo:
 def test_検証リクエストの_1_つの文が_2000_字を超える量は_切らずに断る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     given = _given("verification", materials=[{"kind": "inline", "place": "memo.md", "title": "手順"}])
     (repo / "memo.md").write_text("x", encoding="utf-8")
-    room = 2000 - len(_shown(capsys, given)["request"]["preparation"]) + 1
+    # 確かめていないマーカーの、一番長い 1 行の分を空ける（#7827）
+    mark = len(f"{first_read.not_read_text(first_read.longest_kept())}\n")
+    room = 2000 - mark - len(_shown(capsys, given)["request"]["preparation"]) + 1
     _run(capsys, "retract", _run(capsys, "list")["items"][0]["id"], "--reason", "x")
     (repo / "memo.md").write_text("x" * room, encoding="utf-8")
-    assert len(_shown(capsys, given)["request"]["preparation"]) == 2000
+    assert len(_shown(capsys, given)["request"]["preparation"]) == 2000 - mark
     (repo / "memo.md").write_text("x" * (room + 1), encoding="utf-8")
     got = _open(capsys, given)
     assert [(row["kind"], row["name"], row["found"]) for row in got["items"]] == [("overflow", "preparation", "2001 字")]

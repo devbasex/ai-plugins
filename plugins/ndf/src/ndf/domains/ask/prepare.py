@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, NamedTuple
 
 from ndf.contracts import limits
-from ndf.domains.ask import approval_proof, beginner_exit, brief, files, materials, other_target, shape, verify, window_kind
+from ndf.domains.ask import approval_proof, beginner_exit, brief, files, first_read, materials, other_target, shape, verify, window_kind
 from ndf.domains.ask.evidence import MAX_CHARS
 from ndf.domains.ask.summary import BACKGROUND, BLOCKED, HAPPENS_NEXT, MATERIALS, SUBJECT, TARGET, is_approval, is_headed
 
@@ -21,6 +21,8 @@ LIMIT = "ask.shown"
 UNLISTED, OVERFLOW = "unlisted", "overflow"  # 誤りの種類
 _ANY_ID = "0" * 32  # 量を測るときの ID。どの ID も同じ長さになる
 _ANY_REVISION = 99  # 量を測るときの直しの回数。直すたびに依頼の ID の行が伸びて切れないよう、2 桁で測る
+# 量を測るときの初見の確かめの結果。確かめるのは測った後なので、一番長い「確かめていない」マーカーが付くとして測る
+_ANY_FIRST_READ = first_read.longest_kept()
 _URL = re.compile(r"https?://[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+")
 _URL_END = ".,;:!?)'"
 _FILE = re.compile(r"(?<![A-Za-z0-9_./-])[A-Za-z0-9_.-][A-Za-z0-9_./-]*\.[A-Za-z0-9]+")
@@ -155,7 +157,7 @@ def _places_in(text: str, cwd: Path) -> Iterator[str]:
 
 def _overflows(question: Mapping[str, Any], cwd: Path) -> list[dict[str, str]]:
     """今のフロントが読む項目へ写すと、フロントが黙って切る所。人へ見せる文（利用者の段階に合わせた文）で測る。"""
-    given = {**question, "id": _ANY_ID}
+    given = {**question, "id": _ANY_ID, files.FIRST_READ: _ANY_FIRST_READ}
     words = beginner_exit.Exit("ask", cwd, os.environ, ruby=window_kind.kind_of(os.environ) == window_kind.SCREEN)
     top, chars = int(limits.value(LIMIT, "count")), int(limits.value(LIMIT, MAX_CHARS))
     if verify.is_request(given):

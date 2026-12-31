@@ -7,7 +7,8 @@
 | まだ必要な質問か・渡す材料・区分・選択肢の名前・対象・根拠・リンク・形の検査・送信 | スクリプト |
 | 推す選択肢と理由・注意点・人が読む言葉・前の推しをまだ使えるか | AI |
 
-承認の回答はしない。AI の回答が検査を通らなければ、直す所を添えて 1 回だけ書き直させ、それでも通らなければ会話へ戻す。
+承認の回答はしない。AI の回答が検査か初見の確かめを通らなければ、直す所を添えて書き直させ、`_TRIES` 回書いても通らなければ会話へ戻す。
+初見の確かめに続けて 2 回断られた後の資料は、確かめていないマーカーを付けて人へ出す（#7827）。
 使用量は計画の履歴に残し、`token-use` の「バトラーと受け付け」に数える。呼ぶ先を移して減ったように見せないためである。
 """
 
@@ -23,10 +24,10 @@ from ndf import cli, contracts
 from ndf.adapters import github
 from ndf.contracts import limits, result
 from ndf.core import places
-from ndf.domains.ask import files, forwarding, intake, shape, store
+from ndf.domains.ask import files, first_read, first_read_gate, forwarding, intake, shape, store
 from ndf.domains.ask.summary import HAPPENS_NEXT, MATERIALS, SUBJECT, TARGET
 from ndf.domains.hooks import queue_watch
-from ndf.domains.queue import ask_facts, ask_overlap, decisions, history
+from ndf.domains.queue import ask_facts, ask_overlap, decisions, first_read_call, history
 from ndf.domains.queue.ask_overlap import REPLACES
 from ndf.domains.queue.decisions import CONDITION, DECIDE
 from ndf.domains.run import ai, criteria_marks, design_gate, skill_files, trackers
@@ -46,7 +47,7 @@ _RULES = {
 }
 _OTHER_RULES = "取り返しのつかない操作か、リリースに関わる承認である。戻せるか・何に影響が残るかを見る。"
 _SENTENCE_END = re.compile(r"[。！？](?=.)")
-_TRIES = 2
+_TRIES = 3
 
 
 class Desk(NamedTuple):
@@ -82,10 +83,10 @@ def draft(main: Path, start: str, language: str, tracker_at: Callable[[Path], tr
     if (why := ask_overlap.settled_reason(question, is_closed, body)) is not None:
         decisions.drop_decision(str(repo), question["id"], why)
         return result.result(TOOL, result.OK, f"質問 {files.short_id(question['id'])} は取り下げた。理由: {why}")
-    return _ask_and_send(desk, instructions(desk, body))
+    return _ask_and_send_draft(desk, instructions(desk, body))
 
 
-def _ask_and_send(desk: Desk, prompt: str) -> dict[str, Any]:
+def _ask_and_send_draft(desk: Desk, prompt: str) -> dict[str, Any]:
     """AI に書かせ、検査を通ったものを人へ出す。"""
     if unread := _unread_subjects(desk):  # AI が直せない誤りなので、呼ぶ前に戻す
         return _back(desk, f"対象か資料を開けないので、AI を呼んでいない: {unread}")
@@ -102,14 +103,30 @@ def _ask_and_send(desk: Desk, prompt: str) -> dict[str, Any]:
         if ready.refused is not None:
             wrong.append(ready.refused)
         if not wrong:
-            applied = forwarding.send_forward(desk.folder, desk.question, ready.question, desk.language, desk.main)
-            pick = shape.recommended_option(answer)
-            how = f"人へ出した。推す案: {pick}" if applied else "先に人へ出ていた。何も変えていない"
-            return result.result(TOOL, result.OK, f"「{desk.question['question']}」を{how}")
+            request = _reading_request(desk, ready.question)
+            outcome = first_read_call.check_first_read(request)
+            if outcome.result != first_read.REFUSED:
+                return _send_draft(desk, ready.question, request, outcome)
+            wrong = [f"{i['name']}: 「{i['found']}」 {i['reason']}（{i['rewrite']}）" for i in outcome.items]
         problems = "\n".join(f"- {one}" for one in wrong)
         previous = json.dumps(answer, ensure_ascii=False)
         asked = f"{prompt}\n\n## 前の回答と、直す所\n\n{previous}\n\n{problems}"
     return _back(desk, f"AI の書いた資料が検査を通らない:\n{problems}")
+
+
+def _reading_request(desk: Desk, ready: Mapping[str, Any]) -> first_read.Request:
+    """書かせた資料を重ねた、人へ出す全体を確かめるリクエスト。"""
+    key = first_read.kept_question_key(desk.question["id"])
+    return first_read_gate.request_of(desk.folder, desk.main, key, {**desk.question, **ready}, desk.language)
+
+
+def _send_draft(desk: Desk, ready: Mapping[str, Any], request: first_read.Request, outcome: first_read.Outcome) -> dict[str, Any]:
+    """検査を通った資料を、初見の確かめの結果を添えて人へ出す。"""
+    subject = f"「{desk.question['question']}」を"
+    if not forwarding.send_forward(desk.folder, desk.question, {**ready, files.FIRST_READ: outcome.kept()}, desk.language, desk.main):
+        return result.result(TOOL, result.OK, f"{subject}先に人へ出ていた。何も変えていない")
+    first_read.forget_request(request)
+    return result.result(TOOL, result.OK, f"{subject}人へ出した。推す案: {shape.recommended_option(ready)}{outcome.not_read_note()}")
 
 
 def _unread_subjects(desk: Desk) -> str:
