@@ -1,0 +1,7 @@
+{
+  "summary": "段階を調べきれなかったか書けなかったリポジトリで、会話の hook が次に裏の処理を起動するまでの間隔（#7756）",
+  "seconds": 3600,
+  "read_by": [
+    "ndf.domains.hooks.phase_watch"
+  ]
+}

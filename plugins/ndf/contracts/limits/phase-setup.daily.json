@@ -1,0 +1,7 @@
+{
+  "summary": "段階の判定が決まったリポジトリと、自動で書いた initial の見直しを、次に確かめるまでの間隔（#7756）",
+  "seconds": 86400,
+  "read_by": [
+    "ndf.domains.project.phase_start"
+  ]
+}

@@ -106,7 +106,10 @@
               "why": {"type": "string", "description": "推す理由"}
             }
           },
-          "question": {"$ref": "../../schemas/ask.schema.json#/$defs/input", "description": "人に段階を選んでもらう質問の下書き（phase）。ndf ask open --file にそのまま渡せる"}
+          "question": {"$ref": "../../schemas/ask.schema.json#/$defs/input", "description": "人に段階を選んでもらう質問の下書き（phase）。ndf ask open --file にそのまま渡せる"},
+          "written": {"type": "string", "description": "段階を自動で書いたコミットの ID か PR の URL（phase --setup）"},
+          "waiting": {"type": "string", "description": "利用者の push を待つので書かなかった理由（phase --setup）"},
+          "unwritten": {"type": "string", "description": "判定が new なのに書かなかった、ほかの理由（phase --setup）"}
         }
       }
     }

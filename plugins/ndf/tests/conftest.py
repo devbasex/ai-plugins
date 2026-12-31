@@ -35,8 +35,9 @@ from ndf import cli
 from ndf.checks import spec_model
 from ndf.contracts import result as result_contract
 from ndf.core import store_relocate
-from ndf.domains.hooks import training_watch
+from ndf.domains.hooks import phase_watch, training_watch
 from ndf.domains.hooks.guards import login
+from ndf.domains.project import phase_start
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 # 形の誤った結果 JSON をわざと作るテストのマーカー
@@ -71,6 +72,15 @@ def training_checks(monkeypatch) -> list[str]:
     """hook が起動する学習の設定の確かめ（#6584）を、起動せずに担当の名前だけ残す（テストから本物のアカウントへ通信しない）。"""
     started: list[str] = []
     monkeypatch.setattr(training_watch, "start_check", lambda runtime, env: started.append(runtime))
+    return started
+
+
+@pytest.fixture(autouse=True)
+def phase_checks(monkeypatch) -> list[Path]:
+    """段階の自動設定（#7756）を、hook からは起動せずにメインディレクトリだけを残し、計画の始めでは行わない（使い捨てのリポジトリに書かない）。"""
+    started: list[Path] = []
+    monkeypatch.setattr(phase_watch, "start_judging", lambda main, env: started.append(main))
+    monkeypatch.setattr(phase_start, "settle_for_plan", lambda main: [])
     return started
 
 
