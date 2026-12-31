@@ -274,3 +274,62 @@ def test_設定を足さなくても見て_false_を書くかサブリポジト�
     (main / ".ndf").mkdir(exist_ok=True)
     (main / ".ndf/settings.json").write_text(json.dumps({"version": 1, "queue": {"dependencies": False}}), encoding="utf-8")
     assert not ops.watches_dependencies(str(main))
+
+
+# --- 更新の確認の結果（現状固定。#7828） ---
+
+
+class Ended(Fake):
+    """終わった確認の結果 `got` を返し、次の起動を数える外の口。"""
+
+    def __init__(self, got: dict[str, Any]) -> None:
+        super().__init__([])
+        self.got, self.starts = got, 0
+
+    def dependency_running(self, main: str) -> bool:
+        return False
+
+    def dependency_result(self, main: str) -> dict[str, Any]:
+        return self.got
+
+    def dependency_start(self, main: str, asked: Any) -> None:
+        self.starts += 1
+
+
+def _result(**over: Any) -> dict[str, Any]:
+    empty = {"kinds": {}, "subs": [], "left": [], "unread": {}, "stop": [], "owners": None, "pulls": [], "filed": []}
+    return {**empty, "error": None, "usd": 0, "seconds": None, "tokens": None, "account": None, "models": [], **over}
+
+
+def _searching() -> dict[str, Any]:
+    """担当の判定の後に起動した確認が、まだ終わっていない項目。"""
+    last = {"kinds": {"npm": 1}, "subs": [], "left": [], "unread": {}, "error": None}
+    search = {"began": ago(0), "tick": "T", "heard_at": ago(0), "last": last, "states": {}, "missed": ["acme/ui"], "stop": [], "fault": None}
+    return {"at": "T", "owners": OWNERS, "tell": [], "error": None, "search": search}
+
+
+def test_担当を決める前と計画から外す途中では_更新の確認の結果を読まず起動もしない() -> None:
+    world, kept = Ended(_result()), _searching()
+    for entry in (_entry(), _entry(dependencies=kept, leaving=True)):
+        assert dependency_patrol.observe_updates(world, shape.initial(), MAIN, entry) == []
+    assert world.starts == 0 and kept["search"]["began"] is not None
+
+
+def test_失敗した確認は_担当と前の結果と見直すサブリポジトリを残し_理由だけを替える(capsys: pytest.CaptureFixture[str]) -> None:
+    world, entry = Ended(_result(error="確認が落ちた")), _entry(dependencies=_searching())
+    assert dependency_patrol.observe_updates(world, shape.initial(), MAIN, entry, paused=True) == []
+    kept, search = entry["dependencies"], entry["dependencies"]["search"]
+    assert kept["owners"] == OWNERS and search["missed"] == ["acme/ui"] and search["began"] is None
+    assert search["last"] == {"kinds": {"npm": 1}, "subs": [], "left": [], "unread": {}, "error": "確認が落ちた"}
+    assert "確認が落ちた" in capsys.readouterr().err and world.starts == 0
+
+
+def test_脆弱性の直しは_動いているものと重ねずに_キューの先頭へ置く() -> None:
+    filed = [{"number": n, "urgent": urgent} for n, urgent in ((5, True), (6, False), (7, True), (8, True))]
+    world = Ended(_result(filed=filed, pulls=[{"pr": 70, "why": "落ちた"}, {"pr": 71, "why": "落ちた"}], owners={"npm": row("supervisor")}))
+    entry = _entry(dependencies=_searching(), queue=[4, 7], running=[8], planned_pulls=[{"pr": 71, "why": "棚卸し"}])
+    [told] = dependency_patrol.observe_updates(world, shape.initial(), MAIN, entry, paused=True)
+    assert "#5・#6・#7・#8" in told
+    assert (entry["queue"], entry["urgent"]) == ([5, 4, 7], [5, 7, 8])
+    assert [p["pr"] for p in entry["planned_pulls"]] == [71, 70]
+    assert list(entry["dependencies"]["owners"]) == ["npm"] and entry["dependencies"]["search"]["missed"] == []
