@@ -121,18 +121,24 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, me: Plan, outsid
         _stop_unlocked(job, _held_reason(claimed, got.holder), taken_over=True)
         return False
     job.held = lock.Held(repo_git, remote, got.lock, job.name)
-    closed = _issue_closed(job, outside)
-    if closed and not own_pull_merged(job, outside):
-        return _skip_closed(job, outside)
-    if not closed and claimed.took_over is not None and "status" in job.data:
-        renew_record(job)  # 前に流した続きは古い。マージ済みの PR・承認・作業ブランチから続ける
-    if not closed and not (_is_admitted(job, outside) and _work_left(job, outside)):
+    if _issue_closed(job, outside):
+        if not own_pull_merged(job, outside):
+            return _skip_closed(job, outside)
+    elif not _begin_open(job, claimed, me, outside):
         return False
-    if not closed:
-        call_or_say(job, "ラベルを付けられない", lambda: outside.mark_running(job.number, me.machine, True))
-        if note := call_or_say(job, "担当者を確かめられないが、そのまま流す", lambda: outside.take_charge(job.number)):
-            job.say(note)
     _note_taken(job, claimed, got.took_over or claimed.took_lock, me, outside)
+    return True
+
+
+def _begin_open(job: flow.Job, claimed: owners.Claim, me: Plan, outside: Outside) -> bool:
+    """ロックを取った、開いている Issue を流してよいかを確かめ、流すならラベルと担当者を付ける。流さなければ偽。"""
+    if claimed.took_over is not None and "status" in job.data:
+        renew_record(job)  # 前に流した続きは古い。マージ済みの PR・承認・作業ブランチから続ける
+    if not (_is_admitted(job, outside) and _work_left(job, outside)):
+        return False
+    call_or_say(job, "ラベルを付けられない", lambda: outside.mark_running(job.number, me.machine, True))
+    if note := call_or_say(job, "担当者を確かめられないが、そのまま流す", lambda: outside.take_charge(job.number)):
+        job.say(note)
     return True
 
 

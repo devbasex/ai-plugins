@@ -47,7 +47,13 @@ scenario-test/
 - `target.basic_auth`: Basic 認証 (省略可)。`requires_basic_auth: true` のロールの `pwk_role_<id>` を引数に取るテストで、`base_url` の origin にだけ送る
 - `verify_tls`: `false` で証明書の検査を外す。ログインとテスト本体の両方に効く (`tests/conftest.py` が古い形のときは[直してから使う](#古い-testsconftestpy-を直す))
 - `roles`: ログインロール定義 (id / login.path / login.fields)
-- `playwright`: viewport / step delay / overlay / trace / HAR mode
+- `playwright`: ブラウザと証跡の設定。CLI の指定があれば CLI を優先する
+  - `viewport` / `video_size`: 画面と動画の大きさ。テストが `browser_context_args` か `new_context` の引数で決めていればそちらを使う。`cdp-remote` で既存の context を使うときは効かない (`tests/conftest.py` が古い形のときは[直してから使う](#古い-testsconftestpy-を直す))
+  - `step_delay_ms`: ページの移動が終わるたびに待つミリ秒。`0` なら待たない
+  - `enable_overlay`: 動画に赤丸カーソル + 字幕を出すか。`false` でも `--pwk-overlay` を付ければ出る
+  - `enable_trace`: `trace.zip` を残すか。`true` でも `--pwk-no-evidence` を付ければ残さない
+  - `video_format`: `mp4` なら動画を変換して残し、`webm` なら変換しない。変換できなければ警告を出して webm のまま残す
+  - `har_mode`: HAR 録画モード (`minimal` / `full` / `none`)
 - `accessibility`: axe-core 自動スキャン (page_role による起動条件)
 - `web_vitals`: Core Web Vitals 自動計測 (page_role による起動条件)
 - `body_check`: PHP / SSR エラー文字列検出 (default 有効)
@@ -56,7 +62,7 @@ scenario-test/
 
 `init_project.sh` / `init_project.bat` を再実行しても、既にある `tests/conftest.py` は上書きされません。
 その中の `context` が `browser.new_context()` を引数なしで呼んでいると、`verify_tls`・
-Basic 認証・HAR の設定がテスト本体に効きません。次のように手で直してください。
+Basic 認証・`viewport`・`video_size`・HAR の設定がテスト本体に効きません。次のように手で直してください。
 
 1. `context` を次の形に置き換える
 
@@ -117,7 +123,7 @@ web vitals (LCP/CLS/TTFB) が **autouse で自動実行** されます。
 - `--pwk-out-dir <path>`: 成果物出力先 (default: `./reports/<run-id>/`)
 - `--pwk-no-evidence`: HAR / trace / 動画を OFF
 - `--pwk-har-mode {minimal,full,none}`: HAR 録画モード
-- `--pwk-overlay`: 動画に赤丸カーソル + 字幕を焼き込む
+- `--pwk-overlay`: 動画に赤丸カーソル + 字幕を焼き込む (`playwright.enable_overlay: false` でも出す)
 
 ## 補助スクリプト
 
@@ -135,6 +141,7 @@ web vitals (LCP/CLS/TTFB) が **autouse で自動実行** されます。
 | `playwright install chromium` が失敗 | オフライン環境なら `PLAYWRIGHT_BROWSERS_PATH` を共有キャッシュへ向ける |
 | pytest plugin が discover されない | `cd scenario-test && uv sync` を再実行。または `tests/conftest.py` に `pytest_plugins = ["playwright_kit.pytest_plugin"]` を追加 |
 | 設定は正しいのに、テスト本体の `page.goto` が 401 か証明書のエラーになる | `tests/conftest.py` の `context` が `browser.new_context()` を直接呼んでいないか確かめ、呼んでいれば「[古い tests/conftest.py を直す](#古い-testsconftestpy-を直す)」のとおりに直す |
+| `viewport` / `video_size` を変えても、画面や動画の大きさが変わらない | テストが `browser_context_args` か `new_context` の引数で大きさを決めていないか、`cdp-remote` で既存の context を使っていないか確かめる。どちらでもなければ、`tests/conftest.py` を「[古い tests/conftest.py を直す](#古い-testsconftestpy-を直す)」のとおりに直す |
 | 成果物 `reports/` の場所が想定と違う | `--pwk-out-dir` で明示的に指定する |
 
 ## ドキュメント

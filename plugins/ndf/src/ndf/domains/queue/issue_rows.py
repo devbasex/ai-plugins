@@ -86,14 +86,7 @@ def issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[s
     """リポジトリ 1 つの Issue の（項目の result・番号・理由）。承認待ち（`APPROVALS`）は材料を添えるので入れない。
     `asked` は出した決めることの質問（`decisions.asked`）。"""
     rows = [("running", n, None) for n in [*entry["running"], *verify_cycle.running_verifies(entry)]]
-    pulls = open_pulls.planned(entry)  # 計画で流す PR は、流すと決めた理由を出す（#7119）
-    whys = {n: f"動作を止めている不具合なので、リファクタリングより前に流す: {why}" for n, why in debt_first.stopping_whys(entry).items()}
-    whys.update({row["issue"]: row["text"] for row in debt_first.debt_states(entry)})  # 起票からの日数（#7254）
-    whys.update(pulls)
-    outside = authors.outside_texts(entry, outside_scope(entry, entry["queue"]))  # 始まらないので、流す理由より先に伝える（#7613）
-    whys.update({n: f'{why}なので始まらない。流すなら ndf supervisor --ask "{issue_name(entry, n)} を流す"' for n, why in outside.items()})
-    rows += [("queued", n, whys.get(n)) for n in entry["queue"]]
-    rows += _blocked_rows(entry)
+    rows += _queued_rows(entry) + _blocked_rows(entry)
     repeated = repeated_issues(entry)  # 流すのをやめた Issue は、判断を待つ止まりと重ねて出さない
     rows += [("stuck", s["issue"], s["reason"]) for s in entry["stuck"] if s["issue"] not in repeated]
     rows += [("asking", a["issue"], a["question"]) for a in open_asks(entry)]  # 条件待ちの Issue は問わない（#6423）
@@ -107,6 +100,16 @@ def issue_rows(entry: Mapping[str, Any], asked: Mapping[decisions.Key, Mapping[s
     others = owned_issues(entry)  # ほかの計画が受け持つ Issue は、どこが受け持つかだけを出す（#7877）
     owned = entry[OWNED] if others else []
     return [row for row in rows if row[1] not in others] + [(OWNED, o["issue"], owners.held_text(o["machine"])) for o in owned]
+
+
+def _queued_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]]:
+    """キューの Issue の行。理由が重なれば、後に入れたものを出す。"""
+    whys = {n: f"動作を止めている不具合なので、リファクタリングより前に流す: {why}" for n, why in debt_first.stopping_whys(entry).items()}
+    whys.update({row["issue"]: row["text"] for row in debt_first.debt_states(entry)})  # 起票からの日数（#7254）
+    whys.update(open_pulls.planned(entry))  # 計画で流す PR は、流すと決めた理由を出す（#7119）
+    outside = authors.outside_texts(entry, outside_scope(entry, entry["queue"]))  # 始まらないので、流す理由より先に伝える（#7613）
+    whys.update({n: f'{why}なので始まらない。流すなら ndf supervisor --ask "{issue_name(entry, n)} を流す"' for n, why in outside.items()})
+    return [("queued", n, whys.get(n)) for n in entry["queue"]]
 
 
 def _blocked_rows(entry: Mapping[str, Any]) -> list[tuple[str, int, Optional[str]]]:

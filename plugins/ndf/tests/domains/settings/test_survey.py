@@ -87,6 +87,19 @@ def test_question_with_only_some_keys_decided_is_unfinished() -> None:
     assert [(one.kind, one.keys) for one in sv.survey_settings(given)] == [(sv.UNFINISHED, (PLAIN,)), (sv.UNDECIDED, (PHASE,))]
 
 
+def test_current_unfinished_items_and_questions_come_before_undecided_keys() -> None:
+    """NOTE: 現状固定。期待値は仕様からでなく、#7925 の時点のコードの出力から取った。"""
+    values = {PLAIN: now(PLAIN), CAPACITY: now(CAPACITY, 20), PHASE: now(PHASE)}
+    item = next(i for i in upgrades.all_items() if i.id == "worktree-deps")
+    questions = {"done": [CAPACITY], "pace": [PLAIN, CAPACITY], "none": []}
+    given = sv.Given(now=values, rows={CAPACITY: decided(values[CAPACITY])}, questions=questions, open_items=[item])
+    assert [(one.kind, one.keys, one.text) for one in sv.survey_settings(given)] == [
+        (sv.UNFINISHED, tuple(item.keys), f"対応の項目 worktree-deps が残っている: {item.gain}"),
+        (sv.UNFINISHED, (PLAIN,), "同じ質問（pace）のキーの一部だけを決めてある"),
+        (sv.UNDECIDED, (PHASE,), f"{PHASE} をまだ決めていない"),
+    ]
+
+
 def test_missing_required_item_is_unfinished() -> None:
     steps = [{"name": "作る", "stage": "production"}]
     given = sv.Given(now={"release.steps": now("release.steps", steps)}, files={"release.json": {"steps": steps}})
@@ -182,6 +195,27 @@ def test_mismatch_known_when_decided_is_not_repeated_but_a_new_trace_is() -> Non
     assert found_in(_against("phase-initial", facts, rows=rows), sv.MISMATCH) == []
     (one,) = found_in(_against("phase-initial", {**facts, pf.OUTSIDE_USERS: pf.Fact(1)}, rows=rows), sv.MISMATCH)
     assert [trace.value for trace in one.evidence] == [1]
+
+
+def test_current_mismatch_names_only_keys_decided_without_knowing_the_trace() -> None:
+    """NOTE: 現状固定。期待値は仕様からでなく、#7925 の時点のコードの出力から取った。"""
+    facts = {**NOTHING, pf.LOCK_FILES: pf.Fact({"uv": "uv.lock", "npm": "package-lock.json"})}
+    keys = RULES["no-worktree-deps"]["keys"]
+    rows = {key: decided(now(key), locks=["npm", "uv"]) for key in keys[:2]} | {keys[2]: decided(now(keys[2]), locks=["uv"])}
+    (one,) = found_in(_against("no-worktree-deps", facts, rows=rows), sv.MISMATCH)
+    assert (one.keys, [(seen.value, seen.where) for seen in one.evidence]) == (
+        tuple(keys[2:]),
+        [("uv", "uv.lock"), ("npm", "package-lock.json")],
+    )
+
+
+def test_current_rule_is_skipped_unless_every_key_is_given_and_meets_the_condition() -> None:
+    """NOTE: 現状固定。期待値は仕様からでなく、#7925 の時点のコードの出力から取った。"""
+    facts = {**NOTHING, pf.LOCK_FILES: pf.Fact({"uv": "uv.lock"})}
+    given = _against("no-worktree-deps", facts)
+    last = RULES["no-worktree-deps"]["keys"][-1]
+    assert found_in(sv.Given(now={k: v for k, v in given.now.items() if k != last}, facts=facts), sv.MISMATCH) == []
+    assert found_in(sv.Given(now={**given.now, last: now(last, ["--all-extras"])}, facts=facts), sv.MISMATCH) == []
 
 
 # --- 前提の変化 ---

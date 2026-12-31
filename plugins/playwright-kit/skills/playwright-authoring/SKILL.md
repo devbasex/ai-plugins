@@ -181,14 +181,14 @@ scripts/app_ready.sh https://localhost:8443/ --insecure
 | `--pwk-no-video` | 動画収集を OFF (デフォルトは ON) |
 | `--pwk-no-evidence` | HAR / trace / video の収集を全て OFF |
 | `--pwk-har-mode {minimal,full,none}` | HAR 録画モード (default: minimal) |
-| `--pwk-overlay` | overlay (赤丸カーソル + 字幕) を ON |
+| `--pwk-overlay` | overlay (赤丸カーソル + 字幕) を ON（設定の `playwright.enable_overlay: false` より優先） |
 
 ### エビデンス種別と成果物
 
 | 種別 | デフォルト | OFF フラグ | 説明 |
 |---|---|---|---|
 | video | **ON** | `--pwk-no-video` | 全テストの動画を取得 |
-| trace | ON (retain-on-failure) | `--pwk-no-evidence` | Playwright Trace (DOM + 操作ログ) |
+| trace | ON | `--pwk-no-evidence`（trace だけなら設定の `playwright.enable_trace: false`） | Playwright Trace (DOM + 操作ログ) |
 | HAR | ON (minimal) | `--pwk-har-mode none` | ネットワーク通信ログ |
 | screenshot | OFF | — | 失敗時に撮るなら `--screenshot only-on-failure` を付ける |
 
@@ -202,7 +202,7 @@ reports/<run-id>/
 
 test-results/
 ├── <test-name>/
-│   ├── video.webm              # テスト動画 (デフォルト ON。1 テストで複数ページを開くと video-1.webm, video-2.webm …)
+│   ├── video.mp4               # テスト動画 (デフォルト ON。設定の playwright.video_format: webm なら video.webm。複数ページを開くと video-1.mp4, video-2.mp4 …)
 │   └── test-failed-*.png       # 失敗時スクリーンショット (--screenshot only-on-failure を付けたとき)
 ```
 

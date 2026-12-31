@@ -60,16 +60,19 @@ class OwnerOps:
         closed = self._closed_owners(main, book, me, now)
         mine = [o for o in book.owners.values() if o.plan == me.id and o not in closed]
         started = [o for o in mine if o.number in idle and o.idle_since is None]
-        clocked = [o for o in mine if o.number not in idle and o.idle_since is not None]
-        looked = [o.number for o in clocked if o.number in running]
-        times = {r["issue"]: r["times"] for r in report.issue_records(self._run_folder(main), looked)} if looked else {}
+        moved = self._moved_owners(main, [o for o in mine if o.number not in idle and o.idle_since is not None], running)
         for owner in started:
             owners.set_idle(g, remote, owner, lock.iso(now))
-        for owner in clocked:
-            if owner.number not in running or (owner.number in times and got_past(times[owner.number], str(owner.idle_since))):
-                owners.set_idle(g, remote, owner, None)
+        for owner in moved:
+            owners.set_idle(g, remote, owner, None)
         if owners.drop_owners(g, remote, closed):
             owners.drop_plans(g, remote, book, me, {o.number for o in closed}, now)
+
+    def _moved_owners(self: Any, main: str, clocked: Sequence[owners.Owner], running: Collection[int]) -> list[owners.Owner]:
+        """時計の動いている受け持ち `clocked` のうち、時計を消すもの: `running` に無いか、止まった工程を終えたもの。"""
+        looked = [o.number for o in clocked if o.number in running]
+        times = {r["issue"]: r["times"] for r in report.issue_records(self._run_folder(main), looked)} if looked else {}
+        return [o for o in clocked if o.number not in running or (o.number in times and got_past(times[o.number], str(o.idle_since)))]
 
     def _closed_owners(self: Any, main: str, book: owners.Book, me: plan_identity.Plan, now: datetime) -> list[owners.Owner]:
         """閉じていて動いている実行の無い Issue の受け持ちのうち、この計画のものと、止まった計画のもの。

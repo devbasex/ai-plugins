@@ -145,14 +145,19 @@ def _state_mismatches(given: Given, values: Mapping[str, Any], looked: Collectio
     """規則ごとの食い違い。今の跡を前提にして今の値に決めてあるキーは、人か AI が知ったうえで決めたので出さない。"""
     table = _survey_table()
     for rule in table["mismatches"]:
-        if not looked >= set(rule["keys"]) or not all(_meets(rule["when"], given.now[key].value) for key in rule["keys"]):
+        if not _applies(rule, given, looked):
             continue
         hits = {name: found for name in rule["facts"] if (found := tuple(_traces(table["facts"][name], given.facts)))}
         open_facts = {key: [name for name in hits if not _known_when_decided(given, key, name, values)] for key in rule["keys"]}
         keys = tuple(key for key, names in open_facts.items() if names)
         if keys:
-            shown = [name for name in hits if any(name in open_facts[key] for key in keys)]
-            yield Finding(MISMATCH, keys, rule["text"], tuple(trace for name in shown for trace in hits[name]))
+            shown = set().union(*open_facts.values())
+            yield Finding(MISMATCH, keys, rule["text"], tuple(trace for name in hits if name in shown for trace in hits[name]))
+
+
+def _applies(rule: Mapping[str, Any], given: Given, looked: Collection[str]) -> bool:
+    """規則のキーがすべて `looked` にあり、今の値がすべて規則の条件に当たるか。"""
+    return looked >= set(rule["keys"]) and all(_meets(rule["when"], given.now[key].value) for key in rule["keys"])
 
 
 def _meets(when: Mapping[str, Any], now: core.Value) -> bool:
@@ -303,10 +308,10 @@ def _half_done(given: Given, judged: Iterable[core.Judged]) -> Iterator[Finding]
     for item in given.open_items:
         yield Finding(UNFINISHED, tuple(item.keys), f"対応の項目 {item.id} が残っている: {item.gain}")
     left = [one.key for one in judged if one.state == core.UNDECIDED and one.row is None]
-    partly = {name: keys for name, keys in given.questions.items() if any(key in given.rows for key in keys)}
+    partly = {name: keys for name, keys in given.questions.items() if not given.rows.keys().isdisjoint(keys)}
     for name, keys in partly.items():
         rest = tuple(key for key in left if key in keys)
         if rest:
             yield Finding(UNFINISHED, rest, f"同じ質問（{name}）のキーの一部だけを決めてある")
-    told = {key for keys in partly.values() for key in keys}
+    told = set().union(*partly.values())
     yield from (Finding(UNDECIDED, (key,), f"{key} をまだ決めていない") for key in left if key not in told)

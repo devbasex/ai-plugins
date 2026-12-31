@@ -45,6 +45,7 @@ def _config(base_url: str, verify_tls: bool = False) -> dict:
         "roles": {"admin": role("/admin/login", True), "user": role("/login", False)},
         "accessibility": {"enabled": False},
         "web_vitals": {"enabled": False},
+        "playwright": {"step_delay_ms": 0},
     }
 
 

@@ -40,7 +40,7 @@ from ndf.domains.queue.shape import (
     UNBLOCK,
     VERIFYING,
     WAITS,
-    drop_number,
+    drop_numbers,
     drop_row,
     drop_rows,
     escalated_rows,
@@ -115,19 +115,23 @@ def leave_others(world: Outside, main: str, entry: dict[str, Any], keeping: Keep
     waited = {*entry[AGAIN], *(row["issue"] for key in (APPROVALS, ANSWERS) for row in entry[key])}
     entry["running"] = [n for n in entry["running"] if n not in others or n not in entry[AGAIN]]
     park_owned(entry, waited)
-    for row in [a for a in entry[ANSWERS] if a["issue"] in others]:
-        with keeping(f"{issue_name(entry, row['issue'])} に届いた承認の回答を Issue に写せない"):  # 写せるまで計画に残す
-            world.note_progress(main, row["issue"], _answer_line(row))
-            drop_row(entry, ANSWERS, row["issue"])
+    _hand_answers(world, main, entry, others, keeping)
     for key in (AGAIN, PATROL, CUT, UNBLOCK):
-        for number in others:
-            drop_number(entry, key, number)
+        drop_numbers(entry, key, others)
     for key in ("stuck", APPROVALS, CONTINUES, VERIFYING, WAITS, UNAPPROVED, LOST_RUNS):
         drop_rows(entry, key, others)
     entry["asks"] = [a for a in entry["asks"] if a["issue"] not in others or earlier_asks.is_answered(a)]
     entry[ESCALATED] = [e for e in escalated_rows(entry) if e["issue"] not in others or e["kind"] == WORKTREE_KIND]
     with keeping("ほかの計画が受け持つ Issue の質問を取り下げられない"):
         _retract_questions(main, entry, others)
+
+
+def _hand_answers(world: Outside, main: str, entry: dict[str, Any], others: Collection[int], keeping: Keeping) -> None:
+    """ほかの計画が受け持つ Issue に届いた承認の回答を Issue に写す。写せるまで計画に残す。"""
+    for row in [a for a in entry[ANSWERS] if a["issue"] in others]:
+        with keeping(f"{issue_name(entry, row['issue'])} に届いた承認の回答を Issue に写せない"):
+            world.note_progress(main, row["issue"], _answer_line(row))
+            drop_row(entry, ANSWERS, row["issue"])
 
 
 def _answer_line(row: Mapping[str, Any]) -> str:

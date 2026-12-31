@@ -73,24 +73,23 @@ def _ffmpeg_args(webm: Path, mp4: Path) -> list[str]:
     ]
 
 
-def convert_webm_to_mp4(webm: Path, mp4: Path, *, timeout_sec: int = 300) -> Path | None:
-    """webm を Drive 互換 mp4 に変換。成功時は mp4 のパス、失敗時は None。"""
-    try:
-        import imageio_ffmpeg
+def convert_webm_to_mp4(webm: Path, *, timeout_sec: int = 300) -> Path:
+    """webm を同じ場所の Drive 互換 mp4 に置き換え、mp4 のパスを返す。
 
-        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
-    except Exception:
-        return None
+    変換できなければ webm を残し、書きかけの mp4 を消して例外を上げる。
+    """
+    import imageio_ffmpeg
 
+    mp4 = webm.with_suffix(".mp4")
     try:
         subprocess.run(
-            [ffmpeg, *_ffmpeg_args(webm, mp4)],
+            [imageio_ffmpeg.get_ffmpeg_exe(), *_ffmpeg_args(webm, mp4)],
             check=True,
             capture_output=True,
             timeout=timeout_sec,
         )
-    except Exception:
-        return None
-    if not mp4.exists() or mp4.stat().st_size == 0:
-        return None
+    except BaseException:
+        mp4.unlink(missing_ok=True)
+        raise
+    webm.unlink()
     return mp4

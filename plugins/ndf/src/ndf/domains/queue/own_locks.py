@@ -9,7 +9,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional, Protocol
@@ -43,13 +43,16 @@ class LockOps:
         others = {n for n, owner in book.owners.items() if owner.plan != me.id}
         own = {n: held for n, held in found.items() if held.held_by(me.machine, me.id) and n not in others}
         if own:
-            rows = self._rows(main, list(own))
-            states = run_progress.read_states(rows, list(own), **self._watch(main))
-            active = {n: next((r for r in rows if int(r["name"][1:]) == n), {}) for n in own if states[n][0] == flow.RUNNING}
-            tend_locks(repo_git, self._issues(main), remote, own, {**{n: {} for n in own if n in handed}, **active})
+            tend_locks(repo_git, self._issues(main), remote, own, {**{n: {} for n in own if n in handed}, **self._active_rows(main, own)})
         for number in (n for n in handed if n not in found):  # 計画が止まっている間に、別のマシンが取り直して外した
             _take_handed(repo_git, remote, number, me)
         return lock.running_elsewhere(found, me.machine, plan=me.id)
+
+    def _active_rows(self: Any, main: str, own: Collection[int]) -> dict[int, Mapping[str, Any]]:
+        """`own` のうち、`ndf run` が動いて進んでいる Issue → 進み具合の行（記録がまだ無ければ空）。"""
+        rows = self._rows(main, list(own))
+        states = run_progress.read_states(rows, list(own), **self._watch(main))
+        return {n: next((r for r in rows if int(r["name"][1:]) == n), {}) for n in own if states[n][0] == flow.RUNNING}
 
     def lock_operation(self: Any, main: str, number: int) -> bool:
         """運用の Issue `number` をオーガナイザーへ渡す前に、ロックを取る。取れなければ偽。

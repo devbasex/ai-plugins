@@ -75,6 +75,8 @@ playwright:
   headless: true
   # 1280x720 = HD 720p (16:9)。Google Drive のプレイヤで transcoding 不要で
   # 即時再生しやすい標準解像度。video_size と必ず一致させる。
+  # viewport と video_size は、テストが browser_context_args か new_context の引数で
+  # 決めていればそちらを使う。cdp-remote で既存の context を使うときは効かない。
   viewport:
     width: 1280
     height: 720
@@ -83,11 +85,14 @@ playwright:
     width: 1280
     height: 720
   navigation_timeout_ms: 30000
-  # 各ナビゲーション完了後にこの ms だけ待機する (動画用)。
+  # ページの移動が終わる (load) たびにこの ms だけ待機する (動画用)。0 なら待たない。
   step_delay_ms: 1800
+  # 動画に赤丸カーソル + 字幕を出す。false でも --pwk-overlay を付ければ出る。
   enable_overlay: true
+  # trace.zip を残す。true でも --pwk-no-evidence を付ければ残さない。
   enable_trace: true
   # mp4 推奨 (Drive プレビュアで再生互換性が高い)。webm にすると変換せず保存。
+  # mp4 に変換できなかった動画は webm のまま残り、警告が出る。
   video_format: mp4
 
 # --- 許容する console.error / pageerror パターン -------------

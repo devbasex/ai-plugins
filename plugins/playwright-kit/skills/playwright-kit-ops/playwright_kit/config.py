@@ -156,6 +156,11 @@ HarMode = Literal["minimal", "full", "none"]
 HAR_MODES: tuple[HarMode, ...] = ("minimal", "full", "none")
 
 
+# 録画を残す形式。"webm" は Playwright が録ったまま、"mp4" は H.264 へ変換して残す。
+VideoFormat = Literal["webm", "mp4"]
+VIDEO_FORMATS: tuple[VideoFormat, ...] = ("webm", "mp4")
+
+
 class PlaywrightConfig(_Section):
     headless: bool = True
     viewport_width: int = 1280
@@ -164,17 +169,18 @@ class PlaywrightConfig(_Section):
     video_width: int = 1280
     video_height: int = 720
     navigation_timeout_ms: int = 30000
-    # 各ステップ遷移後の表示維持時間 (動画でじっくり見せるため)
+    # ページの移動が終わる (load) たびに待つ時間 (動画でじっくり見せるため)。0 なら待たない
     step_delay_ms: int = 1800
-    # 動画にカーソル＋字幕オーバーレイを焼き込む (true 推奨)
+    # 動画にカーソル＋字幕オーバーレイを焼き込む (true 推奨)。false でも ``--pwk-overlay`` が優先
     enable_overlay: bool = True
     # Playwright Trace (trace.zip) を出力する。クリック箇所のハイライト・
     # DOM スナップショット・コンソール・ネットワークなどを `playwright show-trace`
-    # で対話的に確認できる。生成物が大きく (数MB〜) なるので必要時のみ。
+    # で対話的に確認できる。生成物が大きい (数MB〜) ので、要らなければ false にする。
+    # true でも ``--pwk-no-evidence`` が優先。
     enable_trace: bool = True
     # 録画後の動画フォーマット: "webm" (Playwright 既定) | "mp4" (H.264 変換)
     # mp4 は Google Drive プレビュアで再生互換性が高い。
-    video_format: str = "mp4"
+    video_format: VideoFormat = "mp4"
     # HAR 録画モード (Issue #62)。Playwright >= 1.30 で導入された
     # ``record_har_mode`` に対応する。
     # - "minimal" (default): メタデータのみ記録。Basic 認証 + redirect が混在
@@ -205,7 +211,7 @@ class PlaywrightConfig(_Section):
     @field_validator("video_format", mode="before")
     @classmethod
     def _video_format(cls, value: Any) -> str:
-        return str(value).lower()
+        return _choice(value, VIDEO_FORMATS, "playwright.video_format")
 
     @classmethod
     def from_raw(cls, raw: dict[str, Any]) -> "PlaywrightConfig":

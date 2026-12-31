@@ -300,6 +300,11 @@ def drop_number(entry: dict[str, Any], key: str, number: int) -> None:
     entry[key] = [n for n in entry[key] if n != number]
 
 
+def drop_numbers(entry: dict[str, Any], key: str, numbers: set[int]) -> None:
+    """項目 `key` の Issue の番号の並びから、`numbers` に入るものを外す。"""
+    entry[key] = [n for n in entry[key] if n not in numbers]
+
+
 def replace_row(entry: dict[str, Any], key: str, row: dict[str, Any]) -> None:
     """項目 `key` の最後に `row` を置く（同じ Issue の前の行は外す）。"""
     drop_row(entry, key, row["issue"])
