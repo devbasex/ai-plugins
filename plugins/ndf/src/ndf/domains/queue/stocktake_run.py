@@ -84,6 +84,9 @@ LIMIT = "queue.stocktake-run"
 # 長い出力を置く一時ディレクトリ `inputs` の中だけである。連結や置き換えで別のコマンドをつないでも断られる（2026-12-30 に claude 2.1.358 で確かめた）
 TOOLS = "Bash,Read,Grep,Glob,Write"
 ALLOWED = "Bash(ndf issues:*),Read,Grep,Glob,Edit(/{inputs}/**)"
+# AI の環境へ重ねる値。Bash のコマンドごとに作業ディレクトリを始めのリポジトリへ戻す。無いと `inputs` への `cd` が後のコマンドにも残り、
+# `ndf issues` が Git の外で止まる（#7876。2026-12-31 に claude 2.1.358 で確かめた）
+ENV = {"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"}
 # `ndf supervisor` が書く入力・起動したプロセスの記録・標準出力・標準エラーのファイル（`ndf run` の記録の保存先の中）
 IN, STARTED, OUT, ERR = "stocktake-run.in.json", "stocktake-run.json", "stocktake-run.out", "stocktake-run.err"
 # レフェリーが反映すると決めた、次の棚卸しへ渡す Issue の番号（#6505）
@@ -391,7 +394,8 @@ def ai_ask(
                 inputs=inputs,
             )
             # Skill は、プラグインの中の plan の形（`src`）とコントラクト（`contracts`）も指す
-            launch = Launch(account, TOOLS, (main, skill_files.root().parent, inputs), allowed=ALLOWED.format(inputs=inputs))
+            readable = (main, skill_files.root().parent, inputs)
+            launch = Launch(account, TOOLS, readable, ENV, allowed=ALLOWED.format(inputs=inputs))
             answer, spent, _account = call_ai(prompt, main, seconds, SCHEMA, launch)
         return answer, spent
 
