@@ -87,22 +87,30 @@ def observe_updates(world: World, state: Mapping[str, Any], main: str, entry: di
     entry[KEY] = {**entry[KEY], SEARCH: search}
     if paused or entry["auth"]:
         return happened
-    planned = {row["name"]: other for other, row in state["repos"].items() if other != main and row["name"] and not row["leaving"]}
+    subs = _planned_subs(state, main)
     is_due = search["tick"] != kept["at"] or has_stopped
     if search["fault"] is not None and not is_due:  # 起動できなかった確認は、周ごとに試さず次の間隔でやり直す
         return happened
-    noticed = [*search["missed"], *_noticed_subs(world, main, search, planned)]
+    noticed = [*search["missed"], *_noticed_subs(world, main, search, subs)]
     if is_due or noticed:
-        began = record.now()
-        at = kept["at"] if search["tick"] != kept["at"] else began  # 起動が遅れた秒の分だけ、次に見る時刻が後ろへずれるのを防ぐ
-        states = {
-            name: seen for name, other in planned.items() if (seen := _read_or_skip(main, lambda o=other: world.dependency_state(o), None))
-        }
-        search["tick"] = kept["at"]
-        search["fault"] = _start_look(world, main, Asked(at, list(planned), list(planned), sorted(set(noticed))))
-        if search["fault"] is None:  # 起動できなければ、気づいた更新を次の起動で読み直せるように、前の状態のまま残す
-            search.update(began=began, heard_at=began, states=states, missed=sorted(set(noticed)))
+        _search_again(world, main, kept["at"], search, subs, sorted(set(noticed)))
     return happened
+
+
+def _planned_subs(state: Mapping[str, Any], main: str) -> dict[str, str]:
+    """計画に入っているほかのリポジトリの名前 → 場所。"""
+    return {row["name"]: other for other, row in state["repos"].items() if other != main and row["name"] and not row["leaving"]}
+
+
+def _search_again(world: World, main: str, judged_at: str, search: dict[str, Any], subs: Mapping[str, str], noticed: list[str]) -> None:
+    """次の確認を起動し、状態 `search` に残す。`judged_at` は担当を決めた時刻、`noticed` は更新に気づいたサブリポジトリ。"""
+    began = record.now()
+    at = judged_at if search["tick"] != judged_at else began  # 起動が遅れた秒の分だけ、次に見る時刻が後ろへずれるのを防ぐ
+    states = {name: seen for name, other in subs.items() if (seen := _read_or_skip(main, lambda o=other: world.dependency_state(o), None))}
+    search["tick"] = judged_at
+    search["fault"] = _start_look(world, main, Asked(at, list(subs), list(subs), noticed))
+    if search["fault"] is None:  # 起動できなければ、気づいた更新を次の起動で読み直せるように、前の状態のまま残す
+        search.update(began=began, heard_at=began, states=states, missed=noticed)
 
 
 def _start_look(world: World, main: str, asked: Asked) -> Optional[str]:
