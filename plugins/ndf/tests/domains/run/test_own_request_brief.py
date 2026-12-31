@@ -209,6 +209,11 @@ BUILDERS: dict[str, tuple[Callable[[Path, pytest.MonkeyPatch], Rows], str, tuple
         "issues.redmine.filter",
         ("Redmine のチケットで管理している", "決まるまで、", "このリポジトリの対象にするか"),
     ),
+    "棚卸しの質問": (
+        lambda repo, patch: brief.headed(_stocktake()),
+        f"『登録の画面』（バージョン {UPDATED} に更新）",
+        ("対象は #7『登録の画面』", "目的が無くなった", "閉じてよいか"),
+    ),
 }  # fmt: skip
 
 
@@ -220,10 +225,6 @@ def test_自分で組む質問と承認の行は_どれも同じ見出しと順�
     rows = build(repo, monkeypatch)
     assert_headed(rows, *subject)
     assert any(seen in row["text"] for row in rows), rows
-
-
-def test_棚卸しの質問は_題を直せるようになるまで前の形の_4_項目のまま() -> None:
-    assert [row["name"] for row in brief.rows(_stocktake())] == NAMES
 
 
 def _texts(approval: dict[str, Any]) -> dict[str, str]:
@@ -279,6 +280,12 @@ def test_前の形の_4_件の承認の記録を_読んで聞ける(repo: Path, 
     assert [row["name"] for row in release_end.with_told("minor", old, IMPACT)["brief"]] == HEADED_NAMES
 
 
+def test_棚卸しの質問は_承認すると起きることを書く() -> None:
+    text = {row["key"]: row["text"] for row in brief.headed(_stocktake())}
+    assert "次の棚卸しが Issue を閉じる" in text["effects"]
+    assert all(text.values())
+
+
 class _Unreadable:
     """どの読み取りも失敗する Issue の管理先。"""
 
@@ -300,10 +307,9 @@ def test_実物を読めなくても_読めなかったと書いた質問と承�
     monkeypatch.setattr(job.outside, "issue", _Unreadable().issue)
     merge = gate._merge_waiting(job, "本番へのマージ", HEAD, [], ROUTE).approval
     released = settle_release.release_brief(_release_ask(since=None, lines=None, pulls=[]), None)
-    for rows in (*map(brief.headed, decided), merge["brief"], released):
+    for rows in (*map(brief.headed, (*decided, asked)), merge["brief"], released):
         assert [row["name"] for row in rows] == HEADED_NAMES
         assert "読めなかった" in rows[1]["text"] and "読めなかった" in rows[2]["text"]
-    assert "読めなかった" in brief.rows(asked)[1]["text"]
     assert all("HTTP 502" in brief.headed(q)[2]["text"] for q in decided)
 
 
@@ -311,7 +317,7 @@ def test_読めない_Issue_の棚卸しも_言い方や言語の検査で断ら
     row = {"issue": 7, "action": "やらない", "reason": "先ほどの話のとおり obsolete", "depth": "diff"}
     assert stocktake_asks.keep_stocktake_question(str(repo), row, LINK)
     (kept,) = stocktake_asks._stocktake_asked(str(repo))
-    assert [line.split(":")[0] for line in brief.projected(kept)["findings"][:4]] == NAMES
+    assert [line.split(":")[0] for line in brief.projected(kept)["findings"][:3]] == HEADED_NAMES[2:5]
 
 
 def test_端末でも_質問と承認の文は_見出しの行から始まる(repo: Path) -> None:

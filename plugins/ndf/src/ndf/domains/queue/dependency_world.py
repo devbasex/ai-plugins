@@ -12,9 +12,8 @@ from typing import Any
 
 from ndf.adapters import git
 from ndf.adapters.git import TAGS
-from ndf.core import settings, sub_repository
+from ndf.core import sub_repository
 from ndf.domains.queue import debt_run, dependency_notice, dependency_record, dependency_run, sub_patrols
-from ndf.domains.queue.dependency_kinds import SETTING
 from ndf.domains.queue.dependency_owner import EXCLUDED, OWNER, owners_of
 from ndf.domains.queue.dependency_pulls import Look, failed_updates, raises_module
 from ndf.domains.queue.dependency_services import read_outside, read_repository
@@ -42,9 +41,8 @@ class DependencyOps:
     """依存の巡回の外の口。"""
 
     def watches_dependencies(self, main: str) -> bool:
-        """依存の巡回をするリポジトリか。設定で止めたリポジトリと、サブリポジトリではしない。"""
-        on = settings.Settings(Path(main), Path(main), os.environ).resolve(SETTING).value
-        return bool(on) and not sub_repository.is_sub_repository(Path(main), os.environ)
+        """メインリポジトリの設定（`sub_patrols`）で決めないリポジトリが、依存の巡回をするか。設定で止めたリポジトリではしない。"""
+        return sub_patrols.allows_dependencies(Path(main), os.environ) and not sub_repository.is_sub_repository(Path(main), os.environ)
 
     def look_dependencies(self: Any, main: str) -> Look:
         """担当を決めて共有の記録に書き、CI で落ちた PR を読む。"""
@@ -69,11 +67,13 @@ class DependencyOps:
         return bool(self._alive(main, DEPENDENCY_KEY))
 
     def dependency_start(self: Any, main: str, asked: dependency_run.Asked) -> None:
-        """依存の更新の確認を起動する。サブリポジトリは、計画のほかのリポジトリに、設定 `queue.sub_patrols` のものを足す。"""
+        """依存の更新の確認を起動する。サブリポジトリは、計画のほかのリポジトリに、設定 `queue.sub_patrols` のものを足す。
+        その設定を持たないリポジトリはメインでないので、使っているはずのサブリポジトリ（`Asked.expected`）は無い。"""
         folder = self._run_folder(main)
         listed = sub_patrols.patrols_in(Path(main), os.environ)
         subs = sorted({*(name.lower() for name in asked.subs), *(listed if listed is not None else ())})
-        dependency_run.write_look_input(folder, asked._replace(subs=subs))
+        expected = [] if listed is None else sorted({*(name.lower() for name in asked.expected), *listed})
+        dependency_run.write_look_input(folder, asked._replace(subs=subs, expected=expected))
         with (folder / dependency_run.OUT).open("wb") as out, (folder / dependency_run.ERR).open("wb") as err:
             self._start(main, DEPENDENCY_KEY, out=out, err=err, command=DEPENDENCY_ARGS)
 

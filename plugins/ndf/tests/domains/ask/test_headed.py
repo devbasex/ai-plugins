@@ -11,7 +11,7 @@ import pytest
 from ask_forms import FOUR, OUTPUT, URL_TARGET
 from ndf import contracts
 from ndf.core import places
-from ndf.domains.ask import cli, files, shape, store, verify
+from ndf.domains.ask import brief, cli, files, issue_ask, shape, store, verify
 
 SUBJECT = {
     "premise": "予約アプリを公開する前に、人が実機で行う確認の話",
@@ -219,6 +219,91 @@ def test_承認と検証リクエストは_決めたいことを後から足す�
         assert _revise(capsys, opened["id"], fields)["status"] == "stopped"
         assert _run(capsys, "show", opened["id"])["items"] == [opened]
         _run(capsys, "retract", opened["id"], "--reason", "次を試すため")
+
+
+_FACT = "本文を書いた人は、このリポジトリのメンバーではない"
+# 3 つの欄を持つ Issue の承認の質問
+ISSUE_APPROVAL: dict[str, Any] = {
+    **NEW["承認の依頼"],
+    "source": issue_ask.SOURCE,
+    "findings": [_FACT],
+    "evidence": [brief.issue_evidence("https://github.com/o/r/issues/7", "承認する題と本文の全体", "本文")],
+    "issue_approval": {"number": 7, "content": f"sha256:{'0' * 64}", "verdict": "ok", "concerns": [], "facts": [_FACT]},
+}
+
+
+def _keep(repo: Path, given: dict[str, Any]) -> str:
+    """NDF が組み、人へ出した質問の ID。"""
+    return str(store.keep_question(places.prepare("ndf-ask", repo), {"evidence": [], **given}, repo, None)["id"])
+
+
+def _assert_refused(repo: Path, capsys: pytest.CaptureFixture[str], ident: str, fields: dict[str, Any]) -> None:
+    folder = places.prepare("ndf-ask", repo)
+    before = files.question_at(folder, ident)
+    assert _revise(capsys, ident, fields)["status"] == "stopped", fields
+    assert files.question_at(folder, ident) == before
+
+
+REVISABLE = {**NEW, "Issue の承認": ISSUE_APPROVAL}
+
+
+@pytest.mark.parametrize("name", ["premise", "problem"])
+@pytest.mark.parametrize("kind", REVISABLE)
+def test_前提と課題は_検証リクエストと承認の依頼と選ぶ質問で直せる(
+    repo: Path, capsys: pytest.CaptureFixture[str], kind: str, name: str
+) -> None:
+    ident = _keep(repo, REVISABLE[kind]) if kind == "Issue の承認" else _open(capsys, REVISABLE[kind])["id"]
+    got = _revise(capsys, ident, {name: "店の外で試せない確認の話"})
+    assert got["status"] == "ok", got["summary"]
+    (item,) = got["items"]
+    assert (item["id"], {row["key"]: row["text"] for row in item["brief"]}[name]) == (ident, "店の外で試せない確認の話")
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"question": "別の題か"}, {"to_decide": "別のこと"}, {"findings": ["替えた事実"]}, {"happens_next": "すぐ始まる"}],
+    ids=["題", "決めたいこと", "調べた事実", "すぐ起きること"],
+)
+def test_Issue_の承認は_題と承認の中身を直せない(repo: Path, capsys: pytest.CaptureFixture[str], fields: dict[str, Any]) -> None:
+    _assert_refused(repo, capsys, _keep(repo, ISSUE_APPROVAL), fields)
+
+
+def test_前の形の_Issue_の承認は_どこも直せない(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    ident = _keep(repo, {**{k: v for k, v in ISSUE_APPROVAL.items() if k not in SUBJECT}, "background": "x", "blocked": "y"})
+    for fields in ({"question": "別の題か"}, {"background": "別の話"}, SUBJECT):
+        _assert_refused(repo, capsys, ident, fields)
+
+
+FROZEN: dict[str, dict[str, Any]] = {
+    "取り返しのつかない操作": {"source": "ndf-ask:irreversible"},
+    "守りの質問": {"source": "ndf-ask:guard", "operation": {"kinds": ["外へ送る"], "digest": "0" * 64}},
+    "学ぶ問い": {"source": files.LEARN},
+    "設定の値を選ぶ質問": {"source": files.SETTING},
+}
+
+
+@pytest.mark.parametrize("name", ["question", "premise", "problem"])
+@pytest.mark.parametrize("more", FROZEN.values(), ids=FROZEN)
+def test_取り返しのつかない操作と学ぶ問いと設定の選択では_題も前提も課題も直せない(
+    repo: Path, capsys: pytest.CaptureFixture[str], more: dict[str, Any], name: str
+) -> None:
+    _assert_refused(repo, capsys, _keep(repo, {**NEW["質問"], **more}), {name: "別の文にしてよいか"})
+
+
+@pytest.mark.parametrize("kind", ["承認の依頼", "検証リクエスト"])
+def test_前の形の承認と検証リクエストは_背景と題を直しても前の形のまま見える(
+    repo: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    ident = _open(capsys, OLD[kind])["id"]
+    title = "title" if kind == "検証リクエスト" else "question"
+    got = _revise(capsys, ident, {"background": "店を開く前の確認の話", title: "予約アプリの確認を後に回してよいか"})
+    assert got["status"] == "ok", got["summary"]
+    (item,) = got["items"]
+    part = item.get("request", item)
+    front = part["purpose"].splitlines() if "request" in item else item["findings"]
+    assert "brief" not in item and not set(SUBJECT) & set(part)
+    assert [line.split(":")[0] for line in front[:4]] == ["頼んでいること", "対象", "背景", "すぐ起きること"]
+    assert front[2] == "背景: 店を開く前の確認の話"
 
 
 def test_フロントの無い会話でも_先頭の行と全文と_8_件がそろう(

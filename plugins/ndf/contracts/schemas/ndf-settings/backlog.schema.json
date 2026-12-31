@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "ndf-settings/backlog.schema.json",
   "title": "棚卸しの設定（.ndf/backlog.json）",
-  "description": "棚卸しの順位の設定（容量・ラベルの下限・尺度・実害の目安ほか）と品質のクォータ、深さごとの秒の上限と起動の条件",
+  "description": "棚卸しの順位の設定（自動で進める閾値・容量・ラベルの下限）と品質のクォータ、深さごとの秒の上限と起動の条件",
   "type": "object",
   "additionalProperties": false,
   "required": [],
@@ -18,99 +18,34 @@
       ],
       "description": "設定の形のバージョン。読み手は知らないバージョンを読まない"
     },
-    "scale": {
-      "type": "array",
-      "description": "尺度（2 個以上の正の整数の狭義の昇順）",
-      "items": {
-        "type": "integer",
-        "minimum": 1
-      },
-      "minItems": 2,
-      "default": [
-        1,
-        2,
-        3,
-        5,
-        8,
-        13,
-        20
-      ]
-    },
-    "margin_steps": {
-      "type": "integer",
-      "description": "前倒しの閾値の余白（尺度のステップの数）",
-      "minimum": 0,
-      "default": 1
-    },
     "auto_threshold": {
       "type": "integer",
-      "description": "自動で進める閾値（尺度の値）",
-      "default": 8
+      "description": "自動で進める閾値（尺度 1・2・3・5・8・13・20 のどれか）",
+      "default": 8,
+      "x-ndf": {
+        "public": "choice",
+        "trouble": "急がない Issue まで承認なしに前倒しされるか、急ぐ Issue の前倒しが承認を待って遅れる"
+      }
     },
     "capacity": {
       "type": "integer",
       "description": "容量（引数の --capacity が上書きする）。無ければ容量で区切らない",
-      "minimum": 1
-    },
-    "dependents_steps": {
-      "type": "array",
-      "description": "[被依存の数の下限, 段階（尺度の値）] の列（下限の昇順）",
-      "items": {
-        "type": "array",
-        "items": {
-          "type": "integer"
-        },
-        "minItems": 2,
-        "maxItems": 2
-      },
-      "default": [
-        [
-          0,
-          1
-        ],
-        [
-          1,
-          5
-        ],
-        [
-          2,
-          8
-        ],
-        [
-          3,
-          13
-        ],
-        [
-          5,
-          20
-        ]
-      ]
-    },
-    "size_exponent": {
-      "type": "number",
-      "description": "大きさの指数",
-      "minimum": 0,
-      "maximum": 1,
-      "default": 0.3
-    },
-    "large_slot_ratio": {
-      "type": "number",
-      "description": "大きな課題のクォータの割合（0 以上 1 未満）",
-      "minimum": 0,
-      "exclusiveMaximum": 1,
-      "default": 0.5
-    },
-    "large_min_size": {
-      "type": "integer",
-      "description": "大きな課題とみなす最小の大きさ（尺度の値）。無ければ尺度の最後から 2 番目"
+      "minimum": 1,
+      "x-ndf": {
+        "public": "fact",
+        "trouble": "1 回に進める量が多すぎて終わらないか、少なすぎてチームの手が空く"
+      }
     },
     "label_floor": {
       "type": "object",
-      "description": "ラベル → 段階（尺度の値）の下限",
+      "description": "ラベル → 段階（尺度 1・2・3・5・8・13・20 のどれか）の下限",
       "additionalProperties": {
         "type": "integer"
       },
-      "default": {}
+      "default": {},
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "quality": {
       "type": "object",
@@ -119,54 +54,34 @@
         "label": {
           "type": "string",
           "description": "品質の課題のラベル",
-          "default": "quality"
+          "default": "quality",
+          "x-ndf": {
+            "public": "fact"
+          }
         },
         "ratio": {
           "type": "number",
           "description": "スロットの割合（0 以上 1 未満）",
           "minimum": 0,
           "default": 0.2,
-          "exclusiveMaximum": 1
+          "exclusiveMaximum": 1,
+          "x-ndf": {
+            "public": "choice",
+            "trouble": "品質の Issue が後回しになり続けるか、新しい機能の Issue が進まない"
+          }
         },
         "min": {
           "type": "integer",
           "description": "スロットの最小の件数",
           "minimum": 0,
-          "default": 1
+          "default": 1,
+          "x-ndf": {
+            "public": "choice",
+            "trouble": "品質の Issue が 1 件も入らない回が続くか、少ない容量が品質の Issue で埋まる"
+          }
         }
       },
       "additionalProperties": false
-    },
-    "harm_guide": {
-      "type": "object",
-      "description": "実害の目安（区分 → UBV の帯 [下限, 上限]。どちらも尺度の値）。見積の ubv.impact の区分の帯を rank が確かめる。書かなければ既定の帯で、その端が尺度に無ければ帯を確かめない",
-      "minProperties": 1,
-      "additionalProperties": {
-        "type": "array",
-        "items": {
-          "type": "integer"
-        },
-        "minItems": 2,
-        "maxItems": 2
-      },
-      "default": {
-        "全体": [
-          13,
-          20
-        ],
-        "機能": [
-          5,
-          8
-        ],
-        "表示": [
-          2,
-          3
-        ],
-        "なし": [
-          1,
-          1
-        ]
-      }
     },
     "depths": {
       "type": "object",
@@ -191,6 +106,9 @@
             "minimum": 1
           }
         }
+      },
+      "x-ndf": {
+        "public": "choice"
       }
     }
   },
@@ -213,26 +131,6 @@
       "capacity": 1,
       "label_floor": {
         "bug": 13
-      }
-    },
-    {
-      "harm_guide": {
-        "全体": [
-          13,
-          20
-        ],
-        "機能": [
-          5,
-          8
-        ],
-        "表示": [
-          2,
-          3
-        ],
-        "なし": [
-          1,
-          1
-        ]
       }
     }
   ]

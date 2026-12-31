@@ -57,6 +57,8 @@ _CONDITIONS = frozenset({"requires-python", "engines", "tool-constraint", "packa
 _SUBMODULE_MANAGER = "git-submodules"
 # CLI が飛ばした理由のうち、ここで調べ直すもの。ほか（`disabled`・`ignored` など、人が外したもの）は対象にしない
 _LEFT_TO_US = frozenset({None, "github-token-required", "unversioned-reference"})
+# 開発だけに使う依存の `depType`（`devDependencies`・`tool.poetry.group.dev.dependencies`・`dependency-groups` など）
+_DEVELOPMENT = re.compile(r"(?:^|[.-])dev|^dependency-groups$", re.IGNORECASE)
 # CLI が飛ばした理由のうち、人が設定で外したもの
 _LEFT_BY_PERSON = frozenset({"disabled", "ignored"})
 
@@ -93,7 +95,8 @@ class Found(NamedTuple):
     """更新か脆弱性のある依存 1 件。
 
     `new` は判断の対象にする新しいバージョン（脆弱性だけがあり、上げるバージョンが分からなければ None）、`published` はその公開日時（読めなければ None）、
-    `source` は変更の説明を探すリポジトリの URL、`vulnerabilities` は今のバージョンの、`new_vulnerabilities` は新しいバージョンの脆弱性。"""
+    `source` は変更の説明を探すリポジトリの URL、`vulnerabilities` は今のバージョンの、`new_vulnerabilities` は新しいバージョンの脆弱性、
+    `is_development` は開発だけに使う依存か。"""
 
     key: str
     kind: str
@@ -105,11 +108,13 @@ class Found(NamedTuple):
     source: Optional[str]
     vulnerabilities: tuple[Vulnerability, ...] = ()
     new_vulnerabilities: tuple[Vulnerability, ...] = ()
+    is_development: bool = False
 
 
 class Look(NamedTuple):
     """1 回の検索の結果。`modules` と `vulnerabilities_at` は次に渡す記録で、読めなかったものは前の値のまま残る。
 
+    `pinned` は、範囲の `subs` のうち、使っているバージョンが読んだファイルに書かれているもの（小文字）。
     `environment` は依存を書いたファイル → 動く環境の条件（`python >=3.11` など）。`unread` は読めなかった対象 → 理由、
     `off` は人が Renovate の設定で外した依存のキー。"""
 
@@ -119,6 +124,7 @@ class Look(NamedTuple):
     environment: Mapping[str, str]
     unread: Mapping[str, str]
     off: tuple[str, ...] = ()
+    pinned: frozenset[str] = frozenset()
 
 
 class Item(NamedTuple):
@@ -135,6 +141,7 @@ class Item(NamedTuple):
     pin: Optional[Pin] = None
     package: Optional[Package] = None
     warning: str = ""
+    is_development: bool = False
 
 
 class Picked(NamedTuple):
@@ -225,7 +232,8 @@ def look_dependencies(main: Path, commit: str, past: Past, now: datetime, hub: G
     subs = frozenset(repo.lower() for repo in scope.subs)
     days = wait_days(git, commit)
     kinds = {file.kind for file in dependency_files(tracked_files(git, commit)) if file.path not in scope.left_files}
-    rows = _renovate_rows(git, commit, days, now, scope, unread) if kinds - {SUBMODULE} else []
+    listed = _renovate_rows(git, commit, days, now, scope.left_files, unread) if kinds - {SUBMODULE} else []
+    rows = [row for row in listed if owned_kind(_dependency_kind(row), [row["packageFile"]]) not in scope.left_kinds]
     submodules = _submodules(git, commit, hub.repo, subs) if SUBMODULE in kinds else []
     items = [*_grouped_items(rows, subs), *submodules]
     asked = Asked(timedelta(days=days), now)
@@ -240,18 +248,20 @@ def look_dependencies(main: Path, commit: str, past: Past, now: datetime, hub: G
         vulnerabilities_at=now if is_risk_read and OSV not in unread else past.vulnerabilities_at,
         environment=_environment(rows),
         unread=unread,
+        pinned=_pinned_subs(subs, listed, submodules),
         off=_off_keys(rows),
     )
 
 
-def _renovate_rows(git: Git, commit: str, days: int, now: datetime, scope: Scope, unread: dict[str, str]) -> list[dict[str, Any]]:
-    """CLI の一覧の、範囲の中の行。読めなければ理由を `unread` に残し、空とする。"""
+def _renovate_rows(
+    git: Git, commit: str, days: int, now: datetime, left_files: Collection[str], unread: dict[str, str]
+) -> list[dict[str, Any]]:
+    """CLI の一覧の行。`left_files` は探さないファイル。読めなければ理由を `unread` に残し、空とする。"""
     try:
-        rows = dependency_renovate.lookup(git, commit, days, places.resolve("dependency-cli", git.workdir()), now, scope.left_files)
+        return dependency_renovate.lookup(git, commit, days, places.resolve("dependency-cli", git.workdir()), now, left_files)
     except dependency_renovate.Unreadable as exc:
         unread[RENOVATE] = str(exc)
         return []
-    return [row for row in rows if owned_kind(_dependency_kind(row), [row["packageFile"]]) not in scope.left_kinds]
 
 
 def _modules(items: Iterable[Item], picked: Iterable[Optional[Picked]], past: Past, is_listed: bool) -> dict[str, Module]:
@@ -270,6 +280,25 @@ def _environment(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
     return {file: "、".join(f"{name} {value}" for name, value in sorted(found.items())) for file, found in conditions.items()}
 
 
+def _versioned_items(rows: Iterable[Mapping[str, Any]], subs: Collection[str]) -> list[Item]:
+    """CLI の行のうち、使っているバージョンの書かれた依存。人が外したものも含む。"""
+    return [
+        item for row in rows if (_is_target(row) or _is_off(row)) and (item := _dependency_item({"updates": [], **row}, subs)) is not None
+    ]
+
+
+def _pinned_subs(subs: Collection[str], listed: Iterable[Mapping[str, Any]], submodules: Iterable[Item]) -> frozenset[str]:
+    """サブリポジトリ `subs`（小文字）のうち、使っているバージョンが CLI の一覧 `listed` か git サブモジュールに書かれているもの。"""
+    items = [*_versioned_items(listed, subs), *submodules]
+    return frozenset(sub for sub in subs if any(_is_from(item, sub) for item in items))
+
+
+def _is_from(item: Item, sub: str) -> bool:
+    """依存がサブリポジトリ `sub`（小文字）のものか。取得元を読めないパッケージは、リポジトリと同じ名前なら、そのものとみなす。"""
+    slug = repo_of_url(item.source) if item.source else None
+    return slug.lower() == sub if slug else item.name.lower().rpartition("/")[2] == sub.rpartition("/")[2]
+
+
 # --- 依存の一覧 ---
 
 
@@ -282,7 +311,8 @@ def _grouped_items(rows: Iterable[Mapping[str, Any]], subs: Collection[str]) -> 
             continue
         same = found.get((item.key, item.current))
         files = dict.fromkeys((*same.files, *item.files)) if same else item.files
-        found[item.key, item.current] = (same or item)._replace(files=tuple(files))
+        is_development = item.is_development and (same is None or same.is_development)
+        found[item.key, item.current] = (same or item)._replace(files=tuple(files), is_development=is_development)
     return list(found.values())
 
 
@@ -300,6 +330,7 @@ def _dependency_item(row: Mapping[str, Any], subs: Collection[str]) -> Optional[
     version = row.get("lockedVersion") or row.get("currentVersion") or row.get("currentValue")
     warnings = "、".join(str(warning["message"]) for warning in row.get("warnings") or ())  # noqa: NDF501 外部コマンド: Renovate は無い項目を省く
     base = Item("", "", row["packageName"], (row["packageFile"],), "", row.get("sourceUrl"), warning=warnings)
+    base = base._replace(is_development=_DEVELOPMENT.search(str(row.get("depType"))) is not None)
     if row.get("datasource") in _FROM_GIT and not row["updates"]:
         return _git_item(base, row, subs)
     offered = _offered_release(row["updates"])
@@ -458,7 +489,7 @@ def _found_of(one: Picked, risks: Mapping[Package, tuple[Vulnerability, ...]]) -
     return Found(
         item.key, item.kind, item.name, item.files, item.current,
         release.version if release else None, release.published if release else None, item.source,
-        now_risks, _risks_of(risks, package, release.version) if release else (),
+        now_risks, _risks_of(risks, package, release.version) if release else (), item.is_development,
     )  # fmt: skip
 
 

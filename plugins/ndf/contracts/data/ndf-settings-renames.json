@@ -23,6 +23,14 @@
       "issue": 3881
     },
     {
+      "id": "review-limits",
+      "file": "review",
+      "old": "/limits",
+      "new": null,
+      "issue": 7719,
+      "reason": "unused"
+    },
+    {
       "id": "review-limits-rounds",
       "file": "review",
       "old": "/limits/rounds",
@@ -277,6 +285,164 @@
       "issue": 7719,
       "reason": "constant",
       "then": 0.667
+    },
+    {
+      "id": "backlog-dependents-steps",
+      "file": "backlog",
+      "old": "/dependents_steps",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant",
+      "then": [
+        [
+          0,
+          1
+        ],
+        [
+          1,
+          5
+        ],
+        [
+          2,
+          8
+        ],
+        [
+          3,
+          13
+        ],
+        [
+          5,
+          20
+        ]
+      ]
+    },
+    {
+      "id": "backlog-harm-guide",
+      "file": "backlog",
+      "old": "/harm_guide",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant",
+      "then": {
+        "全体": [
+          13,
+          20
+        ],
+        "機能": [
+          5,
+          8
+        ],
+        "表示": [
+          2,
+          3
+        ],
+        "なし": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "backlog-large-min-size",
+      "file": "backlog",
+      "old": "/large_min_size",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant"
+    },
+    {
+      "id": "backlog-large-slot-ratio",
+      "file": "backlog",
+      "old": "/large_slot_ratio",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant",
+      "then": 0.5
+    },
+    {
+      "id": "backlog-margin-steps",
+      "file": "backlog",
+      "old": "/margin_steps",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant",
+      "then": 1
+    },
+    {
+      "id": "backlog-scale",
+      "file": "backlog",
+      "old": "/scale",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant",
+      "then": [
+        1,
+        2,
+        3,
+        5,
+        8,
+        13,
+        20
+      ]
+    },
+    {
+      "id": "backlog-size-exponent",
+      "file": "backlog",
+      "old": "/size_exponent",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant",
+      "then": 0.3
+    },
+    {
+      "id": "estimate-allocation-minutes",
+      "file": "estimate",
+      "old": "/allocation_minutes",
+      "new": null,
+      "issue": 7719,
+      "reason": "unused"
+    },
+    {
+      "id": "estimate-records-dir",
+      "file": "estimate",
+      "old": "/records_dir",
+      "new": null,
+      "issue": 7719,
+      "reason": "unused"
+    },
+    {
+      "id": "estimate-scale",
+      "file": "estimate",
+      "old": "/scale",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant"
+    },
+    {
+      "id": "glossary-format",
+      "file": "glossary",
+      "old": "/format",
+      "new": null,
+      "issue": 7719,
+      "reason": "unused",
+      "then": "json"
+    },
+    {
+      "id": "glossary-max-lines",
+      "file": "glossary",
+      "old": "/max_lines",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal"
+    },
+    {
+      "id": "review-fixer-sessions",
+      "file": "review",
+      "old": "/fixer_sessions",
+      "new": null,
+      "issue": 7719,
+      "reason": "unused",
+      "then": false
     }
   ]
 }

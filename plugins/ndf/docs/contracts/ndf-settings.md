@@ -27,28 +27,20 @@ worktree・チーム・公開・[ask.schema.json](../../contracts/schemas/ndf-se
 
 worktree・チーム・公開・[backlog.schema.json](../../contracts/schemas/ndf-settings/backlog.schema.json)。読む工程: `ndf issues`（棚卸しの順位を付けるときと、深さの秒の上限を決めるとき）
 
-棚卸しの順位の設定（容量・ラベルの下限・尺度・実害の目安ほか）と品質のクォータ、深さごとの秒の上限と起動の条件
+棚卸しの順位の設定（自動で進める閾値・容量・ラベルの下限）と品質のクォータ、深さごとの秒の上限と起動の条件
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
-| `auto_threshold` | integer | `8` | — | 任意 | 自動で進める閾値（尺度の値） |
+| `auto_threshold` | integer | `8` | — | 任意 | 自動で進める閾値（尺度 1・2・3・5・8・13・20 のどれか） |
 | `capacity` | integer | — | — | 任意 | 容量（引数の --capacity が上書きする）。無ければ容量で区切らない |
-| `dependents_steps` | array of array of integer | `[[0, 1], [1, 5], [2, 8], [3, 13], [5, 20]]` | — | 任意 | [被依存の数の下限, 段階（尺度の値）] の列（下限の昇順） |
 | `depths` | object | — | — | 任意 | 深さ（review・overhaul・research など）→ その深さの設定 |
-| `harm_guide` | object | `{"全体": [13, 20], "機能": [5, 8], "表示": [2, 3], "なし": [1, 1]}` | — | 任意 | 実害の目安（区分 → UBV の帯 [下限, 上限]。どちらも尺度の値）。見積の ubv.impact の区分の帯を rank が確かめる。書かなければ既定の帯で、その端が尺度に無ければ帯を確かめない |
-| `label_floor` | object | `{}` | — | 任意 | ラベル → 段階（尺度の値）の下限 |
-| `large_min_size` | integer | — | — | 任意 | 大きな課題とみなす最小の大きさ（尺度の値）。無ければ尺度の最後から 2 番目 |
-| `large_slot_ratio` | number | `0.5` | — | 任意 | 大きな課題のクォータの割合（0 以上 1 未満） |
-| `margin_steps` | integer | `1` | — | 任意 | 前倒しの閾値の余白（尺度のステップの数） |
+| `label_floor` | object | `{}` | — | 任意 | ラベル → 段階（尺度 1・2・3・5・8・13・20 のどれか）の下限 |
 | `quality` | object | — | — | 任意 | 品質のクォータ。無ければスロットを取らない。書いたスロットの省略した項目は既定値 |
-| `scale` | array of integer | `[1, 2, 3, 5, 8, 13, 20]` | — | 任意 | 尺度（2 個以上の正の整数の狭義の昇順） |
-| `size_exponent` | number | `0.3` | — | 任意 | 大きさの指数 |
 | `version` | integer | — | `1` | 任意 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 
 例: `{"quality": {"label": "quality", "ratio": 0.2, "min": 1}}`
 例: `{"capacity": 1, "label_floor": {"bug": 13}}`
-例: `{"harm_guide": {"全体": [13, 20], "機能": [5, 8], "表示": [2, 3], "なし": [1, 1]}}`
 
 ## `.ndf/design.json`（design-settings）
 
@@ -69,16 +61,13 @@ worktree・チーム・内部（予告なく変えてよい）・[design-setting
 
 worktree・チーム・公開・[estimate.schema.json](../../contracts/schemas/ndf-settings/estimate.schema.json)。読む工程: `ndf issues`（棚卸しの見積もりのとき）・`ndf refactor`（リファクタリングの予算を決めるとき）
 
-見積もりに使う実績の保存先と、Size の基準。読み手（estimate_records.Decl）は下のほかのキー（version・$schema を含む）を知らないキーとして止める
+見積もりに使う Size の基準
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
-| `allocation_minutes` | object | — | — | 任意 | cross-refactoring の配分の 1 件あたりの分を種類ごとに上書きする。省いた種類は初期値（skills/cross-refactoring/data/allocation-defaults.json）を使う。初期値に無い種類は止める。まだ読まない（M4 で読む。配分を決める処理は M4 #3298 で入る） |
-| `records_dir` | string | — | — | 任意 | 実績の記録の保存先（リポジトリの根から。絶対パスも可） |
-| `scale` | array of integer | — | — | 任意 | Size の取りうる値（小さい順に並べ替えて使う）。省くか空なら 1・2・3・5・8・13・20 |
 | `size_unit_seconds` | number | — | — | 任意 | Size 1 の基準の秒。省くと、実績のある課題のうち所要時間の短い 4 分の 1 の中央値（4 課題以上のとき） |
 
-例: `{"size_unit_seconds": 60, "scale": [1, 2, 3]}`
+例: `{"size_unit_seconds": 60}`
 
 ## `.ndf/glossary.json`（glossary）
 
@@ -92,13 +81,11 @@ worktree・チーム・公開・[glossary.schema.json](../../contracts/schemas/n
 | `check` | object | — | — | 任意 | 検査の範囲 |
 | `document` | string | — | — | 任意 | 生成する索引の文書のパス |
 | `document_dir` | string | — | — | 任意 | 領域ごとに分けて生成する文書の保存先 |
-| `format` | string | `"json"` | `"json"` | 任意 | SSOT の形 |
-| `max_lines` | integer | — | — | 任意 | 生成する文書 1 本の行数の上限 |
 | `source` | string | — | — | 任意 | 用語集の SSOT のパス（リポジトリの根から） |
 | `terms_dir` | string | — | — | 任意 | 語の断片（*.json。1 語 1 ファイルで、中身は SSOT の terms の 1 件と同じ形）の保存先。SSOT の語の後に名前の順で足して読む。省くと SSOT だけを読む |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 
-例: `{"version": 1, "format": "json", "source": "docs/glossary/glossary.json", "document": "docs/glossary.md"}`
+例: `{"version": 1, "source": "docs/glossary/glossary.json", "document": "docs/glossary.md"}`
 
 ## `.ndf/instructions.json`（instructions）
 
@@ -276,26 +263,22 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 
 ## `.ndf/review.json`（review）
 
-worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf-settings/review.schema.json)。読む工程: `ndf cross-review run`（相手役と修正担当へ重点（基準 3）を渡すとき・修正担当の会話を続けるかを決めるとき。version 1 の focus と fixer_sessions と limits だけを読み、version 2・3 は invalid で止める（#3941・#4013・#2468）。copy_dup は修正担当を起動するときに、取得元を確かめた PR のマージ先のコミットから読む（#5233））
+worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf-settings/review.schema.json)。読む工程: `ndf cross-review run`（相手役と修正担当へ重点（基準 3）を渡すとき。version 1 の focus だけを読み、version 2・3 は invalid で止める（#3941）。copy_dup は修正担当を起動するときに、取得元を確かめた PR のマージ先のコミットから読む（#5233））
 
-レビューで必ず見る観点の並びと、指摘の基準・見送り・返信を差し替えるプロファイル。ndf cross-review run は、メインディレクトリ（レビュー対象の worktree を作った元の clone）の .ndf/review.json を開き、シンボリックリンクならリンク先を読む。レビュー対象の worktree にある .ndf/review.json は、メインディレクトリの設定がそこを指すリンクである場合を除いて読まない。fixer_sessions が true で、設定ファイルの実体がレビュー対象の worktree の中にある場合、ndf cross-review run は相手役も修正担当も起動せずに invalid で停止する。メインディレクトリの .ndf ディレクトリか review.json がシンボリックリンクなら、limits は読まない（リンク先は問わない）。バージョンごとのキーの必須・許可・禁止の条件は、このスキーマの allOf を参照する。ndf cross-review run が読むキーは、このスキーマの x-ndf-read-by を参照する
+レビューで必ず見る観点の並びと、指摘の基準・見送り・返信を差し替えるプロファイル。ndf cross-review run は、メインディレクトリ（レビュー対象の worktree を作った元の clone）の .ndf/review.json を開き、シンボリックリンクならリンク先を読む。レビュー対象の worktree にある .ndf/review.json は、メインディレクトリの設定がそこを指すリンクである場合を除いて読まない。バージョンごとのキーの必須・許可・禁止の条件は、このスキーマの allOf を参照する。ndf cross-review run が読むキーは、このスキーマの x-ndf-read-by を参照する
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `copy_dup` | copy_dup | — | — | 任意 | ndf cross-review run の修正担当に、copy-dup の関数の指摘を直す前に読ませる README のセクション（#5233）。code は対象のディレクトリ（/ で終わる）、readme はリポジトリの根から README への相対のパス、section は読ませるセクションの ATX 見出しの行。メインディレクトリのこのキーは読まず、取得元（PR のベースリポジトリ）と通信の検証を確かめて取得した PR のマージ先のコミットの .ndf/review.json から読む。設定の値はマージ先へマージした後の起動から効く。設定した README は、読ませるセクションの範囲を 1 行ずつの判定で決めるため、次の 3 つの書き方に従う。見出しはすべて ATX 見出し（行頭の `#` で始まる見出し）で書く。HTML コメントは `<!--` で始め、`-->` で閉じる。コードのフェンスは、行頭にバッククォート（`` ` ``）かチルダ（`~`）を 3 つ以上並べて開き、開いたときと同じ文字を開いたとき以上の数だけ並べた行で閉じる。code と readme は、/ で始めず、空・.・.. の要素と : を含めない。どの値にも ' と改行などの制御文字を含めない（形が違えば項目を足さず、注意を 1 行残す） |
 | `criteria` | criteria | — | — | 任意 | version 3 で全プロファイルに足す指摘の基準（番号 → 文）。番号はプロファイルか既定の基準と重ならない |
-| `fixer_sessions` | boolean | `false` | — | 任意 | version 1 だけで書ける。真なら ndf cross-review run の修正担当が 2 ラウンド目から前のラウンドの会話を続け（#4013）、claude の設定の保存先の projects/<作業ディレクトリのキー>/<会話の ID>.jsonl に会話の記録が残る。止めるのは Claude の会話の記録だけで、値によらず状態の保存先の round<n>-fix.out・round<n>-fix-new.out の stream-json（修正担当が Tool で読んだファイルの中身と未公開の指摘を含む）は残る |
 | `focus` | array of string | — | — | 任意 | レビューで必ず見る観点の文。version 1 では必須 |
-| `limits` | limits | — | — | 任意 | version 1 だけで書ける。cross-review のラウンドの数と費用と時間の上限（#2468・#5120）。limits はオブジェクトです。design_rounds・code_rounds・extension_rounds は 1 以上の整数、seconds と usd は 0 より大きい数です。design_rounds は設計 PR の通常ラウンドの数、code_rounds は設計 PR 以外の通常ラウンドの数、extension_rounds は予備延長枠の基本の大きさ（1 つの区分で延長ラウンドを回せる数のもと。区分名を指定しないレビューでは承認者が修正を求めた回数を足す）、seconds はラウンドにかかった時間の合計の上限（秒。小数も書ける）、usd は計測できた Claude の費用の合計の上限（米ドル。小数も書ける）。0 や負の数は書けず、費用を 0 にする設定は無い。どのキーも省け、省いたキーは NDF の既定（contracts/limits/ の cross-review.max-rounds.design・cross-review.max-rounds・cross-review.extension-rounds・cross-review.max-seconds・cross-review.max-usd）を使う。旧版の limits.rounds は廃止した（ndf settings migrate が消す）。.ndf と review.json がどちらもシンボリックリンクでない場合に限り、ndf cross-review run と ndf cross-review review-scope は limits を検証し、形が違えば invalid で停止する（run は相手役を起動する前に停止する）。どちらかがシンボリックリンクなら、リンク先は PR が書き換えられることがあるので、リンク先によらずキーの有無も値も見ずに既定を使い、形が違っても停止しない。上限を変えたいときは、.ndf と review.json を通常のディレクトリとファイルとして置いてから書く。今の実装は 5 つの値を読み込んで検証するだけで、実行には使わない。通常ラウンドの上限は、今は引き続き ndf cross-review run の引数 --max-rounds か、引数を省いたときの従来の既定で決まり、design_rounds・code_rounds を書いても変わらない。設定したラウンドの数・秒・費用で実行を止める処理は後の変更で追加する |
 | `not_written` | not_written | — | — | 任意 | version 3 で全プロファイルに足す、書かないものの並び |
 | `profile` | profile | — | — | 任意 | version 2 のプロファイル（指摘の基準・書かないもの・見送りの種類・返信・観点の区分）。version 3 では書かず profiles に移す |
 | `profiles` | array of profile_entry | — | — | 任意 | version 3 のプロファイルの候補。PR の変更ファイルのパスが paths に当たる先頭の 1 つを選ぶ。name は重ならず、paths を持たない候補は高々 1 つで末尾に置く |
 | `version` | integer | — | `1`・`2`・`3` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
 
 例: `{"version": 1, "focus": ["処理の回数と所要時間"]}`
-例: `{"version": 1, "focus": [], "fixer_sessions": true}`
-例: `{"version": 1, "focus": [], "limits": {"design_rounds": 5, "code_rounds": 10, "extension_rounds": 15, "seconds": 3600, "usd": 20}}`
 例: `{"version": 3, "focus": ["処理の回数と所要時間"], "profiles": [{"name": "docs", "paths": ["docs/**"], "criteria": {"1": "読み手が違う手順を踏む食い違い"}}, {"name": "code"}]}`
 
 ## `.ndf/runtimes.json`（runtime-policy）
@@ -353,8 +336,8 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |
 | `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue。範囲の中の Issue を ndf run が分けると、残りの Issue も範囲に入れる |
 | `queue.assignee` | `"me"` | 個人設定 | 上書き | すぐ | 計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる |
-| `queue.dependencies` | `true` | 所有PC・リポジトリ・個人設定 | 上書き | すぐ | ndf supervisor が依存の更新を見るか。真なら、依存の種類（npm・Python・GitHub Actions・イメージ・サブリポジトリなど）ごとに、更新を受け持つのが Renovate・Dependabot か ndf supervisor かを、動いた記録から決めて状態に出す。ndf supervisor が受け持つ種類は、新しいバージョンを探し、上げると決めたものの Issue を作って計画に入れる。CI で落ちた Renovate・Dependabot の PR は計画に入れて直す。サブリポジトリでは見ない |
-| `queue.sub_patrols` | — | リポジトリ | 上書き | すぐ | このリポジトリをメインとする、サブリポジトリごとの巡回。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。計画に入れたほかのリポジトリは、名前を書いていなくてもサブリポジトリになり、巡回は棚卸しと文書の巡回だけを行う。サブリポジトリは、必要な理由の行の無い Issue を流さず（人が名指しした Issue は流す）、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。独立したリポジトリは、自分の queue.sub_patrols に {} を書くと、ほかのメインに名前を書かれていない限り、サブリポジトリから外れる |
+| `queue.dependencies` | `true` | 所有PC・リポジトリ・個人設定 | 上書き | すぐ | ndf supervisor が依存の更新を見るか。真なら、依存の種類（npm・Python・GitHub Actions・イメージ・サブリポジトリなど）ごとに、更新を受け持つのが Renovate・Dependabot か ndf supervisor かを、動いた記録から決めて状態に出す。ndf supervisor が受け持つ種類は、新しいバージョンを探し、上げると決めたものの Issue を作って計画に入れる。CI で落ちた Renovate・Dependabot の PR は計画に入れて直す。サブリポジトリ自身の依存は、メインリポジトリの queue.sub_patrols で dependencies を選び、サブリポジトリ自身のこの値が偽でないときだけ見る |
+| `queue.sub_patrols` | — | リポジトリ | 上書き | すぐ | このリポジトリをメインとする、サブリポジトリごとの巡回。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs・dependencies）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。dependencies を書かなければ、サブリポジトリ自身の依存は見ない（same_as_main では、メインが見ていれば見る）。サブリポジトリ自身の queue.dependencies が false なら、どちらでも見ない。計画に入れたほかのリポジトリは、名前を書いていなくてもサブリポジトリになり、巡回は棚卸しと文書の巡回だけを行う。サブリポジトリは、必要な理由の行の無い Issue を流さず（人が名指しした Issue は流す）、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。独立したリポジトリは、自分の queue.sub_patrols に {} を書くと、ほかのメインに名前を書かれていない限り、サブリポジトリから外れる |
 | `verify.enabled` | `true` | 所有PC | 上書き | すぐ | ndf supervisor が確かめのサイクル（check: の行を確かめの Issue にまとめ、待機中のキューの順に ndf verify で流す）を回すか。偽なら確かめを流さず、check: の行は人の作業待ちに残る。確かめの Issue は通常の Issue と同じキューに並び、確かめのための別枠は持たない |
 | `verify.environments` | `{}` | 所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | AI が確かめに使える環境。名前ごとに about（AI に渡す説明）・reach（届く手段）・parallel（同じ環境で同時に流してよい確かめの Issue の数）を書く。needs_env（任意）は届く手段に要る環境変数の名前の一覧で、値は持たない。1 つでも渡っていなければ、その環境の行を AI に渡さず、確かめの Issue も作らずに待たせる。writable_repos（任意）は、確かめの AI が Issue・PR・ブランチに書き込んでよい検証用のリポジトリの一覧で、1 件を {"repo": "<owner>/<名前>"} か、名前を入れた環境変数を指す {"env": "<環境変数の名前>"} で書く（設定が公開なら env で書く）。書かなければ書き込まない。環境変数が無いか形が違えば、その 1 件だけを許さない。同じリポジトリを使う確かめは、同時に流れないように 1 つの環境にまとめる |
 | `verify.arrival` | `{}` | リポジトリ | 上書き | すぐ | 変更が確かめる環境に届いたかの調べ方。届くまで check: の行を確かめ始めない。by が session_ndf なら、変更を含む最初の GitHub Release のバージョンと、入っている NDF・動いている会話の NDF のバージョンを比べる。commit_header なら、環境変数 url_env（名前だけを書き、URL は書かない）の URL の応答のヘッダー header にあるコミットが、変更のマージのコミットを含むかを見る。commit_header に deploy_paths（反映が必要なパスの glob の並び）を足すと、マージで変えたファイルがどれにも当たらない変更は、URL を読まずにマージで届いたとする。deploy_paths を書かなければ、どの変更もヘッダーのコミットで決める。by を書かなければ、GitHub Release を作るリポジトリは変更を含む Release の公開で、作らないリポジトリと verify.settled_at が staging のリポジトリはマージで、届いたとする |

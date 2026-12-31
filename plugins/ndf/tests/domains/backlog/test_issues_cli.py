@@ -9,9 +9,6 @@ from pathlib import Path
 import pytest
 from backlog_apply import apply_plan
 from backlog_estimates import estimate_row as _est
-from jsonschema import Draft202012Validator
-
-from ndf import contracts
 
 from ndf import cli as top
 from ndf.domains.backlog import cli, depth, model, state
@@ -341,36 +338,6 @@ def test_rank_excludes_empty_reasons_integer_steps_and_out_of_band_ubv(repo_dir,
     assert issues_cli.main(["rank", "--repo", "acme/widgets", "--scores", _scores(tmp_path / "s.json", rows)]) == 6
 
 
-def test_harm_guide_in_the_settings_is_accepted_by_the_schema_and_changes_the_band(repo_dir, fake, run_issues, tmp_path):
-    # #3854 の条件 4: harm_guide を書いた設定をスキーマと rank が受け、帯が設定の値に変わる
-    decl = {"harm_guide": {"全体": [13, 20], "機能": [2, 8], "表示": [1, 1], "なし": [1, 1]}}
-    Draft202012Validator(contracts.load_json("schemas/ndf-settings/backlog.schema.json")).validate(decl)
-    (repo_dir / ".ndf").mkdir(exist_ok=True)
-    (repo_dir / ".ndf" / "backlog.json").write_text(json.dumps(decl, ensure_ascii=False))
-    fake.issue(1, milestone="01")
-    row = _est(1, 2)
-    row["ubv"]["impact"] = "機能"
-    got = run_issues("rank", "--repo", "acme/widgets", "--scores", _scores(tmp_path / "s.json", [row]))
-    assert got["status"] == "ok" and got["metrics"]["excluded"] == []
-
-
-def test_custom_scale_without_harm_guide_ranks_with_a_warning_and_a_written_guide_off_scale_is_invalid(
-    repo_dir, fake, run_issues, tmp_path
-):
-    custom = {"scale": [1, 2, 4, 8, 16], "dependents_steps": [[0, 1]], "auto_threshold": 8, "large_min_size": 8}
-    (repo_dir / ".ndf").mkdir(exist_ok=True)
-    (repo_dir / ".ndf" / "backlog.json").write_text(json.dumps(custom))
-    fake.issue(1, milestone="01")
-    row = _est(1, 16)
-    row["ubv"]["impact"] = "表示"
-    scores = _scores(tmp_path / "s.json", [row])
-    got = run_issues("rank", "--repo", "acme/widgets", "--scores", scores)
-    assert got["status"] == "ok" and len(got["warnings"]) == 1 and "harm_guide" in got["warnings"][0]
-    (repo_dir / ".ndf" / "backlog.json").write_text(json.dumps({**custom, "harm_guide": {"全体": [13, 20]}}, ensure_ascii=False))
-    bad = run_issues("rank", "--repo", "acme/widgets", "--scores", scores)
-    assert bad["status"] == "stopped" and bad["cause"]["kind"] == "invalid"
-
-
 def test_reasons_and_impact_stay_in_the_record_and_the_next_run_checks_them(repo_dir, fake, run_issues, tmp_path):
     # #3854 の条件 5: 記録（estimates.json）が根拠と区分を持ち、次の回に記録から採った見積も帯で確かめる
     fake.issue(1, milestone="01")
@@ -381,10 +348,10 @@ def test_reasons_and_impact_stay_in_the_record_and_the_next_run_checks_them(repo
     assert kept["ubv"] == {"step": 5, "why": "#1 の根拠", "impact": "機能"} and kept["tc"]["why"] == "#1 の根拠"
     again = run_issues("rank", "--repo", "acme/widgets")
     assert again["status"] == "ok" and again["metrics"]["restored"] == []
-    (repo_dir / ".ndf").mkdir(exist_ok=True)
-    (repo_dir / ".ndf" / "backlog.json").write_text(json.dumps({"harm_guide": {"機能": [8, 13]}}, ensure_ascii=False))
+    kept["ubv"]["impact"] = "全体"
+    (_sd(repo_dir) / "estimates.json").write_text(json.dumps({"1": kept}, ensure_ascii=False))
     out = run_issues("rank", "--repo", "acme/widgets")
-    assert out["status"] == "stopped" and "帯 8〜13 の外" in out["metrics"]["excluded"][0]["reason"]
+    assert out["status"] == "stopped" and "帯 13〜20 の外" in out["metrics"]["excluded"][0]["reason"]
 
 
 def test_diff_rank_leaves_issues_before_the_since_ref_for_the_review(repo_dir, fake, git_in, run_issues, tmp_path):

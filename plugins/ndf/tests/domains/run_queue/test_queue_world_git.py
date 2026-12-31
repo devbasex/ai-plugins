@@ -101,19 +101,29 @@ def test_バージョンを出す範囲は最後のタグから_タグが無け�
 
 
 @pytest.mark.parametrize(
-    ("hours", "labels", "blocking", "held"),
+    ("queue", "hours", "labels", "blocking", "held"),
     [
-        (1, [], 0, True),
-        (3, [], 0, False),  # 既定の 2 時間を過ぎた
-        (1, ["ndf: from o/consumer"], 0, False),  # 利用先が起票した直し
-        (1, ["ndf: from o/r"], 0, True),  # 自分のリポジトリが起票した直しは利用先を待たせない
-        (1, [], 1, False),  # 利用先の Issue が blocked by で待つ直し
+        ({}, 1, [], 0, True),
+        ({}, 3, [], 0, False),  # 既定の 2 時間を過ぎた
+        ({"patch_interval_hours": 0}, 1, [], 0, False),  # 0 なら待たない（#7830）
+        ({}, 1, ["ndf: from o/consumer"], 0, False),  # 利用先が起票した直し
+        ({}, 1, ["ndf: from o/r"], 0, True),  # 自分のリポジトリが起票した直しは利用先を待たせない
+        ({}, 1, [], 1, False),  # 利用先の Issue が blocked by で待つ直し
     ],
 )
 def test_自動の_PATCH_は前のバージョンから間隔の内は待たせ_利用先が待っている直しがあれば待たせない(
-    repo: tuple[Path, str, str], monkeypatch: pytest.MonkeyPatch, hours: int, labels: list[str], blocking: int, held: bool
+    repo: tuple[Path, str, str],
+    monkeypatch: pytest.MonkeyPatch,
+    queue: dict[str, int],
+    hours: int,
+    labels: list[str],
+    blocking: int,
+    held: bool,
 ) -> None:
     main, _first, _head = repo
+    settings_file = main / ".ndf" / "release.json"
+    settings_file.parent.mkdir(exist_ok=True)
+    settings_file.write_text(json.dumps({"version": 1, "queue": queue}), encoding="utf-8")
     writer = main.parent / "writer"
     (writer / "b.py").write_text("1\n")
     monkeypatch.setenv("GIT_COMMITTER_DATE", (datetime.now(timezone.utc) - timedelta(hours=hours)).isoformat())

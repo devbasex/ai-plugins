@@ -25,6 +25,7 @@ def row(owner: str, service: Optional[str] = None, **more: Any) -> dict[str, Any
     return {"owner": owner, "service": service, "reason": "理由", "at": ago(1), "last": None, "overdue": False, "uncovered": [], **more}
 
 
+STATE: dict[str, Any] = {"repos": {}}
 OWNERS = {"npm": row("service", "Dependabot"), "python": row("supervisor"), "docker": row("excluded", "Dependabot")}
 
 
@@ -56,32 +57,32 @@ def _age(entry: dict[str, Any], hours: float) -> None:
 def test_前に見てから_6_時間たつまでは見ず_落ちた_PR_を重ねずに計画へ足す() -> None:
     failed = [{"pr": 70, "why": "落ちた"}, {"pr": 71, "why": "落ちた"}]
     world, entry = Watching(Look(OWNERS, [], failed), Look(OWNERS, [], failed)), _entry(planned_pulls=[{"pr": 71, "why": "棚卸し"}])
-    dependency_patrol.observe_dependencies(world, MAIN, entry)
+    dependency_patrol.observe_dependencies(world, STATE, MAIN, entry)
     assert [(p["pr"], p["why"]) for p in entry["planned_pulls"]] == [(71, "棚卸し"), (70, "落ちた")]
     _age(entry, 5.9)
-    dependency_patrol.observe_dependencies(world, MAIN, entry)
+    dependency_patrol.observe_dependencies(world, STATE, MAIN, entry)
     assert world.looks == 1
     _age(entry, 6.1)
-    dependency_patrol.observe_dependencies(world, MAIN, entry)
+    dependency_patrol.observe_dependencies(world, STATE, MAIN, entry)
     assert world.looks == 2 and len(entry["planned_pulls"]) == 2
 
 
 def test_止めたリポジトリでは見ず_中断と計画から外す途中では新しく見ない() -> None:
     world, entry = Watching(on=False), _entry(dependencies={"at": ago(9), "owners": OWNERS, "tell": [], "error": None})
-    dependency_patrol.observe_dependencies(Watching(), MAIN, entry, paused=True)
-    dependency_patrol.observe_dependencies(Watching(), MAIN, {**entry, "leaving": True})
-    dependency_patrol.observe_dependencies(world, MAIN, entry)
+    dependency_patrol.observe_dependencies(Watching(), STATE, MAIN, entry, paused=True)
+    dependency_patrol.observe_dependencies(Watching(), STATE, MAIN, {**entry, "leaving": True})
+    dependency_patrol.observe_dependencies(world, STATE, MAIN, entry)
     assert (world.looks, entry["dependencies"]) == (0, None)
 
 
 def test_読めなくても計画を止めず_前の担当と理由を残して次の間隔で見直す() -> None:
     world, entry = Watching(Look(OWNERS, [], []), RuntimeError("届かない"), Look(OWNERS, [], [])), _entry()
-    dependency_patrol.observe_dependencies(world, MAIN, entry)
+    dependency_patrol.observe_dependencies(world, STATE, MAIN, entry)
     _age(entry, 7)
-    dependency_patrol.observe_dependencies(world, MAIN, entry)
+    dependency_patrol.observe_dependencies(world, STATE, MAIN, entry)
     assert entry["dependencies"]["owners"] == OWNERS and "届かない" in entry["dependencies"]["error"]
     _age(entry, 7)
-    dependency_patrol.observe_dependencies(world, MAIN, entry)
+    dependency_patrol.observe_dependencies(world, STATE, MAIN, entry)
     assert entry["dependencies"]["error"] is None
 
 
@@ -89,7 +90,7 @@ def test_人が外した種類を_1_回だけ知らせる() -> None:
     world, entry = Watching(Look(OWNERS, ["docker"], []), Look(OWNERS, [], [])), _entry()
     state = {**shape.initial(), "repos": {MAIN: entry}}
     for _look in range(2):
-        dependency_patrol.observe_dependencies(world, MAIN, entry)
+        dependency_patrol.observe_dependencies(world, STATE, MAIN, entry)
         notices.notify_people(world, state, None)
         notices.notify_people(world, state, None)
         _age(entry, 7)
@@ -265,7 +266,9 @@ def test_GitHub_を読めない回は_前の担当のままにする(mains: tupl
     assert "GitHub を読めない" in after.owners["npm"]["reason"] and (after.tell, after.failed) == ([], [])
 
 
-def test_設定を足さなくても見て_false_を書くかサブリポジトリなら見ない(mains: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch) -> None:
+def test_設定を足さなくても見て_false_を書くか_メインの設定で決まるサブリポジトリなら自分では決めない(
+    mains: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
     main, ops = mains[0], Ops(None)
     assert ops.watches_dependencies(str(main))
     with monkeypatch.context() as patched:

@@ -20,34 +20,33 @@
       ],
       "description": "設定の形のバージョン。読み手は知らないバージョンを読まない"
     },
-    "format": {
-      "type": "string",
-      "description": "SSOT の形",
-      "enum": [
-        "json"
-      ],
-      "default": "json"
-    },
     "source": {
       "type": "string",
-      "description": "用語集の SSOT のパス（リポジトリの根から）"
+      "description": "用語集の SSOT のパス（リポジトリの根から）",
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "terms_dir": {
       "type": "string",
-      "description": "語の断片（*.json。1 語 1 ファイルで、中身は SSOT の terms の 1 件と同じ形）の保存先。SSOT の語の後に名前の順で足して読む。省くと SSOT だけを読む"
+      "description": "語の断片（*.json。1 語 1 ファイルで、中身は SSOT の terms の 1 件と同じ形）の保存先。SSOT の語の後に名前の順で足して読む。省くと SSOT だけを読む",
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "document": {
       "type": "string",
-      "description": "生成する索引の文書のパス"
+      "description": "生成する索引の文書のパス",
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "document_dir": {
       "type": "string",
-      "description": "領域ごとに分けて生成する文書の保存先"
-    },
-    "max_lines": {
-      "type": "integer",
-      "description": "生成する文書 1 本の行数の上限",
-      "minimum": 1
+      "description": "領域ごとに分けて生成する文書の保存先",
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "check": {
       "type": "object",
@@ -58,6 +57,9 @@
           "description": "語を照らす文書の glob",
           "items": {
             "type": "string"
+          },
+          "x-ndf": {
+            "public": "fact"
           }
         },
         "term_sections": {
@@ -65,6 +67,9 @@
           "description": "用語のセクションの見出し",
           "items": {
             "type": "string"
+          },
+          "x-ndf": {
+            "public": "fact"
           }
         },
         "source_paths": {
@@ -72,6 +77,9 @@
           "description": "語の出所として読む文書の glob",
           "items": {
             "type": "string"
+          },
+          "x-ndf": {
+            "public": "fact"
           }
         },
         "banned": {
@@ -83,6 +91,9 @@
               "description": "使わない語",
               "items": {
                 "type": "string"
+              },
+              "x-ndf": {
+                "public": "fact"
               }
             },
             "paths": {
@@ -90,6 +101,9 @@
               "description": "照らす glob",
               "items": {
                 "type": "string"
+              },
+              "x-ndf": {
+                "public": "fact"
               }
             },
             "exclude": {
@@ -97,6 +111,9 @@
               "description": "外す glob",
               "items": {
                 "type": "string"
+              },
+              "x-ndf": {
+                "public": "fact"
               }
             },
             "migrating": {
@@ -104,6 +121,9 @@
               "description": "移行中の廃止した語。既存の用例が多く、すぐには書き換えられない語を書く。ndf check の禁止語の検査は、この語を行ごとに落とさず、出現の件数が基準より増えたときに落とす。書いた語と同じ語だけが対象で、その語を含む別の廃止した語は行ごとに落とす",
               "items": {
                 "type": "string"
+              },
+              "x-ndf": {
+                "public": "fact"
               }
             }
           },
@@ -127,7 +147,6 @@
   "examples": [
     {
       "version": 1,
-      "format": "json",
       "source": "docs/glossary/glossary.json",
       "document": "docs/glossary.md"
     }

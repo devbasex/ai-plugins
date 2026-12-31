@@ -1,7 +1,7 @@
 """用語集の文書を書く口（`render`・`render --check`）と、意味の説明・出所の検査の口（N8a・#1616・fix:3190・#5780）。
 
 保存先は用語集の設定（表 ndf-files の glossary の行）から読む。設定の `document` は索引のパス、`document_dir` は
-コンテキストごとのファイルの保存先、`max_lines` は 1 ファイルの上限の行数。無ければ既定を使う。
+コンテキストごとのファイルの保存先（無ければ `document` から決める）。1 ファイルの上限の行数は NDF が決める（`MAX_LINES`）。
 
 設定に `terms_dir` があれば、SSOT の `terms` の後に、そのディレクトリの語の断片（`*.json`。1 語 1 ファイル）を名前の順に足して読む。
 並行する Issue が同じファイルの末尾へ語を足して衝突しないようにするため（#6088）。
@@ -23,7 +23,7 @@ from ndf.contracts import limits
 from ndf.domains.records import doc_parts, files, jsonfile
 from ndf.domains.records import glossary_decide as gd
 
-# 設定に max_lines が無いときの 1 ファイルの上限の行数の方針（contracts/limits/）
+# 1 ファイルの上限の行数の方針（contracts/limits/）
 MAX_LINES = "glossary.max-lines"
 
 
@@ -56,9 +56,8 @@ def layout_from_settings(raw: Any) -> gd.Layout:
     # document_dir が無ければ索引のパスから拡張子を除いたディレクトリ
     default_dir = str(Path(document).with_suffix(""))
     document_dir = raw["document_dir"] if isinstance(raw.get("document_dir"), str) else default_dir
-    max_lines = raw["max_lines"] if isinstance(raw.get("max_lines"), int) else int(limits.value(MAX_LINES, "count"))
     terms_dir = raw["terms_dir"] if isinstance(raw.get("terms_dir"), str) else ""
-    return gd.Layout(raw["source"], document, document_dir, max_lines, terms_dir)
+    return gd.Layout(raw["source"], document, document_dir, int(limits.value(MAX_LINES, "count")), terms_dir)
 
 
 def load(root: Path, lay: gd.Layout) -> dict[str, Any]:

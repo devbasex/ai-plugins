@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -18,10 +19,16 @@ from ._admission_case import Case, make_case
 def _close_dbos() -> Iterator[None]:
     """DBOS を閉じる。開いたままだと、裏のスレッドが同じプロセスの後のテストの中で動き続け、差し替えた `time.sleep` を呼んで落とす（#7817）。
 
-    DBOS のログのハンドラは最初の起動のときの標準エラーを持ち続けるので、`capsys` が閉じた出力先も次のテストへ渡さない。"""
+    DBOS のログのハンドラは最初の起動のときの標準エラーを持ち続けるので、`capsys` が閉じた出力先も次のテストへ渡さない。
+    `stop_dbos` は呼び手が直接呼んだ周を待たないので、計画を回したままのスレッドを残したテストは、次のテストを壊す前にここで落とす（#7835）。"""
+    before = set(threading.enumerate())
     yield
     stop_dbos()
     logging.getLogger("dbos").handlers.clear()
+    left = [t for t in threading.enumerate() if t not in before]
+    for thread in left:
+        thread.join(5)  # 終わりかけのスレッドは待つ
+    assert [t.name for t in left if t.is_alive()] == [], "テストがスレッドを残した"
 
 
 @pytest.fixture(autouse=True)

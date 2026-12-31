@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -12,10 +13,14 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
+from ndf import contracts
 from ndf.contracts import result
 from ndf.core import places
-from ndf.domains.ask import store
+from ndf.domains.ask import cli as ask_cli
+from ndf.domains.ask import shape as ask_shape
+from ndf.domains.ask import store, window
 from ndf.domains.queue import (
+    asked_issue,
     events,
     plan,
     shape,
@@ -316,6 +321,81 @@ def test_終わった棚卸しの結果を出力から読み_落ちたら標準�
 # --- 人の判断待ちの質問（`ndf ask`） ---------------------------------------------------------
 
 
+ROW = {"issue": 12, "action": "やらない", "reason": "目的が無くなった", "depth": "review"}
+LINK = "https://github.com/o/r/issues/12"
+
+
+def _answer(folder: Path, ident: str, option: str) -> None:
+    store.settle(folder, ident, store.ANSWERED, {"option": option, "note": None, "by": "オーナー"})
+
+
+def _revise_title(ident: str, title: str, monkeypatch: pytest.MonkeyPatch, main: Path) -> None:
+    """`ndf ask revise` で題だけを直す。"""
+    monkeypatch.chdir(main)
+    (main / "r.json").write_text(json.dumps({"question": title}, ensure_ascii=False), encoding="utf-8")
+    argv = ["revise", ident, "--reason", "題だけでは話が分からないため", "--language", "ja", "--file", "r.json"]
+    assert ask_cli.main(argv) == 0
+
+
+def _keep_old(main: Path, **more: Any) -> str:
+    """`about_issue` も 3 つの欄も無い前の形の棚卸しの質問を残す。"""
+    asked = stocktake_asks.stocktake_question(ROW, LINK, "#12")
+    old = {k: v for k, v in asked.items() if k not in ("premise", "problem", "to_decide")}
+    old |= {"question": "#12 をやらないにするか", "background": "見直しの話", "blocked": "反映しない", **more}
+    return str(window.put_question(old, main, main)["id"])
+
+
+RETITLED = ["古い画面を残すのをやめてよいか", "#99『別の画面』と一緒に、古い画面を閉じてよいか"]
+
+
+@pytest.mark.parametrize("title", RETITLED, ids=["番号の無い題", "別の番号で始まる題"])
+@pytest.mark.parametrize("form", ["今の形", "前の形", "受け付けの欄を持つ前の形"])
+def test_題を直した後に承認しても_元の_Issue_に_1_回だけ渡り_待つ間は同じ質問が重ねて出ない(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, form: str, title: str
+) -> None:
+    monkeypatch.delenv("NDF_ASK_SCREEN", raising=False)
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    main, folder = str(tmp_path), places.prepare("ndf-ask", tmp_path)
+    if form == "今の形":
+        assert stocktake_asks.keep_stocktake_question(main, ROW, LINK)
+        (asked,) = store.questions(folder, True)
+        ident = asked["id"]
+        assert contracts.schema_errors(asked, ask_shape.SCHEMA) == []
+    else:
+        sent = {"question": "#99 の話", "intake": {"state": "forwarded", "issue": 12, "gate": False}}
+        ident = _keep_old(tmp_path, **(sent if form == "受け付けの欄を持つ前の形" else {}))
+    _revise_title(ident, title, monkeypatch, tmp_path)
+    assert store.present_question(folder, ident)["question"] == title
+    assert not stocktake_asks.keep_stocktake_question(main, ROW, LINK)
+    assert stocktake_asks.keep_stocktake_question(main, {**ROW, "action": "後ろ倒し"}, LINK)  # 違う扱いは別の質問
+    _answer(folder, ident, stocktake_asks.APPROVE)
+    assert stocktake_asks.take_approved(main) == [12]
+    assert stocktake_asks.take_approved(main) == []
+
+
+def test_承認を渡す_Issue_は_ndf_ask_revise_で直せない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    assert stocktake_asks.keep_stocktake_question(str(tmp_path), ROW, LINK)
+    folder = places.prepare("ndf-ask", tmp_path)
+    (asked,) = store.questions(folder, True)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("NDF_ASK_SCREEN", raising=False)
+    (tmp_path / "r.json").write_text('{"about_issue": 13}', encoding="utf-8")
+    ask_cli.main(["revise", asked["id"], "--reason", "番号を直すため", "--language", "ja", "--file", "r.json"])
+    assert store.questions(folder, True) == [asked]
+
+
+@pytest.mark.parametrize(
+    ("action", "treated"),
+    [("やらない", "やらないことにして閉じて"), ("前倒し", "直近のマイルストーンへ"), ("後ろ倒し", "次のマイルストーンへ")],
+)
+def test_棚卸しの質問の題は_見直しの話と_Issue_の番号と題と_決める扱いを_1_文で言う(action: str, treated: str) -> None:
+    issue = asked_issue.AskedIssue("古い画面を消す", None)
+    title = stocktake_asks.stocktake_question({**ROW, "action": action}, LINK, "#12", issue)["question"]
+    assert title.startswith("残っている Issue の見直しで、") and title.endswith("よいか")
+    assert "#12『古い画面を消す』" in title and treated in title and "。" not in title
+
+
 def test_人の判断待ちは_1_件ずつ質問にし_同じ質問を_2_度出さず_承認は次の棚卸しへ_1_回だけ渡す(tmp_path: Path) -> None:
     main = str(tmp_path)
     row = {"issue": 12, "action": "やらない", "reason": "目的が無くなった", "depth": "review"}
@@ -324,14 +404,10 @@ def test_人の判断待ちは_1_件ずつ質問にし_同じ質問を_2_度出�
     assert not stocktake_asks.keep_stocktake_question(main, row, link)
     assert stocktake_asks.keep_stocktake_question(main, {**row, "issue": 13}, link.replace("12", "13"))
     folder = places.prepare("ndf-ask", tmp_path)
-    asked = {q["question"]: q for q in store.questions(folder, True)}
-    assert set(asked) == {"#12 をやらないにするか", "#13 をやらないにするか"}
-    store.settle(
-        folder, asked["#12 をやらないにするか"]["id"], store.ANSWERED, {"option": stocktake_asks.APPROVE, "note": None, "by": "オーナー"}
-    )
-    store.settle(
-        folder, asked["#13 をやらないにするか"]["id"], store.ANSWERED, {"option": stocktake_asks.REJECT, "note": None, "by": "オーナー"}
-    )
+    asked = {q["about_issue"]: q["id"] for q in store.questions(folder, True)}
+    assert set(asked) == {12, 13}
+    _answer(folder, asked[12], stocktake_asks.APPROVE)
+    _answer(folder, asked[13], stocktake_asks.REJECT)
     assert stocktake_asks.take_approved(main) == [12]
     assert stocktake_asks.take_approved(main) == []  # 渡した回答は次から渡さない
 

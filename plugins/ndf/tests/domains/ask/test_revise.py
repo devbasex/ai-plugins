@@ -153,17 +153,16 @@ def test_短い_ID_が_2_つに当たれば_何も変えずに候補を返す(re
     "fields",
     [
         {"target": {**URL_TARGET, "place": "https://docs.example.com/other"}},
-        {"question": "環境を消すか"},
         {"source": "ndf-ask:legal"},
         {"asks_for": "work"},
         {"options": [{"label": "増やす", "changes": "x が増える"}, CHOICE["options"][1]]},
         {"options": CHOICE["options"][:1]},
         {"options": [*CHOICE["options"], {"label": "後で", "changes": "来月に決める"}]},
-        {"background": "直してよい背景", "question": "環境を消すか"},
+        {"background": "直してよい背景", "source": "ndf-ask:legal"},
     ],
-    ids=["対象", "質問の文", "区分", "頼んでいること", "選択肢の名前", "選択肢を減らす", "選択肢を足す", "直せる項目と一緒"],
+    ids=["対象", "区分", "頼んでいること", "選択肢の名前", "選択肢を減らす", "選択肢を足す", "直せる項目と一緒"],
 )
-def test_対象と質問の文と選択肢の名前と数は_どの質問でも変えられない(
+def test_対象と区分と選択肢の名前と数は_どの質問でも変えられない(
     repo: Path, capsys: pytest.CaptureFixture[str], given: dict[str, Any], fields: dict[str, Any]
 ) -> None:
     got = _refused(capsys, repo, _open(capsys, given), **fields)
@@ -207,6 +206,37 @@ def test_承認の依頼と_NDF_が組んだ質問でも_背景の直しと材�
     assert ([m["title"] for m in row["materials"]], row["findings"][-1]) == (["費用の表", "足した表"], "足した事実")
 
 
+# 種類 → 題を直せる質問かリクエストと、題の項目
+TITLED: dict[str, tuple[dict[str, Any], str]] = {
+    "選択": (CHOICE, "question"),
+    "承認の依頼": (APPROVAL, "question"),
+    "検証リクエスト": (REQUEST, "title"),
+}
+
+
+@pytest.mark.parametrize(("given", "name"), TITLED.values(), ids=TITLED)
+def test_題を直しても_ID_は変わらず_前の題が経緯に残る(
+    repo: Path, capsys: pytest.CaptureFixture[str], given: dict[str, Any], name: str
+) -> None:
+    ident = _open(capsys, given)
+    got = _revise(capsys, ident, "題だけでは話が分からないため", **{name: "検索の画面を確かめる環境の題"})
+    assert (got["status"], got["items"][0]["id"]) == ("ok", ident), got["summary"]
+    shown = _run(capsys, "show", ident)
+    head, history = shown["summary"].split("直した経緯")
+    assert "検索の画面を確かめる環境の題" in head.splitlines()[0]
+    assert "検索の画面を確かめる環境の題" in shown["items"][0]["question"]
+    assert given[name] not in head
+    assert "題だけでは話が分からないため" in history and f"{name}（前）: {given[name]}" in history
+    assert contracts.schema_errors(shown["items"][0], shape.SCHEMA) == []
+
+
+@pytest.mark.parametrize("more", BUILT.values(), ids=BUILT)
+def test_NDF_が組んだ承認の依頼の題も直せる(repo: Path, capsys: pytest.CaptureFixture[str], more: dict[str, Any]) -> None:
+    ident = _keep(repo, **more)
+    got = _revise(capsys, ident, question="負荷の確かめのために、有料の環境を足してよいか")
+    assert (got["status"], got["items"][0]["id"]) == ("ok", ident), got["summary"]
+
+
 def test_会話が出した選択の質問は_すぐ起きることと推奨と資料も直せる(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     ident = _open(capsys, CHOICE)
     got = _revise(capsys, ident, **{k: v for name in ("すぐ起きること", "推奨", "資料を替える") for k, v in STRICT[name].items()})
@@ -233,7 +263,6 @@ def test_取り返しのつかない操作の許しは_資料を足すだけで�
 @pytest.mark.parametrize(
     "fields",
     [
-        {"title": "別の題"},
         {"target": {**REQUEST["target"], "ref": "#13"}},
         {"condition": "別の条件"},
         {"operation_steps": [2]},
@@ -243,7 +272,7 @@ def test_取り返しのつかない操作の許しは_資料を足すだけで�
         {"materials": [MORE]},
         {"materials": [{**KEPT_MATERIAL, "title": "別の表"}, MORE]},
     ],
-    ids=["題", "対象", "条件", "操作の手順", "受け入れテスト", "すぐ起きること", "手順の数", "資料を消す", "資料を替える"],
+    ids=["対象", "条件", "操作の手順", "受け入れテスト", "すぐ起きること", "手順の数", "資料を消す", "資料を替える"],
 )
 def test_検証リクエストの_確かめる中身と手順の数と今ある資料は変えられない(
     repo: Path, capsys: pytest.CaptureFixture[str], fields: dict[str, Any]
@@ -301,7 +330,7 @@ def _places(got: dict[str, Any]) -> list[tuple[str, str]]:
     return [(row["kind"], row["name"]) for row in got["items"]]
 
 
-FIXED_QUESTION = ("unchangeable", "question")
+FIXED_SOURCE = ("unchangeable", "source")
 HISTORY = ("history", "background")
 
 
@@ -309,13 +338,13 @@ HISTORY = ("history", "background")
 @pytest.mark.parametrize(
     ("given", "more", "expected"),
     [
-        (APPROVAL, {}, [FIXED_QUESTION, ("unchangeable", "materials/0"), ("unopenable", "materials/2"), HISTORY]),
+        (APPROVAL, {}, [FIXED_SOURCE, ("unchangeable", "materials/0"), ("unopenable", "materials/2"), HISTORY]),
         (
             CHOICE,
             {"options": [{"label": "増やす", "changes": "x が増える"}, CHOICE["options"][1]]},
-            [FIXED_QUESTION, ("unchangeable", "options"), ("unopenable", "materials/1"), HISTORY],
+            [FIXED_SOURCE, ("unchangeable", "options"), ("unopenable", "materials/1"), HISTORY],
         ),
-        (APPROVAL, {"blocked": ""}, [FIXED_QUESTION, ("missing", "blocked"), HISTORY]),
+        (APPROVAL, {"blocked": ""}, [FIXED_SOURCE, ("missing", "blocked"), HISTORY]),
     ],
     ids=["今ある資料を替える", "選択肢の名前", "形の誤り"],
 )
@@ -323,7 +352,7 @@ def test_誤りは_種類が混ざっても決まった順でまとめて返す(
     repo: Path, capsys: pytest.CaptureFixture[str], given: dict[str, Any], more: dict[str, Any], expected: list[tuple[str, str]]
 ) -> None:
     missing = {"kind": "github", "place": "o/r#404", "title": "無い Issue"}
-    mixed = {"question": "環境を消すか", "background": "前回の件の続き", "materials": [MORE, missing], **more}
+    mixed = {"source": "ndf-ask:legal", "background": "前回の件の続き", "materials": [MORE, missing], **more}
     assert _places(_refused(capsys, repo, _open(capsys, given), **mixed)) == expected
 
 

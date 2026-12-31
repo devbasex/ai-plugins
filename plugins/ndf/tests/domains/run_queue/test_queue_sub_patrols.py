@@ -15,7 +15,7 @@ from ndf.contracts import limits, result
 from ndf.core.settings import SettingsError
 from ndf.domains.queue import filed, shape, sub_patrols
 from ndf.domains.queue.scope import INSIDE, SCOPE
-from ndf.domains.queue.sub_patrols import DEBT, DISCOVER, DOCS, HEALTH, KINDS, OFF, SAME_AS_MAIN, STOCKTAKE, Patrol
+from ndf.domains.queue.sub_patrols import DEBT, DEPENDENCIES, DISCOVER, DOCS, HEALTH, KINDS, OFF, SAME_AS_MAIN, STOCKTAKE, Patrol
 from ndf.domains.run import need_reason
 from ndf.domains.settings import write
 
@@ -81,6 +81,7 @@ def test_1_つだけ選んだ種類だけが動き_頻度はサブリポジト�
         HEALTH: {"interval_seconds": limits.value("queue.health", "interval")},
         STOCKTAKE: {"interval_seconds": WEEK},
         DOCS: {"changed_lines": limits.value("queue.doc-patrol", "changed")},
+        DEPENDENCIES: {"interval_seconds": limits.value("queue.dependency-owner", "interval")},
     }
     assert found[kind].frequency == expected[kind]
 
@@ -160,6 +161,7 @@ def test_同じ設定を持つ別の_clone_でも同じ種類と頻度になる(
         ({TOOL: {DISCOVER: {"interval_seconds": -1}}}, ("example/tool/discover/interval_seconds", "-1")),
         ({TOOL: {DEBT: {"days": "7"}}}, ("example/tool/debt/days", "'7'")),
         ({TOOL: {DEBT: {"changed_lines": 7}}}, ("example/tool/debt", "changed_lines")),
+        ({TOOL: {DEPENDENCIES: {"interval_seconds": 60}}}, ("example/tool/dependencies", "interval_seconds")),
         ({TOOL: {DOCS: {"changed_lines": 0}}}, ("example/tool/docs/changed_lines", "0")),
         ({TOOL: "same"}, ("example/tool", SAME_AS_MAIN)),
         ({"tool": {}}, ("tool",)),

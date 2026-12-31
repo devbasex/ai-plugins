@@ -18,6 +18,8 @@ from settings_records import records
 from ndf import cli, identity
 from ndf.contracts import causes, result
 from ndf.core import settings as core
+from ndf.core import upgrades
+from ndf.domains.settings import upgrades as settings_upgrades
 
 SECRET = "ghp_" + "a" * 36
 
@@ -214,9 +216,9 @@ def test_書いてある値が外した時点の既定と同じかを示す(worl
     assert ("書いてある値は、外した時点の既定と同じ" in world.reason()) is same
 
 
-# --- 実際に外したキー（#7758・#7759）---
+# --- 実際に外したキー（#7758・#7759・#7760）---
 
-INTERNAL, CONSTANT = "NDF が内部で決める値にした", "値を固定した"
+INTERNAL, CONSTANT, UNUSED = "NDF が内部で決める値にした", "値を固定した", "読む所が無かった"
 TAKEN = {  # キー → （外した理由の文, 外した時点の既定）
     "queue.discover_min_seconds": (INTERNAL, 21600),
     "queue.history_days": (INTERNAL, 90),
@@ -244,14 +246,38 @@ TAKEN = {  # キー → （外した理由の文, 外した時点の既定）
     "release.queue.elapsed_hours": (INTERNAL, 24),
     "release.queue.merged_pulls": (INTERNAL, 10),
     "release.queue.same_failures": (INTERNAL, 3),
+    "backlog.dependents_steps": (CONSTANT, [[0, 1], [1, 5], [2, 8], [3, 13], [5, 20]]),
+    "backlog.harm_guide": (CONSTANT, {"全体": [13, 20], "機能": [5, 8], "表示": [2, 3], "なし": [1, 1]}),
+    "backlog.large_min_size": (CONSTANT, None),
+    "backlog.large_slot_ratio": (CONSTANT, 0.5),
+    "backlog.margin_steps": (CONSTANT, 1),
+    "backlog.scale": (CONSTANT, [1, 2, 3, 5, 8, 13, 20]),
+    "backlog.size_exponent": (CONSTANT, 0.3),
+    "estimate.allocation_minutes": (UNUSED, None),
+    "estimate.records_dir": (UNUSED, None),
+    "estimate.scale": (CONSTANT, None),
+    "glossary.format": (UNUSED, "json"),
+    "glossary.max_lines": (INTERNAL, None),
+    "review.fixer_sessions": (UNUSED, False),
+    "review.limits": (UNUSED, None),  # 5 個のキーを親ごと 1 行にした
 }
+# 親ごと 1 行にした `review.limits` の下のキー
+LIMITS = [f"review.limits.{name}" for name in ("code_rounds", "design_rounds", "extension_rounds", "seconds", "usd")]
+EACH_KEY = [*(key for key in TAKEN if key != "review.limits"), *LIMITS]
+
+
+def test_外したのは全部で_44_個で_分け方の数も設計のとおり() -> None:
+    """作り物の行を足す `world` を使わず、配る表だけを見る。"""
+    assert core.gone_keys().keys() == TAKEN.keys() and len(EACH_KEY) == 44
+    reasons = [reason for reason, _then in TAKEN.values()]
+    assert (reasons.count(INTERNAL), reasons.count(CONSTANT)) == (20, 15)
 
 
 def test_外したキーは_一覧にもスキーマにも文書にも出ない(world: World) -> None:
     shown = {i["key"] for i in world.ndf("settings", "schema")["items"]}
-    assert "queue.concurrency" in shown and not TAKEN.keys() & {*core.definitions(), *shown}
+    assert "queue.concurrency" in shown and not {*TAKEN, *EACH_KEY} & {*core.definitions(), *shown}
     page = (identity.ROOT / "docs/contracts/ndf-settings.md").read_text(encoding="utf-8")
-    assert "`queue.concurrency`" in page and [key for key in TAKEN if f"`{key}`" in page] == []
+    assert "`queue.concurrency`" in page and [key for key in (*TAKEN, *EACH_KEY) if f"`{key}`" in page] == []
 
 
 @pytest.mark.parametrize("scope", ["repo", "pc"])
@@ -261,12 +287,17 @@ def test_外したキーのどれを書いても止まり_示したコマンド�
     data: Any = 12
     for name in reversed(found.pointer if scope == "repo" else key.split(".")):
         data = {name: data}
-    if scope == "repo" and key == "instructions.released.source":
-        data["released"]["pattern"] = "^v(?P<version>.+)$"  # 書かないと、消した後の設定がスキーマに合わない
-    write_settings(world.root / ".ndf" / found.file if scope == "repo" else world.path(scope), data)
+    if scope == "repo":  # 書かないと、消した後の設定がスキーマに合わない
+        if key == "instructions.released.source":
+            data["released"]["pattern"] = "^v(?P<version>.+)$"
+        if found.file == "review.json":
+            data["focus"] = []
+    path = write_settings(world.root / ".ndf" / found.file if scope == "repo" else world.path(scope), data)
+    if path.name == "estimate.json":
+        path.write_text(json.dumps(data), encoding="utf-8")  # このファイルのスキーマだけが version を持たない
     why, (reason, then) = world.reason(), TAKEN[key]
     assert f"{key}: 書いてある値は 12。{reason}" in why
-    assert ("既定は" not in why) if then is None else (f"外した時点の既定は {then}）" in why)
+    assert ("既定は" not in why) if then is None else (f"外した時点の既定は {json.dumps(then, ensure_ascii=False)}）" in why)
     (left,) = [i for i in world.ndf("settings", "list")["items"] if i["kind"] == "gone-setting"]
     assert left["key"] == key
     if scope == "repo":
@@ -276,3 +307,31 @@ def test_外したキーのどれを書いても止まり_示したコマンド�
         assert f"ndf settings unset {key} --scope pc" in why
         world.ndf("settings", "unset", key, "--scope", "pc")
     assert world.runs()
+
+
+@pytest.mark.parametrize("key", EACH_KEY)
+def test_外したキーのどれが残っていても_旧いキーを済みと記録したリポジトリに対応の項目が出る(world: World, key: str) -> None:
+    files = {d.file for d in core.definitions().values()}
+    top, *below = key.split(".")
+    own = f"{top}.json" in files
+    data: Any = 12
+    for name in reversed(below if own else [top, *below]):
+        data = {name: data}
+    write_settings(world.root / ".ndf" / (f"{top}.json" if own else core.SHARED_FILE), data)
+    write_settings(world.root / ".ndf" / "upgrades.json", {"items": {"old-keys": {"state": "done", "ndf_version": "12.10.0"}}})
+    shown = settings_upgrades.run(world.root, None, None, None, None)["items"]
+    states = {i["id"]: i["state"] for i in shown if i["kind"] == "upgrade"}
+    assert (states["old-keys"], states["gone-keys"]) == ("done", "open")
+
+
+def test_対応の項目は_44_個を対象にし_ndf_supervisor_が止まったときに打つコマンドを示す() -> None:
+    (item,) = [i for i in upgrades.all_items() if i.id == "gone-keys"]
+    assert f"設定 {len(EACH_KEY)} 個" in item.steps and item.approval
+    for command in (
+        "`ndf supervisor --status`",
+        "`ndf settings migrate --root <リポジトリ>`",
+        "`ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>`",
+        "`ndf settings unset <キー> --scope <スコープ>`",
+        "`ndf settings upgrades --root <リポジトリ> --done gone-keys`",
+    ):
+        assert command in item.steps

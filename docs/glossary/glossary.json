@@ -2940,7 +2940,7 @@
     {
       "term": "見積の段階",
       "context": "ndf-issue-upkeep",
-      "meaning": "遅延コストの 3 つの要素と大きさに付ける相対値。設定の尺度（既定は 1, 2, 3, 5, 8, 13, 20）の中から選ぶ。大きさは AI エージェントが実施したときの費用（所要時間・LLM の費用・変更量）で付け、人の工数では付けない",
+      "meaning": "遅延コストの 3 つの要素と大きさに付ける相対値。尺度（1, 2, 3, 5, 8, 13, 20）の中から選ぶ。大きさは AI エージェントが実施したときの費用（所要時間・LLM の費用・変更量）で付け、人の工数では付けない",
       "source": "plugins/ndf/skills/backlog-refinement/SKILL.md"
     },
     {
@@ -2982,7 +2982,7 @@
     {
       "term": "バックログの設定",
       "context": "ndf-issue-upkeep",
-      "meaning": "尺度・余白・自動の閾値・容量・被依存の対応表・ラベルの下限・大きさの指数・大きい Issue の閾値とスロットの割合・実害の目安・アンカーを持つ `.ndf/backlog.json`",
+      "meaning": "自動の閾値・容量・ラベルの下限・品質のクォータ・見直しの深さごとの時間と契機を持つ `.ndf/backlog.json`",
       "source": "plugins/ndf/skills/backlog-refinement/SKILL.md"
     },
     {
@@ -3000,7 +3000,7 @@
     {
       "term": "大きい Issue",
       "context": "ndf-issue-upkeep",
-      "meaning": "大きさの見積の段階が設定の閾値（既定は尺度の上から 2 番目。既定の尺度では 13）以上の Issue",
+      "meaning": "大きさの見積の段階が閾値（13）以上の Issue",
       "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-workflow-development-loop.md",
       "deprecated": [
         "大きい課題"
@@ -3033,7 +3033,7 @@
     {
       "term": "候補の上限",
       "context": "ndf-issue-upkeep",
-      "meaning": "1 回の棚卸しで区分を決める候補の数の上限。candidates の --limit、.ndf/backlog.json の candidate_limit、既定 10 の順に決まる",
+      "meaning": "1 回の棚卸しで区分を決める候補の数の上限。candidates の --limit で渡し、省けば 10",
       "source": "plugins/ndf/skills/backlog-refinement/SKILL.md"
     },
     {
@@ -4173,7 +4173,7 @@
     {
       "term": "通常ラウンド",
       "context": "ndf-cross-review",
-      "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの区分の中で --max-rounds まで回し、途中で止まった後の再開では残りを続けて回す。--max-rounds を省いたときの数は、プロジェクトの設定（`.ndf/review.json` の `limits.design_rounds`・`limits.code_rounds`）があればその値、無ければ既定（設計の PR は 5、ほかは 10）である。区分を渡さない起動は、区分名が記録されていないラウンドだけを数える",
+      "meaning": "cross-review のラウンドのうち、最初の起動から番号の順に回すもの。1 つの区分の中で --max-rounds まで回し、途中で止まった後の再開では残りを続けて回す。--max-rounds を省いたときの数は、設計の PR では 5、ほかでは 10 である。区分を渡さない起動は、区分名が記録されていないラウンドだけを数える",
       "source": "https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "normal"
     },
@@ -4193,7 +4193,7 @@
     {
       "term": "予備延長枠",
       "context": "ndf-cross-review",
-      "meaning": "cross-review の 1 つの区分で延長ラウンドを回せる数。基本の大きさ（既定は 15。プロジェクトの設定 `extension_rounds` で変えられる）に、その PR の承認ゲートの変更要求の回数を足した数である（足すのは、既定の区分で数えるときだけ）。区分の中で数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
+      "meaning": "cross-review の 1 つの区分で延長ラウンドを回せる数。基本の大きさ（15）に、その PR の承認ゲートの変更要求の回数を足した数である（足すのは、既定の区分で数えるときだけ）。区分の中で数え、再開でも掛け直しでも戻らない。使い切った後は、延長ラウンドを足さずに人へ戻す",
       "source": "https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/plugins/ndf/skills/cross-review/docs/03-rounds-and-tests.md",
       "code": "cross-review.extension-rounds"
     },

@@ -16,7 +16,6 @@ NDF（`ndf records glossary`・`ndf records spec`）はこの形でだけ読み�
 ```json
 {
   "version": 1,
-  "format": "json",
   "source": "docs/glossary/glossary.json",
   "document": "docs/glossary.md",
   "check": {
@@ -52,7 +51,6 @@ NDF（`ndf records glossary`・`ndf records spec`）はこの形でだけ読み�
 | 項目 | 型 | 空を許すか | 意味 |
 | --- | --- | --- | --- |
 | `version` | 整数 | 許さない | `1`。ほかの値は終了コード 2 |
-| `format` | 文字列 | 許さない | 用語集の形式。`json` だけ。ほかの値は終了コード 2 |
 | `source` | 文字列 | 許さない | 用語集のファイルのパス（リポジトリの根から） |
 | `terms_dir` | 文字列 | — | 省いてよい。語の断片の保存先。並行して語を足すプロジェクトでは、`source` へ足さずに `<terms_dir>/<語>.json` を 1 語 1 ファイルで足すと、マージで衝突しない。中身は `terms` の 1 件と同じ形の object |
 | `document` | 文字列 | 許さない | 人が読む文書のパス。追跡しないなら `.gitignore` に書く（`render --check` は無視されるファイルの古さを見ない） |
