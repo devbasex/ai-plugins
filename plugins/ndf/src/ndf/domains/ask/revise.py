@@ -10,6 +10,9 @@
 | 承認の依頼と、NDF が組んだ質問 | 背景・決めないと止まるもの・推奨が変わる条件 | 分かったこと・根拠・資料 |
 | ほか | 対象・質問の文・選択肢の名前と数のほか | — |
 
+依頼の 6 見出しの形（`is_headed`）では、「背景」「決めないと止まるもの」の代わりに `premise` と `problem` を直せる。「決めたいこと」は「ほか」の質問だけで
+直せる。前の形へは、「ほか」の質問だけが 3 つの欄をまとめて足せる（#7795）。
+
 直しは `revised-<n>.json` に 1 回ずつ残し、上書きしない。重ねるのは `files.viewed` である。
 """
 
@@ -36,7 +39,7 @@ from ndf.domains.ask import (
     window,
     wording,
 )
-from ndf.domains.ask.summary import ASKS_FOR, BACKGROUND, MATERIALS, TARGET
+from ndf.domains.ask.summary import ASKS_FOR, BACKGROUND, BLOCKED, MATERIALS, PREMISE, PROBLEM, REPLACED, SUBJECT, TARGET, is_headed
 
 FIXED = "unchangeable"  # 誤りの種類: 直せない項目か、足すだけの項目の消し替え
 _REASON = "--reason"
@@ -53,7 +56,7 @@ class _Scope(NamedTuple):
 
 
 _REQUEST = _Scope(frozenset((BACKGROUND, "why_you", "cost", "preparation", "steps", "rollback")), frozenset((MATERIALS,)))
-_APPROVAL = _Scope(frozenset((BACKGROUND, "blocked", "changes_if")), frozenset(("findings", "evidence", MATERIALS)))
+_APPROVAL = _Scope(frozenset((BACKGROUND, BLOCKED, "changes_if")), frozenset(("findings", "evidence", MATERIALS)))
 # どの質問でも直せない項目（選択肢の名前と数は `_changed_frame` が見る）
 _NEVER = frozenset((ASKS_FOR, TARGET, "question"))
 
@@ -94,6 +97,14 @@ def _is_built_by_ndf(question: Mapping[str, Any]) -> bool:
 
 
 def _revisable(question: Mapping[str, Any]) -> _Scope:
+    """直せる範囲。依頼の 6 見出しの形では、見せない前の形の欄の代わりに、`premise` と `problem` を直せる。"""
+    scope = _scope_by_kind(question)
+    if not is_headed(_revised_part(question)):
+        return scope
+    return scope._replace(edits=scope.edits - REPLACED | {PREMISE, PROBLEM})
+
+
+def _scope_by_kind(question: Mapping[str, Any]) -> _Scope:
     if question.get("kind") == verify.KIND:
         return _REQUEST
     is_choice = question.get(ASKS_FOR) == "choice" and not approval_proof.is_human_only(question)
@@ -135,7 +146,9 @@ def _unchangeable(given: Mapping[str, Any], allowed: frozenset[str]) -> list[dic
 def _misshapen(merged: Mapping[str, Any], fields: Mapping[str, Any]) -> list[dict[str, str]]:
     """直しを重ねた中身 `merged` の形の誤りのうち、この直しの項目 `fields` のもの。"""
     form = shape.REQUEST if verify.is_request(merged) else shape.INPUT
-    return [row for row in shape.problems(merged, form) if _item_of(row) in fields]
+    # 3 つの欄は一部だけでは出せないので、書かなかった欄も誤りにする
+    mine = {*fields, *(SUBJECT if any(name in fields for name in SUBJECT) else ())}
+    return [row for row in shape.problems(merged, form) if _item_of(row) in mine]
 
 
 def _wording_rows(

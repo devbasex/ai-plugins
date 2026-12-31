@@ -41,19 +41,24 @@
       }
     },
     "brief": {
-      "description": "依頼の 4 項目（頼んでいること・対象・背景・すぐ起きること）の見出しと中身。見せる順に並ぶ。承認の行の先頭にこのまま出す",
-      "type": "array",
-      "minItems": 4,
-      "maxItems": 4,
-      "items": {
-        "type": "object",
-        "required": ["name", "text"],
-        "additionalProperties": false,
-        "properties": {
-          "name": {"type": "string", "pattern": "\\S", "description": "見出し"},
-          "text": {"type": "string", "pattern": "\\S", "description": "中身。実物を読めなかった項目は、読めなかったと書く"}
+      "description": "承認の行の先頭に、このまま見せる順に出す見出しと中身。8 件の形は依頼の 6 見出し、4 件の形は依頼の 4 項目（頼んでいること・対象・背景・すぐ起きること）",
+      "oneOf": [
+        {"$ref": "../schemas/ask.schema.json#/$defs/brief"},
+        {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": {
+            "type": "object",
+            "required": ["name", "text"],
+            "additionalProperties": false,
+            "properties": {
+              "name": {"type": "string", "pattern": "\\S", "description": "見出し"},
+              "text": {"type": "string", "pattern": "\\S", "description": "中身。実物を読めなかった項目は、読めなかったと書く"}
+            }
+          }
         }
-      }
+      ]
     },
     "state": {
       "enum": ["known", "none", "unavailable"],

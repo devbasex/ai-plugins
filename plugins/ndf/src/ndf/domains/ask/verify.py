@@ -17,6 +17,7 @@ from typing import Any, Optional
 
 from ndf.core import tracker
 from ndf.domains.ask.files import VERIFICATION
+from ndf.domains.ask.summary import PURPOSE, SUBJECT, is_headed
 
 KIND, SOURCE = VERIFICATION, "ndf-ask:verification"
 AS_EXPECTED, DIFFERENT, CANNOT, LATER = "期待どおり", "期待と違う", "できない", "後で"
@@ -33,6 +34,8 @@ OPTIONS = (
     {"label": DIFFERENT, "changes": "違った手順の番号と起きたことを添える。不具合として起票し、元の Issue へつなぐ"},
     {"label": CANNOT, "changes": "理由を添える（「後で」も選べる）。理由を Issue に残し、AI が手順を直せるなら直して出し直す"},
 )
+# 推す回答を持たないので、「推す回答と理由」の見出しに出す文（#7795）
+NO_ADVICE = "推す回答は無い。試した結果のとおりに答える"
 HUMAN_ONLY = "検証リクエストの回答は人だけが記録する。AI の中で動くコマンドからは受けない（人に回答の仕方を伝えて待つ）"
 
 
@@ -149,17 +152,30 @@ def request_text(question: Mapping[str, Any]) -> str:
 
 
 def aim_text(question: Mapping[str, Any]) -> str:
-    """検証リクエストの対象と目的の行。"""
-    return f"- 対象: {target_text(question)}\n- 目的: {question['request']['purpose']}\n"
+    """検証リクエストの対象と、目的（依頼の 6 見出しの形では 3 つの欄）の行。"""
+    request = question["request"]
+    names = SUBJECT if is_headed(request) else {PURPOSE: "目的"}
+    return "".join([f"- 対象: {target_text(question)}\n", *(f"- {label}: {request[name]}\n" for name, label in names.items())])
 
 
 def work_text(question: Mapping[str, Any]) -> str:
     """検証リクエストのうち、対象と目的より後（お願いする理由・準備・手順・戻し方）。"""
+    return f"{_ask_lines(question)}\n## 手順\n\n{_steps_text(question)}"
+
+
+def procedure_text(question: Mapping[str, Any]) -> str:
+    """`work_text` と同じ中身を、1 つの見出し「手順」の下にまとめたもの。"""
+    return f"## 手順\n\n{_ask_lines(question)}\n{_steps_text(question)}"
+
+
+def _ask_lines(question: Mapping[str, Any]) -> str:
+    """お願いする理由・かかる時間・準備の行。"""
+    r = question["request"]
+    return f"- あなたにお願いする理由: {r['why_you']}\n- かかる時間と影響: {r['cost']}\n- 準備: {r['preparation']}\n"
+
+
+def _steps_text(question: Mapping[str, Any]) -> str:
+    """手順の表と戻し方。"""
     r = question["request"]
     rows = "\n".join(f"| {i} | {s['open']} | {s['do']} | {s['expect']} |" for i, s in enumerate(r["steps"], 1))
-    return (
-        f"- あなたにお願いする理由: {r['why_you']}\n"
-        f"- かかる時間と影響: {r['cost']}\n- 準備: {r['preparation']}\n\n"
-        f"## 手順\n\n| # | 開く所 | すること | こうなれば正しい |\n| --- | --- | --- | --- |\n{rows}\n\n"
-        f"- 戻し方: {r['rollback']}\n"
-    )
+    return f"| # | 開く所 | すること | こうなれば正しい |\n| --- | --- | --- | --- |\n{rows}\n\n- 戻し方: {r['rollback']}\n"

@@ -12,7 +12,7 @@ from typing import Any
 from ndf.domains.ask import brief
 from ndf.domains.run import material
 
-KEY = "brief"
+KEY = brief.BRIEF
 
 
 def briefed(approval: Mapping[str, Any], target: Mapping[str, str], background: str, happens_next: str) -> dict[str, Any]:

@@ -23,7 +23,7 @@ LOCK_LIMIT = "ask.fixed-lock"
 # 人が読む文の項目。この下の文字列をすべて直す。根拠の抜粋（excerpt）と見本（sample）は実物の写しなので変えず、
 # 選択肢の名前（label）は回答を受ける名前なので変えずに、見せる名前（shown）を足す
 _TEXTS = frozenset(
-    "question background happens_next blocked findings note changes compare reason changes_if reversible title purpose why_you cost preparation open do expect rollback".split()
+    "question premise problem to_decide background happens_next blocked findings note changes compare reason changes_if reversible title purpose why_you cost preparation open do expect rollback".split()
 )
 
 

@@ -1,0 +1,1 @@
+{"term": "依頼の 6 見出し", "context": "ndf-workflow", "meaning": "質問・承認の依頼・検証リクエストを人へ見せるときの共通の見出し。前提・困っていること・決めたいこと・推す回答と理由・選ぶとどうなるか・分かったことと資料の 6 つで、その前に頼んでいることと対象を 1 行ずつ置く。始めの 3 つの欄を書いた質問とリクエストだけがこの形になる", "code": "premise / problem / to_decide / brief", "source": "plugins/ndf/src/ndf/domains/ask/brief.py"}
