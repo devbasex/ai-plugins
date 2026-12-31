@@ -28,7 +28,7 @@
         },
         "format": {
           "type": "integer",
-          "description": "schema・list・get・set・unset・receive の入出力の形のバージョン。項目を足すだけなら上げない"
+          "description": "schema・list・get・set・unset・receive・upgrades の入出力の形のバージョン。項目を足すだけなら上げない"
         },
         "ndf_version": {
           "type": [
@@ -57,12 +57,16 @@
             "null"
           ],
           "description": "--if-revision で断ったときの、今のファイルの中身のハッシュ（ファイルが無ければ null）"
+        },
+        "open": {
+          "type": "integer",
+          "description": "残る対応の項目の数（upgrades のとき）"
         }
       }
     },
     "items": {
       "type": "array",
-      "description": "設定ファイルごとの差分か書いた設定ファイル（migrate）、キーの定義（schema）、値（list・get）、書いた結果と次に効く値（set・unset）、置き換えたコピー（receive）",
+      "description": "設定ファイルごとの差分か書いた設定ファイル（migrate・upgrades）、新しいバージョンへの対応の項目（upgrades）、キーの定義（schema）、値（list・get）、書いた結果と次に効く値（set・unset）、置き換えたコピー（receive）",
       "items": {
         "oneOf": [
           {
@@ -85,6 +89,9 @@
           },
           {
             "$ref": "#/$defs/copy"
+          },
+          {
+            "$ref": "#/$defs/upgrade"
           }
         ]
       }
@@ -589,6 +596,65 @@
         "revision": {
           "type": "string",
           "description": "置き換えた後のファイルの中身のハッシュ（SHA-256）"
+        }
+      }
+    },
+    "upgrade": {
+      "type": "object",
+      "description": "新しいバージョンへの対応の項目（upgrades のとき）",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "id",
+        "state",
+        "recorded",
+        "since"
+      ],
+      "properties": {
+        "kind": {
+          "const": "upgrade"
+        },
+        "id": {
+          "type": "string",
+          "description": "項目の ID。--done と --decline に渡す"
+        },
+        "state": {
+          "enum": [
+            "open",
+            "elsewhere",
+            "done",
+            "declined",
+            "not_applicable"
+          ],
+          "description": "判定。open は残る項目、elsewhere はほかの仕組みが対応の Issue を作る項目、done は済み、declined は行わない、not_applicable は当てはまらない"
+        },
+        "recorded": {
+          "type": "boolean",
+          "description": "判定を .ndf/upgrades.json に記録してあるか"
+        },
+        "since": {
+          "type": "string",
+          "description": "入ったバージョン"
+        },
+        "reason": {
+          "type": "string",
+          "description": "行わないと決めた理由（declined のとき）"
+        },
+        "gain": {
+          "type": "string",
+          "description": "対応すると良くなること（open・elsewhere のとき）"
+        },
+        "steps": {
+          "type": "string",
+          "description": "対応の手順（open のとき）"
+        },
+        "approval": {
+          "type": "boolean",
+          "description": "人の承認を受けてから値を変えるか（open のとき）"
+        },
+        "elsewhere": {
+          "type": "string",
+          "description": "対応の Issue を作るほかの仕組みの説明（elsewhere のとき）"
         }
       }
     }

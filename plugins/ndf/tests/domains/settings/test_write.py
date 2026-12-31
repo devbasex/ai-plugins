@@ -11,8 +11,10 @@ from typing import Any
 import git_sandbox
 import pytest
 from filelock import FileLock, Timeout
+from jsonschema import Draft202012Validator
 from settings_records import assert_unrecorded, block_records, hide_user_name, records
 
+from ndf import contracts
 from ndf.contracts import result
 from ndf.core import settings as core
 from ndf.domains.records import jsonl
@@ -150,11 +152,67 @@ def test_writes_of_different_keys_after_the_same_read_keep_both(place: Place, ca
     assert place.read(path) == {"version": 1, "capacity": 20, "quality": {"min": 4}}
 
 
-def test_a_guard_key_is_written_in_a_worktree_and_refused_in_the_main_directory(place: Place, capsys):
-    """守りのキーは、メインディレクトリでは断り、worktree では書く（マージされてから効く）。"""
+# リポジトリの設定のファイル → そのファイルが無いときに 1 つだけ書くキーと値
+FIRST_KEYS: dict[str, tuple[str, Any]] = {
+    "ask.json": ("ask.cost", {"threshold_usd": 10}),
+    "backlog.json": ("backlog.capacity", 3),
+    "design.json": ("design.layers", ["画面"]),
+    "estimate.json": ("estimate.size_unit_seconds", 60),
+    "glossary.json": ("glossary.document", "docs/glossary.md"),
+    "instructions.json": ("instructions.files", ["AGENTS.md"]),
+    "mvv.json": ("mvv.versions", core.file_schema("mvv.json")["examples"][0]["versions"]),
+    "pace.json": ("pace.boundary_paths", ["infra/**"]),
+    "project.json": ("project.phase", "initial"),
+    "release.json": ("release.undistributed", ["docs/"]),
+    "resources.json": ("resources.test_slots.max_runs", 2),
+    "review.json": ("review.focus", ["処理の回数と所要時間"]),
+    "runtimes.json": ("runtimes.allowed", ["claude"]),
+    "settings.json": ("relay.context_limit", 400000),
+    "worktree.json": ("worktree.follow_branch", True),
+}
+# version のほかに 2 つ以上のキーが必須で、1 つのキーだけのファイルが成り立たないもの
+NEEDS_SEVERAL_KEYS = {"issue-items.json", "local-env.json"}
+
+
+@pytest.fixture
+def work(place: Place) -> Path:
+    """設定のファイルが 1 つも無いリポジトリの worktree（守りのキーも書ける所）。"""
     git_sandbox.sh(place.root, "commit", "-q", "--allow-empty", "-m", "init", identity=True)
-    work = place.root.parent / "work"
-    git_sandbox.sh(place.root, "worktree", "add", "-q", str(work))
+    path = place.root.parent / "work"
+    git_sandbox.sh(place.root, "worktree", "add", "-q", str(path))
+    return path
+
+
+def test_the_first_keys_cover_every_file_and_every_public_kind():
+    writable = [d for d in core.definitions().values() if d.settable and core.REPO in d.rules.scopes]
+    assert {d.file for d in writable} == FIRST_KEYS.keys() | NEEDS_SEVERAL_KEYS
+    assert {core.definition(key).rules.public for key, _ in FIRST_KEYS.values()} == {d.rules.public for d in writable}
+    for file in NEEDS_SEVERAL_KEYS:
+        assert len({*core.file_schema(file)["required"]} - {"version"}) > 1
+
+
+@pytest.mark.parametrize("file", FIRST_KEYS)
+def test_the_first_key_of_a_missing_file_is_written_and_fits_the_schema(work: Path, place: Place, capsys, file: str):
+    key, value = FIRST_KEYS[file]
+    raw = value if isinstance(value, str) else json.dumps(value)
+    got = _run(capsys, "set", key, raw, "--scope", "repo", "--root", str(work))
+    assert got["status"] == "ok", got["summary"]
+    written = place.read(work / ".ndf" / file)
+    assert contracts.validator_errors(Draft202012Validator(core.file_schema(file)), written) == []
+    assert core.value_at(written, core.definition(key).pointer) == (True, value)
+
+
+def test_an_estimate_file_without_a_version_is_read_as_it_is(place: Place, capsys):
+    path = place.root / ".ndf" / "estimate.json"
+    text = '{"size_unit_seconds": 60}\n'
+    path.write_text(text, encoding="utf-8")
+    got = _run(capsys, "get", "estimate.size_unit_seconds", "--root", str(place.root))
+    assert got["status"] == "ok" and (got["items"][0]["value"], got["items"][0]["scope"]) == (60, "repo")
+    assert path.read_text(encoding="utf-8") == text
+
+
+def test_a_guard_key_is_written_in_a_worktree_and_refused_in_the_main_directory(place: Place, work: Path, capsys):
+    """守りのキーは、メインディレクトリでは断り、worktree では書く（マージされてから効く）。"""
     argv = ("set", "pace.boundary_paths", '["infra/**"]', "--scope", "repo", "--root")
     assert _run(capsys, *argv, str(place.root))["cause"]["kind"] == "refused"
     got = _run(capsys, *argv, str(work))

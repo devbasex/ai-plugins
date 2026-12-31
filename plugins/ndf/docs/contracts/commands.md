@@ -372,8 +372,9 @@
 ## `ndf settings`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/settings.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/settings.result.schema.json)
-結果の `metrics`: `copied`（object）・`digest`（string）・`files`（integer）・`format`（integer）・`ndf_version`（string か null）・`revision`（string か null）・`revisions`（object）。`items` の要素は次の 7 つの形のどれかである。各項目の意味は結果のスキーマにある。
+結果の `metrics`: `copied`（object）・`digest`（string）・`files`（integer）・`format`（integer）・`ndf_version`（string か null）・`open`（integer）・`revision`（string か null）・`revisions`（object）。`items` の要素は次の 8 つの形のどれかである。各項目の意味は結果のスキーマにある。
 
+- : 決まった項目を持たない
 - : 決まった項目を持たない
 - : 決まった項目を持たない
 - : 決まった項目を持たない
