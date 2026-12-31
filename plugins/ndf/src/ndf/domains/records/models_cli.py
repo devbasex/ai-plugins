@@ -1,9 +1,9 @@
 """サブコマンド `ndf models`: 起動のモデルと effort を選び、起動ごとの費用と成功率を集計する（#2944）。
 
-    ndf models pick --layer <層> --name <作業の名前> [--runtime claude] [--unit <単位>] [--retry <理由>] [--args]
+    ndf models pick --layer <層> --name <作業の名前> [--runtime claude] [--retry <理由>] [--args]
     ndf models report --since <日付> --until <日付> [--stage <工程>]
 
-`pick` は `adapters.model_choice.launch_choice` の値を返す。既定は、値・出所・割り付け ID と CLI に渡す引数を結果 JSON の
+`pick` は `adapters.model_choice.launch_choice` の値を返す。既定は、値・出所と CLI に渡す引数を結果 JSON の
 items に載せる。`--args` を付けると、CLI に渡す引数を 1 行に 1 つずつ標準出力へ出す（引用符もエスケープも付けない）。`--args` の
 失敗は標準出力に何も出さず、理由を標準エラーに書いて停止理由の終了コード（`precondition` など）で終える。
 
@@ -40,7 +40,6 @@ def _parser() -> argparse.ArgumentParser:
     pick.add_argument("--layer", required=True, help="起動の層（worker・skill・judge・seat）")
     pick.add_argument("--name", required=True, help="作業の名前（worker の作業の名前・Skill の名前など）")
     pick.add_argument("--runtime", default="claude", help="ランタイム（claude か codex）")
-    pick.add_argument("--unit", help="単位の ID（省けば割り付けない）")
     pick.add_argument("--retry", help="同じ失敗への 2 回目以降の起動の理由（省けば引き上げない）")
     pick.add_argument(ARGS_FLAG, action="store_true", help="CLI に渡す引数を 1 行に 1 つずつ出す（省けば結果 JSON）")
     report = sub.add_parser("report", help="使用量ログから、起動ごとの費用と成功率を集計する")
@@ -52,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _pick_command(a: argparse.Namespace) -> int:
     try:
-        got = model_choice.launch_choice(a.layer, a.name, a.runtime, cwd=Path.cwd(), unit=a.unit, retry=a.retry)
+        got = model_choice.launch_choice(a.layer, a.name, a.runtime, cwd=Path.cwd(), retry=a.retry)
     except internal.InternalError as exc:
         if not a.args:
             raise
@@ -63,8 +62,6 @@ def _pick_command(a: argparse.Namespace) -> int:
         sys.stdout.write("".join(f"{word}\n" for word in args))
         return 0
     item = {**got.row_fields(), "args": args}
-    if a.unit is not None:  # 使用量ログの欄は割り付けた起動だけ unit を持つ。pick の結果には渡された単位を載せる
-        item["unit"] = a.unit
     if got.stage is not None:
         item["stage"] = got.stage
     return result.emit(result.result(TOOL, result.OK, f"{a.layer} {a.name} の起動の値", items=[item]))

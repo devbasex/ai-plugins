@@ -102,7 +102,6 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_CALLER_UV_PYTHON_PREFERENCE` | ndf | string | — | bin/ndf が消す前に保存した、呼び出し元の UV_PYTHON_PREFERENCE（無ければ保存しない）。uv が Python のバージョンを選ぶ変数で、残すと使用中の仮想環境を別のバージョンで作り直すため、bin/ndf は消して uv を呼ぶ。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す（#7647）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `NDF_CALLER_UV_RUN_RECURSION_DEPTH` | ndf | integer | — | bin/ndf が子へ自分の値を入れる前に写した、呼び出し元の UV_RUN_RECURSION_DEPTH（無ければ写しを持たない）。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す（#4029）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
 | `NDF_CALLER_VIRTUAL_ENV` | ndf | path | — | bin/ndf が子へ自分の値を入れる前に写した、呼び出し元の VIRTUAL_ENV（無ければ写しを持たない）。bin/start.py が自分のパッケージを呼ぶ前に呼び出し元の値へ戻して消す（#4029）。中継が起動するセッションへ渡さない | 内部（予告なく変えてよい） |
-| `NDF_CHARGE_TO` | ndf | string | — | プランの実行がステップの子へ渡す、その起動の費用を手戻りとして負う割り付け ID（#2944）。ndf worker run は作業 fix・ci-fix のときだけ使用量ログの行の charge_to にし、ほかの作業は worker の子の環境から外す | 内部（予告なく変えてよい） |
 | `NDF_CLAUDE_ACCOUNT` | user | string | — | 子の claude を起動する登録済みのアカウントの名前 | 内部（予告なく変えてよい） |
 | `NDF_CLAUDE_API_KEY_GENERATION` | ndf | integer | — | 子へ渡した API キーの世代。入れ子の監督が読む | 内部（予告なく変えてよい） |
 | `NDF_CLAUDE_API_KEY_NAME` | ndf | string | — | 子へ渡した API キーの名前。入れ子の監督が読む | 内部（予告なく変えてよい） |
@@ -119,10 +118,10 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_KIDS_KANJI` | user | string | — | 子どもが読める字の表（漢字を区切らずに並べた文字列）。設定 kids.kanji の起動ごとの値で、kids.stage があるときだけ使う | 内部（予告なく変えてよい） |
 | `NDF_KIDS_STAGE` | user | string | — | キッズモードの段。設定 kids.stage の起動ごとの値で、ほかのスコープに書いた値と比べて段の並びの前の方が効く。知らない段なら、理由を出して発言を断る | 内部（予告なく変えてよい） |
 | `NDF_LAUNCHER_DIGEST` | ndf | string | — | ランチャー（cli/src/ndf_cli）が bin/ndf を起動するときに渡す、自分のパッケージの .py のファイルすべてのダイジェスト。本体は読んだ直後に自分の環境から外し、プラグインのランチャーと違えば入れ直しの 1 行を出す。無ければ確かめない | 内部（予告なく変えてよい） |
-| `NDF_LAUNCH_CODEX_EFFORT` | user | string | — | NDF が起動する Codex の推論の強さ（model_reasoning_effort）の一時的な上書き（#2944）。値は表 launch-experiments の codex の順位にあるものだけで、無い値は起動しない。効いた起動は実験に数えない。無ければ実験の割り付けか基準の組の値 | 内部（予告なく変えてよい） |
-| `NDF_LAUNCH_CODEX_MODEL` | user | string | — | NDF が起動する Codex のモデルの一時的な上書き（#2944）。効いた起動は実験に数えない。無ければ実験の割り付けか基準の組の値。改行を含む値は起動しない | 内部（予告なく変えてよい） |
-| `NDF_LAUNCH_EFFORT` | user | string | — | NDF が起動する claude -p の effort の一時的な上書き（#2944）。値は表 launch-experiments の claude の順位にあるものだけで、無い値は起動しない。効いた起動は実験に数えず、子の環境から CLAUDE_CODE_EFFORT_LEVEL を外す。無ければ CLAUDE_CODE_EFFORT_LEVEL か実験の値 | 内部（予告なく変えてよい） |
-| `NDF_LAUNCH_MODEL` | user | string | — | NDF が起動する claude -p のモデルの一時的な上書き（#2944）。すべての層（worker・Skill を回す起動・判定・相手役）に効き、効いた起動は実験に数えない。無ければ実験の割り付けか基準の組の値。改行を含む値は起動しない | 内部（予告なく変えてよい） |
+| `NDF_LAUNCH_CODEX_EFFORT` | user | string | — | NDF が起動する Codex の推論の強さ（model_reasoning_effort）の一時的な上書き（#2944）。値は表 launch-experiments の codex の順位にあるものだけで、無い値は起動しない。無ければ基準の組の値 | 内部（予告なく変えてよい） |
+| `NDF_LAUNCH_CODEX_MODEL` | user | string | — | NDF が起動する Codex のモデルの一時的な上書き（#2944）。無ければ基準の組の値。改行を含む値は起動しない | 内部（予告なく変えてよい） |
+| `NDF_LAUNCH_EFFORT` | user | string | — | NDF が起動する claude -p の effort の一時的な上書き（#2944）。値は表 launch-experiments の claude の順位にあるものだけで、無い値は起動しない。効いた起動は子の環境から CLAUDE_CODE_EFFORT_LEVEL を外す。無ければ CLAUDE_CODE_EFFORT_LEVEL か基準の組の値 | 内部（予告なく変えてよい） |
+| `NDF_LAUNCH_MODEL` | user | string | — | NDF が起動する claude -p のモデルの一時的な上書き（#2944）。すべての層（worker・Skill を回す起動・判定・相手役）に効く。無ければ基準の組の値。改行を含む値は起動しない | 内部（予告なく変えてよい） |
 | `NDF_LOCK_DIR` | user | path | — | 旧い NDF の Issue の本文を守る錠の保存先。無ければ ~/.claude/<名前>/locks。新しい NDF は読むだけで、状態の保存先の退避がこの保存先を含まないかを確かめる | 内部（予告なく変えてよい） |
 | `NDF_MACHINE` | user | string | — | マシン間の Issue のロック（refs/ndf/lock/<番号>）に書くマシンの名前。無ければホスト名。同じホストで 2 つの queue を別のマシンとして回すときに変える（#5926） | 内部（予告なく変えてよい） |
 | `NDF_MISSION_SESSION` | service | flag | — | ミッションのセッション（nd-factory）の中で動いているマーカー。空でなければ、Claude の操作を断つ guard（hooks/guards.json の mission_off）を止め、Skill の本文は行いの縛りの文（skills/<名前>/restraints.md）を出さない。承認ゲートの回答と共通原則の C3〜C5 は変わらない（#7163） | 公開 |
@@ -152,12 +151,11 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `NDF_STEP_ATTEMPT` | ndf | integer | — | プランの実行がステップの子へ渡す、そのプランの実行でそのステップを実行した何回目か（最初が 1。打ち直しと、遷移で戻った実行の両方で 1 増える）。使用量ログの行の attempt になる（#1959）。無いか 1 以上の整数でなければ行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_STEP_ID` | ndf | string | — | プランの実行がステップの子へ渡す、ステップの id。使用量ログの行の step になる（#1959）。無ければプランの外の起動で、行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_SUPERVISE_CLAUDE_FALLBACK` | user | string | 秘密 | 従量の接続の設定（KEY=VALUE を空白区切り）。定義されていれば保存した設定（metered.json）より先に読む | 内部（予告なく変えてよい） |
-| `NDF_UNIT_ID` | ndf | string | — | プランの実行がステップの子へ渡す、モデルと effort の割り付けの単位の ID（#2944）。ndf worker run は --unit が無ければこの値を単位にし、Skill を回す起動も読む。無いか空なら割り付けない。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_UPKEEP_STATE_DIR` | user | path | — | 棚卸しの状態（候補・順位・却下・見積・付け直しの前の状態・深さの記録）の保存先。無ければメインディレクトリの .ndf/backlog/state | 内部（予告なく変えてよい） |
 | `NDF_USAGE_DIR` | user | path | — | 使用量の使用量ログ（usage.jsonl）の保存先。hook から書いてもスクリプトから書いても同じ保存先になる。無ければ状態の保存先の usage | 内部（予告なく変えてよい） |
 | `NDF_UV_BIN` | ndf | path | — | bin/ndf が本体の仮想環境を作るのに使った uv のパス。ndf self が同じ uv で uv tool install・uninstall・list を打つ。無ければ PATH の uv | 内部（予告なく変えてよい） |
 | `NDF_VERSION` | service | string | — | サービスの実行ジョブが入れた NDF のバージョン（開発版は <version>@<コミットの SHA>） | 公開 |
-| `NDF_WORKFLOW_MODE` | ndf | string | — | プランの実行がステップの子へ渡す工程のモード（工程の入力の mode。standard など。#2944）。起動の値を選ぶ処理は、引数の mode が無ければこの値を使用量ログと実験の記録の行の mode にする。割り付ける組と確率は変えない。工程の入力に mode が無ければプランの実行が子の環境から外し、行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
+| `NDF_WORKFLOW_MODE` | ndf | string | — | プランの実行がステップの子へ渡す工程のモード（工程の入力の mode。standard など。#2944）。起動の値を選ぶ処理は、引数の mode が無ければこの値を使用量ログの行の mode にする。選ぶ値は変えない。工程の入力に mode が無ければプランの実行が子の環境から外し、行の欄を省く。中継が起動する対話のセッションへは渡さない | 内部（予告なく変えてよい） |
 | `NDF_WORKTREE_BASE` | user | path | — | cross 系の作業場所の保存先。無ければメインディレクトリの下 | 内部（予告なく変えてよい） |
 | `PATH` | user | string | — | 外部 CLI（gh・claude・codex）の実行ファイルを探す道。下限の比べ（cli_floor）が、起動へ渡す環境に無ければこのプロセスの値で、起動と同じ実行ファイルを解く。どちらにも無ければ既定の道（os.defpath） | 内部（予告なく変えてよい） |
 | `REDMINE_API_KEY` | user | string | 秘密 | Redmine の API キー。NDF は読まず、redmine-cli（redmine コマンド）が資格情報として読む。redmine auth login で保存した資格情報があれば不要。子のプロセスへは親の環境のまま渡す（#5574） | 内部（予告なく変えてよい） |

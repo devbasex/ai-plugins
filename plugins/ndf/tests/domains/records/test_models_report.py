@@ -178,3 +178,18 @@ def test_report_sums_the_usage_log_without_the_experiment_records(repo, capsys, 
     (item,) = got["items"]
     assert (item["kind"], item["launch_count"], item["cost_usd"], item["success_rate"]) == ("launch_group", 2, 3.0, 0.5)
     assert set(got["metrics"]) == {"usage_rows", "broken_rows", "repo"} and got["metrics"]["usage_rows"] == 3
+
+
+def test_report_counts_the_past_rows_that_carry_an_assignment(repo, capsys, last_result, tmp_path, monkeypatch):
+    """割り付けを受けた過去の起動の行（出所 `experiment`・`unit`・`assign_id`・`charge_to`）を、壊れた行にせず集計に入れる。"""
+    monkeypatch.setenv("NDF_USAGE_DIR", str(tmp_path / "usage"))
+    path = usage.usage_log_path()
+    path.parent.mkdir(parents=True)
+    source = {"model_source": "experiment", "effort_source": "experiment", "requested_model": "sonnet", "effort": "high"}
+    past = [_row("a", unit="run-1:impl", assign_id="a-1", **source), _row("b", cost=2.0, charge_to="a-1", **source)]
+    path.write_text("".join(json.dumps(r) + "\n" for r in past), encoding="utf-8")
+    assert cli.main([*ARGV, "--stage", "impl"]) == 0
+    got = last_result(capsys.readouterr().out)
+    (item,) = got["items"]
+    assert (item["requested_model"], item["launch_count"], item["cost_usd"], item["success_rate"]) == ("sonnet", 2, 3.0, 1.0)
+    assert (got["metrics"]["usage_rows"], got["metrics"]["broken_rows"]) == (2, 0)

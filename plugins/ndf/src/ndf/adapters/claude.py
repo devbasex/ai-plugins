@@ -551,16 +551,13 @@ def _with_usage(reply: ClaudeReply, payload: Mapping[str, Any]) -> ClaudeReply:
     )
 
 
-def launch_meta(name: str, repo: Optional[str] = None) -> dict[str, Any]:
-    """使用量ログの行の工程の欄。`name` は工程の名前（作業種別か Skill の名前）、`repo` は呼び出し元が解決済みのリポジトリの識別子（`repo_ident.repo_digest` の値）。
+def launch_meta(name: str) -> dict[str, Any]:
+    """使用量ログの行の工程の欄。`name` は工程の名前（作業種別か Skill の名前）。
 
-    `repo` を得るためだけに git を起動しない（起動 1 回ごとに git のプロセスが増えるため）。解決済みの値が無ければ欄を省く。
     プランの実行の子なら、プランの実行の id・ステップの id・何回目かを環境変数から足す（#1959 の「子へ渡す環境変数」）。
     無い値と、整数でない回数は欄を省く。
     """
     meta: dict[str, Any] = {"name": name}
-    if repo:
-        meta["repo"] = repo
     for field_name, env in (("run_id", identity.env_name("plan-run-id")), ("step", identity.env_name("step-id"))):
         value = os.environ.get(env)
         if value:
@@ -695,7 +692,6 @@ class LaunchOptions:
     - `switch_account`: 中継の起動先を継いだ起動が利用上限に当たったとき、替え先のアカウントで 1 回だけ打ち直すか。
       偽なら打ち直さずに `Failure.USAGE_LIMIT` を返す（1 回の判定で 1 回だけ起動すると決めた呼び手）
     - `log`: 起動した子が終わるたびに使用量ログの行を渡す先（`LaunchLog`。#1959 の決定 6）。None なら渡さない
-    - `left`: 起動の期限の残りの秒を返す。スロット待ちと子の期限を残りに収め、残りが無ければ起動せず `Failure.TIMEOUT`（#2944）
     - `env`: 子の環境へ重ねる値（`ndf run` の作業場所の `COMPOSE_PROJECT_NAME` など。#5862）。None なら重ねない
     - `chosen`: 呼び手が登録簿から選んだ起動先（`NDF_CLAUDE_ACCOUNT` など）を `env` で重ねたか。真なら中継のマーカーが無くても
       中継の確かめ（`begin`・`retry`）を当てる（`ndf run` が起動ごとに選び直す。#5857）
@@ -713,7 +709,6 @@ class LaunchOptions:
     ensure_training: bool = True
     switch_account: bool = True
     log: Optional[LaunchLog] = None
-    left: Optional[Callable[[], float]] = None
     env: Optional[Mapping[str, Optional[str]]] = None
     chosen: bool = False
     started: Callable[[int], None] = lambda pid: None
@@ -728,7 +723,6 @@ class Beat(NamedTuple):
     call: Callable[[], None]
 
 
-Left = Optional[Callable[[], float]]  # 起動の期限の残りの秒を返す関数（`LaunchOptions.left`）
 # 選び方を省いた起動（今までどおり）
 DEFAULT_LAUNCH = LaunchOptions()
 
@@ -736,7 +730,6 @@ DEFAULT_LAUNCH = LaunchOptions()
 PRECHECK_FAILURES = {
     claude_precheck.Check.RECHECK: Failure.REFUSED,
     claude_precheck.Check.FLOOR: Failure.REFUSED,
-    claude_precheck.Check.DEADLINE: Failure.TIMEOUT,
 }
 
 
@@ -817,25 +810,23 @@ def _launch_once(run: AccountRun, prompt: str, timeout: float, cwd: Optional[Pat
     launched = False
     try:
         with launch_slot.gate(
-            "claude", cwd=cwd, env=_absolute_config(run.env, cwd), wait=claude_precheck.slot_wait(options), ensure=options.ensure_training
+            "claude", cwd=cwd, env=_absolute_config(run.env, cwd), wait=options.slot_wait, ensure=options.ensure_training
         ) as slot_env:
             run = run._replace(env={**run.env, **slot_env, **ai_child_env()})
             stopped = claude_precheck.precheck_claude(run, cwd, options)
             if stopped is not None:
                 return ClaudeReply.failed("", stopped.detail, failure=PRECHECK_FAILURES[stopped.check])
             at, started = _now()
-            if (late := claude_precheck.spent(options.left)) is not None:  # 起動の直前に残りを測り直す
-                return ClaudeReply.failed("", late, failure=Failure.TIMEOUT)
             if run.gate is None:
                 launched = True
                 return _timed(_run_claude(run.argv, prompt, timeout, cwd, run.env, options), at, started)
-            proc = _gated(run, cwd, options.left, options.started)
+            proc = _gated(run, cwd, options.started)
             if isinstance(proc, ClaudeReply):
                 return proc
             launched = True
-            return _timed(_talk(proc, prompt, claude_precheck.time_left(options.left, timeout), options.beat, options.paused), at, started)
+            return _timed(_talk(proc, prompt, timeout, options.beat, options.paused), at, started)
     except launch_slot.NotLaunched as exc:
-        return ClaudeReply.failed("", exc.detail, failure=Failure(claude_precheck.slot_failure(options.left, exc.kind)))
+        return ClaudeReply.failed("", exc.detail, failure=Failure(exc.kind))
     finally:
         run.end(launched)
 
@@ -863,7 +854,7 @@ def _workdir(cwd: Optional[Path]) -> Path:  # 子の作業ディレクトリ。`
 
 
 def _gated(
-    run: AccountRun, cwd: Optional[Path], left: Left = None, started: Callable[[int], None] = DEFAULT_LAUNCH.started
+    run: AccountRun, cwd: Optional[Path], started: Callable[[int], None] = DEFAULT_LAUNCH.started
 ) -> "subprocess.Popen | ClaudeReply":
     """関所で起動し、`attach` に通ったら開けて claude になったかを確かめる。なれなければ組を止めて `Failure.LAUNCH`。
 
@@ -887,7 +878,7 @@ def _gated(
             os.close(r)
             os.close(sw)
         started(proc.pid)
-        why = claude_gate.open_gate(run, proc, w, sr, left)
+        why = claude_gate.open_gate(run, proc, w, sr)
     except OSError as exc:
         if proc is None:
             return ClaudeReply.failed("", f"claude を起動できない: {exc}", failure=Failure.LAUNCH)
@@ -901,8 +892,7 @@ def _gated(
     if why is None:
         return proc
     _stop(proc)
-    failure = Failure.TIMEOUT if why == claude_precheck.EXPIRED else Failure.LAUNCH
-    return ClaudeReply.failed("", f"claude を関所で起動できない: {why}", failure=failure)
+    return ClaudeReply.failed("", f"claude を関所で起動できない: {why}", failure=Failure.LAUNCH)
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -929,7 +919,7 @@ def _run_claude(
     except OSError as exc:
         return _launch_failed(exc)
     options.started(proc.pid)
-    return _talk(proc, prompt, claude_precheck.time_left(options.left, timeout), options.beat, options.paused)  # 起動の後に残りを測り直す
+    return _talk(proc, prompt, timeout, options.beat, options.paused)
 
 
 def _launch_failed(exc: OSError) -> ClaudeReply:  # 子を起動できなかったときの回答

@@ -15,15 +15,14 @@ worker（`claude -p` の full の起動）へ渡す規則文を組み、作業�
   判断が要る・できなかった結果と、変えた定義が無く語を空で書いた記録は再起動しない。記録は結果 JSON に載せる（#3188）
 - 起動の間は子へ作業種別を環境変数 `identity.WORKER_KIND_ENV` で渡す。hook の guard はこれで worker の中の
   全体テストを止める（#3112）
-- モデルと effort は会話の最初に選び、再開でも同じ引数と環境で起動する。拒まれたら基準の組と新しい会話で 1 回だけ起動し直し、
-  子ごとに値と終わり方を使用量ログの行にし、結果の `metrics.launch` に値と実際のモデルを載せる（`worker_choice`。#2944）
+- モデルと effort は会話の最初に選び、再開でも同じ引数と環境で起動する。子ごとに値と終わり方を使用量ログの行にし、結果の `metrics.launch` に値と実際のモデルを載せる（`worker_choice`。#2944）
 - push の前に、コミットの件名と本文の closing keywords を照らし、当たれば push させない（`worker_closing`。#3129）
 
 サブコマンド `worker`（結果 JSON を標準出力へ 1 行で出す）:
 
 ndf worker run --kind <種類> --prompt-file <本文> --result-file <結果> --cwd <作業場所> --state-dir <保存先> [--sources <JSON>] [--timeout <秒>]
-               [--unit <単位>] [--mode <モード>]
-    worker を起動し、結果ファイルが書かれるまで同じ会話を再起動する。単位を省けば NDF_UNIT_ID
+               [--mode <モード>]
+    worker を起動し、結果ファイルが書かれるまで同じ会話を再起動する
 ndf worker prepare --dir <作業ディレクトリ> --name <worker の名前>
     報告の保存先を用意する。前の完了マーカーと結果ファイルを消し、報告を空にして 3 つの絶対パスを metrics.paths に返す
 ndf worker append --report <保存先> [--done]
@@ -246,11 +245,9 @@ class Handoff:
     timeout: float = field(default_factory=work_timeout)
     # 結果ファイルを呼んだ利用者の私有のファイル（オーナーが自分で、グループとほかの利用者が書き込めない）だけ読むか
     owned: bool = False
-    # 値を選ぶ手がかり: 割り付けの単位・工程のモード・引き上げの理由・費用を負う割り付け ID（`worker_choice.choice_inputs`。#2944）
-    unit: Optional[str] = None
+    # 値を選ぶ手がかり: 工程のモード・引き上げの理由（`worker_choice.choice_inputs`。#2944）
     mode: Optional[str] = None
     retry: Optional[str] = None
-    charge_to: Optional[str] = None
 
 
 @dataclass
@@ -367,32 +364,21 @@ def _resume_until_written(
 ) -> None:
     """`delegate` の起動と再起動。結果ファイルが読めなければ `EntryError` を上げる。
     起動した子が終わるたびに使用量ログへ値と終わり方の 1 行を渡す（会話ごとの `claude.LaunchLog` が番号を進める。#1959 の決定 6）。
-    再開は最初の起動と同じ引数と環境で打ち、リクエストの番号（`request_try`）を 1 つ進める。拒否で基準の組へ切り替えれば `RESUMES` に数えず、
-    新しい会話で 1 回だけ、最初の起動の前から単調時計で持つ期限の残りで起動し直す（`ChoiceRun.fall_back_until`）。残りが無ければ `interrupted`、2 回目の拒否は `_reply_failed` が止める（#2944）。"""
-    first = f"{handoff.prompt}\n\n" + RESULT_FILE_LINE.format(result_file=handoff.result_file)
-    prompt, timeout, resumes, opening, deadline = first, handoff.timeout, 0, True, claude_choice.deadline_after(handoff.timeout)
-    bound: Optional[Callable[[], float]] = None  # 切り替えた起動だけが持つ期限の残り
+    再開は最初の起動と同じ引数と環境で打ち、リクエストの番号（`request_try`）を 1 つ進める（#2944）。"""
+    prompt = f"{handoff.prompt}\n\n" + RESULT_FILE_LINE.format(result_file=handoff.result_file)
     read = partial(_read_result, wd, handoff.result_file.name, owned=handoff.owned)  # 子が起動した後は前の結果を消してある
-    while resumes <= RESUMES:
-        if opening:  # 会話の最初の起動: 引数・環境・行の書き手をここで決め、再開でも使う
-            (argv, env, log), opening = worker_choice.first_launch(handoff.kind, out.session, base, wd, run, read), False
+    argv, env, log = worker_choice.first_launch(handoff.kind, out.session, base, wd, run, read)  # 環境と行の書き手は再開でも使う
+    for _ in range(RESUMES + 1):
         with run_log.overlay_env(env):
-            reply = call(argv, prompt, timeout, handoff.cwd, claude.LaunchOptions(log=log, left=bound))
-        run.seen(reply)
+            reply = call(argv, prompt, handoff.timeout, handoff.cwd, claude.LaunchOptions(log=log))
         out.attempts, out.cost, out.launch = out.attempts + 1, out.cost + reply.cost, worker_choice.launch_metrics(out.launch, run, reply)
         out.replies.append(reply.raw[:200])
-        if (left := run.fall_back_until(reply, deadline) if resumes == 0 else None) is not None:
-            if left <= 0:
-                out.cause, out.detail = "interrupted", f"作業 {handoff.kind} の worker を基準の組で起動し直す期限が残っていない"
-                return
-            out.session, prompt, timeout, opening, bound = str(uuid.uuid4()), first, left, True, partial(claude_choice.left_until, deadline)
-            continue
         written = _written(wd, handoff.result_file.name)
         if (written and not _missing_record(handoff, wd)) or _reply_failed(reply, out):
             return
         argv = base + run.cli_args() + claude.session_args(claude.Session(out.session, resume=True))
         run.next_try(log)
-        prompt, timeout, resumes, bound = (RECORD_PROMPT if written else RESUME_PROMPT), handoff.timeout, resumes + 1, None
+        prompt = RECORD_PROMPT if written else RESUME_PROMPT
     out.cause = "work_stopped"
     out.detail = _stopped_detail(handoff, wd)
 
@@ -505,7 +491,7 @@ def _cmd_run(a: argparse.Namespace) -> int:
             tuple(_load_sources(a.sources)),
             a.timeout if a.timeout is not None else work_timeout(),
             owned=a.result_dir_id is not None,
-            **worker_choice.choice_inputs(a.kind, a.unit, a.mode),
+            **worker_choice.choice_inputs(a.mode),
         )
         mark = tracker.mark_of(worker_closing.ref_prefix_of(handoff.cwd))
         prompt_text = system_prompt(handoff.kind, handoff.state_dir, root / SKILLS_DIR, handoff.sources, mark)
@@ -638,7 +624,7 @@ def _add_run(sub: Any) -> None:
     rn = sub.add_parser("run", help="worker を起動し、結果ファイルが書かれるまで再起動する")
     for name in ("--kind", "--prompt-file", "--result-file", "--cwd", "--state-dir"):
         rn.add_argument(name, required=True)
-    for name in ("--sources", "--unit", "--mode"):  # --unit は値を選ぶ割り付けの単位（省けば NDF_UNIT_ID）、--mode は工程のモード（#2944）
+    for name in ("--sources", "--mode"):  # --mode は工程のモード（#2944）
         rn.add_argument(name)
     rn.add_argument("--timeout", type=float)
     # 結果ファイルの保存先の <st_dev>:<st_ino>（呼び出し元が開いた保存先。開き直した保存先と突き合わせる）

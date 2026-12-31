@@ -170,15 +170,15 @@ def test_launch_meta_reads_the_plan_values_from_the_environment(monkeypatch):
     monkeypatch.setenv("NDF_PLAN_RUN_ID", "run-1")
     monkeypatch.setenv("NDF_STEP_ID", "implement")
     monkeypatch.setenv("NDF_STEP_ATTEMPT", "2")
-    assert claude.launch_meta("fix", "o/r") == {"name": "fix", "repo": "o/r", "run_id": "run-1", "step": "implement", "attempt": 2}
+    assert claude.launch_meta("fix") == {"name": "fix", "run_id": "run-1", "step": "implement", "attempt": 2}
 
 
 def test_launch_meta_outside_a_plan_has_only_the_name(monkeypatch):
     for name in ("NDF_PLAN_RUN_ID", "NDF_STEP_ID", "NDF_STEP_ATTEMPT"):
         monkeypatch.delenv(name, raising=False)
-    assert claude.launch_meta("fix", None) == {"name": "fix"}
+    assert claude.launch_meta("fix") == {"name": "fix"}
     monkeypatch.setenv("NDF_STEP_ATTEMPT", "二")
-    assert "attempt" not in claude.launch_meta("fix", None)
+    assert "attempt" not in claude.launch_meta("fix")
 
 
 class FakeProc:
