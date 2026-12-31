@@ -3,7 +3,7 @@
 工程の途中の作業場所・ブランチ・PR が壊れたとき（AI が誤った方向に進んだ・衝突の解き方を誤った など）に使う。
 動いている実行（別のプロセスが進めている。`advance` が断る）と、PR がマージ済みの実行と、即時修正の PR の記録には断り、理由を止まりで返す。
 止めるのは `--stop` が持つ。片付けたもの（作業場所・ブランチ・閉じた PR）は結果の items の `restarted` に並べ、Issue の `## 進行` に 1 行残す。
-記録は使用量だけを引き継いで始めからに戻す（`flow.reset_record`）。
+記録は使用量だけを引き継いで始めからに戻す（`claims.renew_record`）。
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 from ndf.core import issue_body
 from ndf.domains.run import flow, quickfix, steps
-from ndf.domains.run.claims import call_or_say
+from ndf.domains.run.claims import call_or_say, renew_record
 
 
 def refused_reason(job: flow.Job) -> Optional[str]:
@@ -44,11 +44,7 @@ def start_over(job: flow.Job) -> dict[str, Any]:
         cleared["worktree"] = data["worktree"] if Path(data["worktree"]).exists() else None
         cleared["branch"] = data["branch"]
         steps.clean_up(job)
-    for _ in range(2):  # 落ちたままの前の回があれば、1 回目の保存はその回を前の記録で終えるだけなので、もう一度戻す
-        flow.reset_record(job)
-        flow.keep(job)
-        if "step" not in job.data:
-            break
+    renew_record(job)
     job.restarted = cleared
     line = issue_body.progress_line(issue_body.RESTARTED, f"{_cleared_text(cleared)}（{flow.now()}）")
     call_or_say(job, "`## 進行` に書けない", lambda: job.outside.add_progress(job.number, line))

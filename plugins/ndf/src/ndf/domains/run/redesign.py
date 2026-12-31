@@ -15,8 +15,6 @@ from ndf.domains.run.flow import Action, Edited, Job
 
 # 本文を読み直さない工程: 見直しの工程は自分で読み、マージの後の工程は設計へ戻せない
 _UNWATCHED = frozenset({requirement_snapshot.REVIEW, "deploy", "wrap_up"})
-# 記録の項目: 見直しの工程の無いモード（`light`・`hotfix`）で、始めから設計を直している回の、直す設計の PR
-REDESIGNING = "redesigning"
 
 
 class DesignRejected(Edited):
@@ -48,10 +46,11 @@ def back_to_design(job: Job) -> bool:
         return False
     failure = "設計への変更要求が届いたかを読めないので、今までどおり進む"
     design = claims.call_or_say(job, failure, lambda: criteria_marks.redesign_of(job.outside.issue(job.number)["body"]))
-    if design is None or design == job.data.get(REDESIGNING):
+    if design is None or design == job.data.get(design_ahead.REDESIGNING):
         return False
     if "title" not in job.data and not requirement_snapshot.reviews(job.data["mode"]):
-        job.save(**{REDESIGNING: design})  # まだ何も書いていないので、この回の AI が変更要求を読んで設計を直す（`leftover.redesign_text`）
+        # まだ何も書いていないので、この回の AI が変更要求を読んで設計を直す（`leftover.redesign_text`）
+        job.save(**{design_ahead.REDESIGNING: design})
         return False
     if claims.own_pull_merged(job, job.outside):
         return False

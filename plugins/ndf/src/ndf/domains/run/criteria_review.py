@@ -136,7 +136,7 @@ def _review_ahead(job: Job, step: Mapping[str, Any], body: str, left: Sequence[s
         job.outside.revise_criteria(job.number, [], _not_asked(body, [row]))
         raise _waiting(job, body, [row])
     drawing = stage is Stage.DRAW
-    job.save(**{design_ahead.DRAWING: drawing})
+    job.save(**{design_ahead.DRAWING: drawing, design_ahead.REDESIGNING: criteria_marks.redesign_of(body)})
     ready = start_conditions.section_text(body, design_ahead.HEADING) is not None
     if KEY in job.data and ready or not (drawing or requirement_gate.material_decisions(body, design_ahead.HEADING)):
         job.skip()

@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ndf.adapters.git import Git, GitError
+from ndf.adapters.github import Pull
 from ndf.domains.run import destination, flow, keeping
 from ndf.domains.run.outside import Conflict
 
@@ -64,6 +65,18 @@ def _merged_at(job: flow.Job, branch: str, tip: str) -> bool:
     """`tip` が PR でマージ済みか（squash でマージすると、マージ先の履歴には現れない）。"""
     pull = job.outside.merged_pull(branch)
     return pull is not None and pull.head_sha == tip
+
+
+def fetch_merged(job: flow.Job, git: Git, pull: Pull) -> list[str]:
+    """マージ先と、マージ済みの PR `pull` の先頭を取得し、手元で読める参照を返す（始めはマージ先）。
+
+    squash でマージするとマージ先の履歴に作業のコミットが現れないので、PR の先頭も取る。作業ブランチは消えていることがあるので、ID で取る。"""
+    remote = job.data["remote"]
+    with destination.SHARED:
+        git.fetch_branch_or_raise(remote, job.data["base"])
+        if git.commit_or_none(pull.head_sha) is None:  # 人が PR へ足したコミットは手元に無い
+            git.fetch_commits(remote, [pull.head_sha])
+    return [f"{remote}/{job.data['base']}", *([pull.head_sha] if git.commit_or_none(pull.head_sha) is not None else [])]
 
 
 def prompt_note(data: Mapping[str, Any]) -> str:

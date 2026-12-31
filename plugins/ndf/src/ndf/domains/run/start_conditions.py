@@ -191,6 +191,11 @@ def asking_design(unmet: Iterable[str]) -> list[str]:
     return [design_gate.THIS_PR, *(u for u in unmet if not design_gate.asks(*_split_kind(u)))]
 
 
+def without_own_design(unmet: Iterable[str]) -> list[str]:
+    """満たせなかった受け入れ条件 `unmet` から、これから出す PR の設計の承認を求める行（設計の PR へのリンクの無い行）を除いたもの。"""
+    return [u for u in unmet if not design_gate.asks(*_split_kind(u)) or design_gate.pr_of(*_split_kind(u)) is not None]
+
+
 def waits_on_self(unmet: Iterable[str], repo: str, number: int) -> bool:
     """満たせなかった受け入れ条件 `unmet` に、リポジトリ `repo`（owner/name）の Issue `number` 自身を待つ `after:` の行があるか（#6670）。
     自身が閉じるのを待つ行は着手の条件にすると揃わないので、残りの作業として扱う。後ろに文が続く行
