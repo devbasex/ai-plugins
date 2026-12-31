@@ -134,14 +134,10 @@ def claim_choice(
     found = store.resolve(folder, ident)
     if len(found) == 1 and design_choice.holds_settings(found[0]):
         return _claim_design(folder, found[0], root, key, wanted, wanted if whole is None else whole)
-    if len(found) != 1 or not is_choice(found[0]) or found[0]["repo"] != str(places.main_dir(root)) or found[0][FIELD]["key"] != key:
+    if len(found) != 1 or not _asks_setting(found[0], root, key):
         raise _unchosen(key, wanted, f"このリポジトリの {key} を選ぶ質問か、書ける値を載せた設計の承認の質問が 1 つに決まらない: {ident}")
     (question,) = found
-    if question["state"] != files.ANSWERED:
-        raise _unchosen(key, wanted, f"質問 {question['id']} に、人がまだ回答していないか、取り下げた")
-    picked = question["answer"]["option"]
-    if not any(w["option"] == picked and _wanted_of(w) == dict(wanted) for w in question[FIELD]["writes"]):
-        raise _unchosen(key, wanted, f"質問 {question['id']} で人が選んだ値（{files.said(question['answer'])}）と違う")
+    _require_picked(question, key, wanted)
     used = _unchosen(key, wanted, f"質問 {question['id']} の選択は、もう使った")
     if files.question_file(folder, files.SPENT, question["id"]).exists():
         raise used
@@ -151,6 +147,20 @@ def claim_choice(
             raise used
 
     return Claim(spend)
+
+
+def _asks_setting(question: Mapping[str, Any], root: Path, key: str) -> bool:
+    """`question` が、リポジトリ `root` の設定 `key` を選ぶ質問か。"""
+    return is_choice(question) and question["repo"] == str(places.main_dir(root)) and question[FIELD]["key"] == key
+
+
+def _require_picked(question: Mapping[str, Any], key: str, wanted: Mapping[str, Any]) -> None:
+    """人が `question` で `wanted` を書く選択肢を選んでいなければ `Refused`。"""
+    if question["state"] != files.ANSWERED:
+        raise _unchosen(key, wanted, f"質問 {question['id']} に、人がまだ回答していないか、取り下げた")
+    picked = question["answer"]["option"]
+    if not any(w["option"] == picked and _wanted_of(w) == dict(wanted) for w in question[FIELD]["writes"]):
+        raise _unchosen(key, wanted, f"質問 {question['id']} で人が選んだ値（{files.said(question['answer'])}）と違う")
 
 
 def _claim_design(
