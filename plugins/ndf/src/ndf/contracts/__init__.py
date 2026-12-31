@@ -210,15 +210,6 @@ def load_table(rel: str, error_cls: type[ContractError], label: str) -> dict[str
     return items
 
 
-def split_tables() -> dict[str, dict[str, str]]:
-    """分ける表の一覧（`contracts/domains/split-tables.json`）の、表の名前 → 項目の単位・キーの出所・もとのキー名の列。
-
-    事実の表の読み手（`ndf.contracts.facts`）はこのモジュールを import するため、ここでは JSON として読むだけにする
-    （import の輪を作らない）。表の形は事実の表として `ndf check` の `fact-table` と `facts.table` が確かめる。
-    """
-    return {r["id"]: {c: v for c, v in r.items() if c != "id"} for r in load_json(SPLIT_TABLES)["rows"]}
-
-
 @contextmanager
 def raised_as(error_cls: type[ContractError]) -> Iterator[None]:
     """中で起きた `ContractError` を読み手の例外 `error_cls` へ包み直す（`error_cls` はそのまま通す）。"""

@@ -129,7 +129,7 @@ def test_reading_whole_tables_reads_each_file_once(monkeypatch, reads):
 
 
 def test_split_tables_lists_limits_and_causes_with_where_the_key_comes_from():
-    tables = contracts.split_tables()
+    tables = {r["id"]: r for r in facts.rows("split-tables")}
     assert sorted(tables) == ["causes", "limits"]
     assert tables["limits"]["source_key"] == "policies"
     assert tables["causes"]["source_key"] == "causes"
