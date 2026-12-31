@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "experiment.schema.json",
   "title": "モデルと effort の実験の記録の 1 行",
-  "description": "実験の記録（表 ndf-files の launch-experiments。月ごとの JSONL）の行（#2944）。kind で 6 つの形に分かれる。書き手は ndf.adapters.model_choice（割り付け・停止・拒否）と、効果指標・実際のモデル・費用を計算できないモデルを書く後の単位。記録は割り付け ID（assign_id）で結ぶ",
+  "description": "実験の記録（表 ndf-files の launch-experiments。月ごとの JSONL）の行（#2944）。kind で 5 つの形に分かれる。書き手は ndf.adapters.model_choice（割り付け・停止・拒否）と、実際のモデル・費用を計算できないモデルを書く後の単位。記録は割り付け ID（assign_id）で結ぶ",
   "$defs": {
     "id": {"type": "string", "minLength": 1},
     "arm": {
@@ -32,22 +32,6 @@
         "key": {"type": "string", "description": "互換性のキー（選択肢の並びと指標の名前とバージョンのハッシュ）"},
         "phase": {"enum": ["burn_in", "adaptive", "uniform"], "description": "burn_in は件数を集める間か使える出現率が無い、adaptive は調整した出現率、uniform は費用を計算できないモデルがあり均等"},
         "window_days": {"type": "integer", "minimum": 1, "maximum": 365, "description": "割り付けたときの選択の計算に使う期間（日）。月の掃除が、保存先を共有するリポジトリのうち最も長い期間の記録を残すために読む"}
-      }
-    },
-    "outcome": {
-      "type": "object",
-      "additionalProperties": false,
-      "description": "効果指標（単位の評価で 1 行）",
-      "required": ["version", "at", "kind", "assign_id", "metric", "metric_version", "quality", "detail"],
-      "properties": {
-        "version": {"$ref": "common.schema.json#/$defs/version"},
-        "at": {"$ref": "common.schema.json#/$defs/time"},
-        "kind": {"const": "outcome"},
-        "assign_id": {"$ref": "#/$defs/id"},
-        "metric": {"type": "string", "description": "指標の名前"},
-        "metric_version": {"type": "integer", "minimum": 1, "description": "指標の定義のバージョン"},
-        "quality": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "0〜1。取れなければ null"},
-        "detail": {"type": "object", "description": "元の数（採用された重大な指摘の数など）"}
       }
     },
     "launch_error": {
@@ -117,7 +101,6 @@
   "properties": {"at": {"$ref": "common.schema.json#/$defs/time"}},
   "oneOf": [
     {"$ref": "#/$defs/assign"},
-    {"$ref": "#/$defs/outcome"},
     {"$ref": "#/$defs/launch_error"},
     {"$ref": "#/$defs/halted"},
     {"$ref": "#/$defs/observed"},

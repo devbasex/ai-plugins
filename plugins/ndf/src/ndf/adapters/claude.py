@@ -408,11 +408,9 @@ def set_relay_checks(checks: Optional[RelayChecks]) -> None:
 
 
 class LaunchRecorder(Protocol):
-    """起動した子 1 つの使用量の行と、割り付け ID の効果指標（#2944）を書く処理（`ndf.domains.records.usage` が満たす。#1959 の決定 6）。"""
+    """起動した子 1 つの使用量の行を書く処理（`ndf.domains.records.usage` が満たす。#1959 の決定 6）。"""
 
     def record_cli(self, usage: Any, meta: Mapping[str, Any]) -> Any: ...
-
-    def record_outcome(self, assign_id: str, quality: Optional[float], detail: Mapping[str, Any]) -> Any: ...
 
 
 # 差し込まれた使用量ログの書き込み処理。None なら書かない（エントリポイントを通らない呼び出しとテスト）
