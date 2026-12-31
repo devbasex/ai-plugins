@@ -18,7 +18,11 @@ BAD = "https://bad.example"  # 違反と poor のある URL
 DOWN = "http://127.0.0.1:1"  # 開けない URL
 BROKEN = "https://broken.example"  # 開けるが、走査か計測に失敗する URL
 
-GOOD_METRICS = {"lcp": 1000, "cls": 0, "ttfb": 100, "longest_task": 0}
+NO_LCP = "https://no-lcp.example"  # LCP に対応していないブラウザーで開いた URL
+NO_METRICS = "https://no-metrics.example"  # どの指標にも対応していないブラウザーで開いた URL
+
+ENTRY_TYPES = ["largest-contentful-paint", "layout-shift", "navigation", "longtask"]
+GOOD_METRICS = {"lcp": 1000, "cls": 0, "ttfb": 100, "longest_task": 0, "supported": ENTRY_TYPES}
 
 CLIS = [(run_a11y_scan, "--fail-on-violations"), (check_cwv, "--fail-on-poor")]
 IDS = ["a11y", "cwv"]
@@ -32,9 +36,13 @@ def fake_page() -> MagicMock:
             raise RuntimeError("net::ERR_CONNECTION_REFUSED")
         page.url = url
 
-    def evaluate(*_: object) -> dict[str, float]:
+    def evaluate(*_: object) -> dict[str, object]:
         if page.url == BROKEN:
             raise RuntimeError("Execution context was destroyed")
+        if page.url == NO_LCP:
+            return {**GOOD_METRICS, "lcp": None, "supported": ENTRY_TYPES[1:]}
+        if page.url == NO_METRICS:
+            return {**GOOD_METRICS, "supported": []}
         return {**GOOD_METRICS, "lcp": 9000} if page.url == BAD else GOOD_METRICS
 
     page.goto.side_effect = goto
@@ -132,6 +140,22 @@ def test_output_summary_has_reasons(run, tmp_path, module, flag):
     assert summary["count"] == 2
     assert [e["url"] for e in summary["errors"]] == [DOWN]
     assert json.loads(output.read_text(encoding="utf-8"))[1] == summary["errors"][0]
+
+
+def test_cwv_shows_unsupported_metric_as_unknown(run):
+    code, results, _ = run(check_cwv, [NO_LCP], "--fail-on-poor")
+
+    assert code == 0
+    assert results[0]["metrics"]["lcp_ms"] is None
+    assert results[0]["judgement"]["lcp_ms"] == "unknown"
+    assert results[0]["judgement"]["cls"] == "good"
+
+
+def test_cwv_without_any_supported_metric_is_not_checked(run):
+    code, results, _ = run(check_cwv, [NO_METRICS])
+
+    assert code == NOT_CHECKED
+    assert results[0]["error"]
 
 
 def test_a11y_stderr_counts_unchecked_urls_apart_from_violations(run):

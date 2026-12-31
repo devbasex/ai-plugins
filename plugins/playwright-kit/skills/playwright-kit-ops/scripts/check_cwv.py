@@ -57,7 +57,7 @@ def measure(
     except Exception as exc:
         return {"url": url, "error": str(exc) or repr(exc)}
 
-    if not metrics:
+    if all(v is None for v in metrics.values()):
         return {"url": url, "error": "Web Vitals の計測に失敗し、指標を 1 つも取れませんでした"}
     return {
         "url": url,
