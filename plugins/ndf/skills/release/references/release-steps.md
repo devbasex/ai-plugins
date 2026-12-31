@@ -263,14 +263,14 @@ ndf release-steps notes --pr <版上げの PR>
 
 `.ndf/release.json` の `changelog`、`.ndf/project.json` の `branch_strategy.release.changelog_heading`、`.ndf/instructions.json` の
 `released.source: changelog` は無い。`release.json` と `project.json` の項目が残っていると、設定を読むコマンドが項目の
-名前を示して止まる。`instructions.json` の項目は読むコマンドが無く止まらないので、`ndf settings migrate` で確かめる。
+名前を示して止まる。`instructions.json` の `released.source` も、公開の設定から外したキーとして止まる。どれも `ndf settings migrate` で消す。
 
 ```bash
 ndf settings migrate --root <リポジトリ>                          # 取り除く差分と差分のハッシュを示す（書かない）
 ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>   # 差分を承認した後に書く（`branch_strategy` の中を変えるときは、人が自分の端末で打つ）
 ```
 
-- `released.source: changelog` は `released` ごと消える。指示書の確かめを続けるなら、タグの読み方（`source: tags`）を書く（[instruction-files.md](instruction-files.md)）
+- `released.source: changelog` は `released` ごと消える。指示書の確かめを続けるなら、タグの読み方（`released.pattern`）を書く（[instruction-files.md](instruction-files.md)）
 - NDF は `CHANGELOG.md` を読まず、書かない。持ち続けるなら、版上げの PR を作る設定で `.ndf/release.json` の `steps` に
   自分のコマンドを置き、`writes` に `CHANGELOG.md` を申告する
 - 版上げの PR を作らない設定（`production_pr`）や手でバージョンを上げる運用で、CHANGELOG を Release の本文にしていた場合は、

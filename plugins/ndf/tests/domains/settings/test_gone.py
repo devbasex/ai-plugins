@@ -214,7 +214,7 @@ def test_書いてある値が外した時点の既定と同じかを示す(worl
     assert ("書いてある値は、外した時点の既定と同じ" in world.reason()) is same
 
 
-# --- 実際に外したキー（#7758）---
+# --- 実際に外したキー（#7758・#7759）---
 
 INTERNAL, CONSTANT = "NDF が内部で決める値にした", "値を固定した"
 TAKEN = {  # キー → （外した理由の文, 外した時点の既定）
@@ -228,10 +228,26 @@ TAKEN = {  # キー → （外した理由の文, 外した時点の既定）
     "queue.theme_mix_days": (CONSTANT, 7),
     "queue.theme_mix_head": (CONSTANT, 5),
     "queue.theme_mix_left": (CONSTANT, 2),
+    "instructions.released.source": (CONSTANT, None),
+    "release.debt.block_lines": (INTERNAL, 6),
+    "release.debt.max_attempts": (INTERNAL, 2),
+    "release.debt.max_duplicate_lines": (INTERNAL, 10),
+    "release.debt.max_net_lines": (INTERNAL, 300),
+    "release.debt.max_new_complex": (INTERNAL, 0),
+    "release.debt.max_new_duplicates": (INTERNAL, 1),
+    "release.debt.max_place_lines": (INTERNAL, 600),
+    "release.debt.max_places": (INTERNAL, 10),
+    "release.debt.max_touches": (INTERNAL, 3),
+    "release.debt.max_unused": (INTERNAL, 2),
+    "release.queue.changed_lines": (INTERNAL, 1000),
+    "release.queue.ci_time_ratio": (CONSTANT, 0.667),
+    "release.queue.elapsed_hours": (INTERNAL, 24),
+    "release.queue.merged_pulls": (INTERNAL, 10),
+    "release.queue.same_failures": (INTERNAL, 3),
 }
 
 
-def test_外した_10_個は_一覧にもスキーマにも文書にも出ない(world: World) -> None:
+def test_外したキーは_一覧にもスキーマにも文書にも出ない(world: World) -> None:
     shown = {i["key"] for i in world.ndf("settings", "schema")["items"]}
     assert "queue.concurrency" in shown and not TAKEN.keys() & {*core.definitions(), *shown}
     page = (identity.ROOT / "docs/contracts/ndf-settings.md").read_text(encoding="utf-8")
@@ -240,9 +256,14 @@ def test_外した_10_個は_一覧にもスキーマにも文書にも出ない
 
 @pytest.mark.parametrize("scope", ["repo", "pc"])
 @pytest.mark.parametrize("key", TAKEN)
-def test_外した_10_個のどれを書いても止まり_示したコマンドで直すと動く(world: World, key: str, scope: str) -> None:
-    section, name = key.split(".")
-    world.put(scope, {section: {name: 12}})
+def test_外したキーのどれを書いても止まり_示したコマンドで直すと動く(world: World, key: str, scope: str) -> None:
+    found = core.gone_keys()[key].definition
+    data: Any = 12
+    for name in reversed(found.pointer if scope == "repo" else key.split(".")):
+        data = {name: data}
+    if scope == "repo" and key == "instructions.released.source":
+        data["released"]["pattern"] = "^v(?P<version>.+)$"  # 書かないと、消した後の設定がスキーマに合わない
+    write_settings(world.root / ".ndf" / found.file if scope == "repo" else world.path(scope), data)
     why, (reason, then) = world.reason(), TAKEN[key]
     assert f"{key}: 書いてある値は 12。{reason}" in why
     assert ("既定は" not in why) if then is None else (f"外した時点の既定は {then}）" in why)

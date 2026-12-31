@@ -21,6 +21,7 @@
       "description": "設定の形のバージョン。読み手は知らないバージョンを読まない"
     },
     "files": {
+      "x-ndf": {"public": "fact"},
       "type": "array",
       "items": {
         "type": "string"
@@ -28,6 +29,7 @@
       "description": "走査する指示書の名前。/ を含まない値はファイル名の一致、含む値は根からの相対パスの一致。書くと既定の 3 つ（AGENTS.md / CLAUDE.md / KIRO.md）を置き換える"
     },
     "imports": {
+      "x-ndf": {"public": "fact"},
       "type": "object",
       "description": "許可する@インポート。キーは根からの相対パス、値は {参照先: 理由}。書けば許可の外を指摘する。{} は「許可が 1 つも無い」で、未指定とは別の値",
       "additionalProperties": {
@@ -40,31 +42,26 @@
     },
     "released": {
       "type": "object",
-      "description": "リリース済みバージョンの取り出し方。pattern は名前付きの捕捉 (?P<version>…) を 1 つ持つ",
+      "description": "リリース済みバージョンの git のタグからの取り出し方。pattern は名前付きの捕捉 (?P<version>…) を 1 つ持つ",
       "required": [
-        "source",
         "pattern"
       ],
       "additionalProperties": false,
       "properties": {
-        "source": {
-          "type": "string",
-          "enum": [
-            "tags"
-          ],
-          "description": "出したバージョンの調べ方（tags は git のタグ）"
-        },
         "pattern": {
+          "x-ndf": {"public": "fact"},
           "type": "string",
           "description": "出したバージョンを読み取る正規表現（名前つきの組 version）"
         }
       }
     },
     "decisions": {
+      "x-ndf": {"public": "fact"},
       "type": "string",
       "description": "退避先の文書。指摘の文面に出す"
     },
     "pending_marker": {
+      "x-ndf": {"public": "fact"},
       "type": "string",
       "minLength": 1,
       "description": "バージョンが決まる前の段落の目印（例: の次のバージョンで）。空文字列は設定の不正"
@@ -74,6 +71,7 @@
       "additionalProperties": false,
       "properties": {
         "bytes": {
+          "x-ndf": {"public": "fact", "trouble": "指示書が長くなって、毎回の会話の費用が増える"},
           "type": "integer",
           "minimum": 1,
           "description": "ルート指示書 1 本あたりの読み込みの上限"

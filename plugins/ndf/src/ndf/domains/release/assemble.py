@@ -796,11 +796,11 @@ def _assembled_settings(
     （組み立ての後に直しのコミットを積んでも読む）。まとめの PR には版上げのコミットが無いので、入れた PR の設定は使わず、照会と
     照らした本番ブランチの先頭 `pinned` の設定を読む（PR 5197 の r3-8）。"""
     if pinned is not None:
-        return decl_mod.load_at(repo_git, pinned)
+        return decl_mod.load_at(repo_git, pinned, skip_dropped=True)
     tip = repo_git.rev_parse(target.ref(pull.base_ref))
     approved = record_decide.bump_message(repo_git.log_of(f"{tip}..{until}", "--first-parent", "--format=%B%x00").split("\0"))
     sha = record_decide.settings_from_message(approved) if approved is not None else None
-    return decl_mod.load_at(repo_git, sha) if sha is not None else None
+    return decl_mod.load_at(repo_git, sha, skip_dropped=True) if sha is not None else None
 
 
 def _build_units(repo_git: git_mod.Git, pins: units.Pins, branch: str) -> str:
@@ -859,7 +859,7 @@ def assemble(root: Path, hub: GitHub, target: Target, strategy: Strategy) -> Bui
         span = _Span(None, pulled.production, None)
     else:
         span = _Span(*_span(repo_git, target, setting.kind))
-    decl = decl_mod.load_at(repo_git, pulled.production) if pulled is not None else None  # 入れた PR の設定を使わない
+    decl = decl_mod.load_at(repo_git, pulled.production, skip_dropped=True) if pulled is not None else None  # 入れた PR の設定を使わない
     with workspace.workspace(repo_git, span[1], hookless=pulled is not None) as work:  # 入れた PR の Git フックを起動しない（#5187）
         if pins is not None:
             span = _Span(None, _build_units(work.git, pins, _provisional(setting.formats)), None)

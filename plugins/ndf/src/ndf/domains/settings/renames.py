@@ -23,9 +23,10 @@ from ndf.contracts.settings_renames import (
     pointer_of,
     relpath,
     tokens,
+    without_dropped,
 )
 
-__all__ = ["EVERY", "OldKey", "Rename", "load", "migrate", "old_keys", "old_keys_detail", "relpath", "tokens"]
+__all__ = ["EVERY", "OldKey", "Rename", "load", "migrate", "old_keys", "old_keys_detail", "relpath", "tokens", "without_dropped"]
 
 
 def _rename_in_place(obj: dict[str, Any], old: str, new: str) -> None:

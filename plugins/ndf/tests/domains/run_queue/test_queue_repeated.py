@@ -210,7 +210,7 @@ FELL = ("stopped", "check", "落ちた")
 
 
 def _default_world(answers: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch, **over: Any) -> Fake:
-    """`queue.same_failures` が既定の回数の偽の外の口。"""
+    """`same_failures` が NDF の決めた回数の偽の外の口。"""
     world = Fake(answers, **over)
     limits = {**world.limits(MAIN), "same_failures": DEFAULT_LIMIT}
     monkeypatch.setattr(world, "limits", lambda _main: limits)

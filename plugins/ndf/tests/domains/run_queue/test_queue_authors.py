@@ -235,21 +235,21 @@ def test_無くした設定が残っていても止まらず_名前を_1_度だ�
     capsys: pytest.CaptureFixture[str],
     left: dict[str, Any],
 ) -> None:
-    main = _written(tmp_path, {**left, "changed_lines": 7})
+    main = _written(tmp_path, {**left, "open_pulls": 7})
     world = world_mod.World(1)
-    assert [world.limits(main), world.limits(main)] == [{**ndf_settings.QUEUE_DEFAULTS, "changed_lines": 7}] * 2
+    assert [world.limits(main), world.limits(main)] == [{**ndf_settings.QUEUE_DEFAULTS, "open_pulls": 7}] * 2
     said = capsys.readouterr().err
     assert all(said.count(f"queue.{key}") == 1 for key in left) and said.count("使わない設定") == 1
     assert not set(left) & set(ndf_settings.QUEUE_DEFAULTS)
 
 
 def test_無くした設定が無ければ何も知らせない(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    world_mod.World(1).limits(_written(tmp_path, {"changed_lines": 7}))
+    world_mod.World(1).limits(_written(tmp_path, {"open_pulls": 7}))
     assert capsys.readouterr().err == ""
 
 
 def test_設定の起点の値は正の数だけを受ける(tmp_path: Path) -> None:
-    raw = {"version": ndf_settings.READABLE_VERSION, "queue": {"changed_lines": "1"}}
+    raw = {"version": ndf_settings.READABLE_VERSION, "queue": {"open_pulls": "1"}}
     with pytest.raises(ndf_settings.NdfSettingsError):
         ndf_settings._parse(raw, tmp_path)
 

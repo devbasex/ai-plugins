@@ -5,7 +5,6 @@
     "CLAUDE.md": {"AGENTS.md": "現行の規約そのもので、毎回要る"}
   },
   "released": {
-    "source": "tags",
     "pattern": "^ndf--v(?P<version>\\d+\\.\\d+\\.\\d+)$"
   },
   "decisions": "文書の一式（docs/ndf/fragments/）の主題の断片の「決めたことと理由」",
