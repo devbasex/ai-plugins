@@ -24,7 +24,7 @@ from ndf.domains.queue import world as world_mod
 from ndf.domains.records.usage_decide import Usage
 from ndf.domains.run import outside as outside_mod
 from ndf.domains.run import talk_form_decide
-from ndf.domains.run.ai import Called, Failed, Launch, Talked
+from ndf.domains.run.ai import Called, Failed, Launch, Talked, Unreceived
 from ndf.domains.run.spend import Spend
 
 FRESH, RESUME, SECRETARY, RULES = judge_compare_decide.FORMS
@@ -159,6 +159,66 @@ def test_ほかの形が失敗しても_ほかの形の記録を残し_計画の
     assert desk.summary()["compared"] == 1  # 失敗も比べる結果なので数える
 
 
+def test_issue_7810_常駐の会話が指示を受けられなかった判断は_数えずに外した数を出す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = Desk(tmp_path, monkeypatch, count=1)
+    desk.acts = {
+        SECRETARY: _failing(Unreceived("セクレタリー s が起動の画面で止まり、指示を受けられなかった: Yes, add it", transient=True))
+    }
+    desk.judge_with_others()
+    assert (desk.summary()["compared"], desk.summary()["unreceived"]) == (0, 1)
+    assert desk.closed == []  # 数がそろっていないので、まだ比べる
+    row = next(r for r in desk.rows() if r["arm"] == SECRETARY)
+    assert row["error"] == "Unreceived: セクレタリー s が起動の画面で止まり、指示を受けられなかった"
+    desk.acts = {}
+    desk.judge_with_others()
+    assert (desk.summary()["compared"], desk.summary()["unreceived"]) == (1, 1)
+
+
+def test_issue_7810_外した判断の数を_report_の結果で読める(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    desk = Desk(tmp_path, monkeypatch)
+    desk.acts = {SECRETARY: _failing(Unreceived("止まった"))}
+    desk.judge_with_others()
+    monkeypatch.setattr(queue_cli.places, "main_dir", lambda _cwd: desk.main)
+    monkeypatch.setattr(queue_cli.places, "prepare", lambda _name, _cwd: desk.folder)
+    capsys.readouterr()
+    assert queue_cli.main(["--report"]) == 0
+    shown = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["metrics"]["judge_compare"]
+    assert (shown["compared"], shown["unreceived"]) == (0, 1)
+
+
+# `secretary.Unanswered` の理由と同じ形。指示 ID の `:` で切れて残る
+TIMED_OUT = "セクレタリー secretary-judge-o-r が 300 秒で指示 supervisor:o/r:judge:1 に回答しなかった"
+
+
+def test_issue_7810_常駐の会話が指示を受けた後の時間の上限の失敗は_比べた結果に数える(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    desk = Desk(tmp_path, monkeypatch)
+    desk.acts = {SECRETARY: _failing(Failed(TIMED_OUT, transient=True))}
+    desk.judge_with_others()
+    assert (desk.summary()["compared"], desk.summary()["unreceived"]) == (1, 0)
+
+
+@pytest.mark.parametrize(
+    ("arm", "reason", "counts"),
+    [(SECRETARY, TIMED_OUT, (0, 1)), (SECRETARY, "回答の形に合わない", (1, 0)), (RESUME, TIMED_OUT, (1, 0))],
+)
+def test_issue_7810_直る前の記録は_常駐の会話の時間の上限の失敗だけを_比べた数から外す(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, arm: str, reason: str, counts: tuple[int, int]
+) -> None:
+    desk = Desk(tmp_path, monkeypatch)
+    desk.acts = {arm: _failing(Failed(reason))}
+    desk.judge_with_others()
+    path = desk.store / judge_compare.ROWS
+    old = [{k: v for k, v in r.items() if k != judge_compare_decide.UNRECEIVED} for r in desk.rows()]  # 前のバージョンの記録には項目が無い
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in old), encoding="utf-8")
+    assert (desk.summary()["compared"], desk.summary()["unreceived"]) == counts
+
+
 @pytest.mark.parametrize("broken", ["LAUNCH", "usage"])
 def test_比べる呼び出しを始められなくても_計画の判断は変わらない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, broken: str) -> None:
     desk = Desk(tmp_path, monkeypatch)
@@ -257,7 +317,7 @@ def test_会話の項目は形ごとに残し_失敗は会話もトークンの�
     names = ("new_tokens", "cache_read_tokens", "usd", "error", "back_to_fresh", "restarted", "talk")
     assert [rows[RESUME][n] for n in names] == [None, None, 0.2, "Failed: 落ちた", None, None, None]
     assert list(rows[SECRETARY]) == [
-        "judgment", "repo", "arm", "at", "seconds", *names[:4], "form", "back_to_fresh", "restarted", "talk", "folder",
+        "judgment", "repo", "arm", "at", "seconds", *names[:4], "unreceived", "form", "back_to_fresh", "restarted", "talk", "folder",
     ]  # fmt: skip
 
 

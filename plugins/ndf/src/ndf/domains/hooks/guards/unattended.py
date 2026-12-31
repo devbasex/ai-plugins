@@ -184,7 +184,7 @@ def _is_busy(ctx) -> bool:
 
 
 _HANDLERS = {
-    "SessionStart": _on_session_start,
+    tables.SESSION_START: _on_session_start,
     "UserPromptSubmit": _on_prompt,
     "Stop": _on_stop,
     "SessionEnd": _on_session_end,

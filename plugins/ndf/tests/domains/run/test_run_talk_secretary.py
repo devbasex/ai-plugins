@@ -18,6 +18,7 @@ from ndf.core import places, settings
 from ndf.domains.records.usage_decide import Usage
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.run import ai, secretary, talk_form_decide, talks
+from ndf.domains.run import outside as outside_mod
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.outside import ANSWER_SCHEMA, Answer, Outside
 
@@ -55,6 +56,8 @@ class Seat:
         self.stopped: list[str] = []
         self.interrupted: list[str] = []
         self.done = 0  # 指示の作業を行った回数
+        self.boots, self.shown = True, ""  # 偽なら、起動した子が確認の画面 `shown` で止まり、SessionStart の hook が動かない
+        self.reachable = True  # 偽なら、tmux に打ち込めない
 
     @property
     def transcript(self) -> Path:
@@ -63,7 +66,14 @@ class Seat:
     def spawn(self, name: str, cwd: Path, args: Sequence[str]) -> Optional[str]:
         self.spawned.append((name, cwd, list(args)))
         self.session, self.up = args[list(args).index("--session-id") + 1], True
+        self.mark_start()
         return None
+
+    def mark_start(self) -> None:
+        """子の起動を SessionStart の hook と同じ形で知らせる。"""
+        if self.boots:
+            with (secretary.talk_dir(self.folder.parent, self.session) / secretary.STARTS).open("a", encoding="utf-8") as out:
+                out.write(json.dumps({"session": self.session}) + "\n")
 
     def stop(self, name: str) -> None:
         self.stopped.append(name)
@@ -76,12 +86,17 @@ class Seat:
                 "account": "acc-1", "transcript": str(self.transcript)}  # fmt: skip
 
     def send(self, name: str, line: str) -> bool:
+        if not self.reachable:
+            return False
         self.sent.append(line)
         self.acts.pop(0)(self, line)
         return True
 
     def interrupt(self, name: str) -> None:
         self.interrupted.append(name)
+
+    def screen(self, name: str) -> str:
+        return self.shown
 
 
 def _request(line: str) -> Path:
@@ -126,6 +141,7 @@ def crashes(seat: Seat, line: str) -> None:
     """指示の途中で落ち、中継が新しい子で同じ会話を立て直して始まりの番を終える（指示の回答は無い）。"""
     seat.child += 1
     seat.section += 1
+    seat.mark_start()
     _turn_end(seat, line)
 
 
@@ -192,7 +208,7 @@ def test_許す_Tool_は今の_claude_p_の起動に_Agent_を足しただけで
         system="sys", permission=claude.Permission.TOOLS, tools="Read,Edit,Bash", json_schema={"type": "object"}, settings=gate
     )
     now = claude.claude_args(call)
-    args = secretary.launch_args(call, "s-1", tmp_path / "turns.jsonl")
+    args = secretary.launch_args(call, "s-1", tmp_path / "turns.jsonl", tmp_path)
     tools = now[now.index("--tools") + 1]
     assert args[args.index("--tools") + 1] == args[args.index("--allowed-tools") + 1] == f"{tools},Agent"
     assert "bypassPermissions" not in " ".join(args)
@@ -201,13 +217,15 @@ def test_許す_Tool_は今の_claude_p_の起動に_Agent_を足しただけで
     for kept in ("--setting-sources", "--strict-mcp-config", "--disable-slash-commands", "--system-prompt"):
         assert kept in args
     hooks = json.loads(args[args.index("--settings") + 1])["hooks"]
-    assert hooks["PreToolUse"] == gate["hooks"]["PreToolUse"] and len(hooks["Stop"]) == 1  # 今の hook を保ち、Stop の hook だけを足す
+    assert (
+        hooks["PreToolUse"] == gate["hooks"]["PreToolUse"] and len(hooks["Stop"]) == len(hooks["SessionStart"]) == 1
+    )  # 今の hook を保ち、番の終わりと起動の hook だけを足す
     assert args[args.index("--session-id") + 1] == "s-1"
 
 
 def test_読むだけの判断には_回答の保存先にだけ書くことを許す(tmp_path: Path) -> None:
     call = claude.ClaudeCall(system="sys", permission=claude.Permission.TOOLS, tools=READ_TOOLS, readable=(tmp_path,))
-    args = secretary.launch_args(call, "s-1", tmp_path / "turns.jsonl")
+    args = secretary.launch_args(call, "s-1", tmp_path / "turns.jsonl", tmp_path)
     assert args[args.index("--tools") + 1] == f"{READ_TOOLS},Agent,Write"
     assert args[args.index("--allowed-tools") + 1] == f"{READ_TOOLS},Agent,Edit(/{tmp_path}/answers/**)"
 
@@ -218,7 +236,7 @@ def test_Stop_の_hook_は番の終わりと会話の_ID_を_1_行足す(tmp_pat
     turns = tmp_path / "t" / "turns.jsonl"
     for sid in ("s-1", "s-1"):
         monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": sid, "context_window": {"used": 3}})))
-        secretary.stop_hook(str(turns))
+        secretary.mark_hook(str(turns))
     rows = [json.loads(line) for line in turns.read_text(encoding="utf-8").splitlines()]
     assert [r["session"] for r in rows] == ["s-1", "s-1"]
 
@@ -309,19 +327,139 @@ def test_同じ会話のキーで_3_回落ちたら_今の形で呼び_理由を
     assert len(fresh) == 2 and len(seat.sent) == 3
 
 
-def test_時間の上限までに回答しなければ中断して一時的な失敗にする(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    seat = Seat(repo / "talks", [lambda s, line: None])
-    stopped = _wire(monkeypatch, seat)
-    now = [0.0]
+def _talker(repo: Path, seat: Seat, now: list[float]) -> secretary.Secretary:
+    """待つ代わりに、時計 `now` を進めるセクレタリー。"""
 
     def sleep(seconds: float) -> None:
         now[0] += seconds
 
-    talker = secretary.Secretary(seat, repo, KEY, clock=lambda: now[0], sleep=sleep)
+    return secretary.Secretary(seat, repo, KEY, clock=lambda: now[0], sleep=sleep)
+
+
+def test_時間の上限までに回答しなければ中断して一時的な失敗にする(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seat = Seat(repo / "talks", [lambda s, line: None])
+    stopped = _wire(monkeypatch, seat)
+    talker = _talker(repo, seat, [0.0])
     call = claude.ClaudeCall(system="s", permission=claude.Permission.TOOLS, tools="Read")
     with pytest.raises(secretary.Unanswered) as caught:
         talker.ask(call, "q", repo, 5, ANSWER_SCHEMA)
     assert caught.value.transient and seat.interrupted == [NAME] and stopped == [100]
+    assert caught.value.received  # 指示を渡せた後の失敗は、比べた結果に数える
+
+
+# --- 確認の画面で止まる（#7810） ----------------------------------
+
+# Claude Code 2.1.358 が、`--add-dir` で足したフォルダーに出す確認
+TRUST_SCREEN = """──────────
+ Adding a new directory:
+ /plugins/ndf/skills
+ This session hasn't worked here before. Is this a directory you created or one you trust?
+ ❯ No, start without it
+   Yes, add it
+"""
+
+
+def _judge_call(repo: Path, *skills: Path) -> claude.ClaudeCall:
+    """判断の呼び出し（`Outside.decide_talk`）と同じ、読むだけで、作業場所と Skill の保存先を読める起動。"""
+    return claude.ClaudeCall(system="s", permission=claude.Permission.TOOLS, tools=READ_TOOLS, readable=(repo, *skills))
+
+
+@pytest.fixture
+def skills(tmp_path: Path) -> Path:
+    """作業場所の外の Skill の保存先。"""
+    path = tmp_path / "plugins/skills"
+    (path / "a/references").mkdir(parents=True)
+    (path / "a/references/rule.md").write_text("判断の基準", encoding="utf-8")
+    return path
+
+
+def test_issue_7810_判断の引数に_作業場所の外のフォルダーを入れず_閉じ込めは保つ(
+    repo: Path, skills: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """判断の口（`Outside.decide_talk`）から、中継へ渡す引数までを通す。"""
+    settings_file = repo / ".ndf/settings.json"
+    settings_file.parent.mkdir(parents=True, exist_ok=True)
+    settings_file.write_text(json.dumps({"version": 1, "queue": {"judge_talk": "secretary"}}), encoding="utf-8")
+    monkeypatch.setattr(outside_mod.skill_files, "roots", lambda: {"skills": skills})
+    seat = Seat(repo / "talks", [answers()])
+    _wire(monkeypatch, seat)
+    step = {"seconds": 60, **talk_form_decide.judge_step("o/r", None)}
+    got = Outside(repo, "o/r", "").decide_talk(f"{skills}/a/references/rule.md を読む", repo, step, ANSWER_SCHEMA)
+    assert got.talk is not None and got.talk.form == "secretary"
+    ((_, _, args),) = seat.spawned
+    assert [args[i + 1] for i, a in enumerate(args) if a == "--add-dir"] == [str(repo)]
+    assert str(skills) not in " ".join(args) and claude.RESTRICTED in args
+
+
+def test_issue_7810_作業場所の外の_Skill_の文は_中に写したものを読ませる(repo: Path, skills: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seat = Seat(repo / "talks", [answers()])
+    _wire(monkeypatch, seat)
+    _talker(repo, seat, [0.0]).ask(_judge_call(repo, skills), f"- {skills}/a/references/rule.md: 判断の前", repo, 60, ANSWER_SCHEMA)
+    text = _request(seat.sent[0]).read_text(encoding="utf-8")
+    found = re.search(r"- (\S+): 判断の前", text)
+    assert found and str(skills) not in text
+    copy = Path(found.group(1))
+    assert copy.is_relative_to(repo) and copy.read_text(encoding="utf-8") == "判断の基準"
+
+
+def test_issue_7810_確認の画面で止まったら_時間の上限より前に_画面の文字を理由に残し_キーを送らない(
+    repo: Path, skills: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    config = tmp_path / "conf"
+    _trust(config, repo)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config))
+    trust = (config / secretary.CLAUDE_STATE).read_bytes()
+    seat = Seat(repo / "talks", [answers()])
+    seat.boots, seat.shown = False, TRUST_SCREEN
+    _wire(monkeypatch, seat)
+    now = [0.0]
+    talker = _talker(repo, seat, now)
+    with pytest.raises(secretary.Unanswered) as caught:
+        talker.ask(_judge_call(repo, skills), "q", repo, 300, ANSWER_SCHEMA)
+    assert now[0] < 300 and not caught.value.received
+    assert "起動の画面で止まり" in caught.value.reason and "Adding a new directory" in caught.value.reason
+    assert seat.sent == [] and seat.interrupted == []  # 「Yes, add it」も、ほかのキーも送らない
+    assert (config / secretary.CLAUDE_STATE).read_bytes() == trust
+    assert seat.stopped == [NAME]
+    seat.boots = True  # 次の指示は、止まった会話を使わずに新しく起動する
+    assert talker.ask(_judge_call(repo), "q", repo, 300, ANSWER_SCHEMA).answer == GOOD
+    assert len(seat.spawned) == 2
+
+
+def test_issue_7810_指示を打ち込めなければ_待たずに_指示を受けられなかった失敗にする(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _setting(repo)
+    seat = Seat(repo / "talks")
+    seat.reachable = False
+    _wire(monkeypatch, seat)
+    with pytest.raises(ai.Unreceived, match="打ち込めない"):
+        _call(repo)
+
+
+def test_issue_7810_指示を渡した後に替わった子が確認の画面で止まっても_受けた後の失敗とする(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def switched_and_stuck(seat: Seat, line: str) -> None:
+        seat.boots = False
+        crashes(seat, line)
+
+    seat = Seat(repo / "talks", [switched_and_stuck])
+    _wire(monkeypatch, seat)
+    with pytest.raises(secretary.Unanswered) as caught:
+        _talker(repo, seat, [0.0]).ask(_judge_call(repo), "q", repo, 300, ANSWER_SCHEMA)
+    assert caught.value.received and len(seat.sent) == 1
+
+
+def test_issue_7810_起動を確かめた記録の無い会話は_止めて新しく起動する(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """前のバージョンが起動して確認の画面で止まったままの会話を、使い回さない。"""
+    _setting(repo)
+    seat = Seat(repo / "talks", [answers()])
+    _wire(monkeypatch, seat)
+    seat.up = True
+    path = secretary.state_path(repo, NAME)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"key": KEY, "session": "old", "running": True, "crashes": 0}), encoding="utf-8")
+    assert _call(repo).answer == GOOD
+    assert seat.stopped == [NAME] and len(seat.spawned) == 1 and secretary.load_state(repo, NAME).crashes == 0
 
 
 # --- 使えないとき ----------------------------------

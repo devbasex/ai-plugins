@@ -17,11 +17,18 @@ from typing import Any, Mapping, NamedTuple, Optional, Sequence
 from ndf.contracts import facts
 
 SOCKET = "ndf-lanes"
+# 読む画面の文字の上限
+SCREEN_TAIL = 4000
 
 
 def _target(name: str) -> str:
     """`-t` に渡すセッションの指定。先頭の `=` は名前の完全一致のマーカー（落とすと前方一致になり別のレーンに当たる）。"""
     return f"={name}"
+
+
+def _pane(name: str) -> str:
+    """`-t` に渡すペインの指定。末尾に `:` が無いと、tmux 3.3a は `=<名前>` をペインの名前と読んで「can't find pane」で断る（#7810）。"""
+    return f"{_target(name)}:"
 
 
 class Done(NamedTuple):
@@ -38,7 +45,7 @@ class Tmux:
         self.runner = runner
         self.socket = socket
 
-    def _run(self, args: Sequence[str], env: Optional[Mapping[str, str]] = None) -> Done:
+    def _run(self, args: Sequence[str], env: Optional[Mapping[str, str]] = None, tail: int = 300) -> Done:
         extra = {"env": dict(env)} if env is not None else {}
         try:
             done = self.runner(
@@ -46,7 +53,7 @@ class Tmux:
             )
         except (OSError, subprocess.TimeoutExpired) as exc:
             return Done(False, f"tmux を打てない: {exc}")
-        detail = (done.stderr or done.stdout).strip()[-300:]
+        detail = (done.stderr or done.stdout).strip()[-tail:]
         return Done(done.returncode == 0, detail)
 
     def has(self, name: str) -> bool:
@@ -61,12 +68,16 @@ class Tmux:
 
     def send(self, name: str, text: str) -> Done:
         """入力欄へ文字を送って Enter を押す（`-l` で文字どおりに送る）。"""
-        sent = self._run(["send-keys", "-t", _target(name), "-l", text])
-        return sent if not sent.ok else self._run(["send-keys", "-t", _target(name), "Enter"])
+        sent = self._run(["send-keys", "-t", _pane(name), "-l", text])
+        return sent if not sent.ok else self._run(["send-keys", "-t", _pane(name), "Enter"])
 
     def press(self, name: str, key: str) -> Done:
         """キー `key`（`Escape` など tmux のキーの名前）を 1 回押す。"""
-        return self._run(["send-keys", "-t", _target(name), key])
+        return self._run(["send-keys", "-t", _pane(name), key])
+
+    def screen(self, name: str) -> Done:
+        """今の画面の文字（`detail`。末尾の `SCREEN_TAIL` 文字まで）。"""
+        return self._run(["capture-pane", "-p", "-t", _pane(name)], tail=SCREEN_TAIL)
 
 
 def new_session_args(name: str, cwd: Path, command: Sequence[str], env: Mapping[str, str]) -> list[str]:
@@ -79,4 +90,4 @@ def new_session_args(name: str, cwd: Path, command: Sequence[str], env: Mapping[
     shown = set(facts.ids("env", secret=False)) - set(facts.ids("env", tmux_arg=False))
     pairs = [arg for key, value in env.items() if key in shown for arg in ("-e", f"{key}={value}")]
     line = " ".join(shlex.quote(c) for c in command)
-    return ["new-session", "-d", "-s", name, "-c", str(cwd), *pairs, line, ";", "set-option", "-t", f"{_target(name)}:", "status", "off"]
+    return ["new-session", "-d", "-s", name, "-c", str(cwd), *pairs, line, ";", "set-option", "-t", _pane(name), "status", "off"]

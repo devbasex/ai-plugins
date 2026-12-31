@@ -32,7 +32,7 @@
         "issues": {"type": "array", "items": {"type": "object", "required": ["issue", "title"]}, "description": "--pulls: PR を結び付けてよい、開いている Issue の番号と題（#7121）"},
         "days": {"type": "integer", "description": "--report: 集計した日数（今から遡る）"},
         "by_kind": {"type": "array", "description": "--report: バージョンを分けない、処理の種類ごとの集計。項目は items の process の行から kind と version を除いたもの", "items": {"type": "object", "required": ["name", "count", "failed", "seconds", "usd", "tokens"]}},
-        "judge_compare": {"type": ["object", "null"], "description": "--report・--judge-grade: 判断の比べ方（設定 queue.judge_talk の compare）の、比べる数（target）・比べた数（compared）・飛ばした理由ごとの数（skipped）・信頼限界の水準（confidence）と、形ごとの失敗・fresh に戻した理由・会話を新しく始めた理由・平均・fresh との対の差（diffs。count は使った件数、mean・low・high は差と信頼限界）。比べた記録が無ければ null（#7567）"},
+        "judge_compare": {"type": ["object", "null"], "description": "--report・--judge-grade: 判断の比べ方（設定 queue.judge_talk の compare）の、比べる数（target）・比べた数（compared）・飛ばした理由ごとの数（skipped）・常駐の会話が指示を受けられず比べた数から外した判断の数（unreceived。#7810）・信頼限界の水準（confidence）と、形ごとの失敗・fresh に戻した理由・会話を新しく始めた理由・平均・fresh との対の差（diffs。count は使った件数、mean・low・high は差と信頼限界）。比べた記録が無ければ null（#7567）"},
         "export": {"type": "string", "description": "--judge-export: 書き出したファイル（#7567）"},
         "judgments_to_grade": {"type": "integer", "description": "--judge-export: 書き出した、回答が違う判断の数（#7567）"},
         "wishes": {"type": "array", "description": "--status: 次の判断で反映する人の要望"},

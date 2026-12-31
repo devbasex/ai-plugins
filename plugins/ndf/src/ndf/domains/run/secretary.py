@@ -7,6 +7,10 @@
   （`dontAsk`）。`bypassPermissions` は使わない。番の終わりは Stop の hook が `turns.jsonl` へ 1 行足して知らせる
 - 指示 ID は `<会話のキー>:<回>`。本文は `requests/<ID>.md` に置き、tmux には読む 1 行だけを打つ。回答は `answers/<ID>.json` だけを読む
   （ほかの ID の回答は読まない）。前の指示の番が終わるまで次を送らない
+- 起動の引数には、作業場所の外のフォルダを足さない。対話の Claude は、足したフォルダを信頼するかを尋ねて止まるためである（`claude -p` は尋ねない）。
+  外にある読める場所（Skill の文書）は会話の保存先 `reads/` へ写し、指示の中のパスを写した先に替える（#7810）
+- 新しい子には、SessionStart の hook が `starts.jsonl` へ行を足してから指示を送る。確認の画面で止まった子では hook が動かない。
+  上限の秒まで動かなければ、画面の文字を理由に入れて中継を止め、キーは 1 つも送らない（#7810）
 - 指示の途中で子が替わった（落ちた・切り替わった）ら、前の子のプロセスグループを止めてから同じ指示 ID で送り直す。回答のファイルが
   既にあれば送り直さない。落ちた回数は会話のキーごとに数え、上限（`talk_form_decide.CRASH_LIMIT`）で今の形に戻す
 - 使用量は、指示を送ってから番が終わるまでの会話の記録の `usage` を足す。額は単価の表が無いので見込み（`account_budget.call_usd`）で数える
@@ -17,6 +21,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -33,11 +38,13 @@ from typing import Any, NamedTuple, Optional, Protocol, Union
 
 from ndf import contracts, process_group
 from ndf.adapters import claude
+from ndf.adapters.run_log import redact_output
 from ndf.adapters.training_cache import CLAUDE_STATE
 from ndf.core import places
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.core.json_files import read_json, write_json
 from ndf.contracts import limits
+from ndf.domains.hooks import tables
 from ndf.domains.records import jsonl, usage
 from ndf.domains.records.usage_decide import Usage
 from ndf.domains.relay import account_budget, account_sync, hub, registry
@@ -48,11 +55,14 @@ from ndf.domains.run.spend import Spend
 
 # 中継の役（`ndf relay spawn --role`）
 ROLE = "secretary"
-# 新しいセグメントの最初の番を待つ上限の秒と、番の終わりを見る間隔
+# 新しい子の起動と、新しいセグメントの最初の番を待つ上限の秒と、番の終わりを見る間隔
 LIMIT = talk_form_decide.SECRETARY_LIMIT
 # `ndf-run` の下の、会話ごとの指示と回答の保存先と、中継の名前ごとの状態の保存先
 TALKS, STATES = "talks", "secretary"
-REQUESTS, ANSWERS, TURNS = "requests", "answers", "turns.jsonl"
+REQUESTS, ANSWERS, READS = "requests", "answers", "reads"
+TURNS, STARTS = "turns.jsonl", "starts.jsonl"
+# 起動のマーカーを足す SessionStart の種類（`clear`・`compact` は子の起動でない）
+START_SOURCES = "startup|resume"
 # `.claude.json` の、フォルダごとの記録（信頼したか）の項目
 PROJECTS = account_sync.SHARED_KEYS[0]
 # 番の終わり: Stop の hook が行を足した・子が替わった（落ちた・切り替わった）・時間の上限を過ぎた
@@ -76,6 +86,8 @@ class Seat(Protocol):
     def send(self, name: str, line: str) -> bool: ...
 
     def interrupt(self, name: str) -> None: ...
+
+    def screen(self, name: str) -> str: ...  # 今の画面の文字。読めなければその理由
 
 
 class RelaySeat:
@@ -103,6 +115,9 @@ class RelaySeat:
     def interrupt(self, name: str) -> None:
         self.ctx.tmux.press(name, "Escape")
 
+    def screen(self, name: str) -> str:
+        return self.ctx.tmux.screen(name).detail
+
 
 # 中継を操作する口を作る（テストで差し替える）
 SEAT: Callable[[Mapping[str, str]], Seat] = RelaySeat
@@ -111,7 +126,7 @@ SEAT: Callable[[Mapping[str, str]], Seat] = RelaySeat
 @dataclass
 class State:
     """セクレタリーの状態: 会話のキー・会話の ID・作業場所・送った指示の数・落ちた回数・動いているか・最後に見たセグメントの番号・
-    最後に指示を送ったときの番の終わりの数。"""
+    最後に指示を送ったときの番の終わりの数・起動を確かめた子のプロセスの番号と、そのときの起動のマーカーの数。"""
 
     key: str = ""
     session: Optional[str] = None
@@ -121,6 +136,8 @@ class State:
     running: bool = False
     section: Optional[int] = None
     turns: int = 0
+    child: Optional[int] = None
+    starts: int = 0
 
 
 class Asked(NamedTuple):
@@ -135,11 +152,12 @@ class Asked(NamedTuple):
 
 
 class Unanswered(Exception):
-    """セクレタリーから回答を受けられなかった。`transient` は時間の上限で打ち切った（一時的な失敗）か。"""
+    """セクレタリーから回答を受けられなかった。`transient` は時間の上限で打ち切った（一時的な失敗）か、
+    `received` はセクレタリーに指示を渡せた後の失敗か（#7810）。"""
 
-    def __init__(self, reason: str, transient: bool = False):
+    def __init__(self, reason: str, transient: bool = False, received: bool = True):
         super().__init__(reason)
-        self.reason, self.transient = reason, transient
+        self.reason, self.transient, self.received = reason, transient, received
 
 
 def request_id(key: str, n: int) -> str:
@@ -177,16 +195,35 @@ def _state_at(path: Path) -> State:
     return State() if found is None else State(**{k: v for k, v in found.items() if k in known})
 
 
-def launch_args(call: claude.ClaudeCall, session: str, turns: Path) -> list[str]:
+def _inside(path: Path, cwd: Path) -> bool:
+    """`path` が作業場所 `cwd` の中か。"""
+    return path.resolve().is_relative_to(cwd.resolve())
+
+
+def _copied_reads(prompt: str, readable: Sequence[Path], cwd: Path, folder: Path) -> str:
+    """作業場所 `cwd` の外の読める場所 `readable` を会話の保存先 `folder` へ写し、指示 `prompt` の中のパスを写した先に替えた文。"""
+    for path in readable:
+        if _inside(path, cwd):
+            continue
+        copy = folder / READS / hashlib.sha256(str(path).encode()).hexdigest()[:12]
+        shutil.copytree(path, copy, dirs_exist_ok=True)
+        prompt = prompt.replace(str(path), str(copy))
+    return prompt
+
+
+def launch_args(call: claude.ClaudeCall, session: str, turns: Path, cwd: Path) -> list[str]:
     """セクレタリーの `claude` の引数（実行ファイルを除く）。今の `claude -p` の起動から `-p` と出力の形と回答の形を外し、
     許す Tool に `Agent` を足し、許す一覧の外を尋ねずに断る権限のモードにし、番の終わりを `turns` へ書く Stop の hook を足す。
     読むだけの Tool（`READ_TOOLS`）の呼び出しには、回答を受けるために `Write` を足し、書いてよい所を `turns` の隣の回答の保存先に限る。
+    読める場所のうち作業場所 `cwd` の外のものは渡さない（信頼の確認で止まるため。`_copied_reads` が写しを読ませる。#7810）。
 
     最小構成で Tool を許す起動（`Permission.TOOLS`）だけを引き継ぐ。ほかの権限では `ValueError`。"""
     if call.tools is None:
         raise ValueError(f"セクレタリーは Tool を許す起動だけを引き継ぐ（権限 {call.permission}）")
     tools = call.tools if "Agent" in call.tools.split(",") else f"{call.tools},Agent"
-    made = replace(call, tools=tools, json_schema=None, session=claude.Session(session, False), settings=_with_stop(call.settings, turns))
+    readable = tuple(dict.fromkeys(p if _inside(p, cwd) else cwd for p in call.readable))  # 空にすると閉じ込めない起動になる
+    conversation = claude.Session(session, False)
+    made = replace(call, tools=tools, json_schema=None, session=conversation, settings=_with_marks(call.settings, turns), readable=readable)
     argv = claude.claude_args(made, base=())[len(claude.PRINT_JSON) :]
     argv[argv.index(claude.DONT_ASK[0]) + 1] = claude.DONT_ASK[1]
     if call.tools == READ_TOOLS:  # 読むだけの呼び出し（判断）は、回答のファイルの保存先にだけ書ける（#7567）
@@ -195,26 +232,33 @@ def launch_args(call: claude.ClaudeCall, session: str, turns: Path) -> list[str]
     return argv
 
 
-def _with_stop(settings: Optional[Mapping[str, Any]], turns: Path) -> dict[str, Any]:
-    """`--settings` の設定 `settings`（None なら無い）に、番の終わりを `turns` へ 1 行足す Stop の hook を重ねる。"""
-    src = Path(__file__).resolve().parents[3]
-    code = f"import sys; sys.path.insert(0, {str(src)!r}); from ndf.domains.run import secretary; secretary.stop_hook({str(turns)!r})"
-    hook = {"hooks": [{"type": "command", "command": f"{shlex.quote(sys.executable)} -I -c {shlex.quote(code)}"}]}
+def _with_marks(settings: Optional[Mapping[str, Any]], turns: Path) -> dict[str, Any]:
+    """`--settings` の設定 `settings`（None なら無い）に、番の終わりを `turns` へ足す Stop の hook と、子の起動を隣の `STARTS` へ足す
+    SessionStart の hook を重ねる。"""
+    marks = {"Stop": _mark_command(turns), tables.SESSION_START: {"matcher": START_SOURCES, **_mark_command(turns.parent / STARTS)}}
     got = {} if settings is None else dict(settings)
     hooks = dict(got["hooks"]) if "hooks" in got else {}
-    hooks["Stop"] = [*(hooks["Stop"] if "Stop" in hooks else []), hook]
+    for event, hook in marks.items():
+        hooks[event] = [*(hooks[event] if event in hooks else []), hook]
     return {**got, "hooks": hooks}
 
 
-def stop_hook(turns: str) -> None:
-    """Stop の hook: 標準入力の hook の入力から、番の終わりの時刻と会話の ID を `turns` へ 1 行足す。"""
+def _mark_command(path: Path) -> dict[str, Any]:
+    """`path` へ 1 行足す `mark_hook` を打つ hook の定義。"""
+    src = Path(__file__).resolve().parents[3]
+    code = f"import sys; sys.path.insert(0, {str(src)!r}); from ndf.domains.run import secretary; secretary.mark_hook({str(path)!r})"
+    return {"hooks": [{"type": "command", "command": f"{shlex.quote(sys.executable)} -I -c {shlex.quote(code)}"}]}
+
+
+def mark_hook(marks: str) -> None:
+    """Stop と SessionStart の hook: 標準入力の hook の入力から、今の時刻と会話の ID を `marks` へ 1 行足す。"""
     try:
         payload = json.load(sys.stdin)
-    except ValueError:  # 読めない入力でも番の終わりは知らせる
+    except ValueError:  # 読めない入力でも、番の終わりと起動は知らせる
         payload = None
     session = payload.get("session_id") if isinstance(payload, dict) else None
-    Path(turns).parent.mkdir(parents=True, exist_ok=True)
-    with open(turns, "a", encoding="utf-8") as out:
+    Path(marks).parent.mkdir(parents=True, exist_ok=True)
+    with open(marks, "a", encoding="utf-8") as out:
         out.write(json.dumps({"at": datetime.now(timezone.utc).isoformat(), "session": session}, ensure_ascii=False) + "\n")
 
 
@@ -275,14 +319,16 @@ class Secretary:
         answer = folder / ANSWERS / f"{file_stem(rid)}.json"
         request.parent.mkdir(parents=True, exist_ok=True)
         answer.parent.mkdir(parents=True, exist_ok=True)
+        prompt = _copied_reads(prompt, call.readable, cwd, folder)
         request.write_text(prompt + ANSWER_NOTE.format(answer=answer, schema=schema), encoding="utf-8")
         self._save(state)
         began = datetime.now(timezone.utc)
         note, fixed = "", False
         while True:
-            child = self._settled(state, folder / TURNS, deadline)
-            mark = state.turns = _turn_count(folder / TURNS)
-            self.seat.send(self.name, LINE.format(id=rid, request=request, note=note))
+            child = self._settled(state, folder, deadline, received=bool(note))
+            mark = state.turns = _mark_count(folder / TURNS)
+            if not self.seat.send(self.name, LINE.format(id=rid, request=request, note=note)):
+                raise self._closed(state, folder, "へ指示を打ち込めない", received=bool(note))
             end = self._turn(folder / TURNS, mark, child, deadline)
             got = _answer_in(answer, schema)
             if got is not None:
@@ -306,9 +352,12 @@ class Secretary:
     def _started(self, call: claude.ClaudeCall, cwd: Path) -> Union[State, Asked]:
         """動いているセクレタリーの状態。動いていなければ新しい会話で起動する。起動できなければ今の形に戻す結果。"""
         state = load_state(self.main, self.name)
-        if state.running and self.seat.state(self.name) is not None:
+        alive = state.running and self.seat.state(self.name) is not None
+        if alive and state.child is not None:
             return state
-        if state.running:  # 中継ごと消えた: 落ちた回に数えて、新しい会話で起動し直す
+        if alive:  # 起動を確かめた記録が無い（起動のマーカーを足さない前のバージョンが起動したものを含む）: 止めて、新しい会話で起動し直す
+            self.seat.stop(self.name)
+        elif state.running:  # 中継ごと消えた: 落ちた回に数えて、新しい会話で起動し直す
             state.crashes += 1
             state.running = False
             self._save(state)
@@ -317,30 +366,52 @@ class Secretary:
         session = str(uuid.uuid4())
         folder = talk_dir(self.main, session)
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)  # 指示の材料と回答を、所有者だけに読ませる（#7567）
-        why = self.seat.spawn(self.name, cwd, launch_args(call, session, folder / TURNS))
+        why = self.seat.spawn(self.name, cwd, launch_args(call, session, folder / TURNS, cwd))
         if why is not None:
             return Asked(None, Spend(), None, None, None, talk_form_decide.UNAVAILABLE)
         state = State(self.key, session, str(cwd), crashes=state.crashes, running=True)
         self._save(state)
         return state
 
-    def _settled(self, state: State, turns: Path, deadline: float) -> int:
+    def _settled(self, state: State, folder: Path, deadline: float, received: bool) -> int:
         """次の指示を送ってよくなるまで待ち、動いている子のプロセスの番号を返す。子が動いていて、前に送った後に始まった
         セグメントなら、前に送った後の番（中継が新しいセグメントに渡した始まりの番）が終わっている（始まりの番が無い
-        セグメントのために、待つのは上限の秒まで）。見たセグメントを状態 `state` に書く。"""
+        セグメントのために、待つのは上限の秒まで）。見たセグメントを状態 `state` に書く。
+
+        新しい子は、起動のマーカーが足されるまで待つ。上限の秒まで足されなければ、確認の画面などで止まっているので、キーを送らずに止める（#7810）。
+        `received` は、この指示を前の子に渡せていたか。"""
         limit = min(deadline, self.clock() + limits.seconds(LIMIT))
         while True:
             seen = self.seat.state(self.name)
             child = seen.get(registry.CHILD_PID) if seen is not None and seen.get("state") == "running" else None
-            if seen is not None and isinstance(child, int):
+            if seen is not None and isinstance(child, int) and self._child_up(state, child, folder / STARTS):
                 moved = state.section is not None and seen.get("section") != state.section
-                if not moved or self.clock() >= limit or _turn_count(turns) > state.turns:
+                if not moved or self.clock() >= limit or _mark_count(folder / TURNS) > state.turns:
                     state.section = seen.get("section")
                     self._save(state)
                     return child
+            elif isinstance(child, int) and self.clock() >= limit:
+                raise self._closed(state, folder, "が起動の画面で止まり、指示を受けられなかった", received)
             if self.clock() >= deadline:
-                raise Unanswered(f"セクレタリー {self.name} が時間の上限までに指示を受けられる状態にならない", transient=True)
+                raise self._closed(state, folder, "が時間の上限までに指示を受けられる状態にならない", received)
             self.sleep(self.interval)
+
+    def _child_up(self, state: State, child: int, starts: Path) -> bool:
+        """子 `child` が起動し終えたか。新しい子は、前の子の後に足された起動のマーカーで確かめ、状態 `state` に覚える。"""
+        count = _mark_count(starts)
+        if child != state.child and count > state.starts:
+            state.child, state.starts = child, count
+        return child == state.child
+
+    def _closed(self, state: State, folder: Path, why: str, received: bool) -> Unanswered:
+        """指示を渡せないセクレタリーを、画面の文字を読んでから中継ごと止め、次の指示で新しく起動させる。送出する失敗を返す。"""
+        lines = (line.strip() for line in redact_output(self.seat.screen(self.name)).splitlines())
+        shown = " / ".join(line for line in lines if line.strip("─"))
+        self.seat.stop(self.name)
+        shutil.rmtree(folder / READS, ignore_errors=True)
+        state.running = False
+        self._save(state)
+        return Unanswered(f"セクレタリー {self.name} {why}: {shown}", transient=True, received=received)
 
     def _turn(self, turns: Path, mark: int, child: int, deadline: float) -> str:
         """送った指示の番の終わり方: 子が替わった・Stop の行が足された・時間の上限を過ぎた。
@@ -350,7 +421,7 @@ class Secretary:
             seen = self.seat.state(self.name)
             if seen is None or seen.get(registry.CHILD_PID) != child:
                 return LOST
-            if _turn_count(turns) > mark:
+            if _mark_count(turns) > mark:
                 return STOPPED
             if self.clock() >= deadline:
                 return TIMEOUT
@@ -374,11 +445,11 @@ class Secretary:
         write_json(state_path(self.main, self.name), asdict(state))
 
 
-def _turn_count(path: Path) -> int:
-    """Stop の hook が足した番の終わりの行の数（読めない行も数える）。"""
+def _mark_count(path: Path) -> int:
+    """hook が `path` に足した行の数（読めない行も数える）。"""
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except FileNotFoundError:  # noqa: NDF401 ファイル: まだ番が 1 つも終わっていない
+    except FileNotFoundError:  # noqa: NDF401 ファイル: まだ hook が 1 度も動いていない
         return 0
     rows, broken = jsonl.parse_lines(lines)
     return len(rows) + broken

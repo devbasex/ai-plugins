@@ -3,7 +3,8 @@
 判断だけの関数で、ファイルも通信も使わない。設計は docs/ndf/detail/secretary.md の「A/B テストの計画」。
 
 - **比べた判断（`compared`）:** `fresh` が回答し、比べる形の全部の記録がそろった判断。形が失敗しても記録があれば数える（失敗も比べる結果である）。
-  飛ばした判断と、途中で落ちて記録がそろわない判断は数えない
+  飛ばした判断と、途中で落ちて記録がそろわない判断は数えない。常駐の会話が指示を受けられなかった判断（`unreceived`）も、比べていないので
+  数えず、外した数を出す（#7810）
 - **対の差（`compare_metrics`）:** 同じ判断の、形の値から `fresh` の値を引いた差の平均と信頼限界と、使った対の数。失敗した呼び出しと、選んだ形で
   呼べずに `fresh` に戻した呼び出しは、その形の値でないので差に入れず、件数だけを出す
 """
@@ -11,6 +12,7 @@
 from __future__ import annotations
 
 import json
+import re
 import statistics
 from collections import Counter
 from collections.abc import Collection, Iterable, Mapping, Sequence
@@ -33,6 +35,11 @@ LEAST = 10
 PROSE = frozenset({"reason", "evidence", "text", "title", "body", "note", "question"})
 # 並びに意味のある項目。ほかの一覧は並びの違いを回答の違いに数えない
 ORDERED = frozenset({"queue", "policy_order"})
+# 呼び出しの記録の、常駐の会話が指示を受けられなかったかの項目（#7810）
+UNRECEIVED = "unreceived"
+# 項目 `UNRECEIVED` が無い前のバージョンの記録で、指示を受けられなかったと扱う失敗の理由。前のバージョンは、確認の画面で止まったのを時間の上限の失敗として残した。
+# 理由は指示 ID の `:` で切れて「…が 300 秒で指示 supervisor」と残る（`judge_compare._keep_call`）
+OLD_UNRECEIVED = re.compile(r"が [\d.]+ 秒で指示 |が時間の上限までに指示を受けられる状態にならない")
 
 
 class Estimate(NamedTuple):
@@ -53,9 +60,24 @@ def by_judgment(rows: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Mappin
     return found
 
 
-def compared(rows: Iterable[Mapping[str, Any]]) -> dict[str, dict[str, Mapping[str, Any]]]:
+def _never_received(row: Mapping[str, Any]) -> bool:
+    """常駐の会話の記録 `row` が、指示を受けられなかった失敗か。"""
+    if UNRECEIVED in row:
+        return bool(row[UNRECEIVED])
+    return row["error"] is not None and OLD_UNRECEIVED.search(row["error"]) is not None
+
+
+def unreceived(rows: Iterable[Mapping[str, Any]]) -> set[str]:
+    """常駐の会話が指示を受けられなかった判断の ID。"""
+    return {j for j, arms in by_judgment(rows).items() if SECRETARY in arms and _never_received(arms[SECRETARY])}
+
+
+def compared(rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Mapping[str, Any]]]:
     """比べた判断だけの、判断の ID → 比べる形 → 記録。"""
-    return {j: arms for j, arms in by_judgment(rows).items() if set(arms) == set(FORMS) and arms[FRESH]["error"] is None}
+    left_out = unreceived(rows)
+    return {
+        j: arms for j, arms in by_judgment(rows).items() if set(arms) == set(FORMS) and arms[FRESH]["error"] is None and j not in left_out
+    }
 
 
 def own_answer(row: Mapping[str, Any]) -> bool:
@@ -112,6 +134,7 @@ def compare_metrics(rows: Sequence[Mapping[str, Any]], grades: Mapping[str, Mapp
         "target": target,
         "compared": len(found),
         "skipped": dict(Counter(r["skipped"] for r in rows if r.get("skipped") is not None)),
+        "unreceived": len(unreceived(rows)),
         "confidence": round(CONFIDENCE, 4),
         "arms": [_arm_summary(arm, list(scored.values())) for arm in FORMS] if found else [],
     }

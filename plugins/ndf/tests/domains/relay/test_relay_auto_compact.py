@@ -82,7 +82,7 @@ def test_an_older_claude_of_the_metered_connection_starts_without_the_window(tmp
 def test_the_resident_talk_of_ndf_run_goes_through_the_wrapper_and_gets_the_window(tmp_path):
     # `ndf run`・`ndf supervisor` が常駐させる会話の引数は、ラッパーを挟む起動になり、同じ窓が渡る
     call = claude.ClaudeCall("s", claude.Permission.TOOLS, tools="Read", readable=(tmp_path,))
-    parsed = claude_args.parse(secretary.launch_args(call, "11111111-1111-4111-8111-111111111111", tmp_path / "turns"), {}, True)
+    parsed = claude_args.parse(secretary.launch_args(call, "11111111-1111-4111-8111-111111111111", tmp_path / "turns", tmp_path), {}, True)
     assert parsed.passthrough is None
     (argv,), _ = _run(tmp_path, args=parsed.carried, first_args=parsed.first)
     assert _windows(argv) == [str(WINDOW)]

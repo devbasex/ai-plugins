@@ -148,7 +148,7 @@ def _guards(runtime: str, event: str, payload: dict, off: frozenset, run: _Run) 
         record["error"] = "input_shape"
         record["missing"] = missing
         return ""
-    if event == "SessionStart":
+    if event == tables.SESSION_START:
         _session_start(runtime, state_dir)
     notes = tables.hooks_dir(state_dir) / "notes"
     with Counter.open(ctx.session_id, state_dir) as counter:
