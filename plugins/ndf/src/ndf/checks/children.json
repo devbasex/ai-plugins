@@ -1027,9 +1027,7 @@
     "MC1": {
       "issue": 2944,
       "packages": [
-        "ndf.adapters.experiment_rows",
         "ndf.adapters.model_choice",
-        "ndf.adapters.model_chooser",
         "ndf.domains.settings.delegate_run_cli"
       ],
       "needs": [

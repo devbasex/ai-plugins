@@ -76,8 +76,6 @@ KINDS: dict[str, Kind] = {
     "mvv-signals": Kind(contracts.schema_path("internal/mvv-signals"), (_signal_v1, dict), marker="mvv_version"),
     "mvv-validation": Kind(contracts.schema_path("internal/mvv-validation"), (_time_to_at, dict)),
     "context-records": Kind(contracts.schema_path("internal/context-records"), (_decision_v1, dict)),
-    "experiment": Kind(contracts.schema_path("internal/experiment"), (dict, dict)),
-    "experiment-weights": Kind(contracts.schema_path("internal/experiment-weights"), (dict, dict)),
     "settings-changes": Kind(contracts.schema_path("internal/settings-changes"), (dict, dict)),
 }
 

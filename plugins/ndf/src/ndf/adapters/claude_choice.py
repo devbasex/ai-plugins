@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Any, Optional, Protocol
 
 from ndf import identity
@@ -20,7 +19,7 @@ class LaunchChooser(Protocol):
     """起動の値を選ぶ処理（`ndf.adapters.model_choice` が満たす）。値（Choice）は `model`・`effort`・
     `cli_args()`・`env_changes()`・`row_fields()` を持つ。"""
 
-    def launch_choice(self, layer: str, name: str, runtime: str = "claude", *, cwd: Path, **request: Any) -> Any: ...
+    def launch_choice(self, layer: str, name: str, runtime: str = "claude", **request: Any) -> Any: ...
 
 
 # 差し込まれた値を選ぶ処理。None なら値を選ばない
@@ -33,9 +32,9 @@ def set_launch_chooser(chooser: Optional[LaunchChooser]) -> None:
     launch_chooser = chooser
 
 
-def pick_values(layer: str, name: str, *, cwd: Path, **request: Any) -> Optional[Any]:
+def pick_values(layer: str, name: str, **request: Any) -> Optional[Any]:
     """差し込まれた処理で値を選ぶ。差し込みが無ければ None。値や設定の誤りは処理の `InternalError`（precondition）をそのまま送る。"""
-    return None if launch_chooser is None else launch_chooser.launch_choice(layer, name, cwd=cwd, **request)
+    return None if launch_chooser is None else launch_chooser.launch_choice(layer, name, **request)
 
 
 @dataclass

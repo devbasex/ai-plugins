@@ -175,11 +175,11 @@ def _given_value(runtime: str, command: Sequence[str], key: str) -> tuple[Option
     return found, at
 
 
-def _choice_args(runtime: str, command: Sequence[str], cwd: Path) -> list[str]:
+def _choice_args(runtime: str, command: Sequence[str]) -> list[str]:
     """選んだモデルと effort の引数。コマンドが明示した値は起動の引数として選択に渡し（設計書の「値の優先」の順 1。下位の環境変数を
     確かめない）、その側の引数は足さない（コマンドがすでに持つ）。誤りの文は、コマンドで使う引数の名前で指す。"""
     (model, model_at), (effort, effort_at) = _given_value(runtime, command, "model"), _given_value(runtime, command, "effort")
-    choice = model_choice.launch_choice(*CHOICE_LAUNCH, runtime, cwd=cwd, argument=(model, effort), argument_at=(model_at, effort_at))
+    choice = model_choice.launch_choice(*CHOICE_LAUNCH, runtime, argument=(model, effort), argument_at=(model_at, effort_at))
     return replace(
         choice, model=None if model is not None else choice.model, effort=None if effort is not None else choice.effort
     ).cli_args()
@@ -200,7 +200,7 @@ def _launch(a: argparse.Namespace) -> None:
     build_command(a.runtime, command, [])  # 使い方の誤り（安全装置の引数の競合を含む）は、サンドボックスの案内より先に示す
     choice: list[str] = []
     if a.runtime in CHOOSES:
-        choice = _choice_args(a.runtime, command, cwd)
+        choice = _choice_args(a.runtime, command)
     safety = ls.safety_args(a.runtime, a.use)
     argv = build_command(a.runtime, command, [*choice, *safety, *_workdir_args(a.runtime, cwd)])
     env = {**os.environ, **agents.ai_child_env()}
