@@ -113,7 +113,7 @@ import pytest
 
 from ndf.contracts import facts, limits
 from ndf.domains.entry import legacy, place as places
-from self_support import FakeUv, files_under, last_result, put
+from self_support import FakeUv, advance_ctime, files_under, last_result, put
 
 
 def test_place_of_devbase_and_others(tmp_path):
@@ -597,7 +597,7 @@ def test_mac_ls_runs_once_per_rc_unless_changed(tmp_path, monkeypatch):
     monkeypatch.setattr(places, "mac_acl_free", lambda real: calls.append(real) or True)
     seen: dict = {}
     assert places._acl_free(rc, seen) and places._acl_free(rc, seen) and len(calls) == 1
-    os.chmod(rc, 0o640)  # ctime が変わる
+    advance_ctime(monkeypatch, rc)
     places._acl_free(rc, seen)
     assert len(calls) == 2
 
@@ -646,6 +646,9 @@ def test_own_root_ok_uses_the_launchers_candidates(tmp_path, monkeypatch):
     root = claude_world(Stub(), tmp_path, config)
     assert entry_cli.own_root_ok(root, env, project) is False  # cli/src が無い
     shutil.copytree(PLUGIN_ROOT / "cli" / "src", root / "cli" / "src", ignore=shutil.ignore_patterns("__pycache__"))
+    # 判定のたびにランチャーを読み直すので、写した側を書き換えて、この端末の管理の設定（/etc/claude-code など）を読ませない
+    with (root / "cli" / "src" / "ndf_cli" / "places.py").open("a", encoding="utf-8") as places_py:
+        places_py.write(f"\ndefault_managed = lambda: Path({str(tmp_path / 'managed')!r})\nmanaged_preferences = lambda name: []\n")
     assert entry_cli.own_root_ok(root, env, project) is True
     assert not list((root / "cli").rglob("__pycache__"))
     settings(config / "settings.json", False)
