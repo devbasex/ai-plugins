@@ -222,7 +222,7 @@ WAITING_BODY = "## 着手の条件\n\n- human: 実機で画面を確かめる\n-
 )
 def test_記録の無い_PR_は_PR_と_Issue_から確かめていないものだけを危険に出す(facts: gate.Unrecorded, risks: list[str]) -> None:
     pull = gate.Landing("https://github.com/o/r/pull/9", "abc", "main")
-    got = gate.release_material("本番へのリリース", pull, "o/r", [7], [], {7: facts})
+    got = gate.release_material("本番へのリリース", pull, "o/r", [7], [], gate.IncludedPulls({7: facts}))
     assert got["risks"] == (risks or [gate.NO_RISK])
     assert got["recommend"]["choice"] == "approve"
 
@@ -231,7 +231,28 @@ def test_記録の無い_PR_の_CI_の失敗と残りのコードの作業は_�
     pull = gate.Landing("https://github.com/o/r/pull/9", "abc", "main")
     body = "要約\n\n" + leftover.pull_note({"unmet": ["未実装の画面"], "unmet_code": True, "conditions": "0" * 16})
     unrecorded = {7: gate.Unrecorded(_tally(failed=("lint",)), "", []), 8: gate.Unrecorded(_tally(), body, [])}
-    got = gate.release_material("本番へのリリース", pull, "o/r", [7, 8], [], unrecorded)
+    got = gate.release_material("本番へのリリース", pull, "o/r", [7, 8], [], gate.IncludedPulls(unrecorded))
     assert got["risks"] == ["#8: 確かめていない: 未実装の画面"]
     assert got["recommend"]["choice"] == "fix"
     assert [f.split(":")[0] for f in got["recommend"]["fixes"]] == ["#7", "#8"]
+
+
+@pytest.mark.parametrize("recorded", [True, False])
+def test_設計だけの_PR_の残りは_記録の有無によらず危険にも直す中身にも入れず_1_行で書く(recorded: bool) -> None:
+    pull = gate.Landing("https://github.com/o/r/pull/9", "abc", "main")
+    left = {"unmet": ["未実装の画面", "未実装の API"], "unmet_code": True, "conditions": "0" * 16}
+    records = [{"pr": 7, **left}] if recorded else []
+    issue = {"state": "OPEN", "body": WAITING_BODY}
+    unrecorded = {} if recorded else {7: gate.Unrecorded(_tally(), leftover.pull_note(left), [issue])}
+    got = gate.release_material("本番へのリリース", pull, "o/r", [7], records, gate.IncludedPulls(unrecorded, {7}))
+    assert got["risks"] == [gate.NO_RISK]
+    assert got["recommend"]["choice"] == "approve"
+    (line,) = got["design_only"]
+    assert line.startswith("#7: 設計だけが入る")
+
+
+def test_設計だけの_PR_も_CI_が落ちていれば直す推奨にする() -> None:
+    pull = gate.Landing("https://github.com/o/r/pull/9", "abc", "main")
+    read = gate.IncludedPulls({7: gate.Unrecorded(_tally(failed=("lint",)), "", [])}, {7})
+    got = gate.release_material("本番へのリリース", pull, "o/r", [7], [], read)
+    assert got["recommend"]["choice"] == "fix"

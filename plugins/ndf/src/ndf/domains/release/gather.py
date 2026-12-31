@@ -30,6 +30,7 @@ from ndf.domains.release.since_decide import SpanKind
 PULL_SELECTION = (
     "number title body commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {"
     " __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state } } } } } } }"
+    " files(first: 100) { pageInfo { hasNextPage } nodes { path } }"
 )
 # `contexts` の 1 ページで読み切れなかった PR に足すチェックの名前（結論は空で、終わっていないと数える）
 UNREAD_CHECKS = "100 件を超えて読めていないチェック"
@@ -128,8 +129,16 @@ def _contexts(raw: dict) -> list[tuple[str, str]]:
     return got
 
 
+def _pull_paths(raw: Mapping[str, Any]) -> Optional[tuple[str, ...]]:
+    """PR の変えたファイルのパス。項目が無いか、1 ページで読み切れなければ None。"""
+    found = raw.get("files")
+    if not found or found["pageInfo"]["hasNextPage"]:
+        return None
+    return tuple(f["path"] for f in found["nodes"])
+
+
 def pull_facts(hub: GitHub, numbers: Sequence[int]) -> list[materials_decide.PullFact]:
-    """含む PR の題・本文と CI の件数（`github.graphql-batch-checks` 件ごとに 1 回のクエリ）。
+    """含む PR の題・本文・変えたファイルと CI の件数（`github.graphql-batch-checks` 件ごとに 1 回のクエリ）。
 
     PR でない番号（GraphQL の node が null。squash の件名の `(#N)` が課題を指すものなど）は落とし、失敗にしない。読み取りの失敗は
     `GitHubError` のまま送出する（本文を読めないまま箇条を落とした版上げの PR を作らない。I2）。"""
@@ -137,7 +146,7 @@ def pull_facts(hub: GitHub, numbers: Sequence[int]) -> list[materials_decide.Pul
         return []
     got: dict[int, Any] = hub.nodes(numbers, "pullRequest", PULL_SELECTION, batch="github.graphql-batch-checks")
     return [
-        materials_decide.PullFact(n, text_of(raw["title"]), checks_decide.tally(_contexts(raw)), text_of(raw.get("body")))
+        materials_decide.PullFact(n, text_of(raw["title"]), checks_decide.tally(_contexts(raw)), text_of(raw.get("body")), _pull_paths(raw))
         for n, raw in sorted(got.items())
         if raw
     ]

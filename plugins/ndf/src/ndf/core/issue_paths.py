@@ -96,6 +96,11 @@ def design_issues(path: str) -> frozenset[int]:
     return name_numbers(_design_shape(), path)
 
 
+def in_issue_folder(path: str) -> bool:
+    """パスが Issue のディレクトリ（`issues/<番号の並び>/`）の下（画面モックの `mock/` なども含む）か。"""
+    return _doc_pattern(NUMBER_SEQUENCE, ".+").fullmatch(path) is not None
+
+
 def is_design_or_detail(path: str) -> bool:
     """パスが設計書か詳細設計書の形か。"""
     return _design_or_detail_shape().fullmatch(path) is not None

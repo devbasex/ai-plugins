@@ -16,7 +16,7 @@ GitHub の上の承認かマージを待つときは、材料の `on_github` に
 from __future__ import annotations
 
 import difflib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import github
@@ -154,30 +154,40 @@ class Unrecorded(NamedTuple):
     issues: Sequence[Mapping[str, Any]]
 
 
+class IncludedPulls(NamedTuple):
+    """含む PR を管理先から読んだ材料: `ndf run` の記録の無い PR の検証の状態と、変更が設計書と画面モックだけの PR の番号（#7803）。"""
+
+    unrecorded: Mapping[int, Unrecorded]
+    designs: Collection[int] = ()
+
+
+NOTHING_READ = IncludedPulls({})
+
+
 def _settled(issue: Mapping[str, Any]) -> bool:
     """Issue の確かめが済んだか（閉じたか、本文の `## 進行` に結果が書かれた）。"""
     return github.text_of(issue.get("state")).upper() == "CLOSED" or bool(leftover.progress_of(issue.get("body")))
 
 
+def _unpassed_ci(number: int, tally: Tally) -> tuple[list[str], list[str]]:
+    """記録の無い PR `number` の CI の (未検証の危険, 直す中身)。"""
+    risks = [f"#{number}: CI が終わっていない（{', '.join(tally.pending)}）"] if tally.pending else []
+    fixes = [f"#{number}: CI が通っていない（{', '.join(tally.failed)}）。直す PR を足す"] if tally.failed else []
+    return risks, fixes
+
+
 def _unrecorded_items(number: int, facts: Unrecorded) -> tuple[list[str], list[str]]:
-    """記録の無い PR `number` の (未検証の危険, 直す中身)。確かめが済んだもの・確かめが必要でないもの（CI が通り、残りの条件も
+    """記録の無い PR `number` の、CI のほかの (未検証の危険, 直す中身)。確かめが済んだもの・確かめが必要でないもの（残りの条件も
     人の確かめの行も無い）は出さない。"""
-    risks, fixes = [], []
-    if facts.tally.failed:
-        fixes.append(f"#{number}: CI が通っていない（{', '.join(facts.tally.failed)}）。直す PR を足す")
-    if facts.tally.pending:
-        risks.append(f"#{number}: CI が終わっていない（{', '.join(facts.tally.pending)}）")
     waiting = [i for i in facts.issues if not _settled(i)]
     if facts.issues and not waiting:
-        return risks, fixes
+        return [], []
     note = leftover.read_note(facts.body)
     left = list(note["unmet"]) if note else []
     for issue in waiting:
         left += start_conditions.unchecked_texts(issue.get("body"), (start_conditions.HUMAN,))
-    risks += [f"#{number}: 確かめていない: {text}" for text in dict.fromkeys(left)]
-    if note and note[leftover.CODE]:
-        fixes.append(f"#{number}: 残りにコードの作業がある。Issue の続きを ndf run で流す")
-    return risks, fixes
+    fixes = [f"#{number}: 残りにコードの作業がある。Issue の続きを ndf run で流す"] if note and note[leftover.CODE] else []
+    return [f"#{number}: 確かめていない: {text}" for text in dict.fromkeys(left)], fixes
 
 
 class StagingRows(NamedTuple):
@@ -238,11 +248,12 @@ def release_material(
     repo: str,
     numbers: Sequence[int],
     records: Sequence[Mapping[str, Any]],
-    unrecorded: Optional[Mapping[int, Unrecorded]] = None,
+    read: IncludedPulls = NOTHING_READ,
 ) -> dict[str, Any]:
     """本番へ出す `landing`（版上げの PR か、タグを作るコミット）の承認の前に読む材料。`numbers` は含む PR、`records` は `ndf run` の記録（`report.issue_records`）。
 
-    記録の無い PR は、`unrecorded` の PR と Issue から検証の状態を読み（#6422）、読めなかった PR だけを記録が無いと書く。
+    記録の無い PR は、`read.unrecorded` の PR と Issue から検証の状態を読み（#6422）、読めなかった PR だけを記録が無いと書く。
+    変更が設計書と画面モックだけの PR（`read.designs`）は、作りを別の PR で出すので、残りの条件もデプロイも危険と直す中身に入れず、`design_only` に 1 行で書く（#7803）。
     材料の `recommend` は、承認してよいか直すべきかの推奨と理由である。"""
     by_pr = {r["pr"]: r for r in records if r.get("pr") is not None}
     deploys: list[str] = []
@@ -250,8 +261,15 @@ def release_material(
     fixes: list[str] = []
     for number in numbers:
         data = by_pr.get(number)
-        if data is None and unrecorded is not None and number in unrecorded:
-            more, fix = _unrecorded_items(number, unrecorded[number])
+        facts = read.unrecorded[number] if data is None and number in read.unrecorded else None
+        if facts is not None:
+            more, fix = _unpassed_ci(number, facts.tally)
+            risks += more
+            fixes += fix
+        if number in read.designs:
+            continue
+        if facts is not None:
+            more, fix = _unrecorded_items(number, facts)
             risks += more
             fixes += fix
             continue
@@ -266,10 +284,12 @@ def release_material(
         risks += [f"#{number} の満たしていない受け入れ条件: {u}" for u in _listed(data, "unmet")]
         if _listed(data, "unmet") and leftover.code_left(data):
             fixes.append(f"#{number}: 残りにコードの作業がある。Issue の続きを ndf run で流す")
+    only = [f"#{n}: 設計だけが入る。作りは別の Pull Request で出す" for n in numbers if n in read.designs]
     return {
         "what": what,
         "pr": landing.pr,
         "pulls": _named([pull_url(repo, n) for n in numbers], "含む PR は見つからなかった（版上げのコミットだけ）"),
+        **({"design_only": only} if only else {}),
         **_landing_items(landing.head, landing.base, deploys, risks),
         "recommend": _recommend(risks, fixes),
     }

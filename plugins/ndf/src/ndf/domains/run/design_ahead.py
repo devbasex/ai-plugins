@@ -15,8 +15,9 @@ import re
 from collections.abc import Mapping, Sequence
 from enum import Enum
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Optional
 
+from ndf.core import issue_paths
 from ndf.domains.run import approved_design, criteria_marks, design_first, design_gate, design_move, requirement_gate
 
 # 設計の承認の材料を書く章
@@ -60,7 +61,7 @@ def _design_done(body: str, continuing: bool) -> bool:
 
 def outside_design(files: Sequence[str]) -> list[str]:
     """設計だけの回で変えたファイル `files` のうち、設計の文書でも画面モックでもないもの。"""
-    return [f for f in files if not _FOLDERS.match(f) and PurePosixPath(f).suffix.lower() not in _IMAGES | _TEXTS]
+    return [f for f in files if not _FOLDERS.match(f) and _suffix(f) not in _IMAGES | _TEXTS]
 
 
 def concerns_design(log: str, changed: Sequence[str], tracked: Sequence[str]) -> bool:
@@ -72,7 +73,20 @@ def concerns_design(log: str, changed: Sequence[str], tracked: Sequence[str]) ->
 
 def is_mock(path: str) -> bool:
     """画面モックのファイル（静的な HTML と、それを撮った画像）か。"""
-    return PurePosixPath(path).suffix.lower() in _IMAGES | {".html"}
+    return _suffix(path) in _IMAGES | {".html"}
+
+
+def _suffix(path: str) -> str:
+    return PurePosixPath(path).suffix.lower()
+
+
+def only_design(files: Optional[Sequence[str]]) -> bool:
+    """PR の変えたファイル `files` が、設計書と画面モック（と、同じ Issue のディレクトリの文書）だけか。読めなければ（None）偽（#7803）。
+
+    `docs/` の下と README・Skill の文書は、設計のほかの文書と見分けられないので数えない（`outside_design` より狭い）。"""
+    if not files or not all(issue_paths.in_issue_folder(f) and (is_mock(f) or _suffix(f) in _TEXTS) for f in files):
+        return False
+    return any(is_mock(f) or issue_paths.design_issues(f) for f in files)
 
 
 def drawing_note(data: Mapping[str, Any], body: str) -> str:
