@@ -95,12 +95,12 @@ def measure_page(page: Page, *, observe_ms: int = 5000) -> dict[str, float]:
     """既にロード済みの Page で Core Web Vitals を `observe_ms` ミリ秒観察し、metrics dict を返す。
 
     Returns: `{"lcp_ms": float, "cls": float, "ttfb_ms": float, "longest_task_ms": float}`
-            計測失敗した metric は dict から除外される。
+            取れなかった metric は dict から除外される。
+
+    計測そのものの失敗は例外のまま伝える。空の dict にすると ``passed`` が True になり、
+    呼出側が未検査を合格と区別できない。
     """
-    try:
-        raw: dict[str, Any] = page.evaluate(_PERF_JS, int(observe_ms))
-    except Exception:
-        return {}
+    raw: dict[str, Any] = page.evaluate(_PERF_JS, int(observe_ms))
 
     out: dict[str, float] = {}
     if raw.get("lcp") is not None:

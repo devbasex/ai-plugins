@@ -32,6 +32,7 @@ from playwright_kit.fixtures.body_check import (
     _write_jsonl,
 )
 from playwright_kit.fixtures.evidence import PwkEvidence
+from playwright_kit.pytest_report import UNCHECKED_PREFIX
 
 
 # ---------------------------------------------------------------------
@@ -332,20 +333,19 @@ def test_response_handler_skips_non_html(tmp_path: Path):
     assert ev.body_check_violations == []
 
 
-def test_response_handler_swallows_text_failure(tmp_path: Path):
-    """response.text() が失敗しても test を落とさず log_lines に残らない (静かに skip)。"""
+@pytest.mark.parametrize(("status", "unchecked"), [(200, True), (302, False)])
+def test_response_handler_text_failure_is_unchecked_except_redirect(tmp_path: Path, status: int, unchecked: bool):
+    """本文を取れなくても test を落とさず、本文が無いのが正常なリダイレクト以外は未検査として残す。"""
     cfg = _make_config_with_body_check()
     ev = PwkEvidence(case_dir=tmp_path, config=cfg, enabled=True)
-    handler = _build_response_handler(cfg.body_check, ev)
-
-    resp = MagicMock()
-    resp.url = "https://e.example/x"
-    resp.headers = {"content-type": "text/html"}
+    resp = _make_response(url="https://e.example/x", body="")
+    resp.status = status
     resp.text.side_effect = Exception("boom")
 
-    # 例外で test を潰さないこと
-    handler(resp)
+    _build_response_handler(cfg.body_check, ev)(resp)
+
     assert ev.body_check_violations == []
+    assert any(line.startswith(UNCHECKED_PREFIX) and "boom" in line for line in ev.log_lines) is unchecked
 
 
 def test_write_jsonl_outputs_one_line_per_violation(tmp_path: Path):

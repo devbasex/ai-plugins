@@ -10,6 +10,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable
 
+# ``PwkEvidence.log_lines`` のうち、レポートに出す行の先頭。これで始まらない行 (検査できた結果) は出さない。
+UNCHECKED_PREFIX = "未検査: "
+FAILURE_PREFIX = "失敗: "
+
 
 @dataclass
 class PwkTestEntry:
@@ -35,6 +39,17 @@ class PwkTestEntry:
     # body_check (PHP / SSR エラー検出, v0.4.0)
     body_check_violations: int = 0
     body_check_detail: list[dict] = field(default_factory=list)
+    log_lines: list[str] = field(default_factory=list)
+
+    @property
+    def unchecked(self) -> list[str]:
+        """自動の検査・計測ができなかった理由。"""
+        return [line for line in self.log_lines if line.startswith(UNCHECKED_PREFIX)]
+
+    @property
+    def side_failures(self) -> list[str]:
+        """検査ではなく、合否にも数えない処理 (trace / overlay など) の失敗の理由。"""
+        return [line for line in self.log_lines if line.startswith(FAILURE_PREFIX)]
 
     @property
     def ok(self) -> bool:
@@ -105,9 +120,11 @@ def render_markdown(
     else:
         result_suffix = " / " + " / ".join(extra_parts) if extra_parts else ""
 
+    lines.append(f"- **結果: {passed}/{total} test PASS{result_suffix}**")
+    if unchecked_count := sum(1 for e in entries_list if e.unchecked):
+        lines.append(f"- **未検査あり: {unchecked_count} test** (合否には数えない。理由は下の「未検査の詳細」)")
     lines.extend(
         [
-            f"- **結果: {passed}/{total} test PASS{result_suffix}**",
             "",
             "## サマリ",
             "",
@@ -129,6 +146,9 @@ def render_markdown(
             f"{e.console_errors} | {e.page_errors} | "
             f"{e.body_check_violations} |"
         )
+
+    lines.extend(_log_section("未検査の詳細", [(e.nodeid, e.unchecked) for e in sorted_entries]))
+    lines.extend(_log_section("合否に数えない失敗の詳細", [(e.nodeid, e.side_failures) for e in sorted_entries]))
 
     failures = [e for e in sorted_entries if e.outcome in ("failed", "error")]
     if failures:
@@ -167,6 +187,16 @@ def render_markdown(
             lines.append("")
 
     return "\n".join(lines) + "\n"
+
+
+def _log_section(title: str, logs: list[tuple[str, list[str]]]) -> list[str]:
+    """test ごとの記録の章。記録のある test が無ければ空。"""
+    lines: list[str] = []
+    for nodeid, log in logs:
+        if log:
+            # 理由には例外の本文が入るので、Markdown として解釈させない
+            lines.extend([f"### `{nodeid}`", "", "```", *log, "```", ""])
+    return ["", f"## {title}", "", *lines] if lines else []
 
 
 def _escape_table_cell(text: str) -> str:
