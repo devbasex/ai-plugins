@@ -35,10 +35,11 @@ ANALYZER = 6
 SCHEMA = contracts.schema_path("ndf-settings/project")
 WORKFLOWS = ".github/workflows/*"
 COMPOSE_NAMES = ("compose*.y*ml", "docker-compose*.y*ml")
+NPM_MANIFEST = "package.json"
 # 根と 1 段下のファイル名で当てる表（依存の定義・テストの設定・コンテナ・デプロイ）。指示書は事実の表 instruction-files の根の名前
 INPUT_NAMES = (
     "composer.json",
-    "package.json",
+    NPM_MANIFEST,
     "pyproject.toml",
     "requirements*.txt",
     "Gemfile",

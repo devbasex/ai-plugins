@@ -21,6 +21,14 @@
           "type": "string",
           "description": "確定仕様化のコミット（spec --message）"
         },
+        "drawn": {
+          "type": "integer",
+          "description": "描くコマンドで描いた mermaid の図の枚数（docs html）"
+        },
+        "reused": {
+          "type": "integer",
+          "description": "保存先の SVG を使い回した mermaid の図の枚数（docs html）"
+        },
         "lines": {
           "type": "integer",
           "description": "引継ぎ文書の行の数（handoff）"
