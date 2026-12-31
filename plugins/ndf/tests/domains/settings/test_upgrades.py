@@ -59,11 +59,11 @@ def test_記録の無いリポジトリで初めの組が一度に当たり_2_�
     assert [i["path"] for i in shown["items"] if i["kind"] == "settings-file"] == [".ndf/release.json"]
 
     got = _run(repo, shown["metrics"]["digest"])
-    assert got["status"] == "ok" and got["metrics"]["open"] == shown["metrics"]["open"] - 1  # 旧いキーの項目も一度に済む
+    assert got["status"] == "ok" and got["metrics"]["open"] == shown["metrics"]["open"] - 2  # 旧いキーと、外したキーの項目も一度に済む
     assert json.loads(_files(repo)["release.json"]) == {"version": 1, "undistributed": ["docs/"]}
     assert _files(repo)["project.json"] == before["project.json"]
     assert {k: r["state"] for k, r in _rows(repo).items()} == {
-        "old-keys": "done", "phase": "done", "glossary": "not_applicable", "regenerate": "not_applicable",
+        "old-keys": "done", "gone-keys": "done", "phase": "done", "glossary": "not_applicable", "regenerate": "not_applicable",
         "verify-environments": "not_applicable", "worktree-deps": "not_applicable",
     }  # fmt: skip
 

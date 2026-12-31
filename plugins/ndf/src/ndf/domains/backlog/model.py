@@ -4,7 +4,7 @@
 順位の値は CoD / Size^指数である。ラベルの下限と被依存の数は段階を上げる向きにだけ効く。
 
 見積の入力（`--scores`）は列ごとに `{"step": <段階>, "why": "<根拠の 1 行>"}` で書き、`ubv` は実害の区分（`impact`）も持てる。
-区分を持つ見積の UBV は実害の目安（設定の `harm_guide`）の帯の中になければならない（退避策が `防いでいる` なら 1 つ下の帯まで）。
+区分を持つ見積の UBV は実害の目安（`HARM_GUIDE`）の帯の中になければならない（退避策が `防いでいる` なら 1 つ下の帯まで）。
 """
 
 from __future__ import annotations
@@ -34,7 +34,7 @@ COLUMN_NAMES = {"ubv": "UBV", "tc": "TC", "rr_oe": "RR/OE", "size": "Size"}
 DIGEST_CHARS = 16
 # 行の段階の出どころ（Row.sources の値）: 見積・ラベルの下限・被依存の数・見積もりの記録
 SOURCE_LLM, SOURCE_LABEL, SOURCE_DEPENDENTS, SOURCE_RECORDS = "llm", "label", "dependents", "records"
-# 実害の目安の既定（区分 → UBV の帯 [下限, 上限]。既定の尺度の値で書く）
+# 実害の目安（区分 → UBV の帯 [下限, 上限]。尺度の値で書く）
 HARM_GUIDE: dict[str, tuple[int, int]] = {"全体": (13, 20), "機能": (5, 8), "表示": (2, 3), "なし": (1, 1)}
 # 退避策の状態。`防いでいる` だけが 1 つ下の区分の帯の UBV を受ける
 MITIGATED, PARTIAL, NO_MITIGATION = "防いでいる", "部分的", "無い"
@@ -67,7 +67,7 @@ def snapshot_digest(issue: dict) -> str:
 
 @dataclass(frozen=True)
 class Config:
-    """順位の設定。一般的な WSJF の値だけを既定に持ち、リポジトリに固有の値（容量・品質のラベル）は設定か引数で渡す。"""
+    """順位の設定。尺度と計算式の係数は組で意味を持つので既定に固定し、リポジトリに固有の値（容量・ラベルの下限・品質のクォータ）と自動の閾値だけを設定か引数で渡す。"""
 
     scale: tuple[int, ...] = (1, 2, 3, 5, 8, 13, 20)
     margin_steps: int = 1
@@ -80,7 +80,7 @@ class Config:
     label_floor: dict[str, int] = field(default_factory=dict)
     # 品質のクォータ（.ndf/backlog.json の quality）。{"label", "ratio", "min"}。無ければスロットを取らない
     quality: Optional[dict[str, Any]] = None
-    # 実害の目安（区分 → UBV の帯）。空なら帯を確かめない（harm_guide を書かず、既定の帯の端が尺度に無いとき）
+    # 実害の目安（区分 → UBV の帯）
     harm_guide: dict[str, tuple[int, int]] = field(default_factory=lambda: dict(HARM_GUIDE))
 
     def threshold(self, cod: int) -> int:
@@ -148,14 +148,6 @@ def _quality(sec: Any) -> Optional[dict[str, Any]]:
     return {"label": q["label"], "ratio": _ratio(q["ratio"], "quality.ratio"), "min": q["min"]}
 
 
-def _scale(raw: Any) -> tuple[int, ...]:
-    """尺度を読む。2 個以上の正の整数の狭義の昇順でなければ `ConfigError`。"""
-    scale = tuple(_int(v, "scale") for v in raw)
-    if len(scale) < 2 or scale[0] <= 0 or any(b <= a for a, b in zip(scale, scale[1:])):
-        raise ConfigError("scale は 2 個以上の正の整数の狭義の昇順で書く")
-    return scale
-
-
 def _in_scale(v: Any, key: str, scale: tuple[int, ...]) -> int:
     """`v` が尺度の値であることを確かめて返す。"""
     if _int(v, key) not in scale:
@@ -163,65 +155,28 @@ def _in_scale(v: Any, key: str, scale: tuple[int, ...]) -> int:
     return v
 
 
-def _dependents_steps(raw: Any, scale: tuple[int, ...]) -> tuple[tuple[int, int], ...]:
-    """被依存の数の段階表（[下限, 段階] の列）を読む。下限は昇順、段階は尺度の値。"""
-    if not isinstance(raw, (list, tuple)) or not all(isinstance(p, (list, tuple)) and len(p) == 2 for p in raw):
-        raise ConfigError("dependents_steps は [下限, 段階] の列で書く")
-    deps = tuple((_int(a, "dependents_steps"), _in_scale(b, "dependents_steps の段階", scale)) for a, b in raw)
-    if any(b <= a for (a, _), (b, _) in zip(deps, deps[1:])):
-        raise ConfigError("dependents_steps は被依存の数の下限の昇順で書く")
-    return deps
-
-
-def _harm_guide(raw: Any, scale: tuple[int, ...]) -> dict[str, tuple[int, int]]:
-    """実害の目安を読む。書いていなければ既定の帯で、その端のどれかが尺度に無ければ空（帯を確かめない）。
-
-    書いた帯は端がどちらも尺度の値で、下限が上限以下でなければ `ConfigError`。
-    """
-    if raw is None:
-        return dict(HARM_GUIDE) if all(v in scale for band in HARM_GUIDE.values() for v in band) else {}
-    if not isinstance(raw, dict) or not raw:
-        raise ConfigError("harm_guide は区分 → [下限, 上限] のオブジェクトで書く")
-    bands: dict[str, tuple[int, int]] = {}
-    for k, band in raw.items():
-        if not isinstance(band, (list, tuple)) or len(band) != 2:
-            raise ConfigError(f"harm_guide[{k}] は [下限, 上限] で書く: {band!r}")
-        lo, hi = (_in_scale(v, f"harm_guide[{k}]", scale) for v in band)
-        if lo > hi:
-            raise ConfigError(f"harm_guide[{k}] は下限を上限以下で書く: {band!r}")
-        bands[str(k)] = (lo, hi)
-    return bands
-
-
 def config_from(decl: dict[str, Any], capacity: Optional[int]) -> Config:
-    """設定の順位の設定（容量・ラベルの下限・尺度ほか）を読み、引数の容量で上書きする。無い値は既定値。"""
+    """設定の順位の設定（自動の閾値・容量・ラベルの下限・品質のクォータ）を読み、引数の容量で上書きする。無い値は既定値。
+
+    尺度と順位の計算式の係数は設定から変えられず、いつも `Config` の既定を使う（#7760）。
+    """
     base = Config()
 
     def pick(key: str) -> Any:
         return decl[key] if key in decl and decl[key] is not None else getattr(base, key)
 
-    scale = _scale(pick("scale"))
     cap = capacity if capacity is not None else decl.get("capacity")
     if cap is not None and not is_positive_int(cap):
         raise ConfigError(f"capacity は正の整数で書く: {cap!r}")
-    margin = _int(pick("margin_steps"), "margin_steps")
-    if margin < 0:
-        raise ConfigError("margin_steps は 0 以上")
-    deps = _dependents_steps(pick("dependents_steps"), scale)
     floor = pick("label_floor")
     if not isinstance(floor, dict):
         raise ConfigError("label_floor はラベル → 段階のオブジェクトで書く")
-    alpha = pick("size_exponent")
-    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not 0 <= alpha <= 1:
-        raise ConfigError(f"size_exponent は 0 以上 1 以下の数で書く: {alpha!r}")
     return Config(
-        scale=scale, margin_steps=margin, auto_threshold=_in_scale(pick("auto_threshold"), "auto_threshold", scale), capacity=cap,
-        dependents_steps=deps, size_exponent=float(alpha), large_slot_ratio=_ratio(pick("large_slot_ratio"), "large_slot_ratio"),
-        large_min_size=_in_scale(decl["large_min_size"] if "large_min_size" in decl else scale[-2], "large_min_size", scale),
-        label_floor={str(k): _in_scale(v, f"label_floor[{k}]", scale) for k, v in floor.items()},
+        auto_threshold=_in_scale(pick("auto_threshold"), "auto_threshold", base.scale),
+        capacity=cap,
+        label_floor={str(k): _in_scale(v, f"label_floor[{k}]", base.scale) for k, v in floor.items()},
         quality=_quality(decl.get("quality")),
-        harm_guide=_harm_guide(decl.get("harm_guide"), scale),
-    )  # fmt: skip
+    )
 
 
 @dataclass(frozen=True)
@@ -322,7 +277,7 @@ def parse_estimate(raw: Any, cfg: Config, *, given: bool, shown: Callable[[int],
     mitigation = raw["mitigation"] if raw.get("mitigation") is not None else NO_MITIGATION
     if mitigation not in MITIGATIONS:
         raise EstimateError(f"{issue} の退避策の状態（mitigation）は {' / '.join(MITIGATIONS)} のどれか: {mitigation!r}")
-    if impact is not None and cfg.harm_guide:
+    if impact is not None:
         err = check_band(steps["ubv"], impact, mitigation, cfg)
         if err:
             raise EstimateError(f"{issue} の {err}")

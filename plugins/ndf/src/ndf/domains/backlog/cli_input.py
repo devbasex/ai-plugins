@@ -11,9 +11,6 @@ from ndf.adapters.github import GitHub
 from ndf.core import tracker
 from ndf.domains.backlog import depth, estimates_decide, issues_gh, model, rank_decide, state, table_decide
 
-# 実害の目安を書かず、既定の帯の端が尺度に無いときの警告
-NO_BAND = "尺度が既定と違い harm_guide が無いため、実害の目安の帯を確かめていない"
-
 
 class Stop(Exception):
     """サブコマンドを止める。`kind` は停止理由の種類。`incomplete` は失敗した行（`failed`）を欠け（gaps）として持つ。"""
@@ -101,7 +98,7 @@ def table_rows(gh: Optional[GitHub], issues: list[dict[str, Any]]) -> dict[int, 
 
 
 class Ranked(NamedTuple):
-    """順位の算出の入力と、見積の採り方の結果（外した・見直しへ回した・戻した課題）と、記録へ残す見積と警告。"""
+    """順位の算出の入力と、見積の採り方の結果（外した・見直しへ回した・戻した課題）と、記録へ残す見積。"""
 
     board: rank_decide.Board
     excluded: list[dict[str, Any]]
@@ -109,7 +106,6 @@ class Ranked(NamedTuple):
     restored: list[int]
     kept: dict[str, Any]
     sized: list[int]
-    warnings: list[str]
 
 
 def rank_board(a: argparse.Namespace, sd: Path, issues: list[dict[str, Any]], gh: Optional[GitHub], since: Optional[str] = None) -> Ranked:
@@ -135,5 +131,4 @@ def rank_board(a: argparse.Namespace, sd: Path, issues: list[dict[str, Any]], gh
                               rejected=tuple(state.read(sd, "backlog-rejected", [])), approved=frozenset(a.approved),
                               sized=frozenset(sized))  # fmt: skip
     kept = {**stored, **{str(n): {**given[n], "number": n} for n in ests if n in given}}
-    warnings = [] if cfg.harm_guide else [NO_BAND]
-    return Ranked(board, picked.excluded, picked.left_for_review, picked.restored, kept, sized, warnings)
+    return Ranked(board, picked.excluded, picked.left_for_review, picked.restored, kept, sized)

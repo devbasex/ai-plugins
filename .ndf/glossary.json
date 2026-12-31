@@ -1,6 +1,5 @@
 {
   "version": 1,
-  "format": "json",
   "source": "docs/glossary/glossary.json",
   "terms_dir": "docs/glossary/terms",
   "document": "docs/glossary.md",

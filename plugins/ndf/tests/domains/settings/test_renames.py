@@ -35,6 +35,7 @@ def test_rename_table_matches_the_schemas():
         "release-changelog",
         "project-changelog-heading",
         "project-branch-strategy-reviews",
+        "review-limits",
         "review-limits-rounds",
         "instructions-released-changelog",
         "worktree-guard",
@@ -64,6 +65,19 @@ def test_rename_table_matches_the_schemas():
         "release-queue-merged-pulls",
         "release-queue-same-failures",
         "release-queue-ci-time-ratio",
+        "backlog-dependents-steps",
+        "backlog-harm-guide",
+        "backlog-large-min-size",
+        "backlog-large-slot-ratio",
+        "backlog-margin-steps",
+        "backlog-scale",
+        "backlog-size-exponent",
+        "estimate-allocation-minutes",
+        "estimate-records-dir",
+        "estimate-scale",
+        "glossary-format",
+        "glossary-max-lines",
+        "review-fixer-sessions",
     ]
     for r in rows:
         if r.new is None:

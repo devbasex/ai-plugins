@@ -260,9 +260,7 @@ def cmd_rank(a: argparse.Namespace, opener: Opener) -> dict[str, Any]:
     issues, held_back = _rankable(a, opener(src), view.issues)
     redmine = src.issues is issues_redmine
     ranked = rank_board(a, sd, issues, None if redmine else src.target, since)
-    ranked.warnings.extend([*view.notes, *held_back])
-    if redmine:
-        ranked.warnings.append(issues_redmine.UNSUPPORTED["rank_table"])
+    warnings = [*view.notes, *held_back, *([issues_redmine.UNSUPPORTED["rank_table"]] if redmine else [])]
     board = ranked.board
     try:
         got = rank_decide.compute(board)
@@ -277,8 +275,8 @@ def cmd_rank(a: argparse.Namespace, opener: Opener) -> dict[str, Any]:
         # 差分の棚卸しでも、外した課題（この回に採点すべき課題）を残したまま順位を反映しない（#3854 の決定 10）
         gaps = [{"kind": "estimate", "name": f"#{e['number']}", "reason": e["reason"]} for e in excluded]
         return result.stopped(TOOL, "incomplete", summary + "。外した課題に段階を付けて rank を打ち直す", gaps=gaps, metrics=metrics,
-                              warnings=ranked.warnings)  # fmt: skip
-    return result.result(TOOL, result.OK, summary, got["milestones"], metrics, warnings=ranked.warnings)
+                              warnings=warnings)  # fmt: skip
+    return result.result(TOOL, result.OK, summary, got["milestones"], metrics, warnings=warnings)
 
 
 # ---------------- apply / revert ----------------
