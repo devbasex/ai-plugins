@@ -304,7 +304,16 @@ def _result(**over: Any) -> dict[str, Any]:
 def _searching() -> dict[str, Any]:
     """担当の判定の後に起動した確認が、まだ終わっていない項目。"""
     last = {"kinds": {"npm": 1}, "subs": [], "left": [], "unread": {}, "error": None}
-    search = {"began": ago(0), "tick": "T", "heard_at": ago(0), "last": last, "states": {}, "missed": ["acme/ui"], "stop": [], "fault": None}
+    search = {
+        "began": ago(0),
+        "tick": "T",
+        "heard_at": ago(0),
+        "last": last,
+        "states": {},
+        "missed": ["acme/ui"],
+        "stop": [],
+        "fault": None,
+    }
     return {"at": "T", "owners": OWNERS, "tell": [], "error": None, "search": search}
 
 

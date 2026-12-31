@@ -222,8 +222,7 @@ def _find_updates(turn: Turn) -> list[Found]:
     # 受け持たなくなった種類は、また受け持ったときにすぐ探す
     turn.now = replace(turn.now, searched=[kind for kind in turn.now.searched if kind in kinds])
     modules = {key: _module_of(row) for key, row in turn.now.modules.items()}
-    read_at = turn.now.vulnerabilities_at
-    past = Past(_own_modules(turn, modules), None if read_at is None else datetime.fromisoformat(read_at))
+    past = _own_past(turn, modules)
     if not _is_search_due(turn, kinds, silent, past):
         return []
     look = look_dependencies(Path(turn.base.git.workdir()), turn.base.head, past, turn.at, turn.hub, scope)
@@ -238,10 +237,12 @@ def _find_updates(turn: Turn) -> list[Found]:
     return found
 
 
-def _own_modules(turn: Turn, modules: Mapping[str, Module]) -> dict[str, Module]:
-    """前の回の記録 `modules` のうち、受け持つ依存のもの。更新に気づいたサブリポジトリは、見る時刻が来たものとする。"""
+def _own_past(turn: Turn, modules: Mapping[str, Module]) -> Past:
+    """前回までの記録 `modules` のうち、受け持つ依存のもの。更新に気づいたサブリポジトリは、見る時刻が来たものとする。"""
     noticed = {f"{_SUB}{name}".lower() for name in turn.asked.noticed}
-    return {k: m._replace(next_at=turn.at) if k.lower() in noticed else m for k, m in modules.items() if _is_ours_key(turn, k)}
+    ours = {k: m._replace(next_at=turn.at) if k.lower() in noticed else m for k, m in modules.items() if _is_ours_key(turn, k)}
+    read_at = turn.now.vulnerabilities_at
+    return Past(ours, None if read_at is None else datetime.fromisoformat(read_at))
 
 
 def _is_search_due(turn: Turn, kinds: Sequence[str], silent: Sequence[str], past: Past) -> bool:
