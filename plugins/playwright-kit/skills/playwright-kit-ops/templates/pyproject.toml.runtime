@@ -16,7 +16,8 @@ dependencies = [
     # webm → mp4 変換用 (Google Drive プレビュアの安定性のため)
     "imageio-ffmpeg>=0.4",
     "pytest>=8.0",
-    "pytest-playwright>=0.5",
+    # 0.10: 残した動画のパスを report の playwright_video に入れる (mp4 への変換が使う)
+    "pytest-playwright>=0.10",
     "pytest-xdist>=3.0",
     # accessibility autouse は scenario.config.yaml で default 有効。
     # self-contained (Skill 非依存) を維持するため main dep に含める。
