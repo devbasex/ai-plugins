@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -33,7 +33,7 @@ from ndf.domains.queue.dependency_look import OSV, SUB_REPOSITORY, Found, Look, 
 from ndf.domains.queue.dependency_owner import OVERDUE, OWNER, SERVICE, owners_of
 from ndf.domains.queue.dependency_pulls import raises_module, service_pulls
 from ndf.domains.queue.dependency_record import Record
-from ndf.domains.queue.dependency_scope import ignore_rules, is_ignored, is_ours, search_scope
+from ndf.domains.queue.dependency_scope import allow_rules, ignore_rules, is_left_out, is_ours, names_repository, search_scope
 from ndf.domains.queue.dependency_services import Repository, read_outside, read_plans, read_repository
 from ndf.domains.queue.dependency_version import read_numbered
 from ndf.domains.run import record as run_record
@@ -51,16 +51,19 @@ IN, STARTED, OUT, ERR = "dependency-run.in.json", "dependency-run.json", "depend
 KEPT_DECISIONS = 5
 ELSEWHERE = "理由は、判断した PC にある"
 _SUB = f"{SUB_REPOSITORY}/"
+# 記録の `told` で、使っているバージョンの書かれていないサブリポジトリを表す頭
+UNPINNED = "unpinned/"
 
 
 class Asked(NamedTuple):
     """1 回の確認の入力。`at` は確認の時刻、`subs` はサブリポジトリ（`owner/repo`）、`planned` はそのうち計画に入っていて周ごとに取得しているもの、
-    `noticed` は更新に気づいたので、見る時刻を待たずに見るもの。"""
+    `noticed` は更新に気づいたので、見る時刻を待たずに見るもの、`expected` はこのリポジトリをメインとするので、使っているバージョンが書かれているはずのもの。"""
 
     at: str
     subs: Sequence[str]
     planned: Sequence[str]
     noticed: Sequence[str]
+    expected: Sequence[str] = ()
 
 
 class Taken(Exception):
@@ -231,7 +234,10 @@ def _find_updates(turn: Turn) -> list[Found]:
     read_at = turn.now.vulnerabilities_at
     past = Past(ours, None if read_at is None else datetime.fromisoformat(read_at))
     due = next_look(past)
-    if not kinds or not (due is None or due <= turn.at or silent or set(kinds) - set(turn.now.searched)):
+    if not kinds:
+        _tell_people(turn, _unpinned_subs(turn, scope.left_files, frozenset()))
+        return []
+    if not (due is None or due <= turn.at or silent or set(kinds) - set(turn.now.searched)):
         return []
     look = look_dependencies(Path(turn.base.git.workdir()), turn.base.head, past, turn.at, turn.hub, scope)
     turn.unread.update(look.unread)
@@ -239,9 +245,12 @@ def _find_updates(turn: Turn) -> list[Found]:
     # 担当は探す前の表で決める。止まったと決めた種類は、次の回から受け持つ
     mine = {k: m for k, m in look.modules.items() if is_ours(owners, owned_kind(k.partition("/")[0], m.files), m.files)}
     found = [f for f in look.found if f.key in mine and f.new is not None]
-    rules = ignore_rules(turn.repo)
-    _tell_left_out(turn, [*(k for k in look.off if _is_ours_key(turn, k)), *(f.key for f in found if is_ignored(rules, f))])
-    found = [f for f in found if not is_ignored(rules, f)]
+    ignored, allowed = ignore_rules(turn.repo), allow_rules(turn.repo)
+    out = {f for f in found if is_left_out(ignored, allowed, f)}
+    # 読めなかったものがあれば、書かれていないとは決めない
+    unpinned = [] if set(look.unread) - {OSV} else _unpinned_subs(turn, scope.left_files, look.pinned)
+    _tell_people(turn, [*(k for k in look.off if _is_ours_key(turn, k)), *(f.key for f in out), *unpinned])
+    found = [f for f in found if f not in out]
     timed = {k: m._replace(next_at=_next_at(turn, k, m, modules.get(k), found)) for k, m in mine.items()}
     others = {k: row for k, row in turn.now.modules.items() if k not in ours}
     turn.now = replace(
@@ -283,8 +292,14 @@ def _next_at(turn: Turn, key: str, module: Module, before: Optional[Module], fou
     return turn.at + (seldom if before is not None and before.next_at - before.looked_at > often else often)
 
 
-def _tell_left_out(turn: Turn, keys: Iterable[str]) -> None:
-    """人が設定で外した依存を、まだ知らせていなければ知らせる。"""
+def _unpinned_subs(turn: Turn, left_files: Collection[str], pinned: Collection[str]) -> list[str]:
+    """使っているバージョンがどのファイルにも書かれていないサブリポジトリの、知らせのキー。探さないファイル `left_files` は、名前があれば書かれているとみなす。"""
+    absent = [name for name in turn.asked.expected if name not in pinned]
+    return [f"{UNPINNED}{name}" for name in absent if not names_repository(turn.base.git, turn.base.head, left_files, name)]
+
+
+def _tell_people(turn: Turn, keys: Iterable[str]) -> None:
+    """人が設定で外した依存と、バージョンの書かれていないサブリポジトリを、まだ知らせていなければ知らせる。"""
     turn.told = sorted(set(keys) - set(turn.now.told))
     turn.now = replace(turn.now, told=[*turn.now.told, *turn.told])
 

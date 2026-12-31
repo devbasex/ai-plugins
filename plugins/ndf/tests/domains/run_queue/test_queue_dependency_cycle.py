@@ -16,9 +16,9 @@ import git_sandbox
 import pytest
 from ndf.adapters.git import Git
 from ndf.adapters.github_limits import GitHubError
-from ndf.core import sub_repository
 from ndf.core.settings import SettingsError
 from ndf.domains.queue import (
+    authors,
     dependency_issue,
     dependency_osv,
     dependency_patrol,
@@ -28,6 +28,7 @@ from ndf.domains.queue import (
     dependency_upstream,
     dependency_world,
     elapsed,
+    filed,
     notices,
     plan,
     shape,
@@ -35,7 +36,9 @@ from ndf.domains.queue import (
 from ndf.domains.queue.dependency_osv import Vulnerability
 from ndf.domains.queue.dependency_upstream import Answer, Release
 from ndf.domains.queue.scope import INSIDE
+from ndf.domains.queue.sub_patrol_world import SubPatrolOps
 from ndf.domains.run import ai, record
+from ndf.domains.run.issues import GitHubIssues
 from ndf.domains.run.spend import Spend
 
 from .test_queue_dependency_issue import Hub as IssueHub
@@ -191,7 +194,7 @@ class Turns:
         """`hours` 時間たってから、周を回す。起動した確認の結果は、次の周で計画に入る。"""
         self.rig.pass_hours(hours)
         for _ in range(times):
-            dependency_patrol.observe_dependencies(self.world, self.main, self.entry)  # type: ignore[arg-type]
+            dependency_patrol.observe_dependencies(self.world, self.state, self.main, self.entry)  # type: ignore[arg-type]
             dependency_patrol.observe_updates(self.world, self.state, self.main, self.entry)  # type: ignore[arg-type]
 
     def shown(self) -> dict[str, dict[str, Any]]:
@@ -491,7 +494,7 @@ def test_期限を過ぎても上げられるバージョンが無ければ_1_�
     rig.commit({".github/dependabot.yml": DEPENDABOT})
     rig.hub.runs, rig.rows = SILENT, [npm(new=None)]
     turns = rig.plan()
-    dependency_patrol.observe_dependencies(turns.world, turns.main, turns.entry)  # type: ignore[arg-type]
+    dependency_patrol.observe_dependencies(turns.world, turns.state, turns.main, turns.entry)  # type: ignore[arg-type]
     turns.entry["dependencies"]["owners"]["npm"]["owner"] = "service"
     turns.cycle()
     turns.cycle(6)
@@ -599,12 +602,106 @@ def test_人が外した種類は探さず_Renovate_の設定で外した依存�
     assert sum("（fixed）" in text for _, text in turns.world.notices) == 1
 
 
-def test_サブリポジトリ自身の依存は_探さず_AI_も_Issue_も無い(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(sub_repository, "is_sub_repository", lambda _main, _env: True)
+@pytest.mark.parametrize(
+    ("allowed", "is_filed"),
+    [
+        ("{dependency-name: left-pad}", False),
+        ("{dependency-name: 'le*'}", True),
+        ("{dependency-type: direct}", True),
+        ("{dependency-type: development}", False),
+        ("{dependency-type: production}", True),
+        ("{dependency-name: leaf, dependency-type: indirect}", False),
+        ("{update-types: ['version-update:semver-minor']}", False),
+    ],
+)
+def test_allow_に書かれず対象の外になった依存は_起票せず_1_回だけ知らせる(rig: Rig, allowed: str, is_filed: bool) -> None:
+    rig.commit({".github/dependabot.yml": f"updates:\n  - {{package-ecosystem: npm, directory: /, allow: [{allowed}]}}\n"})
     turns = rig.plan()
+    turns.cycle()
+    for _ in range(2):
+        notices.notify_people(turns.world, turns.state, None)  # type: ignore[arg-type]
+        turns.cycle(24 * 7)
+    assert len(rig.issues()) == int(is_filed)
+    assert sum("対象から外した依存（leaf）" in text for _, text in turns.world.notices) == int(not is_filed)
+
+
+def test_allow_で絞った開発用の依存と_ほかの行で対象の依存は起票する(rig: Rig) -> None:
+    rows = [
+        "{package-ecosystem: npm, directory: /, allow: [{dependency-type: development}]}",
+        "{package-ecosystem: pip, directory: /, allow: [{dependency-name: other}]}",
+        "{package-ecosystem: pip, directory: /, allow: [{dependency-name: typing_extensions}]}",
+    ]
+    rig.commit({".github/dependabot.yml": "updates:\n" + "".join(f"  - {row}\n" for row in rows), "pyproject.toml": "[project]\n"})
+    rig.rows = [npm(depType="devDependencies"), python("typing-extensions")]
+    rig.plan().cycle()
+    assert sorted(title for _, title in rig.issues()) == ["leaf を 2.0.0 に上げる", "typing-extensions を 2.0.0 に上げる"]
+
+
+# --- サブリポジトリ自身の依存 ---
+
+
+def _own_sub(rig: Rig, chosen: Any, sub_on: bool = True, main_on: bool = True) -> tuple[Turns, Path]:
+    """`o/r` をサブリポジトリとし、メインの設定が `chosen` を選んだ計画と、メインのリモート。"""
+    root = rig.origin.parent
+    git_sandbox.sh(root, "init", "-q", "--bare", "-b", "main", "app.git")
+    git_sandbox.sh(root, "clone", "-q", "app.git", "app")
+    _set_queue(root / "app", {"dependencies": main_on, "sub_patrols": {"o/r": chosen}})
+    turns = rig.plan()
+    _set_queue(Path(turns.main), {"dependencies": sub_on})
+    turns.state["repos"][str(root / "app")] = {**shape.new_entry(), "name": "acme/app"}
+    turns.world.sub_patrol = lambda *asked: SubPatrolOps.sub_patrol(turns.world, *asked)  # type: ignore[attr-defined]
+    return turns, root / "app.git"
+
+
+def _set_queue(main: Path, queue: dict[str, Any]) -> None:
+    (main / ".ndf").mkdir(exist_ok=True)
+    (main / ".ndf/settings.json").write_text(json.dumps({"version": 1, "queue": queue}), encoding="utf-8")
+
+
+CHOSEN: dict[str, Any] = {"dependencies": {}}
+
+
+@pytest.mark.parametrize(("chosen", "sub_on", "main_on"), [(CHOSEN, True, True), (CHOSEN, True, False), ("same_as_main", True, True)])
+def test_選んだサブリポジトリ自身の依存を見て_記録はそのリモートにだけ残す(rig: Rig, chosen: Any, sub_on: bool, main_on: bool) -> None:
+    turns, main_origin = _own_sub(rig, chosen, sub_on, main_on)
+    turns.cycle()
+    assert rig.issues() == [(1, "leaf を 2.0.0 に上げる")]
+    kept = dependency_record.read_dependencies(Path(turns.main))
+    assert kept.owners["npm"]["owner"] == "supervisor" and kept.modules["npm/leaf"]["looked_at"] == START.isoformat()
+    assert kept.decisions["npm/leaf"][0]["choice"] == "upgrade" and dependency_record.REF in git_sandbox.sh(rig.origin, "for-each-ref")
+    assert git_sandbox.sh(main_origin, "for-each-ref") == ""
+
+
+@pytest.mark.parametrize(
+    ("chosen", "sub_on", "main_on"),
+    [({"debt": {}}, True, True), (CHOSEN, False, True), ("same_as_main", False, True), ("same_as_main", True, False)],
+)
+def test_選んでいないか止めたサブリポジトリ自身の依存は_探さず_AI_も_Issue_も無い(
+    rig: Rig, chosen: Any, sub_on: bool, main_on: bool
+) -> None:
+    turns, _ = _own_sub(rig, chosen, sub_on, main_on)
     turns.cycle()
     turns.cycle(24 * 7)
     assert (rig.calls, rig.issues(), turns.world.asked, turns.entry["dependencies"]) == ([], [], [], None)
+    assert dependency_record.REF not in git_sandbox.sh(rig.origin, "for-each-ref")
+
+
+def test_担当を決めた後に止めても_探し始めない(rig: Rig) -> None:
+    turns, _ = _own_sub(rig, CHOSEN)
+    dependency_patrol.observe_dependencies(turns.world, turns.state, turns.main, turns.entry)  # type: ignore[arg-type]
+    _set_queue(Path(turns.main), {"dependencies": False})
+    dependency_patrol.observe_updates(turns.world, turns.state, turns.main, turns.entry)  # type: ignore[arg-type]
+    assert (turns.world.asked, rig.calls) == ([], [])
+
+
+def test_サブリポジトリに起票した更新は_必要な理由の行を持ち_計画から外れない(rig: Rig) -> None:
+    turns, _ = _own_sub(rig, CHOSEN)
+    turns.world._issues = lambda _main: GitHubIssues.of(rig.hub)  # type: ignore[attr-defined]
+    turns.world.give_patrol_reason = lambda *asked: SubPatrolOps.give_patrol_reason(turns.world, *asked)  # type: ignore[attr-defined]
+    turns.cycle()
+    filed.put_filed(turns.world, turns.state, turns.main, turns.entry)  # type: ignore[arg-type]
+    assert "\n必要な理由: 要望（" in rig.hub.rows[1]["body"] and turns.entry[INSIDE] == [1]
+    assert authors.require_reason(authors.Inside([1], {}, False), list(rig.hub.rows.values())).numbers == [1]
 
 
 # --- サブリポジトリ ---
@@ -657,6 +754,68 @@ def test_気づけないサブリポジトリは_6_時間ごとに見て_変わ�
     assert rig.issues() == [(1, f"{SUB} を {head} に上げる")]
     [row] = turns.decisions(f"sub-repository/{SUB}")
     assert row["choice"] == "upgrade" and SECRET in row["reason"] and "open_all" in row["changes"][0]["description"]
+
+
+def _unpinned_told(turns: Turns) -> list[str]:
+    notices.notify_people(turns.world, turns.state, None)  # type: ignore[arg-type]
+    return [text for _, text in turns.world.notices if "比べる元が無い" in text]
+
+
+def test_バージョンの書かれていないサブリポジトリは_1_回だけ知らせ_ほかの計画も知らせない(rig: Rig) -> None:
+    turns, _sub = _with_sub(rig)
+    plain = {**shape.new_entry(), "name": "Acme/Plain"}
+    listed = {SUB: "same_as_main", "acme/none": {}}
+    _set_queue(Path(turns.main), {"sub_patrols": listed})
+    turns.state["repos"][str(rig.origin.parent / "plain")] = plain  # 名前を書いていないが、計画に入っているサブリポジトリ
+    turns.world.is_sub_repository = lambda _main: True
+    turns.world.dependency_state = lambda _sub: "変わらない"  # type: ignore[method-assign]
+    turns.cycle()
+    [said] = _unpinned_told(turns)
+    assert "acme/none・acme/plain" in said and SUB not in said and rig.issues() == []
+    turns.cycle(24)
+    turns.cycle(24)
+    assert _unpinned_told(turns) == [said]
+    other = rig.plan("two")
+    _set_queue(Path(other.main), {"sub_patrols": listed})
+    other.cycle(24)
+    assert _unpinned_told(other) == []
+
+
+@pytest.mark.parametrize(
+    ("files", "row", "is_told"),
+    [
+        ({}, npm("@acme/design", sourceUrl="https://github.com/acme/ui"), False),  # サブリポジトリが公開しているパッケージ
+        ({}, npm("@acme/ui", sourceUrl=None, new=None), False),  # 取得元を読めないパッケージ
+        ({}, npm(new=None), True),
+        ({"requirements.txt": "ui @ git+https://github.com/acme/ui@v1\n"}, npm(new=None), False),  # 探さないファイルに名前がある
+    ],
+)
+def test_バージョンの書き方によらず_書かれていれば知らせない(rig: Rig, files: dict[str, str], row: dict[str, Any], is_told: bool) -> None:
+    rig.commit({**files, ".github/dependabot.yml": "updates:\n  - {package-ecosystem: pip, directory: /, open-pull-requests-limit: 0}\n"})
+    rig.rows = [row]
+    turns = rig.plan()
+    _set_queue(Path(turns.main), {"sub_patrols": {SUB: {}}})
+    turns.cycle()
+    assert len(_unpinned_told(turns)) == int(is_told)
+
+
+def test_依存を書いたファイルが無くても知らせ_読めない回とメインでないリポジトリでは知らせない(rig: Rig) -> None:
+    turns = rig.plan()
+    turns.state["repos"]["/other"] = {**shape.new_entry(), "name": "acme/other"}
+    turns.world.dependency_state = lambda _sub: "変わらない"  # type: ignore[method-assign]
+    turns.world.is_sub_repository = lambda _main: True
+    turns.cycle()
+    assert _unpinned_told(turns) == []  # `queue.sub_patrols` を持たない
+    _set_queue(Path(turns.main), {"sub_patrols": {SUB: {}}})
+    rows, rig.rows = rig.rows, []
+    turns.cycle(24 * 7)
+    assert _unpinned_told(turns) == [] and turns.error() is not None
+    rig.rows = rows
+    git_sandbox.sh(Path(turns.main), "rm", "-q", "package.json")
+    git_sandbox.sh(Path(turns.main), "commit", "-q", "-m", "消す", identity=True)
+    git_sandbox.sh(Path(turns.main), "push", "-q", "origin", "HEAD:main")
+    turns.cycle(6)
+    assert len(_unpinned_told(turns)) == 1
 
 
 def test_計画に入っているサブリポジトリの更新には_周ごとの取得で気づき_すぐに見る(rig: Rig) -> None:

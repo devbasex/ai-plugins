@@ -10,7 +10,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.domains.queue import debt_patrol, doc_patrol_run, patrol_times, plan, status
-from ndf.domains.queue.sub_patrols import DEBT, DISCOVER, DOCS, HEALTH, STOCKTAKE
+from ndf.domains.queue.sub_patrols import DEBT, DEPENDENCIES, DISCOVER, DOCS, HEALTH, SAME_AS_MAIN, STOCKTAKE
 from ndf.domains.run import debt
 from ndf.domains.run.debt_audit import Ledger
 
@@ -92,6 +92,38 @@ def test_計画の状態に_種類と頻度と_時間なら日時_量なら残�
     assert (
         "課題発見 7 日ごと（次は " in said and "マージ 30 本ごと（あと 18 本）" in said and "コードの変更 500 行ごと（あと 380 行）" in said
     )
+
+
+@pytest.mark.parametrize(
+    ("chosen", "sub_on", "main_on", "is_shown"),
+    [
+        ({DEPENDENCIES: {}}, True, False, True),
+        (SAME_AS_MAIN, True, True, True),
+        ({DISCOVER: {}}, True, True, False),
+        ({DEPENDENCIES: {}}, False, True, False),
+        (SAME_AS_MAIN, True, False, False),
+    ],
+)
+def test_自身の依存を見るサブリポジトリだけに_依存の巡回の頻度と次の時期が出る(
+    places: Places,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    chosen: Any,
+    sub_on: bool,
+    main_on: bool,
+    is_shown: bool,
+) -> None:
+    main = places.repo("main", {"dependencies": main_on, "sub_patrols": {TOOL: chosen}})
+    tool = places.repo("tool", {"dependencies": sub_on})
+    made = _planned(tmp_path, main, {TOOL: tool})
+    looked = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(hours=2)
+    made.state["repos"][str(tool)][DEPENDENCIES] = {"at": looked.isoformat(), "owners": {}, "tell": [], "error": None}
+    found, said = _status(made, monkeypatch, tmp_path)
+    got = _triggers(found[str(tool)])
+    assert (DEPENDENCIES in got) is is_shown and ("依存の巡回 6 時間ごと（次は " in said) is is_shown
+    if is_shown:
+        [trigger] = got[DEPENDENCIES].values()
+        assert (trigger["every"], datetime.fromisoformat(trigger["at"])) == (6 * 3600, looked + timedelta(hours=6))
 
 
 def test_メインに設定が無ければ一覧を出さない(places: Places, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811

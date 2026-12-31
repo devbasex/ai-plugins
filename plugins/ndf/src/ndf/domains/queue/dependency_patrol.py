@@ -1,15 +1,15 @@
 """依存の巡回（#7705・#7778）: 計画の周から、更新の担当の判定・更新の検索・上げるかの判断・起票を進める。
 
 周の中で行うのは次のものだけで、AI は呼ばない。検索・判断・起票は長くかかるので、子プロセス（`dependency_run`）が続けて行う。
-設定 `queue.dependencies` が偽のリポジトリと、サブリポジトリでは何もしない。
+設定 `queue.dependencies` が偽のリポジトリと、メインリポジトリの設定（`sub_patrols`）で依存の巡回を選んでいないサブリポジトリでは何もしない（#7779）。
 
 - `limits/queue.dependency-owner` の間隔ごとに 1 回、依存の種類ごとの担当と理由を決め（`dependency_owner`）、ほかの計画と共有する記録
   （`dependency_record`）と計画の項目 `KEY` に残す（`observe_dependencies`）。CI が失敗で終わった外部サービスの PR を `planned_pulls` へ足す。
   CI の途中・成功・下書き・フォークの PR と、ほかの人が担当している PR は足さない
 - 担当を決めた後と、サブリポジトリの更新に気づいたときに、子プロセスを起動し、終わったら結果を計画に入れる（`observe_updates`）。
   計画に入っているサブリポジトリは周ごとの取得で、ほかは知らせ（`dependency_notice`）で気づく
-- 人がわざと外した種類と依存は、受け持ちが無いことを人へ 1 回だけ知らせる（`left_out_notices`）。知らせたものは共有の記録が持つので、ほかの
-  計画も知らせない
+- 人がわざと外した種類と依存は、受け持ちが無いことを、使っているバージョンの書かれていないサブリポジトリは、比べる元が無いことを、人へ 1 回だけ
+  知らせる（`left_out_notices`）。知らせたものは共有の記録が持つので、ほかの計画も知らせない
 """
 
 from __future__ import annotations
@@ -24,10 +24,12 @@ from ndf.domains.queue import elapsed, history, periodic_file
 from ndf.domains.queue.dependency_judge import Decision
 from ndf.domains.queue.dependency_kinds import KEY, kind_label
 from ndf.domains.queue.dependency_owner import EXCLUDED, OWNER, SERVICE, SUPERVISOR, UNCOVERED, UNKNOWN
-from ndf.domains.queue.dependency_run import Asked
+from ndf.domains.queue.dependency_run import UNPINNED, Asked
 from ndf.domains.queue.dependency_services import POLICY
 from ndf.domains.queue.open_pulls import PLANNED, planned
+from ndf.domains.queue.patrol_rules import patrol_rule
 from ndf.domains.queue.shape import URGENT, drop_number, urgent_issues
+from ndf.domains.queue.sub_patrols import DEPENDENCIES
 from ndf.domains.run import record
 
 if TYPE_CHECKING:
@@ -42,15 +44,22 @@ _NOT_SEARCHED: Mapping[str, Any] = {
 }
 _CHOICES = {Decision.UPGRADE: "上げる", Decision.SKIP: "見送る", Decision.NONE: "まだ決めていない"}
 _NAMES = {SUPERVISOR: "ndf supervisor", EXCLUDED: "なし（人が外した）", UNKNOWN: "未定"}
+_NEWS = "サブリポジトリの更新"
 
 
-def observe_dependencies(world: World, main: str, entry: dict[str, Any], paused: bool = False) -> None:
+def _is_watched(world: World, state: Mapping[str, Any], main: str, entry: Mapping[str, Any]) -> bool:
+    """依存の巡回をするリポジトリか。サブリポジトリは、メインリポジトリの設定で決まる。"""
+    rule = patrol_rule(world, state, main, entry, DEPENDENCIES)
+    return world.watches_dependencies(main) if rule is None else rule.runs
+
+
+def observe_dependencies(world: World, state: Mapping[str, Any], main: str, entry: dict[str, Any], paused: bool = False) -> None:
     """間隔がたっていれば担当を決め直し、CI で落ちた PR を計画へ足す。読めなければ前の担当のまま、理由を残して次の間隔で見直す。"""
     if entry["leaving"] or paused or entry["auth"]:
         return
     kept = entry.get(KEY)  # 前のバージョンの計画は項目を持たない
     try:
-        if not world.watches_dependencies(main):
+        if not _is_watched(world, state, main, entry):
             entry[KEY] = None
             return
         if kept is not None and _search_of(kept)["began"] is not None:  # 確認の子と同じ記録を、同時に書かない
@@ -85,7 +94,8 @@ def observe_updates(world: World, state: Mapping[str, Any], main: str, entry: di
         happened = _settle_look(world, main, entry, search)
     has_stopped = _stop_handed(world, main, entry, search)
     entry[KEY] = {**entry[KEY], SEARCH: search}
-    if paused or entry["auth"]:
+    # 止めた設定は、担当を決め直す（`observe_dependencies`）前のこの周から効かせる
+    if paused or entry["auth"] or not _read_or_skip(f"{main} の依存を見るか", lambda: _is_watched(world, state, main, entry), False):
         return happened
     planned = {row["name"]: other for other, row in state["repos"].items() if other != main and row["name"] and not row["leaving"]}
     is_due = search["tick"] != kept["at"] or has_stopped
@@ -96,10 +106,13 @@ def observe_updates(world: World, state: Mapping[str, Any], main: str, entry: di
         began = record.now()
         at = kept["at"] if search["tick"] != kept["at"] else began  # 起動が遅れた秒の分だけ、次に見る時刻が後ろへずれるのを防ぐ
         states = {
-            name: seen for name, other in planned.items() if (seen := _read_or_skip(main, lambda o=other: world.dependency_state(o), None))
+            name: seen
+            for name, other in planned.items()
+            if (seen := _read_or_skip(f"{main} の{_NEWS}", lambda o=other: world.dependency_state(o), None))
         }
+        expected = [name for name, other in planned.items() if world.is_sub_repository(other)]
         search["tick"] = kept["at"]
-        search["fault"] = _start_look(world, main, Asked(at, list(planned), list(planned), sorted(set(noticed))))
+        search["fault"] = _start_look(world, main, Asked(at, list(planned), list(planned), sorted(set(noticed)), expected))
         if search["fault"] is None:  # 起動できなければ、気づいた更新を次の起動で読み直せるように、前の状態のまま残す
             search.update(began=began, heard_at=began, states=states, missed=sorted(set(noticed)))
     return happened
@@ -116,12 +129,12 @@ def _start_look(world: World, main: str, asked: Asked) -> Optional[str]:
     return None
 
 
-def _read_or_skip(main: str, read: Callable[[], Any], empty: Any) -> Any:
-    """更新に気づくための読み取り。読めなければ気づかなかったことにする（見る時刻が来れば見る）。"""
+def _read_or_skip(what: str, read: Callable[[], Any], empty: Any) -> Any:
+    """確認を起動するかを決めるための読み取り。読めなければ `empty`（起動しない側の値）とし、次の周で読み直す。"""
     try:
         return read()
     except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、計画は止めずに次の周で読み直す
-        print(f"{main} のサブリポジトリの更新を読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+        print(f"{what}を読めない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return empty
 
 
@@ -131,13 +144,14 @@ def _noticed_subs(world: World, main: str, search: Mapping[str, Any], planned: M
     paths = {name.lower(): (name, other) for name, other in planned.items()}
     found = []
     for name, other in (paths[sub.lower()] for sub in used if sub.lower() in paths):
-        seen = _read_or_skip(main, lambda o=other: world.dependency_state(o), None)
+        seen = _read_or_skip(f"{main} の{_NEWS}", lambda o=other: world.dependency_state(o), None)
         if seen is not None and name in search["states"] and search["states"][name] != seen:
             found.append(name)
     outside = {sub.lower() for sub in used} - set(paths)
     if outside:
         since = datetime.fromisoformat(search["heard_at"])
-        found += [name for name in _read_or_skip(main, lambda: world.dependency_notices(main, since), {}) if name.lower() in outside]
+        heard = _read_or_skip(f"{main} の{_NEWS}", lambda: world.dependency_notices(main, since), {})
+        found += [name for name in heard if name.lower() in outside]
     return found
 
 
@@ -162,7 +176,7 @@ def _settle_look(world: World, main: str, entry: dict[str, Any], search: dict[st
     urgent = [row["number"] for row in got["filed"] if row["urgent"]]
     if not numbers:
         return []
-    periodic_file.plan_filed(entry, numbers)
+    periodic_file.plan_filed(entry, numbers, patrol=DEPENDENCIES)
     if urgent:
         entry[URGENT] = sorted({*urgent_issues(entry), *urgent})
         entry["queue"] = [*(n for n in urgent if n not in {*entry["queue"], *entry["running"]}), *entry["queue"]]
@@ -185,16 +199,21 @@ def _stop_handed(world: World, main: str, entry: dict[str, Any], search: dict[st
 
 
 def left_out_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, str]]:
-    """人が外部サービスの対象から外した種類の知らせ（キー・種類・本文）。"""
+    """人が外部サービスの対象から外した種類と依存、バージョンの書かれていないサブリポジトリの知らせ（キー・種類・本文）。"""
     kept = entry.get(KEY)
     if kept is None:
         return []
     said = "外部サービスも ndf supervisor も上げないので、新しいバージョンは人が見る"
     last = _search_of(kept)["last"]
-    left = [] if last is None else last["left"]
+    told = [] if last is None else last["left"]
+    left = [key for key in told if not key.startswith(UNPINNED)]
     names = "・".join(key.partition("/")[2] for key in left)
     text = f"人が設定で対象から外した依存（{names}）は、更新の担当が無い。{said}"
     modules = [(f"{main}|dependency|{'|'.join(left)}", "module", text)] if left else []
+    if unpinned := [key for key in told if key.startswith(UNPINNED)]:
+        subs = "・".join(key.removeprefix(UNPINNED) for key in unpinned)
+        why = f"サブリポジトリ（{subs}）は、使っているバージョンがこのリポジトリのどのファイルにも書かれていないので、更新を比べる元が無い"
+        modules.append((f"{main}|dependency|{'|'.join(unpinned)}", "module", f"{why}。更新の Issue は作らない"))
     return modules + [
         (f"{main}|dependency|{kind}", kind, f"{kind_label(kind)} の依存の更新は、担当が無い。{kept['owners'][kind]['reason']}。{said}")
         for kind in kept["tell"]

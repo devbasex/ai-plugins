@@ -1,7 +1,8 @@
 """計画の状態（`ndf supervisor --status`）に出す、サブリポジトリごとの巡回の種類・頻度・次の時期（#7272）。
 
 メインリポジトリの設定（`sub_patrols`）で決まるサブリポジトリだけを、周の終わりに計画の項目 `KEY` へ写す。設定で決めないリポジトリは
-None で、一覧を出さない。前回の時期は、ほかの計画と共有する記録（`patrol_record`）と手元の記録から、巡回を始める側（`discover`・`debt_patrol`・`watch_health`・`stocktake`・`doc_patrol`）と同じ数え方で読む。
+None で、一覧を出さない。前回の時期は、ほかの計画と共有する記録（`patrol_record`）と手元の記録から、巡回を始める側（`discover`・`debt_patrol`・`watch_health`・`stocktake`・`doc_patrol`・`dependency_patrol`）と
+同じ数え方で読む。
 
 `KEY` の値は `patrols`（動かす種類ごとの行）と `error`（決まりか共有の記録を読めない理由。読めれば None）で、行は次の項目を持つ。
 
@@ -33,6 +34,7 @@ from ndf.domains.queue.sub_patrols import (
     BELOW,
     DAYS,
     DEBT,
+    DEPENDENCIES,
     DISCOVER,
     DOCS,
     HEALTH,
@@ -164,6 +166,11 @@ def _docs_times(asked: _Asked) -> _Times:
     return found, f"最短の間隔があるので {_minute_text(earliest)} より前には始まらない" if earliest and earliest > asked.now else None
 
 
+def _dependencies_times(asked: _Asked) -> _Times:
+    kept = asked.entry.get(DEPENDENCIES)  # 担当を決めるたびに、見る時期の来た依存を探す
+    return [_by_time(asked, INTERVAL, asked.frequency[INTERVAL], None if kept is None else _newest(kept["at"]))], None
+
+
 # 種類 → 次の時期を求める口
 _TIMES: dict[str, Callable[[_Asked], _Times]] = {
     DISCOVER: _discover_times,
@@ -171,6 +178,7 @@ _TIMES: dict[str, Callable[[_Asked], _Times]] = {
     HEALTH: _health_times,
     STOCKTAKE: _stocktake_times,
     DOCS: _docs_times,
+    DEPENDENCIES: _dependencies_times,
 }
 
 
