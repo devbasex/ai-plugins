@@ -27,6 +27,7 @@ from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import pause, plan, priority, status, wait
 from ndf.domains.run import detach, halt, lock, record
 
+from ._resting import resting
 from .test_queue_plan import Fake, answer
 
 
@@ -111,7 +112,9 @@ def test_状態に次のバージョンの見込みが出る(repo: Path, capsys:
     assert "minor でバージョン 12.3.0 を出すか" in outlook["reason"]
 
 
-def test_承認待ちの_Issue_は状態の_asking_に承認の材料を添えて出る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_承認待ちの_Issue_は状態の_asking_に承認の材料を添えて出る(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     from .test_queue_plan import MATERIAL, WAITING
 
     folder = places.prepare("ndf-queue", repo)
@@ -119,12 +122,10 @@ def test_承認待ちの_Issue_は状態の_asking_に承認の材料を添え�
     with capsys.disabled():
         plan.turn(folder, world, [str(repo)])
         world.states[1] = WAITING
-        threading.Thread(target=lambda: plan.turn(folder, world), daemon=True).start()
-        end = time.monotonic() + 30
-        while not ((found := plan.last_cycle(folder)) and found.data and found.data["repos"][str(repo)]["approvals"]):
-            assert time.monotonic() < end
-            time.sleep(0.05)
-    assert queue_cli.main(["--status"]) == 0
+    monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)  # 同じプロセスで回している計画の DB を閉じない
+    with resting(folder, world, str(repo)):
+        _wait(lambda: (found := plan.last_cycle(folder)) and found.data and found.data["repos"][str(repo)]["approvals"])
+        assert queue_cli.main(["--status"]) == 0
     asking = [i for i in _last(capsys)["items"] if i["result"] == "asking"]
     assert [(i["name"], {k: v for k, v in i["approval"].items() if k != "links"}) for i in asking] == [("#1", MATERIAL)]
     assert [link["url"] for link in asking[0]["approval"]["links"] if link["kind"] in ("pr", "issue")] == [
@@ -295,7 +296,7 @@ sys.exit(cli.main(sys.argv[2:]))
 def test_中断してコンテナを作り直した後の_resume_detach_で_休みの間隔を待たずに続きと空いたスロットの_Issue_を流す(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
+    sockets = tempfile.mkdtemp(prefix="ndfq", dir="/tmp")  # `TMPDIR` が長くても、tmux のソケットのパスの長さの上限に収める
     monkeypatch.setenv("TMUX_TMPDIR", sockets)
     monkeypatch.delenv("TMUX", raising=False)
     exe, log = tmp_path / "paused-ndf", tmp_path / "log"
@@ -351,7 +352,7 @@ def _db_holders(db: Path) -> list[int]:
 def test_stop_は_detach_の計画のプロセスと繰り返しを残さず_記録の_DB_を開くプロセスも無く_次の_detach_で続きから回る(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    sockets = tempfile.mkdtemp(prefix="ndfq")  # tmux のソケットのパスの長さの上限に収める
+    sockets = tempfile.mkdtemp(prefix="ndfq", dir="/tmp")  # `TMPDIR` が長くても、tmux のソケットのパスの長さの上限に収める
     monkeypatch.setenv("TMUX_TMPDIR", sockets)
     monkeypatch.delenv("TMUX", raising=False)
     exe, log = tmp_path / "paused-ndf", tmp_path / "log"

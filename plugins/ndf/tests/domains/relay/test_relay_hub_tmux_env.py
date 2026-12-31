@@ -30,8 +30,8 @@ DROPPED = ("TMUX", "NDF_", "CLAUDECODE", "CLAUDE_CODE_")
 
 @pytest.fixture
 def lanes(tmp_path):
-    # tmux のソケットのパスは 108 バイトまでなので、短いディレクトリ（TMPDIR の直下）に置く
-    sockets = Path(tempfile.mkdtemp(prefix="ndf-tmux-"))
+    # tmux のソケットのパスは 108 バイトまでなので、長さが `TMPDIR` で変わらない `/tmp` の直下に置く
+    sockets = Path(tempfile.mkdtemp(prefix="ndf-tmux-", dir="/tmp"))
     env = {k: v for k, v in os.environ.items() if not k.startswith(DROPPED)}
     env.update({"TMUX_TMPDIR": str(sockets), "PYTHONPATH": str(PLUGIN_ROOT / "src")})
     lanes = tmux.Tmux(env, 30.0, socket=SOCKET)
