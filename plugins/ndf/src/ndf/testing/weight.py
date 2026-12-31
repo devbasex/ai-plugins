@@ -437,14 +437,3 @@ def _classify_runner(words: list[str], suite: Mapping[str, object], scoped: bool
     if all(target == "." for target in _runner_targets(args, runner)):
         return WHOLE
     return SCOPE if scoped or _names_many(args, runner, folders) else None
-
-
-def is_heavy(
-    command: str | Sequence[str],
-    suites: Iterable[Mapping[str, object]],
-    *,
-    scoped: bool = False,
-    scripts: ScriptReader | None = None,
-    folders: FolderCheck | None = None,
-) -> bool:
-    return classify(command, suites, scoped=scoped, scripts=scripts, folders=folders) is not None
