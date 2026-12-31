@@ -18,7 +18,6 @@ from ndf.adapters import paths
 from ndf.contracts import settings_renames
 from ndf.core import setting_decisions as core
 from ndf.core import settings, upgrades
-from ndf.domains.settings import write
 
 TABLE = "data/setting-mismatches.json"
 # 見つけたことの種類。`survey_settings` が返す順
@@ -246,7 +245,7 @@ def _key_at(file: str, at: Sequence[Any]) -> str:
 
 def _broken_value(key: str, now: core.Now) -> Finding:
     """ファイルの検査に出ない所（ユーザー・所有PC・個人設定など）の、スキーマに合わない値。"""
-    errors = write.value_errors(now.value.value, settings.definition(key))
+    errors = settings.value_errors(now.value.value, settings.definition(key))
     return Finding(INVALID, (key,), "; ".join([f"{key} の値がスキーマに合わない", *errors]), (Evidence(key, now.value.value, "今の設定"),))
 
 

@@ -21,6 +21,9 @@
     ndf settings decide <キー> --reason <理由> | --file <JSON> [--by <名前>] [--root <リポジトリ>]
                                                                    今の値を、決めた者と根拠とともに記録する（`decide`。#7718）
 
+    ndf settings setup yes|no [--reason <理由>] [--choice <質問の ID>] [--root <リポジトリ>]
+                                                                   「NDF の設定を行うか」への人の回答を記録する（`decide`。#7910）
+
     ndf settings migrate --root <リポジトリ>                       差分と差分のハッシュを示す（書かない）
     ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>  示した差分を承認した後に書く
 
@@ -111,7 +114,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _add_decision_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """設定の決定のサブコマンド（`decisions`・`decide`）の引数。"""
+    """設定の決定のサブコマンド（`decisions`・`decide`・`setup`）の引数。"""
     dl = sub.add_parser(decisions.NAME, help="設定のキーごとに、だれがなぜ決めたかと、まだ決めていない数を返す（書かない）")
     dl.add_argument("--state", choices=setting_decisions.STATES, help="この状態のキーだけを返す。数は絞る前のもの")
     dl.add_argument("--scope", choices=[core.REPO, core.PC], default=core.REPO, help="repo はリポジトリの設定、pc は PC と個人の設定")
@@ -124,6 +127,15 @@ def _add_decision_commands(sub: argparse._SubParsersAction[argparse.ArgumentPars
     )
     dc.add_argument("--by", help="決めた者として記録に残す名前。省けば、人なら OS の利用者の名前、AI の会話の中なら AI")
     dc.add_argument("--root", default=".", help="リポジトリの根。省けば今の場所")
+    su = sub.add_parser(
+        setting_choice.SETUP, help="「NDF の設定を行うか」への人の回答と理由を、まだ決めていない数とともに記録する。設定の値は書かない"
+    )
+    su.add_argument("answer", choices=list(setting_choice.SETUP_WORDS), help="yes は行う、no は行わない")
+    su.add_argument("--reason", help="そう決めた理由。質問への回答に人の文があれば、その文を残す")
+    su.add_argument(
+        setting_choice.CHOICE_OPTION, metavar="質問の ID", help="人が回答した質問（区分 ndf-ask:setting）の ID。AI の会話の中では必ず渡す"
+    )
+    su.add_argument("--root", default=".", help="リポジトリの根。省けば今の場所")
 
 
 def main(argv: list[str]) -> int:
@@ -149,13 +161,20 @@ def _run_subcommand(argv: list[str]) -> int:
         return result.emit(write.set_value(root, args.key, args.value, args.scope, terms, args.more))
     if args.cmd == "unset":
         return result.emit(write.unset_value(root, args.key, args.scope, write.Terms(args.if_revision, args.by, args.choice)))
-    if args.cmd == decisions.NAME:
-        return result.emit(decisions.decision_list(root, args.scope, args.state))
-    if args.cmd == "decide":
-        return result.emit(decide.decide_keys(root, args.key, args.reason, args.file, args.by))
+    if args.cmd in (decisions.NAME, "decide", setting_choice.SETUP):
+        return result.emit(_on_decisions(root, args))
     if args.cmd == sub_move.NAME:
         return result.emit(sub_move.move_setting(root, Path(args.main), args.by))
     return result.emit(_by_digest(root, args))
+
+
+def _on_decisions(root: Path, args: argparse.Namespace) -> dict[str, Any]:
+    """設定の決定のサブコマンド（`decisions`・`decide`・`setup`）。"""
+    if args.cmd == decisions.NAME:
+        return decisions.decision_list(root, args.scope, args.state)
+    if args.cmd == "decide":
+        return decide.decide_keys(root, args.key, args.reason, args.file, args.by)
+    return decide.record_setup(root, args.answer, args.reason, args.choice)
 
 
 def _by_digest(root: Path, args: argparse.Namespace) -> dict[str, Any]:

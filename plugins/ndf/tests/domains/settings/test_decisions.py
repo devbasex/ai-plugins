@@ -103,6 +103,13 @@ def test_どのキーも_1_つの状態に分かれ_数の合計がキーの数�
     assert metrics["total"] == len(keys) == sum(metrics[state] for state in setting_decisions.STATES)
 
 
+def test_決めなくてよいキーを除くどのキーにも_属する質問の名前が_1_つ載る(place: Place) -> None:
+    items = [item for scope in ("repo", "pc") for item in place.run("decisions", "--scope", scope)["items"]]
+    assert {i["key"] for i in items if "question" not in i} == {i["key"] for i in items if i["state"] == "not_needed"}
+    named = {i["key"]: i["question"] for i in items if "question" in i}
+    assert (named["backlog.auto_threshold"], named["project.phase"], named["queue.assignee"]) == ("autonomy", "phase", "workload")
+
+
 def test_決めなくてよいキーは理由を返し_状態で絞っても数は変わらない(place: Place) -> None:
     got = place.run("decisions", "--state", "not_needed")
     assert [i["key"] for i in got["items"]] == ["project.analysis"] and got["items"][0]["reason"]

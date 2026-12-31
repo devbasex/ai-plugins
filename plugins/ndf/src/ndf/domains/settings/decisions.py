@@ -17,10 +17,10 @@ from ndf import contracts
 from ndf.adapters.git import Git
 from ndf.contracts import result
 from ndf.core import setting_decisions as core
-from ndf.core import settings, upgrades
+from ndf.core import setting_questions, settings, upgrades
 from ndf.core.approval_route import PHASE
 from ndf.core.setting_digest import definition_digest
-from ndf.domains.settings import scopes, write
+from ndf.domains.settings import scopes
 
 SCHEMA = contracts.schema_path("settings-upgrades")
 # PC と個人の設定の決定のファイル（ユーザー・所有PC の設定の保存先の中）
@@ -41,7 +41,7 @@ def now_of(opened: settings.Settings, found: settings.Definition) -> core.Now:
         source = found.rules.default_from
         by_machine = source is not None and source.startswith(f"{settings.MACHINE}#")
         return core.Now(core.Value(False, None if by_machine else settings.default_of(found)), digest, False)
-    broken = any(write.value_errors(one.value, found) for one in rows)
+    broken = any(settings.value_errors(one.value, found) for one in rows)
     value = rows[-1].value if broken or len(rows) == 1 else settings.settle(found, rows).value
     return core.Now(core.Value(True, value), digest, broken)
 
@@ -100,6 +100,10 @@ class Survey:
         premises = {} if row is None else self.premises(row["premises"])
         return core.state_of_key(found, self.now(found), row, premises, None if row is not None else self.elsewhere(found))
 
+    def judged_in(self, of_repo: bool) -> list[core.Judged]:
+        """リポジトリの設定（`of_repo` が偽なら PC と個人の設定）の、全部のキーの状態。"""
+        return [self.judged(d) for d in settings.definitions().values() if (core.record_home(d) == settings.REPO) == of_repo]
+
     def elsewhere(self, found: settings.Definition) -> Optional[dict[str, Any]]:
         """決定の記録の外に残る決定。決めた者と日付は、その行を最後に変えたコミットから引く。"""
         rows = self.record.items
@@ -141,7 +145,7 @@ def _last_commit(git: Git, name: str, start: str, end: str) -> Optional[dict[str
 
 
 def decision_item(one: core.Judged) -> dict[str, Any]:
-    """結果 JSON の 1 件。"""
+    """結果 JSON の 1 件。`question` は、キーが属する設定の質問の ID。"""
     item = {
         "kind": "setting-decision",
         "key": one.key,
@@ -150,6 +154,8 @@ def decision_item(one: core.Judged) -> dict[str, Any]:
         "set": one.now.set,
         "value": one.now.value,
     }
+    if one.state != core.NOT_NEEDED:
+        (item["question"],) = setting_questions.owning_questions(one.key, setting_questions.question_table().values())
     shown = {} if one.row is None else {k: one.row[k] for k in SHOWN if k in one.row}
     return {**item, **shown, **({"review": list(one.review)} if one.review else {})}
 
@@ -159,7 +165,7 @@ def decision_list(root: Path, scope: str, state: Optional[str]) -> dict[str, Any
     try:
         survey = Survey(root)
         of_repo = scope == settings.REPO
-        found = [survey.judged(d) for d in settings.definitions().values() if (core.record_home(d) == settings.REPO) == of_repo]
+        found = survey.judged_in(of_repo)
     except (upgrades.UpgradeError, settings.SettingsError) as exc:
         return result.stopped(scopes.TOOL, "invalid", str(exc))
     metrics = core.state_counts(found)

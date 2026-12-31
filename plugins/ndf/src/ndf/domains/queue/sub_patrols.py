@@ -31,7 +31,6 @@ from ndf.domains.queue.dependency_kinds import SETTING as DEPENDENCIES_SETTING
 from ndf.domains.queue.dependency_services import POLICY
 from ndf.domains.queue.shape import VERSIONED
 from ndf.domains.run import destination
-from ndf.domains.settings import write
 
 KEY = sub_repository.PATROLS_KEY
 SAME_AS_MAIN = "same_as_main"
@@ -81,7 +80,7 @@ def patrols_in(main: Path, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
     got = settings.Settings(main, main, env).resolve(KEY)
     if got.scope == settings.DEFAULT:
         return None
-    errors = write.value_errors(got.value, got.definition)
+    errors = settings.value_errors(got.value, got.definition)
     if errors:
         raise settings.SettingsError(f"{got.path} の {KEY} が誤り: {'; '.join(errors)}")
     return {name.lower(): value for name, value in got.value.items()}
