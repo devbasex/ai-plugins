@@ -695,7 +695,7 @@ class _EnvSplit:
         else:
             self._add(ch)
             self.i += 1
-        return "ok"
+        return _SPLIT_OK
 
     def _plain(self) -> Optional[str]:
         ch = self.text[self.i]
@@ -712,19 +712,19 @@ class _EnvSplit:
         elif ch in " \t\n":
             self._end()
         elif ch == "#" and self.word is None:
-            return "cut"
+            return _SPLIT_CUT
         elif ch in "'\"":
             self.quote = ch
             self._add("")
         else:
             self._add(ch)
-        return "ok"
+        return _SPLIT_OK
 
     def _escape(self) -> Optional[str]:
         nx = self.text[self.i + 1 : self.i + 2]
         self.i += 2
         if nx == "c":
-            return "cut"
+            return _SPLIT_CUT
         if nx == "_" and self.quote:
             self._add(" ")
         elif nx == "_":
@@ -733,7 +733,7 @@ class _EnvSplit:
             self._add(_ENV_ESCAPES[nx])
         else:
             return None
-        return "ok"
+        return _SPLIT_OK
 
     def _variable(self) -> Optional[str]:
         end = self.text.find("}", self.i)
@@ -742,7 +742,7 @@ class _EnvSplit:
         expansion = self.text[self.i : end + 1]
         self._add(expansion, expansion)
         self.i = end + 1
-        return "ok"
+        return _SPLIT_OK
 
 
 def _quoted_source(parts: list[tuple[str, Optional[str]]]) -> str:
