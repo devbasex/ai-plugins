@@ -15,6 +15,7 @@ import httpx
 import pytest
 from githubkit.exception import RateLimitExceeded, RequestFailed, SecondaryRateLimitExceeded
 from githubkit.response import Response
+from githubkit.retry import RetryOption
 from githubkit.throttling import LocalThrottler
 
 from ndf import slot_pool
@@ -59,8 +60,7 @@ def _points_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
         (403, {"x-ratelimit-remaining": "12", "x-ratelimit-reset": str(int(NOW) + 45)}, SECONDARY, Limit(FIRST_WAIT, False)),
         (429, {}, SECONDARY, Limit(FIRST_WAIT, False)),
         (403, {"retry-after": "soon"}, SECONDARY, Limit(FIRST_WAIT, False)),
-        # PR 4267 の r3-1: 0 秒の待ちは githubkit が眠る秒に読み替え、フックと失敗の写しが同じ秒を使う
-        (403, {"retry-after": "0"}, SECONDARY, Limit(github_limits.SDK_DEFAULT_SLEEP, True)),
+        (403, {"retry-after": "0"}, SECONDARY, Limit(0.0, True)),
     ],
 )
 def test_limit_of_tells_the_secondary_limit_and_its_wait(status, headers, message, expected) -> None:
@@ -120,6 +120,22 @@ def test_client_without_a_transport_uses_the_machine_gate(tmp_path: Path, monkey
     gate = write_gate.WriteGate(tmp_path / write_gate.GATE_FILE)
     monkeypatch.setattr(write_gate, "machine_gate", lambda: gate)
     assert github.client(auth="t").config.throttler is gate
+
+
+def test_client_reads_the_same_url_again_with_its_etag_and_returns_the_kept_body_on_304() -> None:
+    # hishel は送る間だけ `If-None-Match` を付け、送った後に要求のヘッダーを戻すので、受けた時点の値を記録する
+    asked: list[str | None] = []
+    headers = {"etag": '"v1"', "cache-control": "private, max-age=60, s-maxage=60", "vary": "Accept, Authorization"}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.headers.get("if-none-match"))
+        return httpx.Response(304, headers=headers) if asked[-1] else httpx.Response(200, json={"n": len(asked)}, headers=headers)
+
+    api = github.client(auth="t", transport=httpx.MockTransport(handler))
+    # 保存先は githubkit がプロセスで共有するので、ほかのテストが読まない URL を使う
+    first, second = (api.request("GET", f"/repos/{REPO}/etag-reread") for _ in range(2))
+    assert asked == [None, '"v1"']
+    assert second.status_code == 200 and second.json() == first.json() == {"n": 1}
 
 
 def test_a_write_over_the_budget_is_not_sent_and_carries_the_wait(tmp_path: Path) -> None:
@@ -247,28 +263,47 @@ def test_retry_within_shares_the_secondary_limit_even_when_it_gives_up() -> None
     assert gate.blocked == [30.0, github_limits.backoff(1)]
 
 
-@pytest.mark.parametrize("secondary", [True, False])
-def test_retry_within_counts_the_sixty_seconds_githubkit_sleeps_for_a_zero_wait(secondary: bool) -> None:
-    # PR 4267 の r1-3: githubkit 0.17.1 は 0 秒の待ちを指定なしとして 60 秒眠る。残り 0 秒では打ち直さず、60 秒あれば打ち直す
-    request = httpx.Request("POST", f"https://api.github.com/repos/{REPO}/issues")
-    response = Response(httpx.Response(403, json={"message": SECONDARY}, headers={"retry-after": "0"}, request=request), object)
-    kind = SecondaryRateLimitExceeded if secondary else RateLimitExceeded
-    failed = kind(response, timedelta(seconds=0))
-    assert not github.RetryWithin(remaining=lambda: 0.0)(failed, 0).do_retry
-    assert not github.RetryWithin(remaining=lambda: 59.0)(failed, 0).do_retry
-    assert github.RetryWithin(remaining=lambda: 60.0)(failed, 0).do_retry
-    # r2-1: 見送った呼び手へ返す待ちも、予算と比べた 60 秒にそろえる（0 秒ならすぐ打ち直して同じ上限に当たる）
-    assert github_limits.failure_of(failed, "POST /issues", False, NOW).retry_after == github_limits.SDK_DEFAULT_SLEEP
+def _primary(headers: dict[str, str]) -> httpx.Response:
+    return httpx.Response(403, json={"message": "API rate limit exceeded"}, headers={"x-ratelimit-remaining": "0", **headers})
 
 
-def test_a_zero_wait_recorded_by_the_hook_is_not_told_again() -> None:
-    # PR 4267 の r3-1: フックが記録した 0 秒の待ち（60 秒に読み替え済み）を、失敗の写しは同じ応答について知らせ直さない
+def _slept(monkeypatch: pytest.MonkeyPatch, limited: httpx.Response, budget: float) -> list[float]:
+    """上限の応答 `limited` の次に 200 を返す相手へ、待ちの予算 `budget` で読み、githubkit が実際に眠った秒（打ち直さなければ空）。"""
+    slept: list[float] = []
+    monkeypatch.setattr("githubkit.core.time.sleep", slept.append)
+    answers = [limited, httpx.Response(200, json={"full_name": REPO})]
+    api = github.client(auth="t", transport=httpx.MockTransport(lambda request: answers.pop(0)), remaining=lambda: budget)
+    try:
+        api.request("GET", f"/repos/{REPO}")
+    except RateLimitExceeded:
+        assert slept == []
+    return slept
+
+
+def test_githubkit_sleeps_the_seconds_compared_with_the_budget_when_no_wait_is_told(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _slept(monkeypatch, _primary({}), 60.0) == [60.0]
+    assert _slept(monkeypatch, _primary({}), 59.0) == []
+
+
+def test_githubkit_sleeps_the_seconds_compared_with_the_budget_when_the_decision_has_no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(github_limits, "RETRY_DEFAULT", lambda exc, count: RetryOption(count == 0, None))
+    assert _slept(monkeypatch, _primary({}), github_limits.SDK_DEFAULT_SLEEP) == [github_limits.SDK_DEFAULT_SLEEP]
+    assert _slept(monkeypatch, _primary({}), github_limits.SDK_DEFAULT_SLEEP - 1) == []
+
+
+@pytest.mark.parametrize("headers", [{"retry-after": "0"}, {"x-ratelimit-reset": "1"}])
+def test_githubkit_retries_a_zero_wait_at_once_even_without_a_budget(monkeypatch: pytest.MonkeyPatch, headers: dict[str, str]) -> None:
+    assert _slept(monkeypatch, _primary(headers), 0.0) == [0.0]
+
+
+def test_a_zero_wait_is_told_once_and_returned_as_zero() -> None:
+    # PR 4267 の r3-1: フックが記録した 0 秒の待ちを、失敗の写しは同じ応答について知らせ直さない
     gate = _Gate()
     failed = _failed(403, {"retry-after": "0"}, SECONDARY, True)
     github_limits._record(gate, failed.response.raw_response)  # type: ignore[arg-type]
     error = github.GitHubError.of(github_limits.failure_of(failed, "POST /issues", False, NOW))
     github_limits.tell(gate, error.secondary, error.retry_after, error.recorded)  # type: ignore[arg-type]
-    assert gate.blocked == [github_limits.SDK_DEFAULT_SLEEP]
+    assert (error.retry_after, gate.blocked) == (0.0, [0.0])
 
 
 def test_a_secondary_limit_told_by_githubkit_is_shared_without_the_phrase() -> None:

@@ -21,6 +21,7 @@ import json
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mapping
 from contextlib import asynccontextmanager, contextmanager
+from datetime import timedelta
 from http import HTTPStatus
 from typing import Any, NamedTuple, Optional
 
@@ -46,7 +47,7 @@ GRAPHQL_PHRASES = ("secondary rate limit", "submitted too quickly")
 REASON_KEYS = ("message", "code", "field", "resource")
 # 同じ応答について `WriteGate.block` へ知らせた待ちの秒を残す、httpx の応答の `extensions` のキー
 BLOCKED = "ndf.blocked"
-# githubkit が待ちの指定の無い（0 秒の `timedelta` も含む）打ち直しの前に眠る秒（githubkit 0.17.1 の core.py）
+# githubkit が待ちの指定の無い（None の）打ち直しの前に眠る秒（githubkit 0.18.1 の core.py。0 秒の指定なら眠らない）
 SDK_DEFAULT_SLEEP = 60.0
 
 
@@ -173,7 +174,7 @@ def limit_of(status: int, headers: Mapping[str, str], message: str, now: float, 
     `message`（JSON の `message`。`rest_message` が取り出す）に `secondary rate` があるもの（一次の残量が正で `retry-after` の
     無い通常の `RequestFailed` も）。GraphQL は HTTP 200 の誤りの `message` に `secondary rate limit` か `submitted too quickly` が
     あるもの。`x-ratelimit-reset` だけでは `hinted` を真にしない（GitHub は一次の上限の情報としてほぼすべての応答に付ける）。
-    示された待ちが 0 秒なら githubkit が眠る秒（`sdk_sleep`）に読み替える。応答のフック・`RetryWithin`・`failure_of` が
+    示された待ちが 0 秒なら 0 秒のまま返す（githubkit も眠らずに打ち直す）。応答のフック・`RetryWithin`・`failure_of` が
     同じ秒を使い、同じ応答について記録を書き直さない（PR 4267 の r3-1）。
     """
     if not _is_limited(status, headers, message, known):
@@ -181,7 +182,7 @@ def limit_of(status: int, headers: Mapping[str, str], message: str, now: float, 
     hint = _hint(headers, now)
     if hint is None:
         return Limit(backoff(0), False)
-    return Limit(sdk_sleep(hint), True)
+    return Limit(hint, True)
 
 
 def _parsed(text: str) -> Any:
@@ -366,7 +367,7 @@ class RetryWithin:
     """githubkit の再試行の判断（既定の判断に、上限の待ちの残りを足す）。
 
     githubkit の既定は上限（rate limit）の解除の時刻まで同期で眠るため、待ちの予算を持つ呼び手（CI の監視）が
-    数十分戻らない。githubkit が実際に眠る秒（`sdk_sleep`。`Retry-After: 0` なら 60 秒）が `remaining`（呼んだ時点で
+    数十分戻らない。githubkit が実際に眠る秒（`sdk_sleep`。`Retry-After: 0` なら 0 秒）が `remaining`（呼んだ時点で
     待ちに使える残りの秒）を越える上限（一次も二次も）は再試行せず、
     `GitHubError` の `retry_after` で呼び手へ返す。残りは呼び手が自分の予算の数え方で返す（`Watch.remaining` は
     ランナーの割り当ての待ちを予算に数えない）。サーバーの誤り（5xx）の再試行は既定のまま。`every` が真なら 5xx の再試行も
@@ -390,18 +391,18 @@ class RetryWithin:
             # 要求が増える。一次の上限は `patient` が扱わないので、解除までの待ちが残りに収まれば下の判断で再試行する
             return RetryOption(False)
         if option.do_retry and (self.every or isinstance(exc, RateLimitExceeded)):
-            wait = sdk_sleep(option.retry_after.total_seconds() if option.retry_after else 0.0)
+            wait = sdk_sleep(option.retry_after)
             left = self.remaining()
             if wait > left or (self.every and left <= 0):
                 return RetryOption(False)
         return option
 
 
-def sdk_sleep(seconds: float) -> float:
-    """githubkit が打ち直しの前に実際に眠る秒。待ちの指定が無いか 0 秒（`Retry-After: 0`）なら 60 秒眠る（githubkit 0.17.1）。
+def sdk_sleep(retry_after: Optional[timedelta]) -> float:
+    """githubkit が打ち直しの前に実際に眠る秒。待ちの指定が無ければ 60 秒、0 秒（`Retry-After: 0`）なら眠らない（githubkit 0.18.1）。
 
     `RetryWithin` が予算と比べる秒で、打ち直しを見送った上限（`RateLimitExceeded`）の `retry_after` にも同じ秒を使う。"""
-    return seconds or SDK_DEFAULT_SLEEP
+    return SDK_DEFAULT_SLEEP if retry_after is None else retry_after.total_seconds()
 
 
 def no_wait() -> float:
@@ -429,14 +430,14 @@ def failure_of(exc: RequestFailed | RequestError | write_gate.Busy, label: str, 
         return Failure(f"GitHub へ届かない: {label}: {exc}", unreached=True, unsent=isinstance(exc.exc, BEFORE_SEND))
     status, text = exc.response.status_code, exc.response.raw_response.text
     reasons, limit = reasons_of(text), limit_of_failure(exc, now)
-    if limit is not None:  # 二次の上限は待てば戻る（#3941）。0 秒の待ちは `limit_of` が読み替え済み
+    if limit is not None:  # 二次の上限は待てば戻る（#3941）。待ちの秒は `limit_of` が決める
         detail = f"GitHub の上限（{quota_of(label)} のスロット・secondary rate limit）: {label}"
         recorded = _recorded(exc.response.raw_response, limit.seconds)
         quota = quota_of(label)
         return Failure(detail, status, limit.seconds, quota, secondary=True, hinted=limit.hinted, reasons=reasons, recorded=recorded)
     if isinstance(exc, RateLimitExceeded):  # 一次の上限。待ちは `RetryWithin` が予算と比べた秒にそろえる
         detail = f"GitHub の上限（{quota_of(label)} のスロット）: {label}"
-        return Failure(detail, status, sdk_sleep(exc.retry_after.total_seconds()), quota_of(label), reasons=reasons)
+        return Failure(detail, status, sdk_sleep(exc.retry_after), quota_of(label), reasons=reasons)
     body = f": {text[:300]}" if detail_body else ""
     return Failure(f"GitHub が断った（{status}）: {label}{body}", status, reasons=reasons)
 
