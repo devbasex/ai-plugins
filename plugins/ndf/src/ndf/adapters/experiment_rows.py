@@ -1,7 +1,6 @@
 """実験の記録の行を読むだけの判定（#2944）。ファイルの読み書きと時計は `model_choice` が持つ。
 
-割り付け（`model_choice.launch_choice`）・出現率の計算（`experiments.refresh`）・`ndf models report` が、同じ規則で候補・起動できない
-組・実際のモデル・費用を計算できないモデルを決めるために共有する。`model_choice` は同じ名前で公開し直す。
+割り付け（`model_choice.launch_choice`）が、候補・起動できない組・実際のモデル・費用を計算できないモデルを決めるために使う。`model_choice` は同じ名前で公開し直す。
 """
 
 from __future__ import annotations
@@ -125,9 +124,7 @@ def has_observed(rows: Sequence[Mapping[str, Any]], assign_id: str) -> bool:
 
 
 def observed_models(rows: Sequence[Mapping[str, Any]], where: Where, arms: Sequence[Mapping[str, str]], start: datetime) -> dict[str, str]:
-    """まとまり → `start` 以降の同じキーの最も新しい `observed` の行の実際のモデル。割り付け（`entry_fits`）と出現率の計算
-    （`experiments.refresh`）が同じ観測でモデルを決めるために共有する。
-    """
+    """まとまり → `start` 以降の同じキーの最も新しい `observed` の行の実際のモデル。割り付け（`entry_fits`）が使う。"""
     return {g: model for g, (_, model) in observed_latest(rows, where, arms, start).items()}
 
 
@@ -137,7 +134,6 @@ def observed_latest(
     """まとまり → `start` 以降の同じキーの最も新しい `observed` の行の日時と実際のモデル。
 
     最も新しい行は記録の順でなく行の日時で選ぶ。並行する起動の観測は、ロックの待ちで日時と逆の順に記録されることがある。
-    日時も返すので、広い範囲で 1 回だけ求めれば、それより後に始まる範囲の観測は日時で絞るだけで得られる（`ndf models report`）。
     """
     found = assigns(rows)
     latest: dict[str, tuple[datetime, str]] = {}
@@ -152,7 +148,7 @@ def observed_latest(
 def unpriced_models(rows: Sequence[Mapping[str, Any]], where: Where, start: datetime) -> list[str]:
     """`start` 以降に割り付けた、`where` と同じキーの単位の `unpriced` の行のモデル（名前の順・重ねない）。
 
-    割り付けの段階を `uniform` にする条件（`model_choice._has_unpriced`）と `ndf models report` の表示が、同じ条件でモデルを決めるために共有する。
+    割り付けの段階を `uniform` にする条件（`model_choice._has_unpriced`）が使う。
     """
     found = assigns(rows)
     models = {

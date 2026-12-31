@@ -621,6 +621,22 @@
         }
       }
     },
+    "revision": {
+      "type": "object",
+      "description": "人へ出した後の直し（ndf ask revise）1 回の経緯（#7907）",
+      "additionalProperties": false,
+      "required": ["at", "reason", "fields"],
+      "properties": {
+        "at": {"type": "string", "format": "date-time", "description": "直した時刻（UTC）"},
+        "reason": {"type": "string", "pattern": "\\S", "description": "直した理由"},
+        "fields": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "\\S"},
+          "description": "直した項目の名前（premise など。検証リクエストでは request の中の項目）。前と後の値は ndf ask show の全文で読む"
+        }
+      }
+    },
     "first_read": {
       "type": "object",
       "description": "初見の確かめの結果: リクエストの文だけを読んだ AI に通じたか（#7827）",
@@ -974,6 +990,12 @@
           "type": "integer",
           "minimum": 0,
           "description": "今の中身が何回目の直し（ndf ask revise）の後か。直していなければ 0（#7578）"
+        },
+        "revisions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/revision"},
+          "description": "直した経緯（古い順）。ndf ask list が、直した質問にだけ付ける。直していない質問と、list のほかのサブコマンドの結果には無い（#7907）"
         },
         "asked_at": {
           "type": "string",
@@ -1769,6 +1791,12 @@
           "type": "integer",
           "minimum": 0,
           "description": "今の中身が何回目の直し（ndf ask revise）の後か。直していなければ 0（#7578）"
+        },
+        "revisions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"$ref": "#/$defs/revision"},
+          "description": "直した経緯（古い順）。ndf ask list が、直した質問にだけ付ける。直していない質問と、list のほかのサブコマンドの結果には無い（#7907）"
         },
         "asked_at": {
           "type": "string",
