@@ -541,16 +541,6 @@ def _month_files(root: Path) -> dict[str, Path]:
     return found
 
 
-def oldest_kept(root: Optional[Path] = None) -> Optional[datetime]:
-    """保存先に残っている最も古い月のファイルの月初め（UTC）。ファイルが 1 つも無ければ None。
-
-    月の掃除は保存先を共有するリポジトリの最長の `window_days` で月ごとに消すので、残っている範囲は今の設定から決まらない。
-    実際に残っているファイルから求める。
-    """
-    found = _month_files(records_dir() if root is None else root)
-    return _month_start(min(found)) if found else None
-
-
 def prune(now: datetime, window_days: int, root: Optional[Path] = None) -> None:
     """月の掃除。`launch-pruned` が今月なら何もしない。違えば古い月のファイルと期間を過ぎた出現率の項目を消し、全部成功したら
     今月を書く。失敗は呼び手へ送る（次の起動がやり直す）。

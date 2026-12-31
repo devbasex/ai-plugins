@@ -16,7 +16,7 @@ from ndf.adapters import git
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.ask import files, store
-from ndf.domains.queue import decisions, issue_rows, observe, owned, owner_world, plan, shape, starts, verify_run
+from ndf.domains.queue import decisions, earlier_asks, issue_rows, observe, owned, owner_world, plan, referee, shape, starts, verify_run
 from ndf.domains.run import lock, owners, plan_identity, report
 
 from .test_queue_decisions import BODY, Issues, _cycle
@@ -133,6 +133,25 @@ def test_引き継がれても_まだ動いている_ndf_run_は_止まるまで
     world, entry = Owned([], {3: "pc-b"}), _full_entry()
     owned.observe_owned(world, MAIN, entry, _keeping)
     assert 3 in entry["running"]
+
+
+def test_現状固定_引き継がれた_Issue_は_残りの項目からも外れ_ほかの_Issue_と届いた回答と作業場所の知らせは残る() -> None:
+    """NOTE: 現状固定。期待値は仕様からでなく、#7925 の時点のコードの出力から取った。"""
+    world, entry = Owned([], {1: "pc-b"}), shape.new_entry()
+    numbers, rows = (shape.PATROL, shape.CUT, shape.UNBLOCK), (shape.VERIFYING, shape.UNAPPROVED, shape.LOST_RUNS)
+    entry.update({**{key: [1, 2] for key in numbers}, **{key: [{"issue": 1}, {"issue": 2}] for key in rows}})
+    replied = {"issue": 1, "question": "どちら", earlier_asks.REPLY: {"option": 1}}
+    entry["asks"] = [{"issue": 1, "question": "どちら"}, replied]
+    entry[shape.ESCALATED] = [{"issue": n, "kind": kind} for n in (1, 2) for kind in (referee.STUCK_KIND, referee.WORKTREE_KIND)]
+    owned.observe_owned(world, MAIN, entry, _keeping)
+    assert {key: entry[key] for key in numbers} == dict.fromkeys(numbers, [2])
+    assert {key: entry[key] for key in rows} == dict.fromkeys(rows, [{"issue": 2}])
+    assert entry["asks"] == [replied]
+    assert [(e["issue"], e["kind"]) for e in entry[shape.ESCALATED]] == [
+        (1, referee.WORKTREE_KIND),
+        (2, referee.STUCK_KIND),
+        (2, referee.WORKTREE_KIND),
+    ]
 
 
 # --- 人への質問 ----------------------------------------------------------------------------
@@ -337,6 +356,37 @@ def test_進まない時刻を書き_待つ理由ができれば消し_動いた
     assert ops.book().owners[7].idle_since == since
     ops.cycle()
     assert ops.book().owners[7].idle_since is None
+
+
+def test_現状固定_止まった工程を終えた_Issue_だけ_時計を消し_同じ周に別の_Issue_の時計を始める(
+    ops: Ops, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """NOTE: 現状固定。期待値は仕様からでなく、#7925 の時点のコードの出力から取った。"""
+    for number in (7, 8, 9):
+        ops.take(number, _me(ops))
+    ops.cycle(idle=(7, 8))
+    since = ops.book().owners[8].idle_since
+    later = lock.iso(owners._now() + timedelta(minutes=1))
+    done = {"step": "check", "start": later, "end": later, "ok": True}
+    looked: list[list[int]] = []
+
+    def records(folder: Path, numbers: list[int]) -> list[dict[str, Any]]:
+        looked.append(sorted(numbers))
+        return [{"issue": 7, "times": [done]}, {"issue": 8, "times": [{**done, "ok": False}]}]
+
+    monkeypatch.setattr(report, "issue_records", records)
+    ops.cycle(idle=(9,), running=(7, 8, 9))
+    found = ops.book().owners
+    assert looked == [[7, 8]]
+    assert (found[7].idle_since, found[8].idle_since, found[9].idle_since is not None) == (None, since, True)
+
+
+def test_現状固定_この周に受け持ちを読めていなければ_計画の生存も時計も書かない(ops: Ops) -> None:
+    """NOTE: 現状固定。期待値は仕様からでなく、#7925 の時点のコードの出力から取った。"""
+    ops.take(7, _me(ops))
+    before = ops.book()
+    ops.tend_owners(ops.main, (7,), ())
+    assert ops.book() == before
 
 
 def test_閉じた_Issue_の受け持ちを消し_動いているほかの計画の分は残す(ops: Ops) -> None:

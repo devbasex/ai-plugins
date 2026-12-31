@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from ndf.adapters import git
-from ndf.domains.run import claims, design_ahead, design_gate, flow, leftover, lock, owners, plan_identity
+from ndf.domains.run import claims, design_ahead, design_gate, flow, leftover, lock, operation, owners, plan_identity
 
 NEW = lock.Lock(7, "c1", "a", "今", "あと")
 OLD = lock.Lock(7, "c0", "b", "前", "切れた")
@@ -137,6 +137,44 @@ def test_状態もラベルも担当者も本文も触れなくても_ロック�
         "#7 期限の切れた b のロックを取り直した",
         "#7 取り直したことを本文に書けない: 届かない",
     ]
+
+
+def test_現状固定_運用の_Issue_は_受け持たずに止まる(tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """NOTE: 現状固定。期待値は仕様からでなく、#7925 の時点のコードの出力から取った。"""
+    monkeypatch.setattr(owners, "claim_issue", lambda *a: pytest.fail("受け持った"))
+    job = _job(tmp_path)
+    assert claims.lock_all([job], tmp_path, _outside(is_operation=lambda n: True)) == {7}
+    assert (job.held, job.data["reason"]) == (None, operation.reason_not_run())
+
+
+def test_現状固定_ロックを取った後に閉じていれば_ロックを外して進めない(
+    tmp_path: Path, claimed: None, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """NOTE: 現状固定。期待値は仕様からでなく、#7925 の時点のコードの出力から取った。"""
+    states = iter([False, True])
+    marks: list[Any] = []
+    outside = _outside(issue_closed=lambda n: next(states), mark_running=lambda *a: marks.append(a))
+    job = _job(tmp_path)
+    assert claims.lock_all([job], tmp_path, outside) == {7}
+    assert (job.held, "took_over" in job.data, marks) == (None, False, [])
+    assert _said(capsys) == ["#7 閉じている"]
+
+
+def test_現状固定_題と本文の承認が無ければ_ラベルも担当者も付けずに止まる(tmp_path: Path, claimed: None) -> None:
+    """NOTE: 現状固定。期待値は仕様からでなく、#7925 の時点のコードの出力から取った。"""
+    touched: list[Any] = []
+    note = {"mark_running": lambda *a: touched.append(a), "take_charge": touched.append, "append_to_issue": lambda *a: touched.append(a)}
+    assert claims.lock_all([_job(tmp_path)], tmp_path, _outside(confirm_issue=_broken, **note)) == {7}
+    assert touched == []
+
+
+def test_現状固定_担当者の知らせがあれば伝えて進める(tmp_path: Path, claimed: None, capsys: pytest.CaptureFixture[str]) -> None:
+    """NOTE: 現状固定。期待値は仕様からでなく、#7925 の時点のコードの出力から取った。"""
+    marks: list[Any] = []
+    outside = _outside(take_charge=lambda n: "担当者を付けた", mark_running=lambda *a: marks.append(a))
+    assert claims.lock_all([_job(tmp_path)], tmp_path, outside) == set()
+    assert marks == [(7, "a", True)]
+    assert _said(capsys) == ["#7 担当者を付けた", "#7 期限の切れた b のロックを取り直した"]
 
 
 def test_閉じた_Issue_の_PR_を読めなければ_ロックとラベルを外して進めない(
