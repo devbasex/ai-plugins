@@ -148,6 +148,8 @@ def _started_name(key: int) -> str:
     }  # fmt: skip
     if key in children:
         return str(children[key].STARTED)
+    if key in dependency_world.STARTED_NAMES:
+        return dependency_world.STARTED_NAMES[key]
     if key <= VERIFY_KEY:
         return f"verify-{VERIFY_KEY - key}.json"
     return release_run.STARTED if key == release_world.RELEASE else release_run.run_mark(key)

@@ -1,7 +1,7 @@
 """使っている依存の新しいバージョンと脆弱性を、AI を呼ばずに探す（#7716。設計は `issues/7705/design.md` の決定 3〜5）。
 
-`is_due` が見る時期を決め、`look_dependencies` が探す。前回までの記録（`Past`）を引数で受け、結果（`Look`）を返り値で返すだけで、記録への書き込み・起票・
-計画への追加はしない。まだどこからも呼ばれない（つなぐのは #7705 の残りの Issue）。
+`next_look` が次に探す時刻を返し、`look_dependencies` が探す。前回までの記録（`Past`）を引数で受け、結果（`Look`）を返り値で返すだけで、記録への
+書き込み・起票・計画への追加は、呼ぶ側（`dependency_run`）が行う。
 
 探す先は 3 つに分かれる。
 
@@ -32,6 +32,7 @@ from ndf.adapters.http import PostError
 from ndf.contracts import limits
 from ndf.core import places
 from ndf.domains.queue import dependency_osv, dependency_renovate, dependency_upstream
+from ndf.domains.queue.dependency_kinds import IMAGE, SUB_REPOSITORY, SUBMODULE, dependency_files, owned_kind
 from ndf.domains.queue.dependency_osv import Package, Vulnerability
 from ndf.domains.queue.dependency_upstream import Asked, Pin, Release, read_time
 from ndf.domains.queue.dependency_version import read_numbered, to_ordered
@@ -40,7 +41,6 @@ INTERVAL = "queue.dependency-interval"
 WAIT = "queue.dependency-wait"
 # `Look.unread` で、依存 1 件でなく探す先の全体を指す名前
 RENOVATE, OSV = "renovate", "osv"
-SUB_REPOSITORY = "sub-repository"
 # 記録に残す公開日時の数
 KEPT_TIMES = 5
 _DAY = timedelta(days=1)
@@ -49,7 +49,6 @@ _KINDS = {
     "npm": "npm", "bun": "npm", "pep621": "python", "pip_requirements": "python", "pip-compile": "python", "pip_setup": "python",
     "setup-cfg": "python", "poetry": "python", "pipenv": "python",
 }  # fmt: skip
-_IMAGE = "container-image"
 # CLI がトークン無しでは新しいバージョンを返せない `datasource`。`_TAGGED` は、今のバージョンがタグの名前
 _TAGGED = frozenset({"github-tags", "github-releases", "git-tags"})
 _FROM_GIT = _TAGGED | {"github-digest", "git-refs"}
@@ -58,16 +57,20 @@ _CONDITIONS = frozenset({"requires-python", "engines", "tool-constraint", "packa
 _SUBMODULE_MANAGER = "git-submodules"
 # CLI が飛ばした理由のうち、ここで調べ直すもの。ほか（`disabled`・`ignored` など、人が外したもの）は対象にしない
 _LEFT_TO_US = frozenset({None, "github-token-required", "unversioned-reference"})
+# CLI が飛ばした理由のうち、人が設定で外したもの
+_LEFT_BY_PERSON = frozenset({"disabled", "ignored"})
 
 
 class Module(NamedTuple):
-    """依存 1 件の記録。`published` は見つけた公開日時（新しい順に `KEPT_TIMES` 件）、`first_seen` は公開日時の読めないバージョンと初めて見つけた時刻。"""
+    """依存 1 件の記録。`published` は見つけた公開日時（新しい順に `KEPT_TIMES` 件）、`first_seen` は公開日時の読めないバージョンと初めて見つけた時刻、
+    `files` は依存を書いたファイル。"""
 
     current: str
     looked_at: datetime
     next_at: datetime
     published: tuple[datetime, ...] = ()
     first_seen: Optional[tuple[str, datetime]] = None
+    files: tuple[str, ...] = ()
 
 
 class Past(NamedTuple):
@@ -75,6 +78,15 @@ class Past(NamedTuple):
 
     modules: Mapping[str, Module]
     vulnerabilities_at: Optional[datetime] = None
+
+
+class Scope(NamedTuple):
+    """探す範囲。`subs` はサブリポジトリの `<所有者>/<リポジトリ>`（公開から待たない）、`left_files` と `left_kinds` は探さないファイルと種類（外部サービスが
+    受け持つか、人が外したもの）。"""
+
+    subs: tuple[str, ...] = ()
+    left_files: frozenset[str] = frozenset()
+    left_kinds: frozenset[str] = frozenset()
 
 
 class Found(NamedTuple):
@@ -98,13 +110,15 @@ class Found(NamedTuple):
 class Look(NamedTuple):
     """1 回の検索の結果。`modules` と `vulnerabilities_at` は次に渡す記録で、読めなかったものは前の値のまま残る。
 
-    `environment` は依存を書いたファイル → 動く環境の条件（`python >=3.11` など）。`unread` は読めなかった対象 → 理由。"""
+    `environment` は依存を書いたファイル → 動く環境の条件（`python >=3.11` など）。`unread` は読めなかった対象 → 理由、
+    `off` は人が Renovate の設定で外した依存のキー。"""
 
     found: tuple[Found, ...]
     modules: Mapping[str, Module]
     vulnerabilities_at: Optional[datetime]
     environment: Mapping[str, str]
     unread: Mapping[str, str]
+    off: tuple[str, ...] = ()
 
 
 class Item(NamedTuple):
@@ -148,10 +162,17 @@ def look_interval(published: Sequence[datetime], now: datetime) -> timedelta:
     return min(max(pace / 2, least), most)
 
 
-def is_due(past: Past, now: datetime) -> bool:
-    """外部モジュールを見る時期か（初めて・どれかの次の時刻が来た・脆弱性を見る間隔が過ぎた）。サブリポジトリの時期は呼ぶ側が決める。"""
-    outside = [module for key, module in past.modules.items() if not key.startswith(f"{SUB_REPOSITORY}/")]
-    return not outside or any(module.next_at <= now for module in outside) or _is_osv_due(past, now)
+def osv_read_for(due: datetime) -> datetime:
+    """次に脆弱性を問い合わせる時刻が `due` になる、前に読んだ時刻。"""
+    return due - timedelta(seconds=limits.value(dependency_osv.LIMIT, "interval"))
+
+
+def next_look(past: Past) -> Optional[datetime]:
+    """次に探す時刻（依存ごとの次の時刻と、脆弱性を見る間隔のうち、最も早いもの）。まだ最後まで探せたことが無ければ None。"""
+    if past.vulnerabilities_at is None:
+        return None
+    every = timedelta(seconds=limits.value(dependency_osv.LIMIT, "interval"))
+    return min([past.vulnerabilities_at + every, *(module.next_at for module in past.modules.values())])
 
 
 def _is_osv_due(past: Past, now: datetime) -> bool:
@@ -196,15 +217,18 @@ def _days_of(text: str) -> Optional[int]:
 # --- 検索 ---
 
 
-def look_dependencies(main: Path, commit: str, past: Past, now: datetime, hub: GitHub, sub_repos: Collection[str] = ()) -> Look:
-    """コミット `commit` の依存の、新しいバージョンと脆弱性。`sub_repos` はサブリポジトリの `<所有者>/<リポジトリ>`（公開から待たない）。
+def look_dependencies(main: Path, commit: str, past: Past, now: datetime, hub: GitHub, scope: Scope = Scope()) -> Look:
+    """コミット `commit` の依存の、新しいバージョンと脆弱性。
 
-    次に見る時刻の来ていない外部モジュールは、脆弱性があるときだけ `found` に載せる。"""
+    次に見る時刻の来ていない依存は、脆弱性があるときだけ `found` に載せる。範囲の外のものは、CLI にも取得元にも尋ねない。"""
     git, unread = Git(main), {}
-    subs = frozenset(repo.lower() for repo in sub_repos)
+    subs = frozenset(repo.lower() for repo in scope.subs)
     days = wait_days(git, commit)
-    rows = _renovate_rows(git, commit, days, now, unread)
-    items = [*_grouped_items(rows, subs), *_submodules(git, commit, hub.repo, subs)]
+    written = [file for file in dependency_files(tracked_files(git, commit)) if file.path not in scope.left_files]
+    listed = _renovate_rows(git, commit, days, now, scope.left_files, unread) if any(f.kind != SUBMODULE for f in written) else []
+    rows = [row for row in listed if owned_kind(_dependency_kind(row), [row["packageFile"]]) not in scope.left_kinds]
+    submodules = _submodules(git, commit, hub.repo, subs) if any(f.kind == SUBMODULE for f in written) else []
+    items = [*_grouped_items(rows, subs), *submodules]
     asked = Asked(timedelta(days=days), now)
     picked = [_pick_release(item, past.modules.get(item.key), asked, git, hub, unread) for item in items]
     # CLI の一覧を読めなかった回は、問い合わせる依存が分からないので、脆弱性も見なかったことにする
@@ -218,12 +242,15 @@ def look_dependencies(main: Path, commit: str, past: Past, now: datetime, hub: G
         vulnerabilities_at=now if is_risk_read and OSV not in unread else past.vulnerabilities_at,
         environment=_environment(rows),
         unread=unread,
+        off=tuple(sorted({f"{_dependency_kind(row)}/{row['packageName']}" for row in rows if _is_off(row)})),
     )
 
 
-def _renovate_rows(git: Git, commit: str, days: int, now: datetime, unread: dict[str, str]) -> list[dict[str, Any]]:
+def _renovate_rows(
+    git: Git, commit: str, days: int, now: datetime, left_out: Collection[str], unread: dict[str, str]
+) -> list[dict[str, Any]]:
     try:
-        return dependency_renovate.lookup(git, commit, days, places.resolve("dependency-cli", git.workdir()), now)
+        return dependency_renovate.lookup(git, commit, days, places.resolve("dependency-cli", git.workdir()), now, left_out)
     except dependency_renovate.Unreadable as exc:
         unread[RENOVATE] = str(exc)
         return []
@@ -261,6 +288,11 @@ def _is_target(row: Mapping[str, Any]) -> bool:
     return is_module and row.get("skipReason") in _LEFT_TO_US and bool(row.get("packageName"))
 
 
+def _is_off(row: Mapping[str, Any]) -> bool:
+    """人が Renovate の設定で外した依存の行か。"""
+    return row.get("skipReason") in _LEFT_BY_PERSON and row.get("depType") not in _CONDITIONS and bool(row.get("packageName"))
+
+
 def _dependency_item(row: Mapping[str, Any], subs: Collection[str]) -> Optional[Item]:
     version = row.get("lockedVersion") or row.get("currentVersion") or row.get("currentValue")
     warnings = "、".join(str(warning["message"]) for warning in row.get("warnings") or ())  # noqa: NDF501 外部コマンド: Renovate は無い項目を省く
@@ -282,7 +314,7 @@ def _dependency_item(row: Mapping[str, Any], subs: Collection[str]) -> Optional[
 
 def _dependency_kind(row: Mapping[str, Any]) -> str:
     if row.get("datasource") == "docker":
-        return _IMAGE
+        return IMAGE
     return _KINDS[row["manager"]] if row["manager"] in _KINDS else row["manager"]
 
 
@@ -359,7 +391,7 @@ def _pick_release(item: Item, prior: Optional[Module], asked: Asked, git: Git, h
     is_sub = item.kind == SUB_REPOSITORY
     is_early = _is_early(item, prior, asked.now)
     if item.pin and prior and is_early:
-        return Picked(item, None, prior, is_early)
+        return Picked(item, None, prior._replace(files=item.files), is_early)
     terms = asked._replace(wait=timedelta()) if is_sub else asked
     try:
         release, latest = dependency_upstream.find_newer_release(item.pin, terms, git, hub) if item.pin else (item.offered, item.latest)
@@ -371,15 +403,15 @@ def _pick_release(item: Item, prior: Optional[Module], asked: Asked, git: Git, h
         return None
     release, first_seen = _aged(release, prior, terms)
     if prior and is_early:
-        return Picked(item, release, prior, is_early)
+        return Picked(item, release, prior._replace(files=item.files), is_early)
     times = sorted({*(prior.published if prior else ()), *((latest,) if latest else ())}, reverse=True)[:KEPT_TIMES]
     after = timedelta() if is_sub else look_interval(times, asked.now)
-    return Picked(item, release, Module(item.current, asked.now, asked.now + after, tuple(times), first_seen), is_early)
+    return Picked(item, release, Module(item.current, asked.now, asked.now + after, tuple(times), first_seen, item.files), is_early)
 
 
 def _is_early(item: Item, prior: Optional[Module], now: datetime) -> bool:
-    """次に見る時刻の来ていない外部モジュールか。今のバージョンが替わっていれば、時刻を待たずに見る。"""
-    return item.kind != SUB_REPOSITORY and prior is not None and prior.current == item.current and prior.next_at > now
+    """次に見る時刻の来ていない依存か。今のバージョンが替わっていれば、時刻を待たずに見る。"""
+    return prior is not None and prior.current == item.current and prior.next_at > now
 
 
 def _aged(release: Optional[Release], prior: Optional[Module], asked: Asked) -> tuple[Optional[Release], Optional[tuple[str, datetime]]]:

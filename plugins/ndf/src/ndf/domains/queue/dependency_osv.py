@@ -18,6 +18,8 @@ from ndf.domains.queue.dependency_version import to_ordered
 
 LIMIT = "queue.dependency-osv"
 URL = "https://api.osv.dev/v1"
+# 判断の資料を読んだ所としての名前。認証なしでだれでも読める公開の一覧なので、記録は公開と数える
+SOURCE = "OSV"
 # Renovate の `datasource` → OSV の種類と、公開のレジストリのホスト
 _PUBLIC = {"npm": ("npm", "registry.npmjs.org"), "pypi": ("PyPI", "pypi.org")}
 

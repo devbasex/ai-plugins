@@ -80,6 +80,7 @@ def test_書けない理由がほかの計画でなければ_理由を知らせ�
         (None, ["o/lib"]),  # GitHub に届かない
         ({"o/main": "PUBLIC", "o/open": "PUBLIC", "o/lib": "PRIVATE"}, ["o/open", "o/lib"]),  # 1 つでも公開でない
         ({"o/main": "PUBLIC"}, []),  # 読んだ所が分からない
+        ({"o/main": "PUBLIC", "o/lib": "PRIVATE"}, ["o/lib", "OSV"]),
     ],
 )
 def test_公開の書き先と公開でない取得元の組では_理由と引用を_ref_に書かず手元に残す(
@@ -106,6 +107,8 @@ def test_公開の書き先と公開でない取得元の組では_理由と引�
         ({"o/main": "PRIVATE", "o/lib": "PRIVATE"}, ["o/lib"]),
         ({"o/main": "PUBLIC", "o/lib": "PUBLIC"}, ["o/lib"]),
         ({"o/main": "PUBLIC"}, [dr.OPEN_REGISTRY]),
+        ({"o/main": "PUBLIC"}, ["OSV"]),
+        ({"o/main": "PUBLIC", "o/lib": "PUBLIC"}, ["o/lib", "OSV"]),
     ],
 )
 def test_書き先が公開でないか_取得元が公開なら_理由も_ref_に載る(

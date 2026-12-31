@@ -10,7 +10,7 @@
 | 書き込み権限のある人が、同じバージョンのまま閉じた | 作らない（開いている Issue があっても、そのバージョンには書き換えない） |
 | 開いていて、別のバージョン | 題と目印の間を書き換える。`ndf run` が進めている間は待つ |
 
-書き先が公開で、変更の説明を読んだ所が公開と確かめられないときは、バージョンと直す所だけを載せる。まだどこからも呼ばれない（つなぐのは #7705 の残りの Issue）。
+書き先が公開で、変更の説明を読んだ所が公開と確かめられないときは、バージョンと直す所だけを載せる。呼ぶのは `dependency_run` である。
 """
 
 from __future__ import annotations
@@ -113,7 +113,8 @@ def _update_facts(found: Found, judged: Judged) -> str:
     published = "読めない" if found.published is None else found.published.date().isoformat()
     slug = repo_of_url(found.source) if found.source else None
     page = _COMPARED if read_numbered(judged.version) is None else _RELEASES
-    links = [f"- 変更の説明: {page.format(slug=slug, current=found.current, new=judged.version)}"] if slug else []
+    # 読んでいない取得元は、公開かを確かめていないので載せない
+    links = [f"- 変更の説明: {page.format(slug=slug, current=found.current, new=judged.version)}"] if slug in judged.sources else []
     return "\n".join([f"- 公開日: {published}", *links, "", _quoted_line(judged.reason), ""])
 
 

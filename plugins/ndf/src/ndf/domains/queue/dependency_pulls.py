@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.github import GitHub
+from ndf.adapters.github_pulls import text_of
 from ndf.domains.queue import authors
 from ndf.domains.queue.dependency_kinds import branch_kind
-from ndf.domains.queue.dependency_owner import EXCLUDED, OWNER, SERVICE
+from ndf.domains.queue.dependency_owner import EXCLUDED, OWNER, SERVICE, is_named
 from ndf.domains.queue.dependency_services import DEPENDABOT, service_of
 from ndf.domains.release import gather
+
+
+# 外部サービスの PR の本文のうち、上げる依存を並べた行（表の行と、Dependabot の文の頭）。変更の説明の中の、ほかの依存の名前は読まない
+_LISTED = re.compile(r"^(?:\||Bumps |Updates ).*$", re.MULTILINE)
 
 
 class Look(NamedTuple):
@@ -33,6 +39,16 @@ def _served(row: Mapping[str, Any], repo: str, owners: Mapping[str, Mapping[str,
     kinds = set(owners) if named is None else {named}  # Renovate と、種類を読めないブランチは、どれかの種類の担当なら認める
     held = any(owners[k]["service"] == service.name and owners[k][OWNER] in (SERVICE, EXCLUDED) for k in kinds if k in owners)
     return service.name if held else None
+
+
+def raises_module(pull: Mapping[str, Any], name: str) -> bool:
+    """外部サービスの PR `pull`（REST）が、依存 `name` を上げるものか。"""
+    return is_named(name, "\n".join([text_of(pull["title"]), *_LISTED.findall(text_of(pull["body"]))]))
+
+
+def service_pulls(pulls: Sequence[Mapping[str, Any]], repo: str) -> list[Mapping[str, Any]]:
+    """開いている PR のうち、外部サービスの bot がこのリポジトリのブランチから出したもの。"""
+    return [p for p in pulls if service_of(p, repo) is not None]
 
 
 def failed_updates(

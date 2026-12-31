@@ -2,7 +2,9 @@
 
 サブリポジトリが更新されたことを、サブリポジトリの側からメインリポジトリへ GitHub の上で知らせる。置くかは任意である。
 
-- **`ndf supervisor` は、まだこの知らせを読まない。** 今置いても、知らせが Actions の実行の一覧に残るだけである
+- `ndf supervisor` は計画の周ごとに知らせを読み、来たサブリポジトリの更新をすぐに見に行く。知らせが無ければ 6 時間ごとに見る
+- 計画に入っていないサブリポジトリは、メインリポジトリが依存として使い、かつメインリポジトリの設定 `queue.sub_patrols` に名前（`owner/repo`）を
+  書いたものだけが対象である。名前を書いていないものは外部モジュールとして扱うので、知らせを読み捨て、6 時間ごとにも見ない
 - 計画に入っているサブリポジトリは、知らせが無くても周ごとの取得で更新に気づける。トークンを増やさないため、そこには置かない
 - 知らせが伝えるのは「見る時期が来た」ことだけである。新しいバージョンと変更の中身は `ndf supervisor` が自分で読みに行くので、知らせに書かない
 
@@ -10,11 +12,12 @@
 
 例: サブリポジトリ `acme/ui-parts` の更新を、メインリポジトリ `acme/shop` へ知らせる。
 
-1. メインリポジトリの既定ブランチの `.github/workflows/ndf-dependency-notice.yml` に、テンプレート
+1. メインリポジトリの共有の設定 `.ndf/settings.json` の `queue.sub_patrols` に、サブリポジトリの名前を書く（下の「名前の登録」）
+2. メインリポジトリの既定ブランチの `.github/workflows/ndf-dependency-notice.yml` に、テンプレート
    [ndf-dependency-notice.yml](../assets/workflows/ndf-dependency-notice.yml) を写す。ファイルの名前と中身は変えない
-2. 知らせに使うトークンを作る（下の「トークン」）
-3. サブリポジトリの Settings → Secrets and variables → Actions で、トークンを秘密 `NDF_DEPENDENCY_TOKEN` に入れる
-4. サブリポジトリの `.github/workflows/ndf-dependency-notify.yml` に、テンプレート
+3. 知らせに使うトークンを作る（下の「トークン」）
+4. サブリポジトリの Settings → Secrets and variables → Actions で、トークンを秘密 `NDF_DEPENDENCY_TOKEN` に入れる
+5. サブリポジトリの `.github/workflows/ndf-dependency-notify.yml` に、テンプレート
    [ndf-dependency-notify.yml](../assets/workflows/ndf-dependency-notify.yml) を写し、次の 2 つを書き換える
 
 | 書き換える所 | 値 | 例 |
@@ -22,10 +25,34 @@
 | `on.push.branches` の値 | サブリポジトリのベースブランチの名前 | `trunk` |
 | `OWNER/MAIN_REPOSITORY` | 知らせる先のメインリポジトリ | `acme/shop` |
 
-5. サブリポジトリのベースブランチへ push し、メインリポジトリの Actions に `ndf-dependency: acme/ui-parts` という名前の実行ができれば届いている
+6. サブリポジトリのベースブランチへ push し、メインリポジトリの Actions に `ndf-dependency: acme/ui-parts` という名前の実行ができれば届いている。
+   名前を登録していなくても実行はできるので、手順 1 も確かめる
 
 - サブリポジトリのワークフローが `github.token` で公開したリリースでは、知らせのワークフローが始まらない（GitHub の決まり）
 - トークンの期限が切れると、サブリポジトリの知らせのワークフローが失敗する。メインリポジトリの動きは変わらない
+
+## 名前の登録
+
+`queue.sub_patrols` に名前が無ければ足す。既にあれば、書いてある値のままでよい。知らせのためだけに足すなら、値は `{}` にする。
+
+```json
+{
+  "version": 1,
+  "queue": {
+    "sub_patrols": {
+      "acme/ui-parts": {}
+    }
+  }
+}
+```
+
+この設定は、サブリポジトリの巡回（課題発見・負債の測定・健全さの見張り・棚卸し・文書の巡回）も決めるので、足す前に次を確かめる。
+
+- `{}` は「巡回をどれも動かさない」の意味である。後でそのサブリポジトリを計画に入れるときは、動かす巡回を書き足す
+- `queue.sub_patrols` を初めて書くと、計画に入っているほかのリポジトリも、自分の `queue.sub_patrols` を持たなければサブリポジトリとして扱われる。
+  名前を書いていないものは、棚卸しと文書の巡回だけが動く。ほかの巡回も続けるなら、そのリポジトリの名前と値も書く
+  サブリポジトリの Issue は、必要な理由の行が無いと、人が名指ししない限り流れない。独立したリポジトリのままにするなら、
+  そのリポジトリの設定に `"sub_patrols": {}` を書く
 
 ## トークン
 

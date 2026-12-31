@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -9,34 +10,32 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from ndf.adapters.github import GitHub
-from ndf.adapters.github_limits import GitHubError
+from ndf.adapters import git
+from ndf.adapters.git import TAGS
 from ndf.core import settings, sub_repository
-from ndf.domains.queue import debt_run, dependency_record
-from ndf.domains.queue.base_span import Base
-from ndf.domains.queue.dependency_kinds import SETTING, dependency_files
+from ndf.domains.queue import debt_run, dependency_notice, dependency_record, dependency_run, sub_patrols
+from ndf.domains.queue.dependency_kinds import SETTING
 from ndf.domains.queue.dependency_owner import EXCLUDED, OWNER, owners_of
-from ndf.domains.queue.dependency_pulls import Look, failed_updates
-from ndf.domains.queue.dependency_services import Activity, Plan, Repository, read_activities, wanted_texts
-from ndf.domains.run import ref_notes
+from ndf.domains.queue.dependency_pulls import Look, failed_updates, raises_module
+from ndf.domains.queue.dependency_services import read_outside, read_repository
+from ndf.domains.run import destination, ref_notes
 from ndf.domains.run.issues import GitHubIssues
 
 
-def read_repository(base: Base) -> Repository:
-    """ベースブランチの先頭の、依存を書いたファイルと、設定の文。"""
-    listed = base.git.run("ls-tree", "-r", "-z", "--name-only", "--full-tree", base.head).split("\0")
-    paths = wanted_texts(listed)
-    found = zip(paths, base.git.blobs(*(f"{base.head}:{p}" for p in paths)) if paths else [])
-    return Repository(dependency_files(listed), {p: raw.decode("utf-8", "replace") for p, raw in found if raw is not None})
+# 依存の巡回の 1 回の確認（`ndf supervisor --dependencies`）を起動したときの、起動の表のキーと、起動するサブコマンドと引数
+DEPENDENCY_KEY = -6
+DEPENDENCY_ARGS = (dependency_run.TOOL, dependency_run.OPTION)
+# 起動の表のキー → 起動したプロセスの記録の名前（`world` が、計画を起動し直した後も見分ける）
+STARTED_NAMES = {DEPENDENCY_KEY: dependency_run.STARTED}
 
 
-def _activities(hub: GitHub, repo: Repository) -> tuple[tuple[Activity, ...], Sequence[Mapping[str, Any]]]:
-    """外部サービスの稼働の記録と、開いている PR。GitHub を読めなければ、読めない理由だけを持つ記録にする（前の担当のままにする）。"""
-    try:
-        pulls = hub.pages(f"/repos/{hub.repo}/pulls", {"state": "open"})
-        return read_activities(hub, repo, pulls), pulls
-    except GitHubError as exc:
-        return (Activity("GitHub", Plan(unread=f"GitHub を読めない: {exc}")),), []
+def _without_our_updates(
+    issues: GitHubIssues, past: dependency_record.Record, pulls: Sequence[Mapping[str, Any]], failed: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """落ちた PR の行 `failed` から、こちらの更新の Issue が開いたままの依存を上げるものを除く（同じ更新を 2 つ流さない）。"""
+    ours = {k.partition("/")[2]: r["issue"] for k, rows in past.decisions.items() for r in reversed(rows) if r["issue"] is not None}
+    rows = {int(p["number"]): p for p in pulls}
+    return [f for f in failed if not any(raises_module(rows[f["pr"]], name) and not issues.is_closed(n) for name, n in ours.items())]
 
 
 class DependencyOps:
@@ -51,10 +50,11 @@ class DependencyOps:
         """担当を決めて共有の記録に書き、CI で落ちた PR を読む。"""
         hub, repo = self._hub(main), read_repository(debt_run.patrol_base(Path(main)))
         past = dependency_record.read_dependencies(Path(main))
-        found, pulls = _activities(hub, repo)
+        found, pulls = read_outside(hub, repo)
         owners = owners_of(repo.files, found, past.owners, datetime.now(timezone.utc))
         untold = [kind for kind, row in owners.items() if row[OWNER] == EXCLUDED and kind not in past.told]
-        failed = failed_updates(hub, pulls, owners, GitHubIssues.of(hub).my_id() if pulls else None)
+        issues = GitHubIssues.of(hub)
+        failed = _without_our_updates(issues, past, pulls, failed_updates(hub, pulls, owners, issues.my_id() if pulls else None))
         new = replace(past, owners=owners, told=[*past.told, *untold])
         if new == past:
             return Look(owners, [], failed)
@@ -63,3 +63,34 @@ class DependencyOps:
         except ref_notes.NoteError as exc:  # 書けない PC でも、担当は決めて知らせる（計画が同じ知らせを重ねない）
             return Look(owners, untold, failed, str(exc))
         return Look(owners, untold if written is not None else [], failed)  # ほかの計画が先に書いたら、知らせはその計画に任せる
+
+    def dependency_running(self: Any, main: str) -> bool:
+        """このマシンで依存の更新の確認が動いているか。"""
+        return bool(self._alive(main, DEPENDENCY_KEY))
+
+    def dependency_start(self: Any, main: str, asked: dependency_run.Asked) -> None:
+        """依存の更新の確認を起動する。サブリポジトリは、計画のほかのリポジトリに、設定 `queue.sub_patrols` のものを足す。"""
+        folder = self._run_folder(main)
+        listed = sub_patrols.patrols_in(Path(main), os.environ)
+        subs = sorted({*(name.lower() for name in asked.subs), *(listed if listed is not None else ())})
+        dependency_run.write_look_input(folder, asked._replace(subs=subs))
+        with (folder / dependency_run.OUT).open("wb") as out, (folder / dependency_run.ERR).open("wb") as err:
+            self._start(main, DEPENDENCY_KEY, out=out, err=err, command=DEPENDENCY_ARGS)
+
+    def dependency_result(self: Any, main: str) -> dict[str, Any]:
+        """終わった確認の結果（`dependency_run.look_result`）。"""
+        return dependency_run.look_result(self._run_folder(main))
+
+    def dependency_state(self, sub: str) -> str:
+        """計画に入っているサブリポジトリの、取得してあるベースブランチの先頭とタグ（周ごとの取得が進める）。"""
+        repo_git = git.Git(Path(sub))
+        remote = repo_git.remote()
+        refs = f"refs/remotes/{remote}/{destination.main_base(Path(sub), repo_git, remote)}", TAGS
+        listed = repo_git.ref_rows("%(objectname) %(refname)", *refs)
+        if listed.returncode != 0:
+            raise git.GitError(listed.stderr.strip())
+        return hashlib.sha256(listed.stdout.encode()).hexdigest()
+
+    def dependency_notices(self: Any, main: str, since: datetime) -> dict[str, datetime]:
+        """`since` 以降に届いた、サブリポジトリの更新の知らせ（`dependency_notice`）。"""
+        return dependency_notice.sub_repository_notices(self._hub(main), since)

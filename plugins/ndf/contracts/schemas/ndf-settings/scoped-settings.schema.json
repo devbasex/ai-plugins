@@ -415,7 +415,7 @@
         "dependencies": {
           "type": "boolean",
           "default": true,
-          "description": "ndf supervisor が依存の更新を見るか。真なら、依存の種類（npm・Python・GitHub Actions・イメージ・サブリポジトリなど）ごとに、更新を受け持つのが Renovate・Dependabot か ndf supervisor かを、動いた記録から決めて状態に出す。CI で落ちた Renovate・Dependabot の PR は計画に入れて直す。サブリポジトリでは見ない",
+          "description": "ndf supervisor が依存の更新を見るか。真なら、依存の種類（npm・Python・GitHub Actions・イメージ・サブリポジトリなど）ごとに、更新を受け持つのが Renovate・Dependabot か ndf supervisor かを、動いた記録から決めて状態に出す。ndf supervisor が受け持つ種類は、新しいバージョンを探し、上げると決めたものの Issue を作って計画に入れる。CI で落ちた Renovate・Dependabot の PR は計画に入れて直す。サブリポジトリでは見ない",
           "x-ndf": {
             "public": "choice",
             "scopes": [

@@ -36,6 +36,7 @@ NAMES = {
     token_talks.BUTLER: "バトラーと受け付け",
     token_talks.WAKE: "見張りの知らせで起きるオーガナイザーの応答",
     history.HEALTH: "健全さの見張り",
+    history.DEPENDENCY: "依存の巡回",
 }
 # 計画の履歴の処理の種類のうち、使った先と名前の違うもの
 _KINDS = {verify_run.TOOL: VERIFY, history.USAGE: VERIFY, history.DOC_PATROL: DOCS, history.ASK_DRAFT: token_talks.BUTLER}

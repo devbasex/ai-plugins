@@ -97,14 +97,16 @@ def test_人が外した種類を_1_回だけ知らせる() -> None:
     assert kind == "human_work" and "イメージ" in text and "担当が無い" in text
 
 
-def test_担当と理由と_まだ探していないことが状態に出る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    owners = {**OWNERS, "github-actions": row("service", "Dependabot", uncovered=["/web"])}
-    got = _items(tmp_path, monkeypatch, dependencies={"at": ago(0), "owners": owners, "tell": [], "error": None})
+def test_担当と理由と次に見る時刻が状態に出て_どの担当でも_まだ探していないとは出ない(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    owners = {**OWNERS, "github-actions": row("service", "Dependabot", uncovered=["/web"]), "gomod": row("unknown")}
+    kept = {"at": ago(0), "owners": owners, "tell": [], "error": None}  # 更新の確認の項目が無い、前のバージョンの計画
+    got = _items(tmp_path, monkeypatch, dependencies=kept)
     shown = {k["kind"]: k for k in got["metrics"]["repos"][0]["dependencies"]["kinds"]}
     assert {k: v["owner"] for k, v in shown.items()} == {k: v["owner"] for k, v in owners.items()}
-    waiting = dependency_patrol.NOT_LOOKING
-    assert {k for k, v in shown.items() if v["note"] == waiting} == {"python", "github-actions"}
-    assert f"Python はndf supervisor（理由。{waiting}）" in got["summary"].replace(" は ndf", " はndf")
+    assert all(v["judged"] is None and v["next_at"] > ago(0) for v in shown.values())
+    assert "Python はndf supervisor（理由。次に見るのは " in got["summary"] and "まだ探していない" not in got["summary"]
     assert _items(tmp_path, monkeypatch)["metrics"]["repos"][0]["dependencies"] is None
 
 

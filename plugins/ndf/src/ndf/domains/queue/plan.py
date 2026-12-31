@@ -529,12 +529,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         operations.observe_operations(world, state, main, entry)  # 渡している運用の Issue と、届いた回答（#7175）
         events.note_escalated(state, main, escalated)  # 片付けがオーガナイザーへリクエストした作業場所（#6751）
         stocktake.observe(world, state, main, entry)
-        happened[main] += debt_patrol.observe_debt(world, state, main, entry, quiet)  # バージョンを出さなくても負債を測る（#6685）
-        happened[main] += doc_split.observe_split(world, main, entry, quiet)  # 衝突しやすい文書を断片へ切り替える（#6837）
-        happened[main] += upgrade_issue.observe_upgrades(world, main, entry, quiet)  # 新しいバージョンに設定を合わせる（#6855）
-        happened[main] += watch_health.observe_health(world, state, main, entry, quiet)  # 測って直すか起票する（#7198）
-        happened[main] += doc_patrol.observe_docs(world, state, main, entry, quiet)  # 利用者向けの文書を巡回する（#7224）
-        happened[main] += discover.observe_discover(world, state, main, entry)  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
+        happened[main] += _observe_patrols(world, state, main, entry, quiet)
         patrol_times.note_patrol_times(world, state, main, entry)  # サブリポジトリの巡回の種類・頻度・次の時期を状態に出す（#7272）
         # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
         if verify_cycle.observe_verify(world, main, entry):  # 待つだけで終わらなかった（#7042）
@@ -555,6 +550,19 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     connections.tell_restored(world, state)
     _tell_changes(world, state, pause)
     return state, happened
+
+
+def _observe_patrols(world: World, state: dict[str, Any], main: str, entry: dict[str, Any], quiet: bool) -> list[str]:
+    """リポジトリの巡回を順に進め、判断へ渡す出来事を返す。`quiet` の間は新しく始めない。"""
+    return [
+        *debt_patrol.observe_debt(world, state, main, entry, quiet),  # バージョンを出さなくても負債を測る（#6685）
+        *doc_split.observe_split(world, main, entry, quiet),  # 衝突しやすい文書を断片へ切り替える（#6837）
+        *upgrade_issue.observe_upgrades(world, main, entry, quiet),  # 新しいバージョンに設定を合わせる（#6855）
+        *watch_health.observe_health(world, state, main, entry, quiet),  # 測って直すか起票する（#7198）
+        *doc_patrol.observe_docs(world, state, main, entry, quiet),  # 利用者向けの文書を巡回する（#7224）
+        *dependency_patrol.observe_updates(world, state, main, entry, quiet),  # 依存の更新を探して起票する（#7778）
+        *discover.observe_discover(world, state, main, entry),  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
+    ]
 
 
 def _observe_pulls(world: World, main: str, entry: dict[str, Any], quiet: bool) -> None:

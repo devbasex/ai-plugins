@@ -42,8 +42,10 @@ REFEREE, HEALTH = "referee", "health"
 ASK_DRAFT = "ask_draft"
 # 計画に入れる前に、ほかの人が書いた Issue を AI に確かめさせた 1 回（`admission_world`。#7597）
 ISSUE_CHECK = "issue_check"
+# 依存の巡回が、新しいバージョンへ上げるかを AI に判断させた 1 回の確認（`dependency_patrol`。#7778）
+DEPENDENCY = "dependency"
 # 起動の行が無く、終わりの行で回数を数える処理
-END_ONLY = (JUDGE, REFEREE, USAGE, DOC_PATROL, HEALTH, STOPPING_BUG, ASK_DRAFT, ISSUE_CHECK)
+END_ONLY = (JUDGE, REFEREE, USAGE, DOC_PATROL, HEALTH, STOPPING_BUG, ASK_DRAFT, ISSUE_CHECK, DEPENDENCY)
 LAUNCH, END = "launch", "end"
 # 周の間に読んだ終わりを、履歴へ書くまで置くリポジトリの項目（計画の記録には残さない）
 ENDED = "history_ended"

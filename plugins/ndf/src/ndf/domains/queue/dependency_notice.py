@@ -2,7 +2,7 @@
 
 知らせは「見る時期が来た」としか読まない。返すのはサブリポジトリの名前と時刻だけで、新しいバージョンと変更は呼ぶ側が取得元から読む。
 名前は送る側が書いた値なので、呼ぶ側は、使っているサブリポジトリと一致するものだけを使う。
-まだどこからも呼ばれない（つなぐのは #7705 の残りの Issue）。
+呼ぶのは計画の周（`dependency_patrol`）である。
 
 受け口と送る側のテンプレートは `skills/development-workflow/assets/workflows/`、置き方は同じ Skill の `references/dependency-notice.md` にある。
 """

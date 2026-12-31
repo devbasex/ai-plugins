@@ -247,6 +247,9 @@
         "--doc-patrol": {
           "type": "boolean"
         },
+        "--dependencies": {
+          "type": "boolean"
+        },
         "--reflect-answers": {
           "type": "boolean"
         },

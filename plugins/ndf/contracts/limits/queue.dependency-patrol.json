@@ -1,0 +1,9 @@
+{
+  "summary": "依存の巡回の 1 回の確認（#7778）。interval は、知らせにも取得にも気づけないサブリポジトリを見る間隔と、終わらなかった更新を見直すまでの間隔（6 時間）、seconds は知らせか取得で気づけるサブリポジトリの取りこぼしを確かめる間隔（1 日）、count は作る更新の Issue の件数の上限（脆弱性の直しは数えない）",
+  "interval": 21600,
+  "seconds": 86400,
+  "count": 3,
+  "read_by": [
+    "ndf.domains.queue.dependency_run"
+  ]
+}
