@@ -12,7 +12,7 @@
    - 人の指示が最後に入った時刻（新しいほど先。無ければ後ろ）
    - 今のキューでの、組の最も古い Issue の位置（AI が起票した・分けた Issue が前に入っても、テーマは上がらない）
 3. 組の中は今のキューの順を保つ。口を作る側・先に必要な Issue の順は、判断の AI と組の決まりが決めている
-4. 残りが少ないテーマと長く進んでいないテーマの次の 1 件を、キューの前の方に混ぜる。割合と件数は設定で決める（`MIX_KEYS`）
+4. 残りが少ないテーマと長く進んでいないテーマの次の 1 件を、キューの前の方に混ぜる。割合と件数は `put_mix` が持つ
 
 `ndf run` が分けた先の Issue は、上の決まりで並べず、元の Issue が流れ始めたときの位置へ最後に入れる（`split_places`。#7623）。
 
@@ -30,7 +30,7 @@ from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Optional
 
-from ndf.domains.queue import debt_first, priority, queue_order, split_places
+from ndf.domains.queue import debt_first, queue_order, split_places
 from ndf.domains.queue.instructions import utc
 from ndf.domains.queue.shape import (
     ASKED_FIRST,
@@ -51,24 +51,15 @@ from ndf.domains.queue.shape import (
     verify_filed,
 )
 
-# 混ぜ方の設定のキー: 残りがこの件数以下のテーマ・この日数進んでいないテーマから、先頭の何件のうち何件を混ぜるか
-MIX_KEYS = {
-    "left": "queue.theme_mix_left",
-    "days": "queue.theme_mix_days",
-    "head": "queue.theme_mix_head",
-    "count": "queue.theme_mix_count",
-}
-
 # 続けて並べる組: 種類（テーマ・Issue 1 件・人の指示のフラグの無い要望が頼んだ Issue）と番号
 Group = tuple[str, int]
 # キューの前へ寄せる Issue → 並べる順の値（`pairs.front_ranks`）
 Ranks = Mapping[int, tuple[int, int]]
 
 
-def mix_settings(main: str, env: Mapping[str, str]) -> dict[str, int]:
-    """リポジトリの混ぜ方の設定。設定のファイルが読めなければ `settings.SettingsError`。"""
-    got = priority.repo_settings(main, env)
-    return {name: int(got.resolve(key).value) for name, key in MIX_KEYS.items()}
+def put_mix(entry: dict[str, Any]) -> None:
+    """計画のリポジトリに混ぜ方を書く: 残りが `left` 件以下か `days` 日進んでいないテーマから、先頭の `head` 件のうち `count` 件を混ぜる。"""
+    entry[THEME_MIX] = {"left": 2, "days": 7, "head": 5, "count": 1}
 
 
 def _group_of(entry: Mapping[str, Any]) -> tuple[dict[int, Group], dict[Group, str]]:
@@ -119,7 +110,7 @@ def _placed_queue(queue: Sequence[int], spots: Sequence[int], order: Sequence[in
 
 
 def _slow_themes(entry: Mapping[str, Any], mix: Mapping[str, int], now: datetime) -> list[Mapping[str, Any]]:
-    """残りが設定の件数以下か、設定の日数進んでいないテーマ（最後に進んだ日の古い順）。"""
+    """残りが `mix` の件数以下か、`mix` の日数進んでいないテーマ（最後に進んだ日の古い順）。"""
 
     def advanced(theme: Mapping[str, Any]) -> datetime:
         return datetime.fromisoformat(theme["advanced_at"] or theme["started_at"])
@@ -142,10 +133,10 @@ def _nexts_of(slow: Sequence[Mapping[str, Any]], head: Collection[int], movable:
 
 
 def _newly_mixed(entry: Mapping[str, Any], queue: Sequence[int], spots: Collection[int], now: datetime) -> list[dict[str, Any]]:
-    """先頭の設定の件数の中に、残りが少ないか進んでいないテーマの Issue が足りなければ、混ぜる Issue と位置。先頭にもうあるものも、
+    """先頭の決まった件数の中に、残りが少ないか進んでいないテーマの Issue が足りなければ、混ぜる Issue と位置。先頭にもうあるものも、
     押し出さないよう位置を残す。足りていれば空。"""
     mix: Optional[Mapping[str, int]] = entry[THEME_MIX]
-    if mix is None:  # 設定をまだ読んでいない
+    if mix is None:  # まだ混ぜ方を書いていない
         return []
     head, slow = list(queue[: mix["head"]]), _slow_themes(entry, mix, now)
     known = {n for t in slow for n in t["left"]} | {row["issue"] for row in entry[MIXED]}

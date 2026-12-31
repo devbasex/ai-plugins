@@ -1,4 +1,4 @@
-"""`ndf supervisor` の値を設定から読む: 同時に流す数・判断の間隔は所有PC、優先と範囲は clone の個人設定。
+"""`ndf supervisor` の値を設定から読む: 同時に流す数は所有PC、優先と範囲は clone の個人設定。
 前のバージョンが状態の保存先に覚えた値は、初めて打ったときに設定へ移して消す（#6247）。"""
 
 from __future__ import annotations
@@ -10,10 +10,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.contracts import causes
+from gone_rows import write_settings
+from ndf.contracts import causes, limits
 from ndf.core import places, settings
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import concurrency, history, plan, priority, scope
+from ndf.domains.queue import concurrency, discover_run, history, plan, priority, scope
 from ndf.domains.run import record
 from ndf.domains.settings import write
 from settings_records import assert_unrecorded, block_records, hide_user_name, records
@@ -45,17 +46,30 @@ def test_何も書かなければ前と同じ値で動く(repo: Path) -> None:
     assert concurrency.saved_limit(os.environ) is None
     assert priority.rank_of(str(repo), os.environ) is None
     assert scope.scope_of(str(repo), os.environ) is None
-    assert plan.judge_gap() == plan.limits.seconds(plan.JUDGE_INTERVAL)
-    assert history.keep_days() == plan.limits.value(history.KEEP, "count")
+    _assert_fixed(repo)
+
+
+def _assert_fixed(repo: Path) -> None:
+    """公開の設定から外した値が、外す前の既定と同じか（#7758）。"""
+    # conftest がこの間隔の秒だけを 0 にするので、効いている値は上限の設定から来たことを、本物の秒は表の行で確かめる
+    assert (plan.judge_gap(), limits.value(plan.JUDGE_INTERVAL, "seconds")) == (limits.seconds(plan.JUDGE_INTERVAL), 300)
+    assert history.keep_days() == 90
+    timing = discover_run.timing_of(str(repo), os.environ)
+    assert (timing.below, timing.interval, timing.min_seconds) == (3, 604800, 21600)
+    assert concurrency.merge_limit(5) == 10
+
+
+def test_外したキーは_所有PC_にもリポジトリにも書いても値が変わらない(repo: Path) -> None:
+    queue = {"judge_interval_seconds": 60, "history_days": 7, "discover_min_seconds": 1, "merge_full": 1}
+    for path in (Path(os.environ["XDG_CONFIG_HOME"]) / "ndf" / "settings" / "pc.json", repo / ".ndf" / "settings.json"):
+        write_settings(path, {"queue": queue})
+    _assert_fixed(repo)
 
 
 def test_設定に書いた値を次の読みから使う(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     _host_set("queue.concurrency", 3)
-    _host_set("queue.judge_interval_seconds", 60)
-    _host_set("queue.history_days", 7)
-    assert history.keep_days() == 7
     assert queue_cli.main(["--priority", "2", "--scope", "milestone:03 今"]) == 0
-    assert (concurrency.saved_limit(os.environ), plan.judge_gap()) == (3, 60)
+    assert concurrency.saved_limit(os.environ) == 3
     assert (priority.rank_of(str(repo), os.environ), scope.scope_of(str(repo), os.environ)) == (2, NOW)
     local = json.loads((repo / ".ndf" / "settings.local.json").read_text(encoding="utf-8"))
     assert local["queue"] == {"priority": 2, "scope": "milestone:03 今"}

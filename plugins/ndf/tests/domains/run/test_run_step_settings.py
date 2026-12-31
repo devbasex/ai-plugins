@@ -1,4 +1,4 @@
-"""`ndf run` が設定から読む値（#6247）: 直す回数の上限と、工程ごとの時間の上限・モデル・考える深さ。"""
+"""`ndf run` が設定から読む値（#6247）: 工程ごとの時間の上限・モデル・考える深さ。"""
 
 from __future__ import annotations
 
@@ -9,7 +9,8 @@ from typing import Any, Optional
 
 import pytest
 from ndf.adapters import claude
-from ndf.domains.run import ai
+from ndf.core import settings
+from ndf.domains.run import ai, flow, step_settings
 from ndf.domains.run.outside import Answer, Outside
 
 from .test_run import Fake, drive
@@ -40,8 +41,6 @@ class Seen(Fake):
 
 @pytest.fixture(autouse=True)
 def _outside_container(monkeypatch: pytest.MonkeyPatch) -> None:
-    from ndf.core import settings
-
     monkeypatch.setattr(settings, "CONTAINER_MARKERS", ())
     monkeypatch.delenv(settings.CONTAINER_ENV, raising=False)
 
@@ -56,14 +55,26 @@ def test_書かなければ直す回数の上限と工程の定義は今と同�
     assert data["reason"].startswith("3 回直しても通らない")
 
 
-def test_直す回数の上限は所有PC_とリポジトリのうち小さい方が効く(repo: Path) -> None:
+def test_直す回数の上限を設定に書いても_工程の定義の値のまま変わらない(repo: Path) -> None:
     _pc({"run": {"repairs": 1}})
-    _put(repo / ".ndf/settings.json", {"run": {"repairs": 2}})
+    _put(repo / ".ndf/settings.json", {"run": {"repairs": 9, "conflicts": 0}})
     outside = Seen(repo)
     outside.failing = 99
     data = drive(repo, outside)
-    assert outside.calls == ["ask", "check"] * 2
-    assert data["reason"].startswith("1 回直しても通らない")
+    assert outside.calls == ["ask", "check"] * 4
+    assert data["reason"].startswith("3 回直しても通らない")
+    flows = [flow.load(n) for n in ("standard", "light", "strict", "prototype", "hotfix", "quickfix", "game")]
+    assert {(w["repairs"], w["conflicts"]) for w in flows} == {(3, 5)}  # 外す前の既定と同じ
+
+
+def test_工程の時間切れの秒は_24_個とも一覧に残り_リポジトリの指定が効く(tmp_path: Path) -> None:
+    keys = [k for k in settings.definitions() if k.startswith("run.steps.") and k.endswith(".seconds")]
+    names = [k.split(".")[2] for k in keys]
+    assert len(names) == 24
+    _put(tmp_path / ".ndf/settings.json", {"run": {"steps": {name: {"seconds": 7200 + i} for i, name in enumerate(names)}}})
+    found = step_settings.opened(tmp_path)
+    assert [step_settings.with_step(n, {"seconds": 1}, found)["seconds"] for n in names] == [7200 + i for i in range(24)]
+    assert not found.gone()  # 外したキーとして止められない
 
 
 def test_工程ごとの時間の上限_モデル_考える深さが工程に重なる(repo: Path) -> None:
@@ -78,10 +89,10 @@ def test_工程ごとの時間の上限_モデル_考える深さが工程に重
 
 
 def test_形の違う設定は既定へ倒さずに止まる(repo: Path) -> None:
-    _put(repo / ".ndf/settings.json", {"run": {"repairs": "many"}})
+    _put(repo / ".ndf/settings.json", {"run": {"steps": {"build": {"seconds": "many"}}}})
     outside = Seen(repo)
     data = drive(repo, outside)
-    assert data["status"] == "stopped" and "run.repairs" in data["reason"]
+    assert data["status"] == "stopped" and "run.steps.build.seconds" in data["reason"]
     assert outside.calls == []
 
 
