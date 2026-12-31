@@ -24,6 +24,7 @@ from ndf.adapters import secret_lines
 from ndf.contracts import internal, limits, result
 from ndf.core import places
 from ndf.core import settings as core
+from ndf.core.setting_decisions import value_errors
 from ndf.domains.ask import setting_choice
 from ndf.domains.records import jsonl
 from ndf.domains.settings import scopes
@@ -196,7 +197,7 @@ def check_value(value: Any, found: core.Definition) -> None:
     """値が秘密の形でなく、キーのスキーマの全体に合うか。外れれば `Refused`。値は文に出さない。"""
     if secret_lines.contains_secret(value):
         raise Refused("refused", f"{found.key} の値が秘密（token・API キー）の形に当たるので書かない。秘密は今の保存先のまま使う")
-    errors = core.value_errors(value, found)
+    errors = value_errors(value, found)
     if errors:
         raise Refused("invalid", f"{found.key} の値がスキーマに合わない: {'; '.join(errors)}")
 
@@ -343,7 +344,7 @@ def check_copy(data: Any) -> list[str]:
             continue
         if found.rules.class_ != core.NORMAL:
             raise Refused("refused", f"{key} は守りかコマンドのキーなので、ユーザー・所有PC に置けない")
-        errors = core.value_errors(value, found)
+        errors = value_errors(value, found)
         if errors:
             raise Refused("invalid", f"受け取った中身の {key} がスキーマに合わない: {'; '.join(errors)}")
     return core.unknown_names(data)

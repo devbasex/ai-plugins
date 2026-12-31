@@ -7,7 +7,7 @@ from typing import Any, Optional
 import pytest
 
 from ndf.core import setting_questions, settings
-from ndf.core.setting_decisions import Now, Value
+from ndf.core.setting_decisions import Now, Value, value_errors
 from ndf.domains.settings import answers
 
 QUESTIONS = setting_questions.question_table()
@@ -121,7 +121,7 @@ def test_表に書いた値は_どれも設定に書ける():
     for question in QUESTIONS.values():
         for key, row in question["values"].items():
             values = [source["value"] for source in row["options"].values() if source["use"] == "value"]
-            assert [settings.value_errors(v, settings.definition(key)) for v in values] == [[] for _ in values]
+            assert [value_errors(v, settings.definition(key)) for v in values] == [[] for _ in values]
 
 
 def _holds(value: Any, guard: Any) -> bool:

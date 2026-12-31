@@ -28,7 +28,7 @@ def now(key: str, *value: Any) -> core.Now:
     """キーの今の値（渡さなければ既定のまま）。"""
     found = settings.definition(key)
     seen = core.Value(True, value[0]) if value else core.Value(False, settings.default_of(found))
-    return core.Now(seen, definition_digest(found), bool(value) and bool(settings.value_errors(value[0], found)))
+    return core.Now(seen, definition_digest(found), bool(value) and bool(core.value_errors(value[0], found)))
 
 
 def decided(at: core.Now, **premises: Any) -> dict[str, Any]:

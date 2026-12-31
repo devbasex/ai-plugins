@@ -20,6 +20,7 @@ from typing import Any, NamedTuple, Optional
 from ndf.core import places, setting_questions, settings
 from ndf.core.approval_route import PHASE, STRATEGY
 from ndf.core.approval_wait import APPROVAL_SKILL, MERGE_SKILL, RELEASE_SKILL, SETUP_SKILL
+from ndf.core.setting_decisions import value_errors
 from ndf.domains.ask import design_choice, files, permit, store, window_kind
 
 SOURCE = files.SETTING
@@ -137,7 +138,7 @@ def _write_problem(name: str, write: Mapping[str, Any]) -> Optional[str]:
         return f"{key} は、1 つの設定を選ぶ形（{FIELD} の key と writes）で聞く"
     if DIGEST in write and key != STRATEGY:
         return f"{DIGEST} を書けるのは {STRATEGY} だけ"
-    errors = settings.value_errors(write[VALUE], found) if VALUE in write else []
+    errors = value_errors(write[VALUE], found) if VALUE in write else []
     return f"{key} の値がスキーマに合わない: {'; '.join(errors)}" if errors else None
 
 

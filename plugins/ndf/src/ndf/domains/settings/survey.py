@@ -245,7 +245,7 @@ def _key_at(file: str, at: Sequence[Any]) -> str:
 
 def _broken_value(key: str, now: core.Now) -> Finding:
     """ファイルの検査に出ない所（ユーザー・所有PC・個人設定など）の、スキーマに合わない値。"""
-    errors = settings.value_errors(now.value.value, settings.definition(key))
+    errors = core.value_errors(now.value.value, settings.definition(key))
     return Finding(INVALID, (key,), "; ".join([f"{key} の値がスキーマに合わない", *errors]), (Evidence(key, now.value.value, "今の設定"),))
 
 

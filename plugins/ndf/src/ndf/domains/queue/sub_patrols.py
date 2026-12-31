@@ -25,6 +25,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import settings, sub_repository
+from ndf.core.setting_decisions import value_errors
 from ndf.domains.queue import debt_run, discover_run, doc_patrol_run, health, judge_materials, stocktake_run
 from ndf.domains.queue.dependency_kinds import KEY as DEPENDENCIES
 from ndf.domains.queue.dependency_kinds import SETTING as DEPENDENCIES_SETTING
@@ -80,7 +81,7 @@ def patrols_in(main: Path, env: Mapping[str, str]) -> Optional[dict[str, Any]]:
     got = settings.Settings(main, main, env).resolve(KEY)
     if got.scope == settings.DEFAULT:
         return None
-    errors = settings.value_errors(got.value, got.definition)
+    errors = value_errors(got.value, got.definition)
     if errors:
         raise settings.SettingsError(f"{got.path} の {KEY} が誤り: {'; '.join(errors)}")
     return {name.lower(): value for name, value in got.value.items()}

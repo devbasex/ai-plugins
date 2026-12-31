@@ -391,19 +391,6 @@ def shape_error(value: Any, schema: Mapping[str, Any]) -> Optional[str]:
     return None
 
 
-def value_errors(value: Any, found: Definition) -> list[str]:
-    """値がキーのスキーマの全体に合わない所（`<場所>: <理由>`）。空なら合う。hook は jsonschema を読めないので、ここで読む。"""
-    from jsonschema import Draft202012Validator
-
-    from ndf import contracts
-
-    schema = file_schema(found.file)
-    node = {**found.schema, "$defs": schema["$defs"]} if "$defs" in schema else found.schema
-    errors = contracts.validator_errors(Draft202012Validator(node), value)
-    wrong = shape_error(value, found.schema)
-    return errors if wrong is None or errors else [wrong]
-
-
 def _type_error(value: Any, kind: Any) -> Optional[str]:
     """型が合わなければその説明。型を 1 つに決めていないキーは確かめない。真偽値は boolean の型にだけ合う。"""
     if not isinstance(kind, str):

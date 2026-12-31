@@ -41,7 +41,7 @@ def now_of(opened: settings.Settings, found: settings.Definition) -> core.Now:
         source = found.rules.default_from
         by_machine = source is not None and source.startswith(f"{settings.MACHINE}#")
         return core.Now(core.Value(False, None if by_machine else settings.default_of(found)), digest, False)
-    broken = any(settings.value_errors(one.value, found) for one in rows)
+    broken = any(core.value_errors(one.value, found) for one in rows)
     value = rows[-1].value if broken or len(rows) == 1 else settings.settle(found, rows).value
     return core.Now(core.Value(True, value), digest, broken)
 

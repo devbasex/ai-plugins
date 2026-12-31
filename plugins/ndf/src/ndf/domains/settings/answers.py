@@ -14,7 +14,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.core import setting_questions as table
 from ndf.core import settings
-from ndf.core.setting_decisions import AI, Now, Value, decider_of
+from ndf.core.setting_decisions import AI, Now, Value, decider_of, value_errors
 
 # どの質問にもある選択肢「今のままにする」
 KEEP = "keep"
@@ -78,7 +78,7 @@ def values_for(question_id: str, option: Optional[str], given: Given) -> Answere
             comparing = question["values"][key]["stricter"] if key in question["values"] else "written"
             loosens = option is not None and options[option].get("loosens") is True
             new = _with_existing(_Row(found, comparing, now.value), _table_value(found, source, given), loosens)
-            if new.set and new != now.value and settings.value_errors(new.value, found):
+            if new.set and new != now.value and value_errors(new.value, found):
                 raise UndecidedError(INVALID)
         except UndecidedError as why:
             undecided[key] = str(why)

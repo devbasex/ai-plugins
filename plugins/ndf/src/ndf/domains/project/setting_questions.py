@@ -14,7 +14,7 @@ from ndf import contracts
 from ndf.core import setting_questions as table
 from ndf.core import settings, upgrades
 from ndf.core.approval_route import STRATEGY
-from ndf.core.setting_decisions import Now, Value, record_home
+from ndf.core.setting_decisions import Now, Value, record_home, value_errors
 from ndf.domains.ask import setting_choice as chosen
 from ndf.domains.ask import shape
 from ndf.domains.ask.summary import ASKS_FOR, HAPPENS_NEXT, PREMISE, PROBLEM, TARGET, TO_DECIDE
@@ -170,7 +170,7 @@ def _values_after(question_id: str, option: str, material: Material) -> answers.
 def _drafted(now: Mapping[str, Now], drafts: Mapping[str, Any]) -> answers.Answered:
     """`now` のキーを、案 `drafts` の値にしたもの。スキーマに合わない案は、決まらないキーにする。"""
     asked = [key for key in now if key in drafts]
-    broken = {key: answers.INVALID for key in asked if settings.value_errors(drafts[key], settings.definition(key))}
+    broken = {key: answers.INVALID for key in asked if value_errors(drafts[key], settings.definition(key))}
     values = {key: Value(True, drafts[key]) for key in asked if key not in broken}
     changes = [one for key, value in values.items() for one in answers.value_changes(key, now[key].value, value)]
     return answers.Answered(values, broken, answers.in_shown_order(changes))
