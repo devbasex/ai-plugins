@@ -5,9 +5,11 @@
   "description": "人だけが回答する承認（設計の承認・要求の承認）を人へ出すときに、道具を持たない AI が 1 回の呼び出しで返す資料（#7658）。区分・対象・根拠はスクリプトが埋める",
   "type": "object",
   "additionalProperties": false,
-  "required": ["background", "findings", "options", "recommendation", "changes_if"],
+  "required": ["premise", "problem", "to_decide", "findings", "options", "recommendation", "changes_if"],
   "properties": {
-    "background": {"type": "string", "minLength": 1, "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く"},
+    "premise": {"type": "string", "pattern": "\\S", "description": "何の話か。初めて読む人が、ほかを読まずに分かる説明を書く"},
+    "problem": {"type": "string", "pattern": "\\S", "description": "今、何が困っているか。放っておくとどうなるかも書く"},
+    "to_decide": {"type": "string", "pattern": "\\S", "description": "この回答で何を決め、何ができるようになるか"},
     "findings": {
       "type": "array",
       "minItems": 1,

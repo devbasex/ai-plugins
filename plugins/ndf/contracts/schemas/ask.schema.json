@@ -414,6 +414,9 @@
         "source",
         "asks_for",
         "target",
+        "premise",
+        "problem",
+        "to_decide",
         "happens_next",
         "question",
         "findings",
@@ -433,11 +436,6 @@
           "type": "string",
           "pattern": "\\S",
           "description": "何を決めるか（質問の 1 文）"
-        },
-        "blocked": {
-          "type": "string",
-          "pattern": "\\S",
-          "description": "決めないと何が止まっているか"
         },
         "findings": {
           "type": "array",
@@ -523,11 +521,6 @@
           "pattern": "\\S",
           "description": "この回答で何を決め、何ができるようになるか"
         },
-        "background": {
-          "type": "string",
-          "pattern": "\\S",
-          "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く。質問の先頭に見せる"
-        },
         "happens_next": {
           "type": "string",
           "pattern": "\\S",
@@ -540,57 +533,6 @@
             "$ref": "#/$defs/material"
           },
           "description": "読む資料の並び。任意。開けるかを出す前に確かめ、確かめられない URL はそう書いて見せる"
-        }
-      },
-      "if": {
-        "anyOf": [
-          {
-            "required": [
-              "premise"
-            ]
-          },
-          {
-            "required": [
-              "problem"
-            ]
-          },
-          {
-            "required": [
-              "to_decide"
-            ]
-          }
-        ]
-      },
-      "then": {
-        "required": [
-          "premise",
-          "problem",
-          "to_decide"
-        ],
-        "properties": {
-          "premise": {
-            "description": "何の話か。初めて読む人が、ほかを読まずに分かる説明を書く。内部の言葉は言い換えるか説明する"
-          },
-          "problem": {
-            "description": "今、何が困っているか。放っておくとどうなるかも書く"
-          },
-          "to_decide": {
-            "description": "この回答で何を決め、何ができるようになるか"
-          }
-        }
-      },
-      "else": {
-        "required": [
-          "background",
-          "blocked"
-        ],
-        "properties": {
-          "background": {
-            "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く。質問の先頭に見せる"
-          },
-          "blocked": {
-            "description": "決めないと何が止まっているか"
-          }
         }
       }
     },
@@ -1504,6 +1446,9 @@
         "kind",
         "title",
         "target",
+        "premise",
+        "problem",
+        "to_decide",
         "why_you",
         "cost",
         "preparation",
@@ -1522,11 +1467,6 @@
         },
         "target": {
           "$ref": "#/$defs/asked_target"
-        },
-        "purpose": {
-          "type": "string",
-          "pattern": "\\S",
-          "description": "目的。済むと何が進むか（1〜2 文）"
         },
         "why_you": {
           "type": "string",
@@ -1571,11 +1511,6 @@
           "pattern": "\\S",
           "description": "この回答で何を決め、何ができるようになるか"
         },
-        "background": {
-          "type": "string",
-          "pattern": "\\S",
-          "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く。質問の先頭に見せる"
-        },
         "materials": {
           "type": "array",
           "minItems": 1,
@@ -1603,57 +1538,6 @@
             "minimum": 1
           },
           "description": "運用の Issue（ラベル ndf: operation）の作業を頼むとき: このリクエストで済む、本文の `## 手順` の番号（1 から）。回答が「期待どおり」なら、その手順に済みと結果を付ける。「期待と違う」でも不具合を起票しない。同じ Issue のリクエストが回答を待っている間は、もう 1 件を出せない（#7175）"
-        }
-      },
-      "if": {
-        "anyOf": [
-          {
-            "required": [
-              "premise"
-            ]
-          },
-          {
-            "required": [
-              "problem"
-            ]
-          },
-          {
-            "required": [
-              "to_decide"
-            ]
-          }
-        ]
-      },
-      "then": {
-        "required": [
-          "premise",
-          "problem",
-          "to_decide"
-        ],
-        "properties": {
-          "premise": {
-            "description": "何の話か。初めて読む人が、ほかを読まずに分かる説明を書く。内部の言葉は言い換えるか説明する"
-          },
-          "problem": {
-            "description": "今、何が困っているか。放っておくとどうなるかも書く"
-          },
-          "to_decide": {
-            "description": "この回答で何を決め、何ができるようになるか"
-          }
-        }
-      },
-      "else": {
-        "required": [
-          "background",
-          "purpose"
-        ],
-        "properties": {
-          "background": {
-            "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く。質問の先頭に見せる"
-          },
-          "purpose": {
-            "description": "目的。済むと何が進むか（1〜2 文）"
-          }
         }
       }
     },

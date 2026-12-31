@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ask_forms import FOUR, OUTPUT, issue_answer, serve_github
+from ask_forms import ASKED, OUTPUT, issue_answer, serve_github
 from ndf.adapters import github_pulls
 from ndf.domains.ask import cli, wording
 
@@ -31,17 +31,16 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return main
 
 
-ENGLISH_ONLY = ["question", "blocked", "findings/0", "background", "happens_next"]
+ENGLISH_ONLY = ["question", "findings/0", "happens_next", "premise", "problem", "to_decide"]
 
 
 def _given(**changed: Any) -> dict[str, Any]:
     return {
         "source": "ndf-ask:cost",
         "question": "有料の環境を足すか",
-        "blocked": "負荷の確かめを始められない",
         "findings": ["手元では 3 倍の時間がかかる"],
         "evidence": [OUTPUT],
-        **FOUR,
+        **ASKED,
         "options": [{"label": "足す", "changes": "月 10 ドル増える"}, {"label": "足さない", "changes": "3 倍かかる"}],
         "recommendation": {"option": "足さない", "reason": "急がないため"},
         **changed,
@@ -51,10 +50,11 @@ def _given(**changed: Any) -> dict[str, Any]:
 def _request(**changed: Any) -> dict[str, Any]:
     return {
         "kind": "verification",
-        "background": "新しい画面の話",
+        "premise": "新しい画面の話",
         "title": "ログインできること",
         "target": {"ref": "#12", "title": "Fix login", "version": "0.14.0"},
-        "purpose": "済むとリリースできる",
+        "problem": "まだ誰も確かめていない",
+        "to_decide": "済むとリリースできる",
         "why_you": "本人のログインが必要",
         "cost": "無し",
         "preparation": "無し",
@@ -85,7 +85,7 @@ def _places(rows: list[dict[str, str]]) -> list[tuple[str, str, str]]:
         (_given(question="上記の方針で進めてよいか"), ("vague", "question", "上記の方針")),
         (_given(question="本件を進めてよいか"), ("vague", "question", "本件")),
         (_given(question="前回の件を進めてよいか"), ("history", "question", "前回の件")),
-        (_given(background="先ほど話した件の続き"), ("history", "background", "先ほど話した件")),
+        (_given(premise="先ほど話した件の続き"), ("history", "premise", "先ほど話した件")),
         (_given(findings=["例の案は安い"]), ("history", "findings/0", "例の案")),
         (_given(question="#12 を進めてよいか"), ("number", "question", "#12")),
         (_given(question="PR#12を進めてよいか"), ("number", "question", "#12")),
@@ -108,8 +108,8 @@ def test_指す先の無い言い方と説明の無い番号は_場所と書き�
 
 
 def test_形の誤りと言い方の誤りを_1_回でまとめて返す(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    given = {k: v for k, v in _given(question="この案で進めてよいか").items() if k != "blocked"}
-    assert [(row["kind"], row["name"]) for row in _open(capsys, given)["items"]] == [("missing", "blocked"), ("vague", "question")]
+    given = {k: v for k, v in _given(question="この案で進めてよいか").items() if k != "problem"}
+    assert [(row["kind"], row["name"]) for row in _open(capsys, given)["items"]] == [("missing", "problem"), ("vague", "question")]
 
 
 def test_質問の文の外の言い方と番号は_止めずに知らせる(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -178,10 +178,11 @@ def test_利用者の言語で書いていない文があれば_書き直す文�
 def test_言い方の表に無い言語では_言語だけを見る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     options = [{"label": "Yes", "changes": "Costs $10"}, {"label": "No", "changes": "Takes 3 hours"}]
     given = _given(
-        background="We test the load",
+        premise="We test the load",
         happens_next="Tests start",
         question="Close #12?",
-        blocked="Tests wait",
+        problem="Tests wait",
+        to_decide="Where to test",
         findings=["Slow"],
         options=options,
         recommendation={"option": "No", "reason": "Cheap"},
@@ -195,7 +196,7 @@ def test_止める所と知らせる所は_言語_言い方_番号の順に並�
     given = {
         "question": "この案と前回の件と #34 を進めてよいか",
         "title": "Login works",
-        "background": "この案と先ほどの話を #35 で決めた",
+        "premise": "この案と先ほどの話を #35 で決めた",
         "findings": ["Slow"],
         "options": [{"label": "前回の案", "changes": "この案は安い"}],
         "materials": [{"place": "#36", "title": "#36 と #37"}],
@@ -206,14 +207,14 @@ def test_止める所と知らせる所は_言語_言い方_番号の順に並�
         ("language", "findings/0", "Slow"),
         ("history", "question", "前回の件"),
         ("vague", "question", "この案"),
-        ("history", "background", "先ほどの話"),
+        ("history", "premise", "先ほどの話"),
         ("number", "question", "#34"),
     ]
     assert _places(found.notices) == [
-        ("vague", "background", "この案"),
+        ("vague", "premise", "この案"),
         ("history", "options/0/label", "前回の案"),
         ("vague", "options/0/changes", "この案"),
-        ("number", "background", "#35"),
+        ("number", "premise", "#35"),
         ("number", "materials/0/title", "#37"),
     ]
 

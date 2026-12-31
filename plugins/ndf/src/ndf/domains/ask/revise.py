@@ -41,7 +41,7 @@ from ndf.domains.ask import (
     window,
     wording,
 )
-from ndf.domains.ask.summary import ASKS_FOR, BACKGROUND, BLOCKED, MATERIALS, PREMISE, PROBLEM, REPLACED, SUBJECT, TARGET, is_headed
+from ndf.domains.ask.summary import ASKS_FOR, BACKGROUND, BLOCKED, MATERIALS, PREMISE, PROBLEM, REPLACED_BY, SUBJECT, TARGET, is_headed
 
 FIXED = "unchangeable"  # 誤りの種類: 直せない項目か、足すだけの項目の消し替え
 _REASON = "--reason"
@@ -109,7 +109,7 @@ def _revisable(question: Mapping[str, Any]) -> _Scope:
     scope = _scope_by_kind(question)
     if not is_headed(_revised_part(question)):
         return scope
-    return scope._replace(edits=scope.edits - REPLACED | {PREMISE, PROBLEM})
+    return scope._replace(edits=scope.edits - REPLACED_BY.keys() | {PREMISE, PROBLEM})
 
 
 def _scope_by_kind(question: Mapping[str, Any]) -> _Scope:
@@ -120,7 +120,7 @@ def _scope_by_kind(question: Mapping[str, Any]) -> _Scope:
     is_choice = question.get(ASKS_FOR) == "choice" and not approval_proof.is_human_only(question)
     if not is_choice or _is_built_by_ndf(question):
         return _APPROVAL
-    return _Scope(frozenset(intake.reshaped_fields()) - _NEVER, frozenset())
+    return _Scope(frozenset((*intake.reshaped_fields(), BACKGROUND, BLOCKED)) - _NEVER, frozenset())
 
 
 def checked(question: Mapping[str, Any], given: Any, why: Why, cwd: Path) -> Checked:
@@ -156,9 +156,11 @@ def _unchangeable(given: Mapping[str, Any], allowed: frozenset[str]) -> list[dic
 def _misshapen(merged: Mapping[str, Any], fields: Mapping[str, Any]) -> list[dict[str, str]]:
     """直しを重ねた中身 `merged` の形の誤りのうち、この直しの項目 `fields` のもの。"""
     form = shape.REQUEST if verify.is_request(merged) else shape.INPUT
-    # 3 つの欄は一部だけでは出せないので、書かなかった欄も誤りにする
-    mine = {*fields, *(SUBJECT if any(name in fields for name in SUBJECT) else ())}
-    return [row for row in shape.problems(merged, form) if _item_of(row) in mine]
+    # 3 つの欄の無い前の形の質問は、出したときの形で見る。3 つの欄は一部だけでは出せないので、書かなかった欄も誤りにする
+    adds_subject = any(name in fields for name in SUBJECT)
+    is_old = not adds_subject and not is_headed(merged)
+    mine = {*fields, *(SUBJECT if adds_subject else ())}
+    return [row for row in shape.problems(merged, form, is_old) if _item_of(row) in mine]
 
 
 def _wording_rows(

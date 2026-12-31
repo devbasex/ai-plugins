@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ask_forms import FOUR, OUTPUT, URL_TARGET, issue_answer
+from ask_forms import ASKED, OUTPUT, URL_TARGET, issue_answer
 from ndf import child_command, contracts
 from ndf.adapters import notify as slack
 from ndf.domains.ask import cli, evidence, shape, store
@@ -34,10 +34,9 @@ def _given(**changed: Any) -> dict[str, Any]:
     return {
         "source": "ndf-ask:cost",
         "question": "有料の環境を足すか",
-        "blocked": "負荷の確かめを始められない",
         "findings": ["手元では 3 倍の時間がかかる"],
         "evidence": [{**OUTPUT, "ref": "a.py:2-3"}],
-        **FOUR,
+        **ASKED,
         "options": [{"label": "足す", "changes": "月 10 ドル増える"}, {"label": "足さない", "changes": "確かめが 3 倍かかる"}],
         "recommendation": {"option": "足さない", "reason": "急がないため"},
         **changed,
@@ -58,7 +57,7 @@ def _asked(capsys: pytest.CaptureFixture[str]) -> str:
     return _open(capsys, _given())["items"][0]["id"]
 
 
-@pytest.mark.parametrize("name", ["source", *FOUR, "question", "blocked", "findings", "evidence", "options", "recommendation"])
+@pytest.mark.parametrize("name", ["source", *ASKED, "question", "findings", "evidence", "options", "recommendation"])
 def test_必須の項目が欠けるか空なら_欠けた項目を返して出さない(repo: Path, capsys: pytest.CaptureFixture[str], name: str) -> None:
     given = _given()
     empty = {**given, name: [] if isinstance(given[name], list) else {} if isinstance(given[name], dict) else " "}

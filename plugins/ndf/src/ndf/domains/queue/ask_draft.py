@@ -24,7 +24,7 @@ from ndf.adapters import github
 from ndf.contracts import limits, result
 from ndf.core import places
 from ndf.domains.ask import files, forwarding, intake, shape, store
-from ndf.domains.ask.summary import BACKGROUND, BLOCKED, HAPPENS_NEXT, MATERIALS, PREMISE, TARGET, is_headed
+from ndf.domains.ask.summary import HAPPENS_NEXT, MATERIALS, SUBJECT, TARGET
 from ndf.domains.hooks import queue_watch
 from ndf.domains.queue import ask_facts, ask_overlap, decisions, history
 from ndf.domains.queue.ask_overlap import REPLACES
@@ -114,7 +114,9 @@ def _ask_and_send(desk: Desk, prompt: str) -> dict[str, Any]:
 
 def _unread_subjects(desk: Desk) -> str:
     """質問の対象と資料のうち、開けないものと理由。無ければ空。"""
-    own = {k: desk.question[k] for k in contracts.load_schema(SCHEMA)["required"] if k in desk.question}
+    # 3 つの欄の無い前の形の質問でも、対象と資料を確かめる所まで進める
+    filled = dict.fromkeys(SUBJECT, desk.question["question"])
+    own = filled | {k: desk.question[k] for k in contracts.load_schema(SCHEMA)["required"] if k in desk.question}
     found = forwarding.ready_for_person(desk.question, with_script_fields(desk.question, own), desk.language, desk.main)
     return "・".join(f"{p['name']}: {p['reason']}" for p in found.problems if p["name"].split("/")[0] in (TARGET, MATERIALS))
 
@@ -132,9 +134,9 @@ def _keep_usage(desk: Desk, spent: Spend, error: Optional[str] = None) -> None:
 
 
 def with_script_fields(question: Mapping[str, Any], answer: Mapping[str, Any]) -> dict[str, Any]:
-    """AI の回答に、質問から決まる項目を埋めた、人へ出す形。対象・資料・頼んでいることと、依頼の 6 見出しの欄は `intake.completed` が補う。"""
+    """AI の回答に、質問から決まる項目を埋めた、人へ出す形。対象・資料・頼んでいることは `intake.completed` が補う。"""
     return {
-        **{k: question[k] for k in ("source", "question", BLOCKED, HAPPENS_NEXT) if k in question},
+        **{k: question[k] for k in ("source", "question", HAPPENS_NEXT) if k in question},
         **answer,
     }
 
@@ -175,9 +177,8 @@ def _previous(desk: Desk) -> str:
     earlier = store.question_of(desk.folder, question[DECIDE][REPLACES]) if REPLACES in question[DECIDE] else None
     if earlier is None:
         return "（無い）"
-    kept = {k: earlier[k] for k in contracts.load_schema(SCHEMA)["required"] if k in earlier}
-    if is_headed(earlier):  # AI は `background` に書き、人へ出すときに `premise` へ移している
-        kept[BACKGROUND] = earlier[PREMISE]
+    given = intake.in_form_of(question, earlier)
+    kept = {k: given[k] for k in contracts.load_schema(SCHEMA)["required"] if k in given}
     changed = "\n".join(f"- {line}" for line in ask_overlap.basis_changes(earlier, question))
     return f"変わったもの:\n{changed}\n\n前の資料:\n{json.dumps(kept, ensure_ascii=False)}"
 

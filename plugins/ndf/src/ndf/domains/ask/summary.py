@@ -16,7 +16,8 @@ ASKS_FOR, TARGET, BACKGROUND, HAPPENS_NEXT, MATERIALS = "asks_for", "target", "b
 PREMISE, PROBLEM, TO_DECIDE = "premise", "problem", "to_decide"
 SUBJECT = {PREMISE: "前提", PROBLEM: "課題", TO_DECIDE: "決めたいこと"}
 BLOCKED, PURPOSE = "blocked", "purpose"
-REPLACED = frozenset((BACKGROUND, BLOCKED, PURPOSE))
+# 前の形の欄 → 代わりに書く欄
+REPLACED_BY = {BACKGROUND: PREMISE, BLOCKED: PROBLEM, PURPOSE: TO_DECIDE}
 _APPROVAL, _CHOICE, _WORK = "承認", "選択", "作業"
 
 

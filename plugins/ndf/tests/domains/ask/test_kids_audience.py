@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ask_forms import FOUR, OUTPUT
+from ask_forms import ASKED, OUTPUT
 
 from ndf import contracts
 from ndf.contracts import limits, result
@@ -18,10 +18,11 @@ from ndf.domains.ask import cli, files, intake, shape, window
 APPROVALS = ["redline:C3", "redline:C4", "redline:C5", "redline:P2", "irreversible", "cost", "legal", "human-action", "unknown"]
 REQUEST = {
     "kind": "verification",
-    "background": "新しい画面の話",
+    "premise": "新しい画面の話",
     "title": "ログインできること",
     "target": {"ref": "#123", "title": "ログインを足す", "version": "0.14.0"},
-    "purpose": "済むと #123 を閉じられる",
+    "problem": "まだ誰も確かめていない",
+    "to_decide": "済むと #123 を閉じられる",
     "why_you": "あなたのアカウントが必要",
     "cost": "約 5 分",
     "preparation": "無し",
@@ -73,10 +74,9 @@ def _question(name: str) -> dict[str, Any]:
     return {
         "source": f"ndf-ask:{name}",
         "question": "進めてよいか",
-        "blocked": "続き",
         "findings": ["調べた"],
         "evidence": [OUTPUT],
-        **FOUR,
+        **ASKED,
         "options": [{"label": "進める", "changes": "変わる"}, {"label": "やめる", "changes": "変わらない"}],
         "recommendation": {"option": "やめる", "reason": "急がないため"},
     }

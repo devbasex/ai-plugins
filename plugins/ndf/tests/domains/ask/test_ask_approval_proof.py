@@ -9,27 +9,27 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ask_forms import FOUR, OUTPUT
+from ask_forms import ASKED, OUTPUT
 from approval_evidence import Proofs, mission_sessions
 from ndf.domains.ask import cli, intake, shape, verify, window
 
 GIVEN = {
     "source": "ndf-ask:irreversible",
     "question": "本番のデータを消すか",
-    "blocked": "移行を終えられない",
     "findings": ["古い表は読まれていない"],
     "evidence": [OUTPUT],
-    **FOUR,
+    **ASKED,
     "options": [{"label": "消す", "changes": "戻せない"}, {"label": "残す", "changes": "費用が残る"}],
     "recommendation": {"option": "残す", "reason": "急がないため"},
 }
 
 REQUEST = {
     "kind": "verification",
-    "background": "新しい画面の話",
+    "premise": "新しい画面の話",
     "title": "ログインできること",
     "target": {"ref": "#123", "title": "ログインを足す", "version": "0.14.0"},
-    "purpose": "済むと #123 を閉じられる",
+    "problem": "まだ誰も確かめていない",
+    "to_decide": "済むと #123 を閉じられる",
     "why_you": "あなたのアカウントが必要",
     "cost": "約 5 分",
     "preparation": "無し",
