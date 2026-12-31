@@ -36,6 +36,17 @@
           },
           "description": "open・forward・revise: 質問を止めずに知らせる、直すとよい所。無ければ項目も無い（#7586）"
         },
+        "first_read": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["result", "refused", "limit"],
+          "description": "open・forward・revise: 初見の確かめの結果（#7827）。確かめる前に断ったときと、学ぶ問いでは無い",
+          "properties": {
+            "result": {"enum": ["understood", "refused", "failed", "limit"], "description": "通じた・通じないので断った・AI を呼べないので確かめずに通した・続けて断る回数の上限なので確かめずに通した"},
+            "refused": {"type": "integer", "minimum": 0, "description": "続けて断った回数"},
+            "limit": {"type": "integer", "minimum": 1, "description": "続けて断る回数の上限"}
+          }
+        },
         "held": {
           "type": "integer",
           "minimum": 0,
@@ -299,9 +310,11 @@
             "unlisted",
             "overflow",
             "unchangeable",
-            "exposure"
+            "exposure",
+            "unclear",
+            "unexplained"
           ],
-          "description": "会話の経緯を指す言い方・指す先を言わない言い方・説明の無い番号だけの言及・利用者の言語でない文か言語のコードの誤り・開けないか載せられない対象か資料か根拠・承認の文に挙げたのに対象と資料と根拠に無いファイルか URL・フロントで切れる量・この質問では直せない項目（revise。#7578）・別のリポジトリの Issue を対象にしたリクエストで、公開範囲のために中身を書けない側がある"
+          "description": "会話の経緯を指す言い方・指す先を言わない言い方・説明の無い番号だけの言及・利用者の言語でない文か言語のコードの誤り・開けないか載せられない対象か資料か根拠・承認の文に挙げたのに対象と資料と根拠に無いファイルか URL・フロントで切れる量・この質問では直せない項目（revise。#7578）・別のリポジトリの Issue を対象にしたリクエストで、公開範囲のために中身を書けない側がある・初めて読む AI が文から回答できない項目・説明の無い言葉（#7827）"
         },
         "name": {
           "type": "string",

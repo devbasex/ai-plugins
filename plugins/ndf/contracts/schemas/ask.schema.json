@@ -621,6 +621,17 @@
         }
       }
     },
+    "first_read": {
+      "type": "object",
+      "description": "初見の確かめの結果: リクエストの文だけを読んだ AI に通じたか（#7827）",
+      "additionalProperties": false,
+      "required": ["result", "reason", "at"],
+      "properties": {
+        "result": {"enum": ["understood", "failed", "limit"], "description": "通じた・AI を呼べないので確かめていない・続けて 2 回断られた後なので確かめていない"},
+        "reason": {"type": ["string", "null"], "description": "確かめていない理由。通じたら null"},
+        "at": {"type": "string", "format": "date-time", "description": "確かめた時刻（UTC）"}
+      }
+    },
     "draft": {
       "type": "object",
       "description": "受け手が無いので状態の保存先に残さなかった質問（抜粋を付けた材料）",
@@ -635,6 +646,10 @@
         "recommendation"
       ],
       "properties": {
+        "first_read": {
+          "$ref": "#/$defs/first_read",
+          "description": "人へ出す直前（直したときは、直しを残す直前）の、初見の確かめの結果。渡す形には無い。NDF が組んだ質問と前のバージョンの質問には無い（#7827）"
+        },
         "brief": {
           "$ref": "#/$defs/brief",
           "description": "3 つの欄（premise・problem・to_decide）を持つときの、見せる順の見出しと中身。出すときに組む。前の形には無い"
@@ -787,6 +802,10 @@
         "delivered_at"
       ],
       "properties": {
+        "first_read": {
+          "$ref": "#/$defs/first_read",
+          "description": "人へ出す直前（直したときは、直しを残す直前）の、初見の確かめの結果。渡す形には無い。NDF が組んだ質問と前のバージョンの質問には無い（#7827）"
+        },
         "brief": {
           "$ref": "#/$defs/brief",
           "description": "3 つの欄（premise・problem・to_decide）を持つときの、見せる順の見出しと中身。出すときに組む。前の形には無い"
@@ -1682,6 +1701,10 @@
         "issue"
       ],
       "properties": {
+        "first_read": {
+          "$ref": "#/$defs/first_read",
+          "description": "人へ出す直前（直したときは、直しを残す直前）の、初見の確かめの結果。渡す形には無い。NDF が組んだ質問と前のバージョンの質問には無い（#7827）"
+        },
         "brief": {
           "$ref": "#/$defs/brief",
           "description": "3 つの欄（premise・problem・to_decide）を持つときの、見せる順の見出しと中身。出すときに組む。前の形には無い"
