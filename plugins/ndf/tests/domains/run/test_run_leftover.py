@@ -365,11 +365,12 @@ def test_設計の承認が決まらないときの停止理由に_待ってい�
     assert f"`## 着手の条件` に `- [x] {DESIGN}`" in data["reason"]
 
 
-def test_承認の済んだ続きの回に_AI_が設計の承認を残りに書いても_着手の条件を書き直さない(machines: Any) -> None:
+@pytest.mark.parametrize("row", [DESIGN, DESIGN_LEFT])
+def test_承認の済んだ続きの回に_AI_が設計の承認を残りに書いても_着手の条件を書き直さない(machines: Any, row: str) -> None:
     merged: list[Pull] = []
     _design_merged(machines, merged)
     outside = Shared(machines.places["b"], merged, APPROVED)
-    outside.settled, outside.code, outside.unmet = True, True, (DESIGN, "まだ残る作り")
+    outside.settled, outside.code, outside.unmet, outside.next_pr = True, True, (row, "まだ残る作り"), 71
     machines("b", outside)
     assert outside.waited == []
 
@@ -379,6 +380,8 @@ def test_承認の済んだ続きの回に_AI_が設計の承認を残りに書�
     [
         ([DESIGN, "未実装"], BODY, True),
         ([DESIGN, "未実装"], APPROVED, False),
+        ([DESIGN.replace("/70", "/71"), "未実装"], APPROVED, True),  # 後から出した設計は、前の設計の承認では決まらない（#7871）
+        ([DESIGN.replace("/70", "/69"), "未実装"], APPROVED, False),  # 後の設計を承認すれば、前の設計の承認を待たない
         ([DESIGN, "未実装"], f"{BODY}\n## 進行\n\n- 承認する: {DESIGN}（オーナー・2026-12-19）\n", False),
         (["未実装"], f"{BODY}- [ ] decide: 設計の承認（オーナー）: 仕分けの表\n", True),  # 受け入れ条件に残る承認も見る
         (["未実装"], BODY, False),  # 設計の承認を持たない partial は今までどおり流し直す

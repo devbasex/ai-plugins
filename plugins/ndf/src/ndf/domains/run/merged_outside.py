@@ -12,7 +12,7 @@ from typing import Any
 from ndf.adapters.git import Git
 from ndf.adapters.github import Pull
 from ndf.adapters.github_pulls import pull_url
-from ndf.domains.run import claims, destination, flow, on_github
+from ndf.domains.run import claims, destination, flow, on_github, prior
 from ndf.domains.run.flow import Job
 from ndf.domains.run.outside import Failed
 
@@ -97,16 +97,10 @@ def _leave_line(job: Job) -> None:
 def _left_out(job: Job, pull: Pull) -> list[str]:
     """作業場所の先頭のコミットのうち、マージ済みの PR `pull` にもマージ先にも入っていないもの（短い ID と題）。
 
-    squash でマージするとマージ先の履歴に作業のコミットが現れないので、PR の先頭からも辿る。作業ブランチは消えていることがあるので、
-    PR の先頭は ID で取る。squash の後のマージ先をマージした先頭のように、マージ先から変えた中身が無ければ、すべて入っている。"""
-    git, remote = Git(job.tree), job.data["remote"]
-    base = f"{remote}/{job.data['base']}"
-    with destination.SHARED:
-        git.fetch_branch_or_raise(remote, job.data["base"])
-        if git.commit_or_none(pull.head_sha) is None:  # 人が PR へ足したコミットは手元に無い
-            git.fetch_commits(remote, [pull.head_sha])
-    entered = [f"^{base}", *([f"^{pull.head_sha}"] if git.commit_or_none(pull.head_sha) is not None else [])]
-    left = git.run("log", "--format=%h %s", "HEAD", *entered).splitlines()
+    squash の後のマージ先をマージした先頭のように、マージ先から変えた中身が無ければ、すべて入っている。"""
+    git = Git(job.tree)
+    base, *heads = prior.fetch_merged(job, git, pull)
+    left = git.run("log", "--format=%h %s", "HEAD", *(f"^{ref}" for ref in (base, *heads))).splitlines()
     if left and not git.changed_files(base, "HEAD"):
         return []
     return left

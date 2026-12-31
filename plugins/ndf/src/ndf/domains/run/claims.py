@@ -18,8 +18,10 @@ from ndf.domains.run import (
     branches,
     condition_route,
     criteria_marks,
+    design_ahead,
     design_gate,
     design_only,
+    design_outside,
     flow,
     halt,
     keeping,
@@ -144,17 +146,21 @@ def _work_left(job: flow.Job, outside: Outside) -> bool:
     本文の `## 着手の条件` が揃った後なら、残りの確かめを行うので流す（#6154）。
     「変更要求」に沿って直した設計がマージ済みなら、その承認の回答があるまで流さない（`criteria_marks.redesigned_row`。#7639）。
 
-    PR を出した後の続きは、自分の PR なので読まない。残りを作る続きなら、PR と残りを記録の `before` に残して AI へ渡す。
+    設計だけを作る回の途中で、その設計が外でマージされていれば、記録を始めからに戻してから読む（`design_outside`。#7871）。
+    ほかの回で PR を出した後の続きは、自分の PR なので読まない。残りを作る続きなら、PR と残りを記録の `before` に残して AI へ渡す。
     PR を読めなければ、同じ内容の PR を出さないように止まりにする。"""
-    if "pr" in job.data:
+    if "pr" in job.data and not design_ahead.is_drawing(job.data):
         return True
     try:
         pull = branches.merged_pull(outside, job.main, job.number)
         found = None if pull is None else leftover.read_note(pull.body)
-        if pull is None or found is None:
+        if pull is not None and found is not None:
+            # 設計の PR の本文に残った置き換え記号は、PR の URL で埋めて読む（#7400）
+            found["unmet"] = start_conditions.with_design_pr(found["unmet"], pull_url(outside.repo, pull.number))
+        if pull is not None and design_outside.clear_if_merged(job, pull, [] if found is None else found["unmet"]):
+            renew_record(job)
+        if "pr" in job.data or pull is None or found is None:
             return True
-        # 設計の PR の本文に残った置き換え記号は、PR の URL で埋めて読む（#7400）
-        found["unmet"] = start_conditions.with_design_pr(found["unmet"], pull_url(outside.repo, pull.number))
         body = outside.issue(job.number)["body"]
         redesigned = criteria_marks.redesigned_row(body, found["unmet"])
         if redesigned is not None:  # 直した設計の承認の行がまだ本文に無い。足して回答を待ち、同じ設計をもう一度直さない（#7639）
@@ -183,6 +189,15 @@ def reopen_finished(job: flow.Job, outside: Outside) -> None:
     failure = "Issue を読めないので、終わったままにする"
     if call_or_say(job, failure, lambda: not outside.issue_closed(job.number) and not _still_waits(job, outside)):
         flow.reset_record(job)
+
+
+def renew_record(job: flow.Job) -> None:
+    """止まった Issue の記録を始めからに戻して残す。"""
+    for _ in range(2):  # 落ちたままの前の回があれば、1 回目の保存はその回を前の記録で終えるだけなので、もう一度戻す
+        flow.reset_record(job)
+        flow.keep(job)
+        if "step" not in job.data:
+            break
 
 
 def redo_if_edited(job: flow.Job, outside: Outside) -> None:

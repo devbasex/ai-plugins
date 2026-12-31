@@ -303,6 +303,8 @@ def _save_written(job: Job, answer: Answer, body: str, conditions: Optional[str]
         unmet = _design_left(job, unmet)
     elif criteria_marks.redesign_of(body) is not None:  # 直した設計の承認を、AI の回答によらず新しく問う（#7192）
         unmet = start_conditions.asking_design(unmet)
+    elif design_move.design_approved(body):  # 承認した設計で実装する PR は設計の PR でないので、AI が書いた承認の行は残さない
+        unmet = start_conditions.without_own_design(unmet)
     answers = material.criteria_in(answer.material)
     after = design_only.sort_left(body, answers, unmet, code)  # 設計の承認の後に何が残るか（#7400）
     if after is not None:

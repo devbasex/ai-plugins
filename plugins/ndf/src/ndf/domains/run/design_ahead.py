@@ -24,6 +24,8 @@ from ndf.domains.run import approved_design, criteria_marks, design_first, desig
 HEADING = design_gate.MATERIAL_HEADING
 # 記録の項目: この回で作るのが設計だけか
 DRAWING = "drawing_design"
+# 記録の項目: 「変更要求」に沿って設計を直している回の、直す設計の PR。見直しの工程の無いモード（`light`・`hotfix`）では、始めから直す回だけが持つ
+REDESIGNING = "redesigning"
 # 記録の項目: 作る前の要求の承認を求めないと決めたか
 UNASKED = "requirement_unasked"
 # 設計の PR に入れてよいファイル: 設計の文書を置くディレクトリの下か、文書と画像
@@ -57,6 +59,11 @@ def _design_done(body: str, continuing: bool) -> bool:
     if approved_design.approved_of(body) is not None or design_move.design_approved(body):
         return True
     return requirement_gate.is_approved(body) if criteria_marks.has_design(body) else continuing
+
+
+def is_drawing(data: Mapping[str, Any]) -> bool:
+    """記録 `data` の回が、設計だけを作るか直す回か。"""
+    return bool(data.get(DRAWING) or data.get(REDESIGNING))
 
 
 def outside_design(files: Sequence[str]) -> list[str]:
