@@ -1,12 +1,13 @@
 {
-  "summary": "テーマの文書（theme.md）の形の SSOT（#6296）。考えごとのテーマ 1 つを、フォルダに置いた theme.md 1 本で続ける。先頭の --- で囲んだ YAML に頭書き（field）、最初の H1 に名前（title）、H2 にセクション（section）を order の昇順に書く。セクションは見出しを言語ごとの対応表（headings）で読み、言語を足すときは各 section の行の headings にその言語のキーを足す。欠けたセクション・表に無いセクションがあっても読むのを止めず、欠けと知らない見出しを返す。読み手は ndf records theme check",
+  "summary": "テーマの文書（theme.md）の形の SSOT（#6296）。考えごとのテーマ 1 つを、フォルダに置いた theme.md 1 本で続ける。先頭の --- で囲んだ YAML に頭書き（field）、最初の H1 に名前（title）、H2 にセクション（section）を order の昇順に書く。セクションは見出しを言語ごとの対応表（headings）で読み、言語を足すときは各 section の行の headings にその言語のキーを足す。欠けたセクション・表に無いセクションがあっても読むのを止めず、欠けと知らない見出しを返す。決めたことの箇条には、日付のすぐ後ろに決めた人のマーカー（mark）を、その下の理由（label）の箇条には、「理由:」のすぐ後ろに理由を言った人のマーカーを書く（例「- 2026-12-16 [本人] 請求から始める」「  - 理由: [AI] 件数が多い」）。マーカーの無い箇条は分からない（unmarked の行の id）と読み、欠けにしない。読み手は ndf records theme check",
   "owner": "D2（contracts/domains）",
   "columns": {
-    "kind": {"type": "string", "summary": "部品の種類。file はファイル名、field は頭書きのキー、title は最初の H1、section は H2 のセクション"},
+    "kind": {"type": "string", "summary": "部品の種類。file はファイル名、field は頭書きのキー、title は最初の H1、section は H2 のセクション、label は箇条の頭の語、mark は決めたことと理由に付けるマーカー、unmarked はマーカーの無い箇条の読み"},
     "order": {"type": "integer", "summary": "文書の中の並び（小さいほど前）。部品をまたいで重ならない"},
     "name": {"type": "string", "summary": "file のファイル名と、field の頭書きのキー", "optional": true},
     "values": {"type": "array", "summary": "field の取りうる値。省けば空でない文字", "optional": true},
-    "headings": {"type": "object", "summary": "section の見出しの字。言語のコード（BCP 47）→ 見出し。どの言語の見出しでも同じセクションと読む", "optional": true},
+    "headings": {"type": "object", "summary": "section の見出し・label の語・mark のマーカーの字。言語のコード（BCP 47）→ 字。どの言語の字でも同じ部品と読む", "optional": true},
+    "section": {"type": "string", "summary": "label を読むセクションの id", "optional": true},
     "content": {"type": "string", "summary": "書く中身と決まり"}
   },
   "rows": [
@@ -16,6 +17,10 @@
     {"id": "title", "kind": "title", "order": 30, "content": "テーマの名前。最初の H1 に書く"},
     {"id": "aim", "kind": "section", "order": 40, "headings": {"ja": "ねらい"}, "content": "何のために考えるか"},
     {"id": "decisions", "kind": "section", "order": 50, "headings": {"ja": "決めたことと理由"}, "content": "決めた日付と決めたこと、その下に理由を箇条で書く。新しい決定は上に足し、一番上を前回決めたこととして読む"},
+    {"id": "decision_reason", "kind": "label", "order": 51, "section": "decisions", "headings": {"ja": "理由"}, "content": "決めたことの下の箇条の頭に、コロンを続けて書く"},
+    {"id": "principal", "kind": "mark", "order": 52, "headings": {"ja": "[本人]"}, "content": "利用者が決めたこと（AI の案に「それでよい」と回答したものを含む）と、利用者が言った理由に付ける"},
+    {"id": "ai", "kind": "mark", "order": 53, "headings": {"ja": "[AI]"}, "content": "利用者が回答していないまま AI が決めたことと、AI が書いた理由に付ける"},
+    {"id": "not_marked", "kind": "unmarked", "order": 54, "content": "マーカーの無い箇条。だれが決めたか、だれの理由かは分からない"},
     {"id": "undecided", "kind": "section", "order": 60, "headings": {"ja": "まだ決めていないこと"}, "content": "まだ決めていないことを箇条で書く"},
     {"id": "next", "kind": "section", "order": 70, "headings": {"ja": "次に考えること"}, "content": "続きを始めるときに最初に考えること"},
     {"id": "handed_off", "kind": "section", "order": 80, "headings": {"ja": "渡したもの"}, "content": "テーマから外へ渡したもの（Issue など）を、渡した日付と URL で箇条に書く"}

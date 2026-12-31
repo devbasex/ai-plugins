@@ -1,0 +1,7 @@
+{
+  "term": "決めた人のマーカー",
+  "context": "ndf-document",
+  "meaning": "テーマの文書（theme.md）の「決めたことと理由」の行に付ける `[本人]` か `[AI]`。決めたことには決めた人を、理由には理由を言った人を書く。無い行は、分からないと読む",
+  "code": "mark",
+  "source": "plugins/ndf/contracts/domains/theme.json"
+}
