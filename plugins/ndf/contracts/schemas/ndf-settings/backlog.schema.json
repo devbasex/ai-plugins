@@ -24,6 +24,7 @@
       "default": 8,
       "x-ndf": {
         "public": "choice",
+        "decider": "human",
         "trouble": "急がない Issue まで承認なしに前倒しされるか、急ぐ Issue の前倒しが承認を待って遅れる"
       }
     },

@@ -17,9 +17,9 @@
       "commit": "0219d2048328da0d9a430f4e3bb714993c2f1b5a"
     },
     "shared-number": {
-      "max": 38,
-      "measured": "2026-12-30",
-      "commit": "85d23c73341e0e4abdf0a94931532182c5bdeef6"
+      "max": 37,
+      "measured": "2026-12-31",
+      "commit": "37a8041aa512e1b87e4c1603460a6a734c167f20"
     }
   }
 }

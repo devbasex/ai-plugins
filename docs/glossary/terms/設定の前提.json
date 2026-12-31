@@ -1,0 +1,7 @@
+{
+  "term": "設定の前提",
+  "code": "setting_premise",
+  "context": "ndf-project-settings",
+  "meaning": "設定の決定をしたときに判断に使った、リポジトリの事実かほかの設定の値。変わると、そのキーだけを見直す",
+  "source": "docs/ndf/detail/settings.md"
+}

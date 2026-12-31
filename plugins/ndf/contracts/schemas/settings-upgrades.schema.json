@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "settings-upgrades.schema.json",
   "title": "新しいバージョンへの対応の項目と記録",
-  "description": "contracts/upgrades/ の項目（Item）・「対応は不要」のマーカー（NoUpgrade）と、リポジトリの記録 .ndf/upgrades.json（Record）の形（#6855）。項目の ID はファイルの名前で、配った後に変えない（記録が ID で指すため）",
+  "description": "contracts/upgrades/ の項目（Item）・「対応は不要」のマーカー（NoUpgrade）と、リポジトリの記録 .ndf/upgrades.json（Record）・PC と個人の設定の決定（PersonalRecord）・決定を頼む JSON（Asked）の形（#6855・#7718）。項目の ID はファイルの名前で、配った後に変えない（記録が ID で指すため）",
   "$ref": "#/$defs/Record",
   "$defs": {
     "Since": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "description": "入ったバージョン。まだ出していなければ次のバージョン"},
@@ -53,8 +53,11 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["version", "items"],
+      "if": {"properties": {"version": {"const": 1}}},
+      "then": {"properties": {"decisions": false, "setup": false}},
+      "else": {"required": ["decisions"]},
       "properties": {
-        "version": {"const": 1, "description": "形のバージョン"},
+        "version": {"enum": [1, 2], "description": "形のバージョン。1 は設定の決定（decisions・setup）を持つ前の形で、次に記録するときに 2 で書く（#7718）"},
         "items": {
           "type": "object",
           "description": "項目の ID → 決めたこと。知らない ID の行（新しいバージョンの NDF が書いたもの）も残す",
@@ -69,6 +72,92 @@
             },
             "if": {"properties": {"state": {"const": "declined"}}},
             "then": {"required": ["reason"]}
+          }
+        },
+        "decisions": {"$ref": "#/$defs/Decisions"},
+        "setup": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["choice", "by", "undecided", "at", "ndf_version"],
+          "description": "「NDF の設定を行うか」への回答。聞いていなければ無い",
+          "properties": {
+            "choice": {"enum": ["yes", "no"], "description": "yes は行う、no は行わない"},
+            "by": {"$ref": "#/$defs/By"},
+            "reason": {"$ref": "#/$defs/Reason"},
+            "undecided": {"type": "integer", "minimum": 0, "description": "回答したときの、まだ決めていないキーの数"},
+            "at": {"$ref": "#/$defs/At"},
+            "ndf_version": {"$ref": "#/$defs/NdfVersion"}
+          }
+        }
+      }
+    },
+    "By": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name"],
+      "description": "決めた者。スクリプトが決めたものは ai に入れ、名前で分ける",
+      "properties": {"kind": {"enum": ["human", "ai"]}, "name": {"type": "string", "minLength": 1}}
+    },
+    "Reason": {"type": "string", "pattern": "\\S", "description": "根拠。Issue・PR・コミットがあれば、その番号も書く"},
+    "At": {"type": "string", "format": "date-time", "description": "決めた時刻"},
+    "NdfVersion": {"type": ["string", "null"], "description": "記録したときの NDF のバージョン"},
+    "Decisions": {
+      "type": "object",
+      "description": "設定のキー → 最新の決定（#7718）。前の決定は git の履歴で読む。知らないキーの行も残す",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["set", "value", "by", "reason", "at", "ndf_version", "definition", "premises"],
+        "properties": {
+          "set": {"type": "boolean", "description": "設定に書いてあるか。偽なら、既定のままと決めた"},
+          "value": {"description": "決めたときに効いていた値。マシンの CPU とメモリから決まる既定では null"},
+          "by": {"$ref": "#/$defs/By"},
+          "reason": {"$ref": "#/$defs/Reason"},
+          "existing": {"const": true, "description": "決める前から書いてあり、決めた者の分からない値を、AI が残すと決めたマーカー。この値を AI は変えない"},
+          "answer": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["question", "option", "id"],
+            "description": "人の回答から決めたときの、質問・選んだ選択肢・質問の ID",
+            "properties": {"question": {"type": "string"}, "option": {"type": "string"}, "id": {"type": "string"}}
+          },
+          "rejected": {"type": "string", "minLength": 1, "description": "人が選ばなかった、推す選択肢"},
+          "at": {"$ref": "#/$defs/At"},
+          "ndf_version": {"$ref": "#/$defs/NdfVersion"},
+          "definition": {"type": "string", "pattern": "^[0-9a-f]{12}$", "description": "決めたときの、キーの定義のダイジェスト（規則 settings-upgrades と同じ値）"},
+          "premises": {"type": "object", "description": "決めるときに使った前提の名前 → そのときの値。ほかの設定は setting:<キー>"}
+        }
+      }
+    },
+    "PersonalRecord": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "pc", "local"],
+      "description": "PC と個人の設定の決定（ユーザー・所有PC の設定の保存先の decisions.json）。リポジトリの記録には入れない",
+      "properties": {
+        "version": {"const": 1, "description": "形のバージョン"},
+        "pc": {"$ref": "#/$defs/Decisions"},
+        "local": {"type": "object", "description": "メインディレクトリの絶対パス → 個人設定の決定", "additionalProperties": {"$ref": "#/$defs/Decisions"}}
+      }
+    },
+    "Asked": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decisions"],
+      "description": "ndf settings decide --file に渡す JSON。値は渡さず、今の設定から読む",
+      "properties": {
+        "decisions": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["key", "reason"],
+            "properties": {
+              "key": {"type": "string", "minLength": 1},
+              "reason": {"$ref": "#/$defs/Reason"},
+              "premises": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true, "description": "前提の名前（setting:<キー>）。値は今の設定から読む"}
+            }
           }
         }
       }

@@ -61,12 +61,35 @@
         "open": {
           "type": "integer",
           "description": "残る対応の項目の数（upgrades のとき）"
+        },
+        "total": {
+          "type": "integer",
+          "description": "キーの数（decisions のとき。--state で絞る前のもの。ほかの 3 つの数の合計）"
+        },
+        "decided": {
+          "type": "integer",
+          "description": "決めたキーの数（decisions のとき）"
+        },
+        "undecided": {
+          "type": "integer",
+          "description": "まだ決めていないキーの数（decisions のとき）"
+        },
+        "not_needed": {
+          "type": "integer",
+          "description": "決めなくてよいキーの数（decisions のとき）"
+        },
+        "setup": {
+          "enum": [
+            "yes",
+            "no"
+          ],
+          "description": "「NDF の設定を行うか」への回答（decisions のとき）。回答していなければ無い"
         }
       }
     },
     "items": {
       "type": "array",
-      "description": "設定ファイルごとの差分か書いた設定ファイル（migrate・upgrades）、新しいバージョンへの対応の項目（upgrades）、キーの定義（schema）、値（list・get）、書いた結果と次に効く値（set・unset）、置き換えたコピー（receive）",
+      "description": "設定ファイルごとの差分か書いた設定ファイル（migrate・upgrades）、新しいバージョンへの対応の項目（upgrades）、キーの定義（schema）、値（list・get）、書いた結果と次に効く値（set・unset）、置き換えたコピー（receive）、キーごとの決定（decisions・decide）",
       "items": {
         "oneOf": [
           {
@@ -92,12 +115,93 @@
           },
           {
             "$ref": "#/$defs/upgrade"
+          },
+          {
+            "$ref": "#/$defs/decision"
           }
         ]
       }
     }
   },
   "$defs": {
+    "decision": {
+      "type": "object",
+      "description": "キーごとの決定（decisions・decide のとき）",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "key",
+        "state",
+        "decider",
+        "set",
+        "value"
+      ],
+      "properties": {
+        "kind": {
+          "const": "setting-decision"
+        },
+        "key": {
+          "type": "string",
+          "description": "キーの名前"
+        },
+        "state": {
+          "enum": [
+            "decided",
+            "undecided",
+            "not_needed"
+          ],
+          "description": "decided は決めた、undecided はまだ決めていない（決めた後に見直しになったものを含む）、not_needed は決めなくてよい"
+        },
+        "decider": {
+          "enum": [
+            "human",
+            "ai"
+          ],
+          "description": "だれが決めるキーか"
+        },
+        "set": {
+          "type": "boolean",
+          "description": "設定に書いてあるか"
+        },
+        "value": {
+          "description": "今の値。書いていなければ既定の値で、マシンの CPU とメモリから決まる既定では null"
+        },
+        "by": {
+          "type": "object",
+          "description": "決めた者（kind は human か ai）"
+        },
+        "reason": {
+          "type": "string",
+          "description": "決めた根拠か、決めなくてよい理由"
+        },
+        "at": {
+          "type": "string",
+          "description": "決めた時刻"
+        },
+        "ndf_version": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "決めたときの NDF のバージョン"
+        },
+        "existing": {
+          "const": true,
+          "description": "決めた者の分からない値を、AI が残すと決めたマーカー"
+        },
+        "answer": {
+          "type": "object",
+          "description": "人の回答から決めたときの、質問・選択肢・質問の ID"
+        },
+        "review": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "決めた後に見直しになった理由。premise:<前提> は前提の値が、definition はキーの定義が、value は今の値が決めたときと違う。invalid は今の値がスキーマに合わない"
+        }
+      }
+    },
     "settings_file": {
       "type": "object",
       "additionalProperties": false,

@@ -23,6 +23,8 @@ from ndf.core import settings as core
 TOOL = cli.tool_of("ndf.domains.settings.cli")
 # 入出力の形のバージョン。項目を足すだけなら上げず、消すか意味を変えるときに上げる
 IO_FORMAT = 1
+# 結果と記録に、NDF のバージョンを載せる欄
+NDF_VERSION = "ndf_version"
 # スキーマからそのまま返す、値の形の決まり
 SHAPE = ("type", "enum", "minimum", "exclusiveMinimum", "maximum", "exclusiveMaximum", "pattern", "description")
 # 廃止したコンテナのスコープ（#6435）の値を移す先の案内（書こうとしたとき・残っている値を返すとき）
@@ -38,7 +40,7 @@ ISSUE_GUIDE = "変える必要がある値なら、消す前に NDF のリポジ
 
 
 def stamp() -> dict[str, Any]:
-    return {"format": IO_FORMAT, "ndf_version": identity.version_of(identity.ROOT)}
+    return {"format": IO_FORMAT, NDF_VERSION: identity.version_of(identity.ROOT)}
 
 
 def opened_at(root: Path) -> core.Settings:
