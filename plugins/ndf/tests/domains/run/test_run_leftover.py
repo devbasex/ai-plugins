@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
@@ -11,7 +12,7 @@ import pytest
 from ndf.adapters import git as git_adapter
 from ndf.adapters.github import Pull
 from ndf.domains.queue import run_progress
-from ndf.domains.run import advance, flow, leftover, lock, report
+from ndf.domains.run import advance, flow, leftover, lock, owners, report
 from ndf.domains.run.outside import Answer, Outside
 
 from .conftest import git
@@ -49,7 +50,9 @@ class Shared(Fake):
 
 @pytest.fixture
 def machines(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
-    """マシンの名前と偽の GitHub を渡すと、そのマシンの clone で Issue 7 を流して記録を返す。"""
+    """マシンの名前と偽の GitHub を渡すと、そのマシンの clone で Issue 7 を流して記録を返す。
+    前と違うマシンは、前のマシンの計画が止まって受け持ちの期限（#7877）を過ぎた後に流す。"""
+    ran: list[str] = []
     _with_phase(repo, "initial")
     git(repo.parent, "clone", "-q", str(repo.parent / "origin.git"), str(repo.parent / "b"))
     places = {"a": repo, "b": repo.parent / "b"}
@@ -57,6 +60,10 @@ def machines(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
 
     def go(who: str, outside: Fake) -> dict[str, Any]:
         monkeypatch.setenv(lock.MACHINE_ENV, who)
+        ran.append(who)
+        turns = sum(before != after for before, after in zip(ran, ran[1:]))
+        late = timedelta(seconds=owners.limits.value(owners.LIMIT, "seconds") * turns)
+        monkeypatch.setattr(owners, "_now", lambda: datetime.now(timezone.utc) + late)
         monkeypatch.setattr(advance, "Outside", lambda main, name, tools, account=None: outside)
         return advance.run_all([7], 1, places[who])[0].data
 

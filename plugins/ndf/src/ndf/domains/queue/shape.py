@@ -124,6 +124,9 @@ PEOPLE = "people"
 HOLDS = "holds"
 # 計画のリポジトリの、人が `ndf supervisor --hold` で保留した Issue・時刻・保留を外すとキューの先頭へ戻すか（`person_holds`。#6986）の項目
 PERSON_HOLDS = "person_holds"
+# 計画のリポジトリの、ほかの計画が受け持つ Issue・マシンの名前・受け持ちが終わったらキューの先頭へ戻すか（`owned`。#7877）と、受け持つ計画が
+# 止まったか進まないので引き継げる Issue と、受け持ちを読めなかったので新しく始めない周か（真の間は質問も出さない）の項目
+OWNED, TAKEABLE, OWNERS_UNREAD = "owned_elsewhere", "takeable", "owners_unread"
 # 計画のリポジトリの、事象にして判断へ渡した `STALLED` の止まり（Issue・種類・工程）の項目と、同じ止まりをもう一度読んだ止まりの行のフラグ。
 # 同じ止まりは事象にも判断の出来事にもしない。止まりでない状態を読んだら外す（#6157）
 NOTICED, KNOWN = "noticed", "known"
@@ -236,7 +239,7 @@ def new_entry() -> dict[str, Any]:
     `facts` は計画に出る Issue の題と開いた blocked by の相手、`facts_at` はそれを読んだ時刻（#5998）。
     `waits` は本文の `## 着手の条件` が揃うのを待つ Issue（#6154）。
     `people` は人の要望が人の作業を待つと回答して条件待ちにした Issue で、条件が揃ったら流さずに判断し直す（#6330）。
-    `holds` は人の要望で、ある Issue が始まる（か閉じる）まで待たせている Issue と、待つ相手・条件（`holds`。#6628）。`person_holds` は人が保留した Issue（#6986）。
+    `holds` は人の要望で、ある Issue が始まる（か閉じる）まで待たせている Issue と、待つ相手・条件（`holds`。#6628）。`person_holds` は人が保留した Issue（#6986）。`owned_elsewhere` はほかの計画が受け持つ Issue、`takeable` は引き継げる Issue、`owners_unread` は受け持ちを読めなかった周か（#7877）。
     `noticed` は事象にして判断へ渡した、記録が変わらない止まり（#6157）。
     `stocktake_at` は開いている Issue のすべてを判断へ渡した棚卸しの時刻（無ければ None で、次の判断が棚卸し。#6155）。
     `unjudged` は判断の最短の間隔を待つ間に見つけた、まだ判断へ渡していない出来事（#6185）。
@@ -267,7 +270,7 @@ def new_entry() -> dict[str, Any]:
         FAILURES: {}, REPEATED: [], VERIFYING: [], CONTINUES: [], APPROVALS: [], ANSWERS: [], REMADE: [], BASE_RED: None, BASE_LOOSE: None, "leaving": False,
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [], LOST_RUNS: [],
-        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
+        PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], OWNED: [], TAKEABLE: [], OWNERS_UNREAD: False, NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, dependency_kinds.KEY: None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], COMPARISONS: {}, ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, GONE_KEYS: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [], ADMISSION: [],
@@ -329,6 +332,16 @@ def locked_issues(entry: Mapping[str, Any]) -> set[int]:
     return {lk["issue"] for lk in entry["locked"]}
 
 
+def owned_issues(entry: Mapping[str, Any]) -> set[int]:
+    """ほかの計画が受け持つ Issue（#7877）。"""
+    return {row["issue"] for row in entry[OWNED]} if OWNED in entry else set()  # 前の形の計画の途中の周には項目が無い
+
+
+def taken_elsewhere(entry: Mapping[str, Any]) -> set[int]:
+    """ほかの計画が受け持つか流しているので、この計画が進めない Issue。"""
+    return locked_issues(entry) | owned_issues(entry)
+
+
 def repeated_issues(entry: Mapping[str, Any]) -> set[int]:
     """流すのをやめた種類で止まった Issue。"""
     return {n for r in entry[REPEATED] for n in r["issues"]}
@@ -341,9 +354,9 @@ def waiting_issues(entry: Mapping[str, Any]) -> set[int]:
 
 def open_asks(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     """人に問う質問（`asks`）のうち、本文の `## 着手の条件` が揃うのを待つ Issue を除いたもの。条件待ちの Issue は人の作業待ち・
-    条件待ちとして出し、判断の AI が問うと返しても asking にしない（#6423）。`ndf ask` の質問へ引き継ぐ途中のものは残す（#7639）。"""
-    waiting = waiting_issues(entry)
-    return [a for a in entry["asks"] if a["issue"] not in waiting or a.get(HANDING_OVER)]
+    条件待ちとして出し、判断の AI が問うと返しても asking にしない（#6423）。ほかの計画が受け持つ Issue も除く（#7877）。`ndf ask` の質問へ引き継ぐ途中のものは残す（#7639）。"""
+    waiting, others = waiting_issues(entry), owned_issues(entry)
+    return [a for a in entry["asks"] if a["issue"] not in others and (a["issue"] not in waiting or a.get(HANDING_OVER))]
 
 
 def handing_over(entry: Mapping[str, Any], closed: Collection[int] = ()) -> list[dict[str, Any]]:
@@ -402,7 +415,7 @@ def escalated_stops(entry: Mapping[str, Any]) -> set[int]:
 
 def shown_issues(entry: Mapping[str, Any]) -> list[int]:
     """`--status` に出る Issue（題を読むもの）。"""
-    others = [*verifying_issues(entry), *locked_issues(entry), *repeated_issues(entry), *waiting_issues(entry)]
+    others = [*verifying_issues(entry), *sorted(taken_elsewhere(entry)), *repeated_issues(entry), *waiting_issues(entry)]
     others += [e["issue"] for e in escalated_rows(entry)]
     others += [h["issue"] for h in (entry[HOLDS] if HOLDS in entry else [])]  # 前の形の計画には項目が無い
     others += sorted(person_held(entry))

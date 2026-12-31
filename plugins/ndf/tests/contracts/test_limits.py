@@ -82,6 +82,7 @@ def test_missing_ndf_settings_stops(contracts_copy, pattern):
 _SCHEMA_VALUE_KEYS = (
     "seconds",
     "interval",
+    "idle_seconds",
     "factor",
     "max_interval",
     "budget",

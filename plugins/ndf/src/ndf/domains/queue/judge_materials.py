@@ -14,7 +14,16 @@ from ndf.adapters.github import Authored
 from ndf.core import approval_route, branch_strategy
 from ndf.domains.queue.ndf_bug import filed_from
 from ndf.domains.queue.scope import INSIDE, is_issue, narrowed
-from ndf.domains.queue.shape import RELEASE_PR, VERSIONED, handed_issues, person_held, unapproved_issues, waiting_checks
+from ndf.domains.queue.shape import (
+    OWNED,
+    RELEASE_PR,
+    VERSIONED,
+    handed_issues,
+    owned_issues,
+    person_held,
+    unapproved_issues,
+    waiting_checks,
+)
 from ndf.domains.run import criteria_marks, flow, leftover, start_conditions
 from ndf.domains.run.trackers import Tracker, milestone_title
 
@@ -125,7 +134,7 @@ def release_disabled(judged: Mapping[str, Any]) -> bool:
 
 
 def held_issues(entry: Mapping[str, Any], numbers: Sequence[int]) -> dict[str, list[int]]:
-    """開いている Issue `numbers` のうち流せないものを、理由ごと（範囲の外・ほかのマシンのロック・blocked by・オーガナイザーへ渡している運用の Issue・人が保留した Issue）に分ける（#6155・#7175・#6986）。
+    """開いている Issue `numbers` のうち流せないものを、理由ごと（範囲の外・ほかのマシンのロック・blocked by・オーガナイザーへ渡している運用の Issue・人が保留した Issue・ほかの計画が受け持つ Issue）に分ける（#6155・#7175・#6986）。
 
     1 つの Issue は最初に当たった理由にだけ入る。範囲でも担当者でも絞っていなければ（`scope.narrowed`）、範囲の外は無い。"""
     limited = narrowed(entry)
@@ -138,6 +147,8 @@ def held_issues(entry: Mapping[str, Any], numbers: Sequence[int]) -> dict[str, l
     }
     tests["handed"] = set(handed_issues(entry)).__contains__
     tests["person_held"] = person_held(entry).__contains__
+    if others := owned_issues(entry):  # ほかの計画が受け持つ間は流せない（#7877）
+        tests[OWNED] = others.__contains__
     if unapproved := unapproved_issues(entry):  # 承認の後に計画が続きから流すので、判断へ渡さない（#7680）
         tests["unapproved"] = unapproved.__contains__
     held: dict[str, list[int]] = {reason: [] for reason in tests}

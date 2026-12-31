@@ -34,8 +34,8 @@ from ndf.domains.queue.shape import (
     WAITS,
     debt_issues,
     fix_of,
-    locked_issues,
     named_in_plan,
+    taken_elsewhere,
     urgent_issues,
     verifying_issues,
     waiting_issues,
@@ -130,7 +130,7 @@ def _has_begun(place: Place) -> bool:
     """Issue が始まっているか（どのマシンでも。承認待ち・確かめ待ちを含む）。"""
     entry = place.entry
     held = (row["issue"] for key in (APPROVALS, ANSWERS) for row in entry[key])
-    return place.number in {*entry["running"], *entry[AGAIN], *held, *locked_issues(entry), *verifying_issues(entry)}
+    return place.number in {*entry["running"], *entry[AGAIN], *held, *taken_elsewhere(entry), *verifying_issues(entry)}
 
 
 def _planned_at(place: Place) -> Optional[int]:

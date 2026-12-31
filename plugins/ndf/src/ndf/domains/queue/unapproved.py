@@ -18,9 +18,9 @@ from ndf.domains.queue.shape import (
     UNAPPROVED,
     drop_row,
     issue_name,
-    locked_issues,
     person_held,
     replace_row,
+    taken_elsewhere,
     unapproved_issues,
     waiting_issues,
 )
@@ -42,7 +42,7 @@ def put_unapproved(entry: dict[str, Any], number: int, step: Optional[str], reas
 
 def resume_approved(world: World, main: str, entry: dict[str, Any]) -> None:
     """承認が済んだ Issue を、止まった工程の続きを起動するものへ移す。ほかの理由で待たせている間は移さない。"""
-    held = person_held(entry) | holds.holding(entry) | waiting_issues(entry) | set(locked_issues(entry))
+    held = person_held(entry) | holds.holding(entry) | waiting_issues(entry) | taken_elsewhere(entry)
     for number in sorted(unapproved_issues(entry) - held):
         try:
             approved = world.issue_approved(main, number) or _is_changed_back(world, main, entry, number)

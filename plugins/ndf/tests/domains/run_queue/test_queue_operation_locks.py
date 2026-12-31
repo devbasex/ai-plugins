@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from ndf.adapters import git as git_adapter
 from ndf.domains.queue import operations, own_locks, plan, shape, verifications
-from ndf.domains.run import lock
+from ndf.domains.run import lock, owners, plan_identity
 
 from .test_queue_lock import _git, origin  # noqa: F401 fixture を持ち込む
 from .test_queue_operations import BODY, Fake, _launched
@@ -26,6 +26,9 @@ class Machine(own_locks.LockOps, Fake):
         _git(origin.parent, "clone", "-q", str(origin), str(origin.parent / who))
         self.g, self.who, self.patch, self.folder = git_adapter.Git(origin.parent / who), who, monkeypatch, origin.parent / f"q{who}"
         self.marked = {5: BODY}
+        self._books: dict[str, owners.Book] = {}
+        # 2 台は同じパスと保存先の名前を使うので、識別値はマシンの名前で分ける
+        monkeypatch.setattr(own_locks.plan_identity, "current", lambda _main: plan_identity.Plan(f"plan-{lock.machine()}", lock.machine()))
 
     def _git(self, main: str) -> git_adapter.Git:
         return self.g
@@ -88,7 +91,7 @@ def test_周の初めに読んだ後で取られたロックは_渡す直前の�
 def test_渡している間はロックを延ばし_渡すのをやめると期限を待たずに外す(pair: tuple[Machine, Machine]) -> None:
     a, b = pair
     taken = datetime.now(timezone.utc) - timedelta(seconds=lock.limits.seconds(lock.LIMIT) / 2)
-    before = {n: lock.take_lock(a.g, "origin", n, "a", taken, shape.HANDED).lock for n in (5, 7)}
+    before = {n: lock.take_lock(a.g, "origin", n, "a", taken, lock.Mark(shape.HANDED)).lock for n in (5, 7)}
     after = a.observe(_handed(5))
     assert set(after) == {5}  # 渡すのをやめた 7 は外れる
     assert before[5] is not None and after[5].expires > before[5].expires
@@ -109,7 +112,9 @@ def test_計画が止まっている間に別のマシンが取り直したら_�
     a, b = pair
     a.turn(MAIN)
     held = lock.read_locks(a.g, "origin")[5]
-    assert lock.take_lock(b.g, "origin", 5, "b", datetime.fromisoformat(held.expires), shape.HANDED).lock is not None
+    after = datetime.fromisoformat(held.expires) + timedelta(seconds=1)
+    assert owners.claim_issue(b.g, "origin", 5, plan_identity.Plan("plan-b", "b"), after).took_over is not None
+    assert lock.take_lock(b.g, "origin", 5, "b", after, lock.Mark(shape.HANDED, "plan-b")).lock is not None
     retracted: list[int] = []
     monkeypatch.setattr(verifications, "retract_requests", lambda main, number, why: retracted.append(number))
     a.states[6] = ("done", None, None)

@@ -1,0 +1,9 @@
+{
+  "summary": "ndf supervisor の計画が Issue を受け持つ間の、引き継いでよくなるまでの秒（#7877）。seconds は、受け持つ計画が動いているという最後の知らせから、ほかの計画が引き継げるまでの秒で、実行中のロックの期限（run.lock）と同じにする。interval は、計画が動いていることを知らせる間隔の秒で、seconds より十分に短くする。idle_seconds は、理由なく進まなくなってから、ほかの計画が引き継げるまでの秒（同じ計画がやり直す余地を残すため seconds より長くする。実測の無い仮の値）",
+  "seconds": 1800,
+  "interval": 300,
+  "idle_seconds": 7200,
+  "read_by": [
+    "ndf.domains.run.owners"
+  ]
+}

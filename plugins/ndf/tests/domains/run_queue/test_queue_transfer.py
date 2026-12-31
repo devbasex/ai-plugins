@@ -16,7 +16,7 @@ from ndf.core.issue_body import section_text
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import decisions, person_hold_commands, person_holds, plan, shape, status, transfer_commands, transfer_settle
 from ndf.domains.queue.transfer_section import HEADING, Section, Unreadable, read_section, section_body
-from ndf.domains.run import claims, flow, halt, lock, report, start_conditions, transfers
+from ndf.domains.run import claims, flow, halt, lock, owners, plan_identity, report, start_conditions, transfers
 
 from .test_queue_lock import Machine, origin  # noqa: F401 fixture を持ち込む
 from .test_queue_plan import _close, _quick_rest, answer  # noqa: F401 自動で使う fixture も持ち込む
@@ -180,12 +180,17 @@ def test_途中で止めた_Issue_と承認待ちを含む計画で手順を通�
 def test_止まるまでは渡し終えず_止まった次の周でロックとラベルが外れてから章が出る(sites: tuple[Site, Site], hub: Hub) -> None:
     a, _b = sites
     _started(a)
+    me = plan_identity.current(Path(a.main))
+    for number in (1, 2, 3):
+        assert owners.claim_issue(a.g, "origin", number, me).mine
     got = a.ndf("--transfer", "1", "2")
     assert (got["metrics"]["given"], got["metrics"]["stopping"]) == ([], [1, 2])
     a.turn()
     assert hub.section(1) is None and a.locks_left()[1] == "a"
+    assert set(owners.read_owners(a.g, "origin").owners) == {1, 2, 3}
     a.reach_boundary()
     entry = a.turn()
+    assert set(owners.read_owners(a.g, "origin").owners) == {3}  # 受け取った計画が、受け持ちの無い Issue として始める（#7877）
     section = hub.section(1)
     assert section is not None and (section.issues, section.kept, section.received) == ((1, 2), (3, 4), None)
     assert {1, 2} & {*a.locks_left(), *(n for n, names in hub.labels.items() if names)} == set()

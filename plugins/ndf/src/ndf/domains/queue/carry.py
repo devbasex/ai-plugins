@@ -1,17 +1,19 @@
 """`ndf supervisor --export <ファイル>`・`--import <ファイル>`: `ndf run` とスーパーバイザーの記録を 1 ファイルへ書き出し、別の PC で読み戻す（#7123）。
 
 止まっているセッションを別の PC で続けるために、呼ぶ側（nd-factory）がファイルを運ぶ。ファイルは SQLite で、表 `ndf_records` の 1 行が 1 つの
-記録の DB（SQLite のファイルの中身）である。
+記録の DB（SQLite のファイルの中身。`plan` だけは JSON のファイル）である。
 
 | 記録（`record`） | 書き出すもの |
 | --- | --- |
 | `run`（リポジトリごと） | 続きのある Issue の最後の実行と、済んだ Issue の最後の記録（`retention.keep_unfinished`） |
 | `verify`（リポジトリごと） | 確かめの Issue ごとの最後の回（`verify_run.keep_last_turns`） |
 | `queue`（所有PC に 1 つ） | 今の計画を持つ直近の周と、読まれていないメッセージ |
+| `plan`（所有PC に 1 つ） | 計画の識別値の元の UUID（`plan_identity`）。移した先を同じ計画とみなし、受け持つ Issue をすぐ続ける（#7877） |
 
 - 書き出しは元の記録を読むだけで、写しの中で絞る。読むだけでマウントした所の記録も書き出せる
 - 読み戻しは、書き出したときと同じパスのリポジトリへ置く（記録は作業場所を絶対パスで持つ）。既にある記録は上書きせず、1 つも置かずに断る。
-  同じ中身が置いてあれば済んだとみなすので、途中で落ちてももう一度打てる
+  同じ中身が置いてあれば済んだとみなすので、途中で落ちてももう一度打てる。計画の識別値だけは、読み戻す前に打ったコマンドが
+  作っていることがあるので置き換える
 """
 
 from __future__ import annotations
@@ -27,9 +29,11 @@ from typing import Any, NamedTuple, Optional
 from ndf.contracts import result
 from ndf.core import durable, places
 from ndf.domains.queue import plan, verify_run
-from ndf.domains.run import record, retention
+from ndf.domains.run import plan_identity, record, retention
 
-RUN, VERIFY, QUEUE = "run", "verify", "queue"
+RUN, VERIFY, QUEUE, PLAN = "run", "verify", "queue", "plan"
+# リポジトリごとでなく、計画の保存先に 1 つだけある記録 → ファイルの名前
+_OF_QUEUE = {QUEUE: record.FILE, PLAN: plan_identity.FILE}
 TABLE = "ndf_records"
 # 書き出したファイルの形の番号（SQLite の `user_version`）
 FILE_FORMAT = 1
@@ -42,23 +46,27 @@ class Refused(Exception):
 
 
 class Row(NamedTuple):
-    """書き出したファイルの 1 行。`repo` はメインディレクトリのパス（`queue` は空）。"""
+    """書き出したファイルの 1 行。`repo` はメインディレクトリのパス（`queue`・`plan` は空）。"""
 
     record: str
     repo: str
     data: bytes
 
     def fields(self) -> dict[str, Any]:
-        return {"record": self.record, "repo": None if self.record == QUEUE else self.repo, "bytes": len(self.data)}
+        return {"record": self.record, "repo": None if self.record in _OF_QUEUE else self.repo, "bytes": len(self.data)}
 
 
 def _wal(path: Path) -> Path:
     return path.with_name(f"{path.name}-wal")
 
 
+def _file_name(name: str) -> str:
+    return _OF_QUEUE[name] if name in _OF_QUEUE else record.FILE
+
+
 def _place(name: str, repo: str, queue: Path) -> Path:
-    """記録 `name` の DB を置くフォルダ。`queue` は計画の記録の保存先。"""
-    if name == QUEUE:
+    """記録 `name` を置くフォルダ。`queue` は計画の記録の保存先。"""
+    if name in _OF_QUEUE:
         return queue
     return verify_run.verify_folder(Path(repo)) if name == VERIFY else places.resolve("ndf-run", Path(repo))
 
@@ -125,6 +133,10 @@ def _collect(work: Path, folder: Path, repos: Iterable[Path]) -> tuple[list[Row]
         rows.append(Row(QUEUE, "", queue[0]))
         items.append(rows[-1].fields())
         targets += queue[1]
+    identity = folder / plan_identity.FILE
+    if identity.is_file():
+        rows.append(Row(PLAN, "", identity.read_bytes()))
+        items.append(rows[-1].fields())
     for at, repo in enumerate(dict.fromkeys(targets)):
         if not Path(repo).is_dir():
             warnings.append(f"計画にある {repo} が無いので、その記録を書き出していない")
@@ -166,11 +178,13 @@ def _read_rows(path: Path) -> list[Row]:
 
 def _placed(row: Row, queue: Path) -> bool:
     """`row` と同じ中身が既に置いてあるか。違う記録があれば `Refused`。"""
-    if row.record not in (RUN, VERIFY, QUEUE):
+    if row.record not in (RUN, VERIFY, *_OF_QUEUE):
         raise Refused(f"知らない記録 {row.record} がある")
-    if row.record != QUEUE and not (Path(row.repo).is_dir() and places.main_dir(Path(row.repo)) == Path(row.repo)):
+    if row.record not in _OF_QUEUE and not (Path(row.repo).is_dir() and places.main_dir(Path(row.repo)) == Path(row.repo)):
         raise Refused(f"{row.repo} にリポジトリが無い。同じパスに clone してから打つ")
-    target = _place(row.record, row.repo, queue) / record.FILE
+    target = _place(row.record, row.repo, queue) / _file_name(row.record)
+    if row.record == PLAN:
+        return target.exists() and target.read_bytes() == row.data
     if not target.exists() and not _wal(target).exists():
         return False
     if _wal(target).exists() or target.read_bytes() != row.data:
@@ -180,7 +194,7 @@ def _placed(row: Row, queue: Path) -> bool:
 
 def _put_beside(row: Row, queue: Path) -> Path:
     """`row` の中身を置く所の隣の一時ファイルへ書き、壊れていないことを確かめて返す。"""
-    if row.record == QUEUE:
+    if row.record in _OF_QUEUE:
         folder = queue
     else:
         places.prepare("ndf-run", Path(row.repo))
@@ -191,7 +205,8 @@ def _put_beside(row: Row, queue: Path) -> Path:
     try:
         with os.fdopen(fd, "wb") as handle:
             handle.write(row.data)
-        _check_intact(staged)
+        if row.record != PLAN:
+            _check_intact(staged)
     except BaseException:
         staged.unlink()
         raise
@@ -200,17 +215,17 @@ def _put_beside(row: Row, queue: Path) -> Path:
 
 def import_(tool: str, path: Path, folder: Path) -> dict[str, Any]:
     """`path` の記録を元のパスのリポジトリと計画の保存先 `folder` へ置き、結果 JSON を返す。"""
-    staged: list[Path] = []
+    staged: list[tuple[Path, str]] = []
     try:
         rows = _read_rows(path)
         missing = [row for row in rows if not _placed(row, folder)]
         for row in missing:
-            staged.append(_put_beside(row, folder))
-        for made in staged:
-            os.replace(made, made.with_name(record.FILE))
+            staged.append((_put_beside(row, folder), _file_name(row.record)))
+        for made, name in staged:
+            os.replace(made, made.with_name(name))
     except (Refused, places.PlaceError, OSError, sqlite3.Error) as exc:
         return result.stopped(tool, "precondition", f"記録を読み戻せない: {exc}")
     finally:
-        for made in staged:
+        for made, _name in staged:
             made.unlink(missing_ok=True)
     return result.result(tool, result.OK, f"{len(rows)} 件の記録を読み戻した", metrics={"records": [row.fields() for row in rows]})

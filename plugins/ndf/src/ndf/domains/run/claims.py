@@ -1,4 +1,7 @@
-"""`ndf run` が進める Issue にマシン間のロック（`lock`）を掛け、終わったら外す（#5926）。
+"""`ndf run` が進める Issue を、この計画が受け持ってから（`owners`。#7877）、マシン間のロック（`lock`）を掛け、終わったら外す（#5926）。
+
+ほかの計画が受け持つ Issue は止める。引き継いだ Issue は、手元の前の記録を使わず、管理先の実物から続きを決める。
+閉じて終わった Issue は、ロックと一緒に受け持ちも消す。確かめが残る・止まった Issue の受け持ちは残す。
 
 ロックを掛けられなければ、その Issue を止める（二重に流さない。#6015）。
 運用の Issue（`operation`）は、オーガナイザーが進めるので、ロックを取らずに止める（#7174）。
@@ -14,6 +17,7 @@ from typing import Any, Optional
 
 from ndf.adapters import git
 from ndf.adapters.github_pulls import pull_url
+from ndf.core import places
 from ndf.domains.run import (
     branches,
     condition_route,
@@ -30,10 +34,13 @@ from ndf.domains.run import (
     operation,
     order,
     outage,
+    owners,
+    plan_identity,
     start_conditions,
     transfers,
 )
 from ndf.domains.run.outside import Failed, Outside, TrackerUnread
+from ndf.domains.run.plan_identity import Plan
 
 # 並べて進める Issue のロックの読み書きは 1 つずつ行う（同じ ref を同時に取得すると git が断る）
 _TAKING = threading.Lock()
@@ -48,7 +55,7 @@ ADDED_WAITS = "流している間に、本文の着手の条件へ満たされ�
 def lock_all(jobs: list[flow.Job], main: Path, outside: Outside) -> set[int]:
     """工程を始める Issue にマシン間のロックを掛け（`lock`）、進めない Issue の番号を返す（#5926）。
 
-    他のマシンが流している Issue は止まりにする。閉じている Issue のロックは取らず、このマシンが持っていれば外して流さない（#5994）。
+    ほかの計画が受け持つか、他のマシンが流している Issue は止まりにする。閉じている Issue のロックは取らず、このマシンが持っていれば外して流さない（#5994）。
     ロックを取った後にも Issue を読み直し、別のマシンが流し終えるなどして閉じていれば、ロックを外して流さない（#5979）。このマシンの PR がマージされて閉じた Issue は、残りの工程（片付け）へ進める。
 
     期限の切れたロックは取り直し、取り直したことを Issue の本文に書く。保存先が分からない・書けないなら、ロック無しで進めずに止まりにする（#6015）。
@@ -56,23 +63,23 @@ def lock_all(jobs: list[flow.Job], main: Path, outside: Outside) -> set[int]:
     try:
         repo_git = git.Git(main)
         remote = repo_git.remote()
-    except git.GitError as exc:
+        me = plan_identity.current(main)
+    except (git.GitError, places.PlaceError, OSError) as exc:
         for job in jobs:
-            _stop_unlocked(job, f"ロックの保存先が分からないので進めない: {exc}")
+            _stop_unlocked(job, f"ロックの保存先か計画の識別値が分からないので進めない: {exc}")
         return {job.number for job in jobs}
-    who = lock.machine()
-    return {job.number for job in jobs if not _claim_connected(job, repo_git, remote, who, outside)}
+    return {job.number for job in jobs if not _claim_connected(job, repo_git, remote, me, outside)}
 
 
 class _Cut(Exception):
     """ロックを取る途中で、管理先に接続できなかった。"""
 
 
-def _claim_connected(job: flow.Job, repo_git: git.Git, remote: str, who: str, outside: Outside) -> bool:
+def _claim_connected(job: flow.Job, repo_git: git.Git, remote: str, me: Plan, outside: Outside) -> bool:
     """`_claim_issue` を行う。管理先に接続できなければ、戻るまで待って Issue の状態から読み直す（#7640）。待つ間に止める求めがあれば偽。"""
     while True:
         try:
-            return _claim_issue(job, repo_git, remote, who, outside)
+            return _claim_issue(job, repo_git, remote, me, outside)
         except _Cut as cut:
             job.say(f"{outage.lost_text(outage.TRACKER)}: {cut}")
         with outage.noted(job.folder, job.number, outage.TRACKER):
@@ -90,41 +97,64 @@ def _raise_if_cut(exc: Exception) -> None:
         raise _Cut(str(exc)) from exc
 
 
-def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, who: str, outside: Outside) -> bool:
-    """Issue 1 件にロックを掛け、工程へ進めるかを返す。"""
+def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, me: Plan, outside: Outside) -> bool:
+    """Issue 1 件を受け持ってロックを掛け、工程へ進めるかを返す。"""
     if _issue_closed(job, outside) and not own_pull_merged(job, outside):
-        _hold_own_lock(job, repo_git, remote, who)
+        _hold_own_lock(job, repo_git, remote, me)
         return _skip_closed(job, outside)
     if call_or_say(job, "運用の Issue かを読めないので、そのまま流す", lambda: outside.is_operation(job.number)):
         _stop_unlocked(job, operation.reason_not_run())
         return False
     try:
         with _TAKING:
-            got = lock.take_lock(repo_git, remote, job.number, who)
+            claimed = owners.claim_issue(repo_git, remote, job.number, me)
+            got = (
+                lock.take_lock(repo_git, remote, job.number, me.machine, mark=lock.Mark(plan=me.id))
+                if claimed.mine
+                else lock.Got(None, holder=claimed.running)
+            )
     except (lock.LockError, git.GitError) as exc:
         _raise_if_cut(exc)
         _stop_unlocked(job, f"ロックを掛けられないので進めない: {exc}")
         return False
     if got.lock is None:
-        holder = got.holder
-        reason = f"他のマシン {holder.machine} が流している（ロックの期限 {holder.expires}）" if holder else "他のマシンが流している"
-        _stop_unlocked(job, reason, taken_over=True)
+        _stop_unlocked(job, _held_reason(claimed, got.holder), taken_over=True)
         return False
     job.held = lock.Held(repo_git, remote, got.lock, job.name)
     closed = _issue_closed(job, outside)
     if closed and not own_pull_merged(job, outside):
         return _skip_closed(job, outside)
+    if not closed and claimed.took_over is not None and "status" in job.data:
+        renew_record(job)  # 前に流した続きは古い。マージ済みの PR・承認・作業ブランチから続ける
     if not closed and not (_is_admitted(job, outside) and _work_left(job, outside)):
         return False
     if not closed:
-        call_or_say(job, "ラベルを付けられない", lambda: outside.mark_running(job.number, who, True))
+        call_or_say(job, "ラベルを付けられない", lambda: outside.mark_running(job.number, me.machine, True))
         if note := call_or_say(job, "担当者を確かめられないが、そのまま流す", lambda: outside.take_charge(job.number)):
             job.say(note)
-    if (old := got.took_over) is not None:
+    _note_taken(job, claimed, got.took_over or claimed.took_lock, me, outside)
+    return True
+
+
+def _held_reason(claimed: owners.Claim, holder: Optional[lock.Lock]) -> str:
+    """ほかの計画が受け持っているか、流しているので進めない理由。"""
+    if claimed.holder is not None:
+        return owners.held_text(claimed.holder.machine)
+    return f"他のマシン {holder.machine} が流している（ロックの期限 {holder.expires}）" if holder else "他のマシンが流している"
+
+
+def _note_taken(job: flow.Job, claimed: owners.Claim, old: Optional[lock.Lock], me: Plan, outside: Outside) -> None:
+    """期限の切れたロック `old` を取り直したか、受け持ちを引き継いだことを、記録と Issue の本文に残す。どちらでもなければ何もしない。"""
+    if old is not None:
         job.data = {**job.data, "took_over": {"machine": old.machine, "at": old.at, "expires": old.expires}}
         job.say(f"期限の切れた {old.machine} のロックを取り直した")
-        call_or_say(job, "取り直したことを本文に書けない", lambda: outside.append_to_issue(job.number, lock.took_over_text(old, who)))
-    return True
+        text = lock.took_over_text(old, me.machine)
+    elif claimed.took_over is not None:
+        job.say(f"{claimed.took_over.machine} の計画から引き継いだ")
+        text = owners.taken_text(claimed.took_over, me)
+    else:
+        return
+    call_or_say(job, "取り直したことを本文に書けない", lambda: outside.append_to_issue(job.number, text))
 
 
 def _is_admitted(job: flow.Job, outside: Outside) -> bool:
@@ -346,65 +376,69 @@ def _issue_closed(job: flow.Job, outside: Outside) -> bool:
     return bool(call_or_say(job, failure, lambda: outside.issue_closed(job.number), otherwise=False))
 
 
-def _hold_own_lock(job: flow.Job, repo_git: git.Git, remote: str, who: str) -> None:
-    """このマシンが前の回に掛けたままのロックがあれば、外せるように `job.held` へ置く。"""
+def _hold_own_lock(job: flow.Job, repo_git: git.Git, remote: str, me: Plan) -> None:
+    """この計画が前の回に掛けたままのロックがあれば、外せるように `job.held` へ置く。"""
     try:
         with _TAKING:
             found = lock.read_locks(repo_git, remote).get(job.number)
     except (lock.LockError, git.GitError) as exc:
         job.say(f"掛けたままのロックを確かめられない（期限で外れる）: {exc}")
         return
-    if found is not None and found.machine == who:
+    if found is not None and found.held_by(me.machine, me.id):
         job.held = lock.Held(repo_git, remote, found, job.name)
 
 
 def _skip_closed(job: flow.Job, outside: Outside) -> bool:
     """閉じた Issue のロックを外し、流さずに終える。工程へ進めないので偽を返す。"""
-    _release_lock(job, outside, marked="status" in job.data)  # 初めて流す Issue には、まだラベルを付けていない
+    _release_lock(job, outside, marked="status" in job.data, ended=True)  # 初めて流す Issue には、まだラベルを付けていない
     flow.skip_closed(job)
     return False
 
 
 def let_go(job: flow.Job, main: Path, outside: Outside) -> None:
-    """このマシンが掛けたままのロックを外す（流さずに終える Issue。#6393）。保存先が分からなければ知らせて進める（期限で外れる）。"""
+    """この計画が掛けたままのロックを外し、受け持ちを終える（閉じて、流さずに終える Issue。#6393）。保存先が分からなければ知らせて進める（期限で外れる）。"""
     try:
         repo_git = git.Git(main)
         remote = repo_git.remote()
-    except git.GitError as exc:
+        me = plan_identity.current(main)
+    except (git.GitError, places.PlaceError, OSError) as exc:
         job.say(f"ロックを外せない（期限で外れる）: {exc}")
         return
-    _hold_own_lock(job, repo_git, remote, lock.machine())
-    _release_lock(job, outside)
+    _hold_own_lock(job, repo_git, remote, me)
+    _release_lock(job, outside, ended=True)
 
 
 def refuse_given(job: flow.Job, outside: Outside) -> bool:
-    """別のセッションへ渡した Issue（`transfers`。#7593）なら、取ったロックとラベルを外して流さないか。ロックを取った後に呼ぶ。"""
+    """別のセッションへ渡した Issue（`transfers`。#7593）なら、取ったロックとラベルを外して流さないか。ロックを取った後に呼ぶ。
+    渡し終えた Issue は、受け取った計画が始められるように、今取った受け持ちも消す。"""
     reason = transfers.given_reason(job.folder, job.number)
     if reason is None:
         return False
-    _release_lock(job, outside)
+    given = transfers.group_by_issue(transfers.read_groups(job.folder))
+    _release_lock(job, outside, ended=job.number in given and given[job.number]["state"] == transfers.GIVEN)
     _stop_unlocked(job, reason)
     return True
 
 
 def unlock_finished(jobs: list[flow.Job], outside: Outside) -> None:
     """終わった（done・partial）Issue のロックを外す。止まった Issue は掛けたままにし（同じマシンで続ける）、
-    マージの順番の押さえだけを消す（ほかのマシンを待たせない。#6083）。"""
+    マージの順番の押さえだけを消す（ほかのマシンを待たせない。#6083）。残りの受け入れ条件が無ければ、Issue は閉じたので受け持ちも終える。"""
     for job in jobs:
         if job.data.get("status") == flow.DONE:
-            _release_lock(job, outside)
+            _release_lock(job, outside, ended=not job.data.get("unmet"))
         else:
             order.share_turn(job, None)
 
 
-def _release_lock(job: flow.Job, outside: Outside, marked: bool = True) -> None:
-    """掛けているロックを外す。`marked` なら補助のラベルも外す。"""
+def _release_lock(job: flow.Job, outside: Outside, marked: bool = True, ended: bool = False) -> None:
+    """掛けているロックを外す。`marked` なら補助のラベルも外す。`ended` なら、この計画の受け持ちも一緒に消す
+    （消せなければ、計画の周が閉じた Issue の分を消す）。"""
     held = job.held
     if held is None:
         return
     try:
-        lock.unlock(held.g, held.remote, held.lock)
-    except git.GitError as exc:
+        (owners.release if ended else lock.unlock)(held.g, held.remote, held.lock)
+    except (git.GitError, lock.LockError) as exc:
         job.say(f"ロックを外せない（期限で外れる）: {exc}")
     job.held = None
     if marked and not held.unmarked:

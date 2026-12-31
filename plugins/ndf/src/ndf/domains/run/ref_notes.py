@@ -1,12 +1,13 @@
 """マシンをまたいで共有する短い記録を、リモートの隠れた git ref が指す空のコミットのメッセージとして読み書きする。
 
 Issue などのロック（`lock`。#5926）と、サブリポジトリの巡回の記録（`queue.patrol_record`。#7256）と、依存の巡回の記録
-（`queue.dependency_record`。#7705）が使う。書くときは、読んだときのコミットを
+（`queue.dependency_record`。#7705）と、Issue の受け持ち（`owners`。#7877）が使う。書くときは、読んだときのコミットを
 ref がまだ指すことを条件にするので、同時に書いても 1 つだけが通る。
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import NamedTuple, Optional
 
 from ndf import identity
@@ -20,6 +21,14 @@ _WHO = ("-c", f"user.name={NAMESPACE}", "-c", f"user.email={NAMESPACE}@localhost
 
 class NoteError(Exception):
     """リモートの記録を読めない。"""
+
+
+class Change(NamedTuple):
+    """ref 1 つの書き換え: `expect`（空なら無いこと）のときだけ `sha`（空なら消す）にする。"""
+
+    ref: str
+    sha: str
+    expect: str
 
 
 class Note(NamedTuple):
@@ -37,10 +46,18 @@ def commit_note(g: git.Git, message: str, parent: Optional[str]) -> str:
 
 
 def push_note(g: git.Git, remote: str, ref: str, sha: str, expect: str) -> git.Completed:
-    """ref が `expect`（空なら無いこと）のときだけ `sha`（空なら消す）にする。git の結果をそのまま返す（断られた理由は標準エラーにある）。
+    """ref が `expect`（空なら無いこと）のときだけ `sha`（空なら消す）にする（`push_changes`）。"""
+    return push_changes(g, remote, [Change(ref, sha, expect)], atomic=False)
+
+
+def push_changes(g: git.Git, remote: str, changes: Sequence[Change], atomic: bool) -> git.Completed:
+    """`changes` を 1 回の push で書く。`atomic` なら、1 つでも断られたときにどれも変えない。git の結果をそのまま返す（断られた理由は標準エラーにある）。
     ref の条件が取り直しを見分けるので、外へ書く前のロックの確かめ（`flow`）は打たない。"""
+    leases = [f"--force-with-lease={c.ref}:{c.expect}" for c in changes]
     with outward.checked_by(None):
-        return g.attempt("push", "--quiet", "--no-verify", f"--force-with-lease={ref}:{expect}", remote, f"{sha}:{ref}")
+        return g.attempt(
+            "push", "--quiet", "--no-verify", *(["--atomic"] if atomic else []), *leases, remote, *(f"{c.sha}:{c.ref}" for c in changes)
+        )
 
 
 def write_unless_moved(g: git.Git, remote: str, ref: str, message: str, expect: str) -> Optional[str]:
@@ -59,11 +76,17 @@ def write_unless_moved(g: git.Git, remote: str, ref: str, message: str, expect: 
 def fetch_notes(g: git.Git, remote: str, prefix: str) -> dict[str, Note]:
     """リモートの `prefix`（`/` で終わる）の下の記録を手元の同じ名前へ写し、`prefix` を除いた名前 → 記録で返す。読めなければ `NoteError`。
     `prefix` に ref の名前そのものを渡せば、その 1 つを空の名前で返す。"""
-    done = g.attempt("fetch", "--quiet", "--prune", "--no-write-fetch-head", remote, f"+{prefix}*:{prefix}*")
+    return fetch_all(g, remote, [prefix])[prefix]
+
+
+def fetch_all(g: git.Git, remote: str, prefixes: Sequence[str]) -> dict[str, dict[str, Note]]:
+    """`fetch_notes` を、複数の `prefixes` についてリモートへの 1 回の要求で行う（`prefix` → 名前 → 記録）。"""
+    done = g.attempt("fetch", "--quiet", "--prune", "--no-write-fetch-head", remote, *(f"+{p}*:{p}*" for p in prefixes))
     if done.returncode != 0:
         raise NoteError(done.stderr.strip())
-    rows = g.ref_rows("%(refname)%00%(objectname)%00%(contents)%00", prefix.rstrip("/"))
+    rows = g.ref_rows("%(refname)%00%(objectname)%00%(contents)%00", *(p.rstrip("/") for p in prefixes))
     if rows.returncode != 0:
         raise NoteError(rows.stderr.strip())
     parts = rows.stdout.split("\0")
-    return {n.strip().removeprefix(prefix): Note(s.strip(), t.strip()) for n, s, t in zip(parts[0::3], parts[1::3], parts[2::3])}
+    notes = {n.strip(): Note(s.strip(), t.strip()) for n, s, t in zip(parts[0::3], parts[1::3], parts[2::3])}
+    return {p: {name.removeprefix(p): note for name, note in notes.items() if name.startswith(p)} for p in prefixes}
