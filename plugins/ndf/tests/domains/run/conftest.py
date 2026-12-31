@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import json
 import logging
+import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -33,6 +36,18 @@ def repo(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     git(tmp_path, "clone", "--bare", str(seed), "origin.git")
     git(tmp_path, "clone", str(tmp_path / "origin.git"), str(main))
     return main
+
+
+@pytest.fixture
+def own_tmux(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """tmux のサーバーのソケットを、利用者のものと混ざらない一時のディレクトリに置く。
+
+    ソケットのパスは 108 バイトまでなので、長さが `TMPDIR` で変わる `tmp_path` を使わず `/tmp` の直下に作る（#7817）。"""
+    sockets = tempfile.mkdtemp(prefix="ndf-tmux-", dir="/tmp")
+    monkeypatch.setenv("TMUX_TMPDIR", sockets)
+    monkeypatch.delenv("TMUX", raising=False)
+    yield
+    shutil.rmtree(sockets, ignore_errors=True)
 
 
 @pytest.fixture(autouse=True)

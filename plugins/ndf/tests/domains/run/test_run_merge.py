@@ -6,7 +6,7 @@ import base64
 import json
 import time
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import pytest
 from ndf.adapters.github import Pull
@@ -375,14 +375,18 @@ class Conflicting:
         return MergeOutcome(True, None, "マージした", expect_head)
 
 
-def _never_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
-    """マージの送り直しの待ちで眠れば落とす（`on_github` の待ちだけを替える。記録の DB のスレッドの待ちは替えない）。"""
+def _swap_sleep(monkeypatch: pytest.MonkeyPatch, module: Any, sleep: Callable[[float], None]) -> None:
+    """`module` の待ちだけを差し替える。`time.sleep` そのものを替えると、記録の DB のスレッドの待ちまで数えてしまう（#7817）。"""
     from types import SimpleNamespace
 
+    monkeypatch.setattr(module, "time", SimpleNamespace(sleep=sleep, monotonic=time.monotonic))
+
+
+def _never_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
+    """マージの送り直しの待ちで眠れば落とす。"""
     from ndf.domains.run import on_github
 
-    fail = lambda _s: pytest.fail("衝突した PR の待機のチェックを待ち続けている")  # noqa: E731
-    monkeypatch.setattr(on_github, "time", SimpleNamespace(sleep=fail, monotonic=time.monotonic))
+    _swap_sleep(monkeypatch, on_github, lambda _s: pytest.fail("衝突した PR の待機のチェックを待ち続けている"))
 
 
 def test_6947_マージの送り直しを待つ間に_PR_が衝突したら_待ち続けずに_Behind_で衝突を解く工程へ渡す(
@@ -556,7 +560,7 @@ def test_7011_PR_の先頭が渡した先頭を含んで先へ進んでいれば
     )
     out = Outside(Path("."), "o/r", "Read")
     monkeypatch.setattr(out, "_hub", lambda: hub)
-    monkeypatch.setattr(outside_mod.time, "sleep", lambda s: pytest.fail("待ち続けている"))
+    _swap_sleep(monkeypatch, outside_mod, lambda s: pytest.fail("待ち続けている"))
     with pytest.raises(Ahead, match="先へ進んでいる"):
         out.merge(70, "old" * 8, [], 3600, 1)
 
@@ -582,7 +586,7 @@ def test_7011_push_した先頭を待つ間は_手元の先頭と_PR_の先頭�
     out = Outside(Path("."), "o/r", "Read")
     monkeypatch.setattr(out, "_hub", lambda: hub)
     monkeypatch.setattr(out, "_await_queue", lambda *a: None)
-    monkeypatch.setattr(outside_mod.time, "sleep", lambda s: seen.append(check_waits.checks_waiting(tmp_path, 7)))
+    _swap_sleep(monkeypatch, outside_mod, lambda s: seen.append(check_waits.checks_waiting(tmp_path, 7)))
     with children.owned_by_issue(tmp_path, 7):
         out.merge(70, mine, [], 60, 1, "merge")
     assert len(seen) == 1 and seen[0] is not None

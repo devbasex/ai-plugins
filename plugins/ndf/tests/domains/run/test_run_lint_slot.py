@@ -7,6 +7,7 @@ import os
 import shlex
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -77,12 +78,15 @@ def _ai_runs(root: Path, text: str) -> int:
     return command.main(shlex.split(out["updatedInput"]["command"])[2:])
 
 
+def _swap_time(monkeypatch: pytest.MonkeyPatch, **swapped: object) -> None:
+    """`slots` の時計と待ちだけを差し替える。`time.sleep` そのものを替えると、同じプロセスに残る別のスレッドの待ちまで数えてしまう（#7817）。"""
+    monkeypatch.setattr(slots, "time", SimpleNamespace(**{"time": time.time, "monotonic": time.monotonic, "sleep": time.sleep, **swapped}))
+
+
 def _no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
     """待ちに入ったら、本物の時間を待たずに上限を過ぎたことにする。"""
-    clock = time.monotonic
     passed = [0.0]
-    monkeypatch.setattr(slots.time, "monotonic", lambda: clock() + passed[0])
-    monkeypatch.setattr(slots.time, "sleep", lambda seconds: passed.__setitem__(0, passed[0] + 1000))
+    _swap_time(monkeypatch, monotonic=lambda: time.monotonic() + passed[0], sleep=lambda seconds: passed.__setitem__(0, passed[0] + 1000))
 
 
 @pytest.mark.parametrize("text", TYPECHECKS)
@@ -97,7 +101,7 @@ def test_the_second_typecheck_waits_for_the_first_and_the_wait_is_not_counted(pr
         seen.append((ran.exists(), wait_marks.paused_seconds(folder, time.time() + 600)))
         first.__exit__(None, None, None)
 
-    monkeypatch.setattr(slots.time, "sleep", the_first_ends)
+    _swap_time(monkeypatch, sleep=the_first_ends)
     with children.owned_by_issue(tmp_path / "records", 6714), test_waits.call_marks() as (env, _paused):
         monkeypatch.setenv(wait_marks.ENV, env[wait_marks.ENV])
         assert _ai_runs(project, text) == 0
