@@ -248,12 +248,6 @@ def test_無くした設定が無ければ何も知らせない(tmp_path: Path, 
     assert capsys.readouterr().err == ""
 
 
-def test_設定の起点の値は正の数だけを受ける(tmp_path: Path) -> None:
-    raw = {"version": ndf_settings.READABLE_VERSION, "queue": {"open_pulls": "1"}}
-    with pytest.raises(ndf_settings.NdfSettingsError):
-        ndf_settings._parse(raw, tmp_path)
-
-
 def test_やめた設定_trusted_authors_は知らないキーとして断る(tmp_path: Path) -> None:
     raw = {"version": ndf_settings.READABLE_VERSION, "queue": {"trusted_authors": ["github-actions[bot]"]}}
     with pytest.raises(ndf_settings.NdfSettingsError, match="unknown_key.*trusted_authors"):

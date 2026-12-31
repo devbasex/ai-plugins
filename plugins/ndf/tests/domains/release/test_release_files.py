@@ -12,6 +12,7 @@ from typing import Any
 import git_sandbox
 import pytest
 
+from ndf import contracts
 from ndf.adapters.github import GitHubError
 from ndf.contracts import result as contracts_result
 from ndf.adapters import git as git_mod
@@ -136,6 +137,37 @@ def test_内部の値を設定に書くと_使わずに外した項目として�
     root = init_repo(tmp_path / "repo")
     write_json(root / ".ndf" / "release.json", {"version": 1, section_name: {key: 77}})
     with pytest.raises(decl_mod.NdfSettingsError, match=f"/{section_name}/{key} は消す"):
+        decl_mod.load(root)
+
+
+@pytest.mark.parametrize(
+    ("key", "value", "allowed"),
+    [
+        ("open_pulls", 0, "1 以上"),
+        ("open_pulls", -1, "1 以上"),
+        ("patch_interval_hours", -1, "0 以上"),
+        ("open_pulls", "1", "integer"),
+        ("patch_interval_hours", True, "number"),
+    ],
+)
+def test_queue_の使えない値は_キーの名前と許す範囲か型を示して断る(tmp_path: Path, key: str, value: Any, allowed: str) -> None:
+    root = init_repo(tmp_path / "repo")
+    write_json(root / ".ndf" / "release.json", {"version": 1, "queue": {key: value}})
+    with pytest.raises(decl_mod.NdfSettingsError, match=rf"queue\.{key} .*{allowed}"):
+        decl_mod.load(root)
+
+
+QUEUE_SCHEMA = contracts.load_json("schemas/ndf-settings/release.schema.json")["properties"]["queue"]["properties"]
+
+
+@pytest.mark.parametrize("key", QUEUE_SCHEMA)
+def test_queue_の読み手の下限は_スキーマの_minimum_と同じ(tmp_path: Path, key: str) -> None:
+    """#7830: スキーマが許す下限の値を読め、それより小さい値は断る。"""
+    root, low = init_repo(tmp_path / "repo"), QUEUE_SCHEMA[key]["minimum"]
+    write_json(root / ".ndf" / "release.json", {"version": 1, "queue": {key: low}})
+    assert decl_mod.load(root).queue[key] == low
+    write_json(root / ".ndf" / "release.json", {"version": 1, "queue": {key: low - 1}})
+    with pytest.raises(decl_mod.NdfSettingsError):
         decl_mod.load(root)
 
 
