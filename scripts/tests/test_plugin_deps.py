@@ -416,7 +416,7 @@ def test_i3_httpx_and_dbos_rules_have_the_five_fields():
     """I3: httpx と dbos の規則は種類・相手・制約・見直す日・理由の 5 つの欄を持つ。"""
     holds = holds_by_package()
     assert holds["httpx"].kind == "相手の制約"
-    assert holds["httpx"].partner == "githubkit 0.17.1"
+    assert holds["httpx"].partner == "githubkit 0.18.1"
     assert holds["dbos"].kind == "対象の外"
     for h in holds.values():
         assert isinstance(h.review, date) and h.reason and h.constraint

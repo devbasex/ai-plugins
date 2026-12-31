@@ -15,7 +15,7 @@
     "enabled": true,
     "title": "依存の一覧",
     "autoclose": true,
-    "header": "上げたい行にチェックを入れると、次の定時（月曜 09:00 JST）か手動の実行（Renovate のワークフローの workflow_dispatch）で PR になる。すぐにほしいときは手動の実行を打つ。\n\n固定と対象の外（.github/renovate.json の規則。遅れではない）:\n\n- 固定: httpx 0.28.1（相手の制約・相手 githubkit 0.17.1・見直す日 2027-02-19）\n- 固定: dbos（対象の外・相手 C1+ の続き（#3285 の追補）・見直す日 2027-02-19）\n- 固定: image-size（脆弱性の例外・相手 GHSA-5p2g-fcmc-qvqq・GHSA-w3rx-r6r6-pgpr・見直す日 2027-02-19）\n"
+    "header": "上げたい行にチェックを入れると、次の定時（月曜 09:00 JST）か手動の実行（Renovate のワークフローの workflow_dispatch）で PR になる。すぐにほしいときは手動の実行を打つ。\n\n固定と対象の外（.github/renovate.json の規則。遅れではない）:\n\n- 固定: httpx 0.28.1（相手の制約・相手 githubkit 0.18.1・見直す日 2027-02-19）\n- 固定: dbos（対象の外・相手 C1+ の続き（#3285 の追補）・見直す日 2027-02-19）\n- 固定: image-size（脆弱性の例外・相手 GHSA-5p2g-fcmc-qvqq・GHSA-w3rx-r6r6-pgpr・見直す日 2027-02-19）\n"
   },
   "dependencyDashboardApproval": true,
   "pep621": {
@@ -105,10 +105,10 @@
     {
       "description": [
         "種類: 相手の制約",
-        "相手: githubkit 0.17.1",
+        "相手: githubkit 0.18.1",
         "制約: httpx<1.0.0,>=0.23.0",
         "見直す日: 2027-02-19",
-        "理由: githubkit 0.17.1 が httpx<1.0.0,>=0.23.0 を求めるため 0.28.1 に固定する（#3370 の受け入れ条件 8）"
+        "理由: githubkit 0.18.1 が httpx<1.0.0,>=0.23.0 を求めるため 0.28.1 に固定する（#3370 の受け入れ条件 8）"
       ],
       "matchPackageNames": ["httpx"],
       "allowedVersions": "==0.28.1"
