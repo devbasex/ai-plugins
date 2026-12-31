@@ -3,7 +3,8 @@
 `ndf run` は AI を最小構成（`--setting-sources ""`）で起動するので、プラグインの hook は読まれない。そこで `ndf run` は、この hook だけを
 `--settings` で渡す（`settings`）。AI が頼み（`ndf test-slot run`）を忘れても、テストはスロットの下で流れる。
 
-- 設定（`.ndf/project.json` の `test.suites`）で重いと判定したコマンド（`weight.classify`。`test_slots.scoped` が真なら範囲のテストも）を包む
+- 設定（`.ndf/project.json` の `test.suites`）で重いと判定したコマンド（`weight.classify`。フォルダーを挙げたテストを含み、`test_slots.scoped` が真なら軽い範囲のテストも）を包む
+- 包まずに通した軽いテストは、待たなかった実行として記録に残す（`slots.record_light`。#7784）
 - 静的解析（`kind: lint` の suite）は、設定の `lint_slots` があるときだけ包む。テストとは別の本数で数え、断らない（#6714）
 - 重いコマンドの前に別のコマンド（`kill` など）が並んでいれば、包まずに断り、分けて打たせる。丸ごと包むと、前のコマンドまでスロットを待つ（#7737）
 - 全体テストは、テストを CI に寄せる設定（`test.ci.only`）なら流さずに理由を返す（1 本が長いと、ほかの Issue がすべて待つ）
@@ -60,15 +61,17 @@ def decide(payload: Mapping[str, Any], ndf_bin: str, environ: Mapping[str, str] 
     try:
         limits.load_limits(cwd)  # 壊れた設定では `ndf test-slot run` がテストを流さないので、包まない
         suites, scope, scripts = declared.load_suites(cwd), limits.load_scoped(cwd), declared.composer_scripts(cwd)
+        folders = declared.folder_check(cwd)
 
         def kind_of(text: str) -> str | None:
-            return weight.classify(text, suites, scoped=scope, scripts=scripts) or limits.lint_kind(text, cwd)
+            return weight.classify(text, suites, scoped=scope, scripts=scripts, folders=folders) or limits.lint_kind(text, cwd)
 
         kind = kind_of(command)
         before = [] if kind is None or _is_declared(command, cwd) else weight.commands_before(command, lambda text: bool(kind_of(text)))
     except limits.SlotConfigError:  # noqa: NDF401 利用者の入力: 誤った設定では包まずに流す（スロットが壊れていてもテストを止めない）
         return None
     if kind is None:
+        slots.record_light(command, cwd)
         return None
     if kind == weight.WHOLE and scoped.ci_only(declared.test_section(cwd)):
         return _output({"permissionDecision": "deny", "permissionDecisionReason": CI_ONLY_REASON})

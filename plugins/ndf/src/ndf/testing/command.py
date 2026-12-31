@@ -105,7 +105,8 @@ def _run(command: str, wait_limit: int | None) -> int:
     try:
         limits, scoped = _load_limits(cwd, wait_limit)
         # スロットの記録の種類は AI の直接の実行（direct）。静的解析は設定の `lint_slots` があるときだけスロットを取る（#6714）
-        heavy = weight.is_heavy(command, declared.load_suites(cwd), scoped=scoped, scripts=declared.composer_scripts(cwd))
+        scripts, folders = declared.composer_scripts(cwd), declared.folder_check(cwd)
+        heavy = weight.is_heavy(command, declared.load_suites(cwd), scoped=scoped, scripts=scripts, folders=folders)
         kind = slots.DIRECT if heavy else limits_mod.lint_kind(command, cwd)
     except limits_mod.SlotConfigError as exc:
         return _stopped("invalid", str(exc), items=[{"detail": item} for item in exc.items])
@@ -113,8 +114,8 @@ def _run(command: str, wait_limit: int | None) -> int:
     # 待つ間はマーカーを置き、呼び手（`ndf run`）が待ちを AI の時間の上限に数えず、`--status` で見せられるようにする（#6374）
     marks = wait_marks.marking() if kind else nullcontext(wait_marks.Mark())
     with _forwarding_signals(lambda: started[-1] if started else None) as interrupted, marks as mark:
-        # 重くなければスロットを取らない（設定の suites を空で渡す）
-        options = slots.GateOptions(kind=kind, suites=[], limits=limits, interrupted=lambda: bool(interrupted))
+        # 重くなければ `gate` も同じ判定でスロットを取らず、待たなかった実行として記録する
+        options = slots.GateOptions(kind=kind, limits=limits, interrupted=lambda: bool(interrupted))
         try:
             with slots.gate(command, cwd, options=options) as held:
                 mark.done(held.waited_seconds)
@@ -166,7 +167,7 @@ def _report(since: str) -> int:
         return _stopped("config_broken", str(exc))
     # 記録が無ければ 0 件として読む
     metrics = records.report(directory, seconds, current_oom=machine.oom_kill_count())
-    summary = f"直近 {since}: 待った実行 {metrics['waited_runs']} 本・メモリで止めた {metrics['memory_stopped']} 本・諦めた {metrics['gave_up']} 本"
+    summary = f"直近 {since}: 待った実行 {metrics['waited_runs']} 本・メモリで止めた {metrics['memory_stopped']} 本・諦めた {metrics['gave_up']} 本・順番に入らなかった軽いテスト {metrics['light_runs']} 本"
     return result.emit(result.result(TOOL, result.OK, summary, metrics=metrics))
 
 
