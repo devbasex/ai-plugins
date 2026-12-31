@@ -202,6 +202,86 @@ def test_the_first_key_of_a_missing_file_is_written_and_fits_the_schema(work: Pa
     assert core.value_at(written, core.definition(key).pointer) == (True, value)
 
 
+def _example(file: str, index: int = 0) -> dict[str, Any]:
+    return {k: v for k, v in core.file_schema(file)["examples"][index].items() if k != "version"}
+
+
+# リポジトリの設定のファイル → 無い状態から 1 回で書く、必須のキーを含む値（書く順）
+WHOLE_FILES: dict[str, dict[str, Any]] = {
+    "issue-items.json": {
+        "kinds": ["bug"],
+        "items": [{"id": "request", "name": "要望", "need": {"bug": "必須"}, "level": "何が起きるかを書く"}],
+        "last": "request",
+    },
+    "local-env.json": {"open": "web", "services": {"web": {"image": "nginx:1", "port": 80}}},
+    "mvv.json": {"body": "docs/mvv.md", "settings": {"trend_issues": 5}, "versions": _example("mvv.json")["versions"]},
+    "review.json": {"not_written": ["体裁"], "focus": ["処理の回数と所要時間"]},
+}
+
+
+def _pairs(file: str, values: dict[str, Any]) -> list[str]:
+    raws = {f"{file.removesuffix('.json')}.{k}": v if isinstance(v, str) else json.dumps(v) for k, v in values.items()}
+    return [word for pair in raws.items() for word in pair]
+
+
+@pytest.mark.parametrize("file", WHOLE_FILES)
+def test_several_keys_of_a_missing_file_are_written_at_once_and_fit_the_schema(work: Path, place: Place, capsys, file: str):
+    values = WHOLE_FILES[file]
+    got = _run(capsys, "set", *_pairs(file, values), "--scope", "repo", "--root", str(work))
+    assert got["status"] == "ok", got["summary"]
+    written = place.read(work / ".ndf" / file)
+    assert written == {"version": 1, **values}
+    assert contracts.validator_errors(Draft202012Validator(core.file_schema(file)), written) == []
+    keys = _pairs(file, values)[::2]
+    assert [(i["key"], i["value"]) for i in got["items"]] == [*zip(keys, values.values())] * 2  # 書いた結果と、次に効く値
+    assert [r["key"] for r in records()] == keys
+
+
+@pytest.mark.parametrize(
+    ("file", "given", "lacking"),
+    [
+        ("issue-items.json", "last", ["issue-items.items", "issue-items.kinds"]),
+        ("local-env.json", "open", ["local-env.services"]),
+        ("mvv.json", "body", ["mvv.versions"]),
+        ("review.json", "not_written", ["review.focus"]),
+    ],
+)
+def test_a_lacking_required_key_is_named_with_the_command_and_nothing_is_written(
+    work: Path, capsys, file: str, given: str, lacking: list[str]
+):
+    pair = _pairs(file, {given: WHOLE_FILES[file][given]})
+    got = _run(capsys, "set", *pair, "--scope", "repo", "--root", str(work))
+    assert got["cause"]["kind"] == "invalid"
+    assert f"足りないキー: {'・'.join(lacking)}。" in got["summary"]
+    command = " ".join(f"{key} <値>" for key in [pair[0], *lacking])
+    assert f"ndf settings set {command} --scope repo" in got["summary"]
+    assert not (work / ".ndf" / file).exists() and records() == []
+
+
+@pytest.mark.parametrize(
+    "more",
+    [
+        ("backlog.quality.min",),  # 値の無いキー
+        ("backlog.capacity", "4"),  # 同じキー
+        ("backlog.quality.min", "many"),  # 後のキーの値だけが誤り
+        ("design.layers", '["画面"]'),  # 違うファイルのキー
+    ],
+)
+def test_no_key_is_written_when_one_of_the_pairs_is_wrong(place: Place, capsys, more: tuple[str, ...]):
+    place.put("backlog.json", {"capacity": 20})
+    before = place.files()
+    got = _run(capsys, "set", "backlog.capacity", "3", *more, "--scope", "repo", "--root", str(place.root))
+    assert got["cause"]["kind"] == "invalid" and place.files() == before and records() == []
+
+
+def test_only_the_changed_keys_of_several_are_recorded(place: Place, capsys):
+    place.put("backlog.json", {"capacity": 20})
+    pairs = ("backlog.capacity", "20", "backlog.quality.min", "3")
+    got = _run(capsys, "set", *pairs, "--scope", "repo", "--root", str(place.root))
+    assert [i["changed"] for i in got["items"][:2]] == [False, True]
+    assert [r["key"] for r in records()] == ["backlog.quality.min"]
+
+
 def test_an_estimate_file_without_a_version_is_read_as_it_is(place: Place, capsys):
     path = place.root / ".ndf" / "estimate.json"
     text = '{"size_unit_seconds": 60}\n'
@@ -355,6 +435,14 @@ def test_a_written_value_without_its_record_is_reported(place: Place, capsys, ar
     got = _run(capsys, *argv, "--scope", "repo", "--root", str(place.root))
     assert_unrecorded(got, path)
     assert got["items"][0]["changed"] and place.read(path)["quality"] == after and records() == []
+
+
+def test_every_written_key_without_its_record_is_reported(place: Place, capsys):
+    path = place.put("backlog.json", {})
+    block_records()
+    got = _run(capsys, "set", KEY, "3", "backlog.capacity", "5", "--scope", "repo", "--root", str(place.root))
+    assert_unrecorded(got, path)
+    assert [i["key"] for i in got["items"]] == [KEY, "backlog.capacity"]
 
 
 def test_a_record_lock_timeout_is_reported_as_a_missing_record(place: Place, monkeypatch, capsys):
