@@ -1,0 +1,447 @@
+{
+  "summary": "設定の質問の表（#7908。設計は issues/7718/design.md）。質問・選択肢・属するキーと、人が決めるキーの値を選択肢ごとにどう決めるか（default は既定、value は表の値、current は今の値、fact はリポジトリの事実、draft は質問を出す前に AI が作る案）を持つ。前からある値を先に当てる決まりは ndf.domains.settings.answers が持つ",
+  "version": 1,
+  "questions": [
+    {
+      "id": "autonomy", "kind": "policy", "title": "任せる範囲",
+      "text": "AI が人に聞かずに進めてよいのは、どこまでですか",
+      "options": [
+        {"id": "careful", "label": "慎重に"},
+        {"id": "standard", "label": "標準"},
+        {"id": "delegate", "label": "任せる", "loosens": true}
+      ],
+      "values": {
+        "backlog.auto_threshold": {
+          "stricter": "higher",
+          "options": {
+            "careful": {"use": "value", "value": 20},
+            "standard": {"use": "default"},
+            "delegate": {"use": "value", "value": 5}
+          }
+        },
+        "ask.cost": {
+          "stricter": {"fields": {"threshold_usd": "lower"}},
+          "options": {
+            "careful": {"use": "default"},
+            "standard": {"use": "default"},
+            "delegate": {"use": "value", "value": {"threshold_usd": 10}}
+          }
+        },
+        "features.design_first": {
+          "stricter": {"order": [false, true]},
+          "options": {
+            "careful": {"use": "default"},
+            "standard": {"use": "default"},
+            "delegate": {"use": "value", "value": false}
+          }
+        },
+        "ask.mode": {
+          "stricter": {"order": ["off", "advise", "enforce"]},
+          "options": {
+            "careful": {"use": "default"},
+            "standard": {"use": "default"},
+            "delegate": {"use": "default"}
+          }
+        },
+        "ask.allow": {
+          "stricter": "fewer",
+          "options": {
+            "careful": {"use": "current"},
+            "standard": {"use": "current"},
+            "delegate": {"use": "current"}
+          }
+        },
+        "ask.extra": {
+          "stricter": "written",
+          "options": {
+            "careful": {"use": "current"},
+            "standard": {"use": "current"},
+            "delegate": {"use": "current"}
+          }
+        }
+      },
+      "ai_keys": []
+    },
+    {
+      "id": "protected", "kind": "policy", "title": "守る所",
+      "text": "人の承認やレビューなしに変えてはいけないのは、どこですか",
+      "options": [
+        {"id": "wide", "label": "広く守る"},
+        {"id": "core", "label": "要点だけ守る"},
+        {"id": "none", "label": "決めない", "loosens": true}
+      ],
+      "values": {
+        "pace.boundary_paths": {
+          "stricter": "more",
+          "options": {
+            "wide": {"use": "draft", "note": "認証・権限・データの移行・本番の設定・公開しているインタフェースのパス。今のパスを含む"},
+            "core": {"use": "draft", "note": "認証・権限・データの移行のパス。今のパスを含む"},
+            "none": {"use": "default"}
+          }
+        },
+        "run.review_paths": {
+          "stricter": "more",
+          "options": {
+            "wide": {"use": "draft", "note": "認証・権限・データの移行・本番の設定・公開しているインタフェースのパス。今のパスを含む"},
+            "core": {"use": "draft", "note": "認証・権限・データの移行のパス。今のパスを含む"},
+            "none": {"use": "default"}
+          }
+        },
+        "project.accountability": {
+          "stricter": "more",
+          "options": {
+            "wide": {"use": "draft", "note": "README やコントラクトの文書に、外の監査・認証・顧客への説明の責任が書いてある所。今の行を含む"},
+            "core": {"use": "draft", "note": "README やコントラクトの文書に、外の監査・認証・顧客への説明の責任が書いてある所。今の行を含む"},
+            "none": {"use": "default"}
+          }
+        }
+      },
+      "ai_keys": []
+    },
+    {
+      "id": "checks", "kind": "policy", "title": "確かめ",
+      "text": "マージと完了の前に、どこまで確かめますか",
+      "options": [
+        {"id": "thorough", "label": "念入りに"},
+        {"id": "standard", "label": "標準"},
+        {"id": "fast", "label": "速さを優先", "loosens": true}
+      ],
+      "values": {
+        "project.ci": {
+          "stricter": {"fields": {"required_checks": "more"}},
+          "options": {
+            "thorough": {"use": "fact", "fact": "pr_checks", "note": "PR で流れるチェックのすべて"},
+            "standard": {"use": "fact", "fact": "required_checks", "note": "GitHub で必須にしているチェック"},
+            "fast": {"use": "fact", "fact": "required_checks", "note": "GitHub で必須にしているチェック"}
+          }
+        },
+        "project.budget": {
+          "stricter": {"fields": {"tests": "lower", "ci_jobs": "lower", "unused_deps": "lower", "replaceable": "lower"}},
+          "options": {
+            "thorough": {"use": "fact", "fact": "current_counts", "note": "今の件数"},
+            "standard": {"use": "default"},
+            "fast": {"use": "default"}
+          }
+        },
+        "features.safety_check": {
+          "stricter": {"order": [false, true]},
+          "options": {
+            "thorough": {"use": "value", "value": true},
+            "standard": {"use": "default"},
+            "fast": {"use": "default"}
+          }
+        },
+        "verify.settled_at": {
+          "stricter": {"order": ["staging", "release"]},
+          "options": {
+            "thorough": {"use": "default"},
+            "standard": {"use": "default"},
+            "fast": {"use": "value", "value": "staging", "when": "verify_branch"}
+          }
+        },
+        "project.toolchain": {
+          "stricter": {"fields": {"workflows": "written", "python_ci": "fewer", "plugin_pyprojects": "more", "launchers": "more"}},
+          "options": {
+            "thorough": {"use": "fact", "fact": "ci_toolchain", "note": "CI のワークフローに書いてあるバージョン"},
+            "standard": {"use": "fact", "fact": "ci_toolchain", "note": "CI のワークフローに書いてあるバージョン"},
+            "fast": {"use": "fact", "fact": "ci_toolchain", "note": "CI のワークフローに書いてあるバージョン"}
+          }
+        },
+        "project.workflow.commit_tools": {
+          "stricter": "more",
+          "options": {
+            "thorough": {"use": "fact", "fact": "commit_hook_tools", "note": "commit の hook が使うコマンド"},
+            "standard": {"use": "fact", "fact": "commit_hook_tools", "note": "commit の hook が使うコマンド"},
+            "fast": {"use": "fact", "fact": "commit_hook_tools", "note": "commit の hook が使うコマンド"}
+          }
+        },
+        "review.profile.waive_kinds": {
+          "stricter": "fewer",
+          "options": {
+            "thorough": {"use": "current"},
+            "standard": {"use": "current"},
+            "fast": {"use": "current"}
+          }
+        }
+      },
+      "ai_keys": []
+    },
+    {
+      "id": "exposure", "kind": "policy", "title": "環境と公開",
+      "text": "AI が使ってよい環境と、外から見えてよい範囲は、どこまでですか",
+      "options": [
+        {"id": "local", "label": "手元だけ"},
+        {"id": "staging", "label": "検証環境まで"},
+        {"id": "public", "label": "検証環境と、外への公開", "loosens": true}
+      ],
+      "values": {
+        "verify.environments": {
+          "stricter": "fewer",
+          "options": {
+            "local": {"use": "default"},
+            "staging": {"use": "draft", "note": "名前・説明・届く手段。今ある環境を含む"},
+            "public": {"use": "draft", "note": "名前・説明・届く手段。今ある環境を含む"}
+          }
+        },
+        "worktree.testenv.expose": {
+          "stricter": {"fields": {"enabled": {"order": [true, null, false]}}},
+          "options": {
+            "local": {"use": "default"},
+            "staging": {"use": "default"},
+            "public": {"use": "draft", "note": "公開するホスト名の基底・期限・開け閉めのコマンド"}
+          }
+        },
+        "worktree.testenv": {
+          "stricter": "written",
+          "options": {
+            "local": {"use": "current"},
+            "staging": {"use": "draft", "note": "ポートとリセットのコマンド"},
+            "public": {"use": "draft", "note": "ポートとリセットのコマンド"}
+          }
+        },
+        "runtimes.allowed": {
+          "stricter": "fewer",
+          "options": {
+            "local": {"use": "current"},
+            "staging": {"use": "current"},
+            "public": {"use": "current"}
+          }
+        }
+      },
+      "ai_keys": []
+    },
+    {
+      "id": "phase", "kind": "phase", "title": "段階",
+      "text": "このリポジトリは、だれが使っていますか",
+      "options": [
+        {"id": "initial", "label": "作る人だけ", "loosens": true},
+        {"id": "early", "label": "作る人のほかに、使う人が出てきた", "loosens": true},
+        {"id": "production", "label": "多くの人が業務で使っている", "loosens": true}
+      ],
+      "values": {
+        "project.phase": {
+          "stricter": {"order": ["initial", "early", "production", null]},
+          "options": {
+            "initial": {"use": "value", "value": "initial"},
+            "early": {"use": "value", "value": "early"},
+            "production": {"use": "value", "value": "production"}
+          }
+        }
+      },
+      "ai_keys": []
+    },
+    {
+      "id": "purpose", "kind": "operation", "title": "目指す姿",
+      "text": "このリポジトリは、だれのために、何を目指しますか",
+      "options": [
+        {"id": "full", "label": "案のとおりに書く"},
+        {"id": "brief", "label": "要点だけ書く"},
+        {"id": "none", "label": "置かない", "loosens": true}
+      ],
+      "values": {
+        "mvv.body": {
+          "stricter": "written",
+          "options": {
+            "full": {"use": "default"},
+            "brief": {"use": "default"},
+            "none": {"use": "default"}
+          }
+        },
+        "mvv.settings": {
+          "stricter": "written",
+          "options": {
+            "full": {"use": "draft", "note": "README と Issue から作った目的・目指す姿・判断の基準の承認の記録"},
+            "brief": {"use": "draft", "note": "目的と目指す姿だけの承認の記録"},
+            "none": {"use": "default"}
+          }
+        },
+        "mvv.versions": {
+          "stricter": "written",
+          "options": {
+            "full": {"use": "draft", "note": "README と Issue から作った目的・目指す姿・判断の基準の承認の記録"},
+            "brief": {"use": "draft", "note": "目的と目指す姿だけの承認の記録"},
+            "none": {"use": "default"}
+          }
+        }
+      },
+      "ai_keys": []
+    },
+    {
+      "id": "delivery", "kind": "operation", "title": "届け方",
+      "text": "変更を、どう利用者へ届けますか",
+      "options": [
+        {"id": "direct", "label": "そのまま届ける", "loosens": true},
+        {"id": "release", "label": "リリースにまとめる", "loosens": true},
+        {"id": "staging", "label": "検証環境を通す", "loosens": true}
+      ],
+      "values": {
+        "project.branch_strategy": {
+          "stricter": "written",
+          "options": {
+            "direct": {"use": "draft", "note": "マージがそのまま本番になる差分"},
+            "release": {"use": "draft", "note": "タグかリリースのブランチで出す差分"},
+            "staging": {"use": "draft", "note": "検証のブランチを通してから出す差分"}
+          }
+        }
+      },
+      "ai_keys": ["release.*", "project.workflow.pull_request.*", "project.workflow.regenerate", "verify.arrival"]
+    },
+    {
+      "id": "docs", "kind": "operation", "title": "文書と見張り",
+      "text": "文書の更新と健全さの見張りを、どこまで NDF に任せますか",
+      "options": [
+        {"id": "delegate", "label": "任せる"},
+        {"id": "watch", "label": "見張りだけ", "loosens": true},
+        {"id": "minimal", "label": "できるだけ任せない", "loosens": true}
+      ],
+      "values": {
+        "project.workflow.doc_patrol": {
+          "stricter": "written",
+          "options": {
+            "delegate": {"use": "fact", "fact": "doc_catalog", "note": "文書の目次の場所"},
+            "watch": {"use": "default"},
+            "minimal": {"use": "default"}
+          }
+        },
+        "project.workflow.split_docs": {
+          "stricter": {"fields": {"enabled": {"order": [false, true]}}},
+          "options": {
+            "delegate": {"use": "default"},
+            "watch": {"use": "value", "value": {"enabled": false}},
+            "minimal": {"use": "value", "value": {"enabled": false}}
+          }
+        },
+        "project.workflow.health": {
+          "stricter": {"fields": {"max_open": "lower"}},
+          "options": {
+            "delegate": {"use": "default"},
+            "watch": {"use": "default"},
+            "minimal": {"use": "value", "value": {"max_open": 1}}
+          }
+        },
+        "project.workflow.assembled_docs": {
+          "stricter": "written",
+          "options": {
+            "delegate": {"use": "current"},
+            "watch": {"use": "current"},
+            "minimal": {"use": "current"}
+          }
+        },
+        "project.docs": {
+          "stricter": "written",
+          "options": {
+            "delegate": {"use": "fact", "fact": "doc_places", "note": "文書の保存先と、文書を読むテスト"},
+            "watch": {"use": "fact", "fact": "doc_places", "note": "文書の保存先と、文書を読むテスト"},
+            "minimal": {"use": "fact", "fact": "doc_places", "note": "文書の保存先と、文書を読むテスト"}
+          }
+        }
+      },
+      "ai_keys": ["glossary.*", "instructions.*", "design.*"]
+    },
+    {
+      "id": "intake", "kind": "operation", "title": "仕事の受け方",
+      "text": "何を、どこから集めて仕事にしますか",
+      "options": [
+        {"id": "human", "label": "人が書いた Issue だけ"},
+        {"id": "improvements", "label": "AI が見つけた改善も"},
+        {"id": "dependencies", "label": "依存の更新も"}
+      ],
+      "values": {},
+      "ai_keys": ["backlog.*", "issue-items.*", "project.issues", "project.materials", "organizer.commands", "estimate.*", "queue.discover_*", "queue.dependencies", "queue.sub_patrols", "queue.judge_out_of_scope"]
+    },
+    {
+      "id": "workshop", "kind": "operation", "title": "開発とテスト",
+      "text": "何で作り、何で確かめますか",
+      "options": [
+        {"id": "ci", "label": "今ある CI に合わせる"},
+        {"id": "local", "label": "手元の手順に合わせる"},
+        {"id": "both", "label": "両方を通す"}
+      ],
+      "values": {},
+      "ai_keys": ["project.test", "worktree.*", "local-env.*", "review.*", "release.debt.*", "queue.debt_*"]
+    },
+    {
+      "id": "speed", "kind": "operation", "title": "費用と速さ",
+      "text": "費用と速さの、どちらを優先しますか",
+      "options": [
+        {"id": "cost", "label": "費用を抑える"},
+        {"id": "balanced", "label": "釣り合い"},
+        {"id": "speed", "label": "速さ"}
+      ],
+      "values": {},
+      "ai_keys": ["run.*", "relay.*", "resources.*", "queue.judge_talk", "queue.judge_compare_count"]
+    },
+    {
+      "id": "user", "kind": "personal", "title": "使う人",
+      "text": "この PC で NDF を使うのは、だれですか",
+      "options": [
+        {"id": "experienced", "label": "開発に慣れた人", "loosens": true},
+        {"id": "beginner", "label": "初めての人", "loosens": true},
+        {"id": "child", "label": "子ども", "loosens": true}
+      ],
+      "values": {
+        "beginner.stage": {
+          "stricter": "written",
+          "options": {
+            "experienced": {"use": "default"},
+            "beginner": {"use": "draft", "note": "段階の名前"},
+            "child": {"use": "default"}
+          }
+        },
+        "kids.stage": {
+          "stricter": "written",
+          "options": {
+            "experienced": {"use": "default"},
+            "beginner": {"use": "default"},
+            "child": {"use": "draft", "note": "段の名前"}
+          }
+        },
+        "features.beginner_mode": {
+          "stricter": {"order": [false, true]},
+          "options": {
+            "experienced": {"use": "default"},
+            "beginner": {"use": "default"},
+            "child": {"use": "default"}
+          }
+        }
+      },
+      "ai_keys": ["kids.kanji", "notify.*"]
+    },
+    {
+      "id": "workload", "kind": "personal", "title": "受ける Issue",
+      "text": "この PC に、どの Issue を任せますか",
+      "options": [
+        {"id": "mine", "label": "自分の担当だけ"},
+        {"id": "scoped", "label": "自分の担当のうち、決めた範囲だけ"},
+        {"id": "anyone", "label": "担当者で絞らない", "loosens": true}
+      ],
+      "values": {
+        "queue.assignee": {
+          "stricter": {"order": ["all", "me"]},
+          "options": {
+            "mine": {"use": "default"},
+            "scoped": {"use": "default"},
+            "anyone": {"use": "value", "value": "all"}
+          }
+        },
+        "queue.scope": {
+          "stricter": "written",
+          "options": {
+            "mine": {"use": "default"},
+            "scoped": {"use": "draft", "note": "マイルストーンかラベル"},
+            "anyone": {"use": "current"}
+          }
+        },
+        "features.issue_approval": {
+          "stricter": {"order": [false, true]},
+          "options": {
+            "mine": {"use": "default"},
+            "scoped": {"use": "default"},
+            "anyone": {"use": "default"}
+          }
+        }
+      },
+      "ai_keys": ["queue.concurrency", "queue.max_operations", "queue.priority", "queue.stocktake_interval_seconds", "relay.max_named", "verify.enabled"]
+    }
+  ]
+}

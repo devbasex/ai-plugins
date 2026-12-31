@@ -1,0 +1,7 @@
+{
+  "term": "設定の質問",
+  "code": "setting_question",
+  "context": "ndf-project-settings",
+  "meaning": "守りの方針か、リポジトリの運用、使う人について人に聞き、回答から、属する設定の値をまとめて決める質問。どの設定のキーも、ちょうど 1 つの質問に属する",
+  "source": "docs/ndf/detail/settings.md"
+}

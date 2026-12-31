@@ -36,6 +36,7 @@ from ndf.checks import (
     lint,
     places,
     ratchet,
+    settings_decisions,
     settings_public,
     shared_number,
     suppressions,
@@ -75,6 +76,7 @@ SELECTED_RULES: dict[str, Rule] = {
     tool_pins.RULE: tool_pins.check,
     upgrades.RULE: upgrades.check,
     settings_public.RULE: settings_public.check,
+    settings_decisions.RULE: settings_decisions.check,
 }
 # `SELECTED_RULES` のうち、集めたファイルの構文木を使わず、範囲の中の本文だけを読む規則。これだけを `--only` で選んだときは、
 # 範囲の外の本文の読み取りと構文解析（`unparsable`）をしない
