@@ -116,7 +116,7 @@ def _chapters(text: str) -> list[list[tuple[int, str]]]:
 def _table_cells(chapter: Sequence[tuple[int, str]]) -> list[_Cell]:
     """章の表の行。同じ位置の行が重なれば `Unusable`。"""
     cells: list[_Cell] = []
-    for number, row in _table_rows(chapter):
+    for number, row in _setting_rows(chapter):
         cell = _table_cell(row, f"{number + 1} 行目")
         if any(cell.overlaps(c) for c in cells):
             raise Unusable(f"{number + 1} 行目: 同じ位置の行が重なる")
@@ -124,7 +124,7 @@ def _table_cells(chapter: Sequence[tuple[int, str]]) -> list[_Cell]:
     return cells
 
 
-def _table_rows(chapter: Sequence[tuple[int, str]]) -> list[tuple[int, list[str]]]:
+def _setting_rows(chapter: Sequence[tuple[int, str]]) -> list[tuple[int, list[str]]]:
     """章の表の、見出しと罫線の後の行（行の番号・セル）。表の形が違えば `Unusable`。"""
     table = [(number, line) for number, line in chapter if line.startswith("|")]
     numbers = {number for number, _ in table}
