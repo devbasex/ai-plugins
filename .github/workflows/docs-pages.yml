@@ -57,16 +57,33 @@ jobs:
           # ubuntu の runner は AppArmor が Chrome のサンドボックスを止めるので、--no-sandbox で起動する
           jq -n --arg chrome "$(command -v google-chrome)" '{executablePath: $chrome, args: ["--no-sandbox"]}' \
             > "$RUNNER_TEMP/puppeteer.json"
+      # 描いた SVG を実行の間で引き継ぎ、変わっていない図を描き直さない（#7762）。mermaid の版は mermaid-cli の依存としても
+      # 変わるので、lock の要約をキーに入れ、lock が変われば空の保存先から全部を描く
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: mermaid
+        with:
+          path: ${{ runner.temp }}/mermaid-svg
+          key: mermaid-svg-${{ hashFiles('.github/mermaid-cli/package-lock.json') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: mermaid-svg-${{ hashFiles('.github/mermaid-cli/package-lock.json') }}-
       - name: Render the documents to HTML
+        id: render
         run: |
           plugins/ndf/bin/ndf records docs html docs --out _site \
             --include 'ndf/**/*.md' --include glossary.md --include 'glossary/*.md' \
             --title "ai-plugins の文書" --version "${GITHUB_SHA::12}" \
             --source-url "https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}" \
             --mermaid "$GITHUB_WORKSPACE/.github/mermaid-cli/node_modules/.bin/mmdc -p $RUNNER_TEMP/puppeteer.json" \
+            --mermaid-store "$RUNNER_TEMP/mermaid-svg" \
             > "$RUNNER_TEMP/html.json" || true
           jq '{status, summary}' "$RUNNER_TEMP/html.json"
           jq -e '.status == "ok"' "$RUNNER_TEMP/html.json" > /dev/null
+          jq -r '"drawn=\(.metrics.drawn)"' "$RUNNER_TEMP/html.json" >> "$GITHUB_OUTPUT"
+      # 新しく描いた図があるときだけ、前の分と合わせて保存する
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.render.outputs.drawn != '0'
+        with:
+          path: ${{ runner.temp }}/mermaid-svg
+          key: ${{ steps.mermaid.outputs.cache-primary-key }}
       - name: Push the HTML to the docs-html branch
         env:
           GH_TOKEN: ${{ github.token }}
