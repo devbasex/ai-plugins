@@ -16,7 +16,7 @@ from ndf.adapters.redmine import RedmineError
 from ndf.core import tracker
 from ndf.domains import tickets
 from ndf.domains.run.criteria_edits import Edit
-from ndf.domains.run.issue_history import Authorship, Comment
+from ndf.domains.run.issue_history import Authorship, Comment, Histories
 from ndf.domains.run.issues import GitHubIssues, Naming, Ref, Waiter
 from ndf.domains.run.issues_redmine import RedmineIssues
 from ndf.domains.tickets import ticket_filter
@@ -196,9 +196,11 @@ def closed_tickets(main: Path, hub: Callable[[], github.GitHub]) -> Optional[Cal
     return closed
 
 
-def open_tracker(main: Path, hub: Callable[[], github.GitHub], repo: Optional[str] = None) -> Tracker:
+def open_tracker(
+    main: Path, hub: Callable[[], github.GitHub], repo: Optional[str] = None, histories: Optional[Histories] = None
+) -> Tracker:
     """メインディレクトリ `main` の Issue の管理先のアダプター。`hub` はコードのリポジトリの GitHub を作る（GitHub Issues なら Issue もそこ。
-    初めて読み書きするときに呼ぶ）。`repo` はコードのリポジトリ（省けば `hub` から読む）。"""
-    code = GitHubIssues(hub, repo)
+    初めて読み書きするときに呼ぶ）。`repo` はコードのリポジトリ（省けば `hub` から読む）、`histories` は作り直しても使い回す編集の履歴の覚え。"""
+    code = GitHubIssues(hub, repo, histories)
     kind = tracker.kind_of(main)
     return code if kind not in ADAPTERS else ADAPTERS[kind](main, code)

@@ -39,6 +39,12 @@ class _Gate:
         self.blocked.append(seconds)
 
 
+@pytest.fixture(autouse=True)
+def _points_in_tmp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """GraphQL の点数の記録（`github_points`）は、`gate` の記録と同じ保存先に書く。"""
+    monkeypatch.setattr(_Gate, "path", tmp_path / write_gate.GATE_FILE, raising=False)
+
+
 # limit_of
 
 

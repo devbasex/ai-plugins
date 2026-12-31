@@ -1,0 +1,7 @@
+{
+  "term": "GraphQL の点数",
+  "context": "ndf-workflow",
+  "meaning": "GitHub が GraphQL の要求ごとに数え、1 時間の上限から引く量。NDF は要求ごとに用途（呼び手の関数の名前）と一緒に記録し、用途ごとの合計を `ndf records usage graphql` で読む",
+  "code": "points",
+  "source": "plugins/ndf/src/ndf/adapters/github_points.py"
+}

@@ -6,14 +6,17 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
+import httpx
 import pytest
+from ndf.adapters import github, write_gate
 from ndf.adapters.github import GitHubError
 from ndf.checks import spec_model
 from ndf.contracts import limits
 from ndf.domains.queue import connections, events, observe, plan, referee, shape, starts, status, stocktake, verify_cycle, wait
+from ndf.domains.queue import world as world_mod
 from ndf.domains.queue.scope import ALL, AUTHORS
 from ndf.domains.run import advance, flow, outage, record, report, stops
-from ndf.domains.run.outage import AI, TRACKER
+from ndf.domains.run.outage import AI, QUOTA, TRACKER
 from ndf.domains.run.outside import Outside
 
 from .test_queue_plan import LIMITS, MAIN, OTHER, Fake, _quick_rest, answer  # noqa: F401 フィクスチャ
@@ -125,9 +128,42 @@ def test_切れている間の確かめは間隔を空ける(world: Fake, monkey
     state = _state()
     connections.watch_connections(world, state)
     connections.watch_connections(world, state)  # メッセージが届いて、すぐに読み直した
-    assert asked == [AI, TRACKER]
+    assert asked == [AI, QUOTA, TRACKER]
     _watch(world, state)
-    assert asked == [AI, TRACKER] * 2
+    assert asked == [AI, QUOTA, TRACKER] * 2
+
+
+def _graphql(folder: Path, limited: list[bool]) -> github.GitHub:
+    """`limited[0]` の間、残りの点数があると示しながら GraphQL の要求を断る GitHub。"""
+    refused = {"data": None, "errors": [{"type": "RATE_LIMITED", "message": "API rate limit exceeded"}]}
+    headers = {"x-ratelimit-remaining": "3500", "x-ratelimit-reset": "1798720000"}
+
+    def answer_query(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, headers=headers, json=refused if limited[0] else {"data": {"repository": {"issues": {"nodes": []}}}})
+
+    api = github.client(auth="t", transport=httpx.MockTransport(answer_query))
+    return github.GitHub("o/r", api, gate=write_gate.WriteGate(folder / write_gate.GATE_FILE))
+
+
+def test_GraphQL_の上限で断られたら_残りの表示があっても_再び通るまで新しい_Issue_を始めない(
+    world: Fake, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    limited = [True]
+    hub = _graphql(tmp_path, limited)
+    monkeypatch.setattr(write_gate, "gate_path", lambda: tmp_path / write_gate.GATE_FILE)
+    real = world_mod.World(1)
+    monkeypatch.setattr(real, "_hub", lambda _main: hub)
+    monkeypatch.setattr(world, "is_connected", lambda main, place: place != QUOTA or real.is_connected(main, place))
+    begun = [(MAIN, 1, "start"), (OTHER, 1, "start")]
+    state = _watch(world, _state(MAIN, OTHER, queue=[1]))
+    assert sorted(starts.plan_starts(state, world, False)) == sorted(begun)  # まだ断られていない
+    with pytest.raises(GitHubError):  # 流れている `ndf run` の要求が断られた
+        hub.graphql("query { viewer { login } }", {})
+    assert starts.plan_starts(_watch(world, state, 3), world, False) == []
+    assert connections.wait_kinds(state, MAIN) == ["graphql_limited"]
+    assert "GitHub の GraphQL の上限で" in connections.outage_said(state)
+    limited[0] = False
+    assert sorted(starts.plan_starts(_watch(world, state, COUNT), world, False)) == sorted(begun)
 
 
 def test_接続できずに止まった_ndf_run_は切れている間は続きのまま待ち_どの回数にも数えない(world: Fake) -> None:

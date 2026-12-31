@@ -32,6 +32,7 @@ from ndf.domains.run import (
 from ndf.domains.run.issue_check import Checked, Finding, Subject
 from ndf.domains.run.issue_history import Authorship, Version
 from ndf.domains.run.issue_members import Members
+from ndf.domains.run.issues import GitHubIssues
 from ndf.domains.run.outside import NotAdmitted, Outside
 from ndf.domains.run.spend import Spend
 
@@ -95,6 +96,34 @@ class Board(Issues):
         """今の本文の `old` を `new` に書き換える。"""
         assert old in self.versions[-1][2]
         self.write(by, self.versions[-1][2].replace(old, new, 1), self.versions[-1][1])
+
+
+class History:
+    """`board` の Issue を GitHub の応答の形で返す GitHub。`asked` は GraphQL の要求の数。"""
+
+    repo = "o/r"
+
+    def __init__(self, board: Board) -> None:
+        self.board, self.asked = board, 0
+
+    def rest(self, _method: str, _path: str) -> dict[str, Any]:
+        _by, title, body, at = self.board.versions[-1]
+        return {"updated_at": at, "title": title, "body": body}
+
+    def repository(self, query: str, _variables: dict[str, Any]) -> dict[str, Any]:
+        self.asked += 1
+        rows, page = self.board.versions, {"hasNextPage": False, "endCursor": None}
+        who = [{"login": NAMES[by], "databaseId": by} for by, *_ in rows]
+        bodies = [i for i in range(len(rows)) if i == 0 or rows[i][2] != rows[i - 1][2]]
+        titles = [i for i in range(1, len(rows)) if rows[i][1] != rows[i - 1][1]]
+        edits = [
+            {"editedAt": rows[i][3], "deletedAt": None, "editor": who[i], **({"diff": rows[i][2]} if "diff" in query else {})}
+            for i in reversed(bodies)
+        ]
+        renames = [{"createdAt": rows[i][3], "actor": who[i], "previousTitle": rows[i - 1][1], "currentTitle": rows[i][1]} for i in titles]
+        last = {"title": rows[-1][1], "body": rows[-1][2], "updatedAt": rows[-1][3], "lastEditedAt": rows[bodies[-1]][3]}
+        lists = {"titles": {"pageInfo": page, "nodes": renames}, "edits": {"pageInfo": page, "nodes": edits}}
+        return {"issue": {**last, "createdAt": rows[0][3], "author": who[0], **lists}}
 
 
 class Hub:
@@ -297,6 +326,42 @@ def test_Redmine_では_一覧にいる人も他人として扱い_承認まで�
     world.answer = SCOPE
     world.assert_stopped(world.run(), "claim")
     assert [s.is_member for s in world.checked] == [False]
+
+
+# --- 履歴の読み直し（#7856） ---
+
+
+def _on_github(world: World) -> tuple[History, list[int]]:
+    """履歴を、本物の `GitHubIssues` を通して読ませる。返す一覧には、履歴を求めた回数だけ番号が入る。"""
+    hub, reads = History(world.board), list[int]()
+    issues = GitHubIssues(lambda: hub, "o/r")  # type: ignore[arg-type,return-value]
+
+    def authorship(number: int, texts: bool) -> Authorship:
+        reads.append(number)
+        return issues.authorship(number, texts)
+
+    world.board.authorship = authorship  # type: ignore[method-assign]
+    return hub, reads
+
+
+def test_変わっていない_Issue_を最後まで流す間_履歴を_GraphQL_で読むのは_1_回だけになる(world: World) -> None:
+    world.board.write(ME, BODY)
+    hub, reads = _on_github(world)
+    assert world.run()["status"] == "done"
+    assert hub.asked == 1 < len(reads)  # 直す前は、求めるたびに 1 回送っていた
+
+
+@pytest.mark.parametrize(("title", "body"), [(TITLE, ADDED), (f"{TITLE} {MARKER}", BODY)])
+@pytest.mark.parametrize(("place", "step"), [("ask", "check"), ("ci", "merge")])
+def test_履歴を読み直さない間に題か本文が書き換えられても_AI_へ渡さずマージもしない(
+    world: World, title: str, body: str, place: str, step: str
+) -> None:
+    world.board.write(ME, BODY)
+    _on_github(world)
+    world.outside.failing = 1 if place == "ask" else 0
+    world.outside.hooks[place] = lambda: world.board.write(OTHER, body, title)
+    world.assert_stopped(world.run(), step)
+    assert len(world.questions()) == 1
 
 
 # --- 開発の途中 ---

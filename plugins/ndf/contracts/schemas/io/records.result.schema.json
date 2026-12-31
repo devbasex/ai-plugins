@@ -156,6 +156,26 @@
             "type": "integer",
             "description": "壊れた行の数（usage report）"
           },
+          "command": {
+            "type": "string",
+            "description": "要求を送った ndf のサブコマンド（usage graphql）"
+          },
+          "points": {
+            "type": "integer",
+            "description": "GraphQL の点数の合計（usage graphql）"
+          },
+          "request_count": {
+            "type": "integer",
+            "description": "GraphQL の要求の数（usage graphql）"
+          },
+          "refused": {
+            "type": "integer",
+            "description": "上限で断られた要求の数（usage graphql）"
+          },
+          "unmeasured": {
+            "type": "integer",
+            "description": "断られていないが、GitHub が点数を返さなかった要求の数（usage graphql）"
+          },
           "closed_issues": {
             "type": "integer",
             "description": "期間に閉じた課題の数（usage report）"
@@ -215,7 +235,7 @@
           },
           "purpose": {
             "type": ["string", "null"],
-            "description": "引継ぎ文書の頭書きの目的（handoff list。無ければ null）"
+            "description": "引継ぎ文書の頭書きの目的（handoff list。無ければ null）か、GraphQL の要求の用途（呼び手の関数の名前。usage graphql）"
           },
           "written_at": {
             "type": ["string", "null"],
