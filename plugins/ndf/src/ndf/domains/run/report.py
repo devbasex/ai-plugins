@@ -44,7 +44,7 @@ from typing import Any, Optional
 from ndf import process_start
 from ndf.core import settings, tracker
 from ndf.domains.run import (
-    ab_decide, check_waits, claims, condition_route, detach, flow, leftover, order, outage, queue_slot, queued, record, retention, reviews, spend,
+    ab_decide, after_merge, check_waits, claims, condition_route, detach, flow, leftover, order, outage, queue_slot, queued, record, retention, reviews, spend,
     step_progress, stops, talks, test_waits,
 )  # fmt: skip
 
@@ -444,6 +444,8 @@ def status_row(data: Mapping[str, Any], shown: Callable[[int], str] = tracker.is
         out["waiting"] = data["waiting"]
         out["reason"] = order.waiting_text(data["waiting"], datetime.now(timezone.utc), shown)
     out |= condition_route.route_item(data)
+    if unwritten := data.get(after_merge.UNWRITTEN):  # マージの後の書き込みのうち、書けなかったもの（#7801）
+        out[after_merge.UNWRITTEN] = unwritten
     if state == flow.WAITING:
         out["approval"] = data["approval"]
     if state == flow.STOPPED:  # 閉じた後に片付けが残るかを見分ける（#6671）

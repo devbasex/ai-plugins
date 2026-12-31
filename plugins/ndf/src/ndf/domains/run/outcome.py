@@ -16,7 +16,7 @@ from ndf.contracts import result
 from ndf.core import places, tracker
 from ndf.domains.hooks import out_of_scope
 from ndf.domains.ask import window
-from ndf.domains.run import condition_route, detach, flow, lock, on_github, report, spend, transient
+from ndf.domains.run import after_merge, condition_route, detach, flow, lock, on_github, report, spend, transient
 
 TOOL = cli.tool_of(f"{__package__}.cli")
 # 同時に進める数・AI に許す Tool・集計の最終工程を読む定義（どのモードの定義も同じ値を持つ）
@@ -48,6 +48,8 @@ def job_item(job: flow.Job) -> dict[str, Any]:
         row["base_moves"] = data["base_moves"]
     if found := out_of_scope.found_in(data):  # AI が見つけた範囲外の Issue（#7568）
         row[out_of_scope.KEY] = list(found)
+    if unwritten := data.get(after_merge.UNWRITTEN):  # マージの後の書き込みのうち、書けなかったもの（#7801）
+        row[after_merge.UNWRITTEN] = unwritten
     if job.restarted is not None:
         row["restarted"] = job.restarted
     if state == flow.PARTIAL:

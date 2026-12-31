@@ -118,6 +118,19 @@
               }
             }
           },
+          "unwritten": {
+            "type": "array",
+            "description": "マージの後の Issue への書き込みのうち、接続のほかの理由（権限が無いなど）で書けなかったもの。無ければ出さない（#7801）",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["what", "reason"],
+              "properties": {
+                "what": {"type": "string", "description": "行おうとした書き込み"},
+                "reason": {"type": "string", "description": "書けなかった理由"}
+              }
+            }
+          },
           "unmet": {"type": "array", "items": {"type": "string"}, "description": "result が partial のとき: AI が満たせなかったと返した受け入れ条件"},
           "unmet_code": {"type": "boolean", "description": "--status: result が partial のとき: 残りにコードの作業があるか。真なら ndf run で続きを流せる"},
           "conditions": {"type": ["string", "null"], "description": "--status: result が partial のとき: PR を書いた時点の Issue の受け入れ条件と進行のハッシュ値。前のバージョンの記録では null"},

@@ -8,13 +8,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
-from typing import NamedTuple, Optional, Protocol
+from collections.abc import Mapping, Sequence
+from datetime import date
+from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf.adapters import github, github_queue
 from ndf.adapters.github_pulls import pull_url
 from ndf.core.issue_sections import HEADING as CRITERIA
-from ndf.domains.run import criteria_marks, design_first, design_gate, leftover, requirement_gate, start_conditions
+from ndf.domains.run import criteria_marks, design_first, design_gate, leftover, remeasure, requirement_gate, start_conditions
 
 REPLACED = requirement_gate.REPLACED
 # 「変更要求」の回答の付いた行を置き換えたときの、回答者と時刻の前の文。設計の承認へ戻すときに、元の回答へ戻す（#7377）
@@ -29,11 +30,45 @@ class _Criteria(start_conditions.Sections, Protocol):
     def add_criterion(self, number: int, text: str) -> None: ...
 
 
+class _Labeled(start_conditions.Sections, Protocol):
+    """本文の章に加えて、ラベルも足せるもの（`trackers.Tracker`）。"""
+
+    def add_label(self, number: int, name: str) -> None: ...
+
+
 def ask_requirement(issues: _Criteria, number: int) -> None:
     """Issue `number` の受け入れ条件に、要求の承認を求める行を足す。もう設計か要求の承認の行があれば足さない（#6587・#7077）。"""
     body = issues.body(number)
     if not (criteria_marks.has_design(body) or criteria_marks.has_requirement(body)):
         issues.add_criterion(number, requirement_gate.criterion())
+
+
+def unwritten_rows(left: Mapping[str, Any], body: str, pull: str) -> list[str]:
+    """マージ済みの PR `pull`（URL）の残り `left`（`unmet`・`unmet_code`）のうち、本文 `body` の着手の条件へ書かれずに失われた行（#7801）。
+    マージの直後の書き込みが届かなかったと読むのは、残りの設計の承認の行が本文に無く、承認も「変更要求」も記録に無いときだけで、ほかは空。
+    コードの作業が残れば設計の承認の行だけ（`steps.wrap_up` と同じ）。設計の承認の行は最後に置く（途中まで書けても、次にまた失われたと読める）。"""
+    unmet = start_conditions.with_design_pr(left["unmet"], pull)
+    designs = start_conditions.design_approvals(unmet)
+    if criteria_marks.redesign_of(body) is not None:  # 直す前の設計の行は足さない（直した設計の承認の行だけが失われうる。#7639）
+        redesigned = criteria_marks.redesigned_row(body, unmet)
+        designs = [] if redesigned is None else [redesigned]
+    rows = start_conditions.read_conditions(body)
+    written = {c["text"] for c in rows}
+    asking = any("design" in c and not c["checked"] for c in rows)
+    if asking or written.issuperset(designs) or not leftover.design_waits(designs, body):
+        return []
+    others = [] if leftover.code_left({**left, "unmet": unmet}) else [u for u in unmet if not start_conditions.design_approvals([u])]
+    return [text for text in [*others, *designs] if text not in written]
+
+
+def write_unwritten_rows(issues: _Labeled, number: int, left: Mapping[str, Any], pull: str, today: date) -> None:
+    """Issue `number` の今の本文に、失われた行（`unwritten_rows`）を足して条件待ちにする。ほかの行は残す。もう書かれていれば何もしない。"""
+    rows = unwritten_rows(left, issues.body(number), pull)
+    if rows:
+        issues.add_label(number, start_conditions.LABEL)
+    for text in rows:
+        row = start_conditions.rendered(remeasure.dated(text, today))
+        start_conditions.add_line(issues, number, start_conditions.HEADING, row)
 
 
 def is_waiting(body: str, unmet: Sequence[str] = ()) -> bool:

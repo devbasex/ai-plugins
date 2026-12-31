@@ -350,6 +350,8 @@ def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     apply_verifications(world, main, entry)
     apply_decisions(world, main, entry)
     note_intake(world, main)
+    with _keep_previous("マージの直後に書けなかった設計の承認の行を補えない"):
+        design_moves.restore_lost(world, main, entry)
     read_waits(world, main, entry)
     read_holds(world, main, entry)
     verify_cycle.drop_watched(entry)  # blocked by・着手の条件・人の要望の待ちから戻った分も外す（#6890）

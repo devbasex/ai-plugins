@@ -371,7 +371,11 @@ class GitHubIssues(ReusedFiling):
         if on:
             self.hub.rest("POST", self._path(number, "/labels"), {"labels": [name]})
         else:
-            self.hub.rest("DELETE", self._path(number, f"/labels/{urllib.parse.quote(name, safe='')}"))
+            try:
+                self.hub.rest("DELETE", self._path(number, f"/labels/{urllib.parse.quote(name, safe='')}"))
+            except github.GitHubError as exc:
+                if exc.status != 404:  # もう付いていないのは望んだ状態（前の要求が届き、応答だけが切れたときなど）
+                    raise
 
     def issue_id(self, number: int, repo: Optional[str] = None) -> int:
         """Issue の依存の REST が受け取る id。`repo`（owner/name）を渡せば、そのリポジトリの Issue の id（#6769）。"""
