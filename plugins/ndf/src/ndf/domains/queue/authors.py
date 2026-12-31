@@ -50,9 +50,10 @@ class Inside(NamedTuple):
 
 
 def outside_texts(entry: Mapping[str, Any], numbers: Iterable[int]) -> dict[int, str]:
-    """流してよい範囲の外の Issue `numbers` → 範囲の外にあることと、計画が読んだその理由の文。"""
+    """流してよい範囲の外の Issue `numbers` → 範囲の外にあることと、計画が読んだその理由の文。
+    廃止した理由のキー（#7752）は、計画が範囲を読み直すまで残るので、文を付けない（#7816）。"""
     found = entry[OUTSIDE_WHY] if OUTSIDE_WHY in entry else {}  # 前の形の計画の途中の周には項目が無い
-    whys = {n: f"（{WHYS[why]}）" for why, outside in found.items() for n in outside}
+    whys = {n: f"（{WHYS[why]}）" for why, outside in found.items() if why in WHYS for n in outside}
     return {n: f"流してよい範囲の外{whys[n] if n in whys else ''}" for n in numbers}
 
 
