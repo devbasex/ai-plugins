@@ -151,9 +151,8 @@ def test_繰り返しが起動し直す回はマーカーから外した_Issue_�
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+@pytest.mark.usefixtures("own_tmux")
 def test_stop_closes_emptied_session(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
-    monkeypatch.delenv("TMUX", raising=False)
     exe = tmp_path / "fake-ndf"
     exe.write_text("#!/bin/sh\nsleep 60\n")
     exe.chmod(0o755)

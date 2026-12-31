@@ -9,14 +9,18 @@ from pathlib import Path
 import pytest
 from ndf.domains.queue import plan
 from ndf.domains.run import issue_gate
+from ndf.domains.run.record import stop_dbos  # `record.stop_dbos` を差し替えるテストの後でも本物を呼ぶ
 
 from ._admission_case import Case, make_case
 
 
 @pytest.fixture(autouse=True)
-def _forget_dbos_handlers() -> Iterator[None]:
-    """DBOS のログのハンドラは最初の起動のときの標準エラーを持ち続ける。`capsys` が閉じた出力先を次のテストへ渡さない。"""
+def _close_dbos() -> Iterator[None]:
+    """DBOS を閉じる。開いたままだと、裏のスレッドが同じプロセスの後のテストの中で動き続け、差し替えた `time.sleep` を呼んで落とす（#7817）。
+
+    DBOS のログのハンドラは最初の起動のときの標準エラーを持ち続けるので、`capsys` が閉じた出力先も次のテストへ渡さない。"""
     yield
+    stop_dbos()
     logging.getLogger("dbos").handlers.clear()
 
 

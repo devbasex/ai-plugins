@@ -111,10 +111,9 @@ def _wait(check, seconds: float = 20.0) -> None:
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+@pytest.mark.usefixtures("own_tmux")
 def test_detached_loop_in_tmux_restarts_killed_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """専用の tmux のサーバーの中で動かし、中の ndf run を kill すると同じ引数で起動し直し、終われば閉じる。"""
-    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
-    monkeypatch.delenv("TMUX", raising=False)
     exe = _fake(tmp_path, 'if [ "$n" -eq 1 ]; then sleep 60; fi\nexit 0')
     monkeypatch.setattr(identity, "entrypoint", lambda _root: exe)
     main, folder = tmp_path / "repo", tmp_path / "rec"
@@ -134,10 +133,9 @@ def test_detached_loop_in_tmux_restarts_killed_run(tmp_path: Path, monkeypatch: 
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+@pytest.mark.usefixtures("own_tmux")
 def test_detached_run_finishes_after_launching_session_is_killed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """`--detach` を打った会話のプロセスの組を kill -9 しても、tmux の中の ndf run は起動し直さずに最後まで進む（#5778）。"""
-    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
-    monkeypatch.delenv("TMUX", raising=False)
     go, done = tmp_path / "go", tmp_path / "done"
     exe = _fake(tmp_path, f'while [ ! -e "{go}" ]; do sleep 0.1; done\ntouch "{done}"\nexit 0')
     main, folder = tmp_path / "repo", tmp_path / "rec"
@@ -261,12 +259,11 @@ def test_usage_limit_failure_is_kept_as_stop_note(repo: Path) -> None:
 
 
 @pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
+@pytest.mark.usefixtures("own_tmux")
 def test_detach_without_login_is_readable_after_tmux_server_closes(
     repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     """ログインの無い claude で `--detach` を打つと、tmux のサーバーが閉じた後に番号の理由を種類の値つきで読める（#5875）。"""
-    monkeypatch.setenv("TMUX_TMPDIR", str(tmp_path))
-    monkeypatch.delenv("TMUX", raising=False)
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     fake_claude = bin_dir / login.claude.CLAUDE
