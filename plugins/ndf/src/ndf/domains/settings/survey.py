@@ -308,10 +308,10 @@ def _half_done(given: Given, judged: Iterable[core.Judged]) -> Iterator[Finding]
     for item in given.open_items:
         yield Finding(UNFINISHED, tuple(item.keys), f"対応の項目 {item.id} が残っている: {item.gain}")
     left = [one.key for one in judged if one.state == core.UNDECIDED and one.row is None]
-    partly = {name: keys for name, keys in given.questions.items() if any(key in given.rows for key in keys)}
+    partly = {name: keys for name, keys in given.questions.items() if not given.rows.keys().isdisjoint(keys)}
     for name, keys in partly.items():
         rest = tuple(key for key in left if key in keys)
         if rest:
             yield Finding(UNFINISHED, rest, f"同じ質問（{name}）のキーの一部だけを決めてある")
-    told = {key for keys in partly.values() for key in keys}
+    told = set().union(*partly.values())
     yield from (Finding(UNDECIDED, (key,), f"{key} をまだ決めていない") for key in left if key not in told)
