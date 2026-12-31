@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "experiment-weights.schema.json",
   "title": "モデルと effort の実験の出現率のファイル",
-  "description": "出現率のファイル（表 ndf-files の launch-weights）の形（#2944）。実験の記録と使用量ログから作り直せるコピーで、項目はリポジトリ × 工程 × ランタイム × 互換性のキーで引く。書き手は ndf.domains.records.experiments の出現率の計算と、期間を過ぎた項目を消す月の掃除（ndf.adapters.model_choice.update_weights）。読み手は割り付け（ndf.adapters.model_choice）で、この形に合わないファイルは項目が無いとして均等に抽選する。確率の数が選択肢の数と合うこと・候補の確率が 0 より大きいことは選択肢を知る読み書きの側（model_choice.probs_fit）が確かめる",
+  "description": "出現率のファイル（表 ndf-files の launch-weights）の形（#2944）。実験の記録と使用量ログから作り直せるコピーで、項目はリポジトリ × 工程 × ランタイム × 互換性のキーで引く。新しい項目を書く計算は #7904 で消した。書き手は、期間を過ぎた項目を消す月の掃除（ndf.adapters.model_choice.update_weights）だけ。読み手は割り付け（ndf.adapters.model_choice）で、この形に合わないファイルは項目が無いとして均等に抽選する。確率の数が選択肢の数と合うこと・候補の確率が 0 より大きいことは選択肢を知る読み書きの側（model_choice.probs_fit）が確かめる",
   "type": "object",
   "additionalProperties": false,
   "required": ["version", "entries"],

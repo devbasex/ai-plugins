@@ -2,9 +2,9 @@
   "version": 1,
   "rules": {
     "copy-dup": {
-      "max": 439,
-      "measured": "2026-12-30",
-      "commit": "1fc94c57fd321daf7d176756864fb5532ba66db2"
+      "max": 438,
+      "measured": "2026-12-31",
+      "commit": "0219d2048328da0d9a430f4e3bb714993c2f1b5a"
     },
     "copy-dup-body": {
       "max": 7,
@@ -12,9 +12,9 @@
       "commit": "2925c7fcb41755d74858d3b52be3e233f6105151"
     },
     "banned-word-migrating": {
-      "max": 2495,
+      "max": 2397,
       "measured": "2026-12-31",
-      "commit": "d66f0891f2c24283edf81d92410b574f4873da5e"
+      "commit": "0219d2048328da0d9a430f4e3bb714993c2f1b5a"
     },
     "shared-number": {
       "max": 38,
