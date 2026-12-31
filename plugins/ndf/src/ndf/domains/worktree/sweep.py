@@ -3,7 +3,8 @@
 人も AI も消す時期を選ばずに済むよう、マージの後のクリーンアップ（`merged`）と退避先の回収（`trash`）を 1 つにまとめる。
 
 1. ローカルブランチの head の PR を GitHub から 1 回のクエリで読み、消すかを決める（`sweep_decide.verdict`）。
-   PR の無い `ndf run` のブランチ（`tracker.run_issue`）は Issue の状態も 1 回のクエリで読み、閉じていれば消す（#6751）。
+   `ndf run` のブランチ（`tracker.run_issue`）は Issue の状態も 1 回のクエリで読み、閉じたと確かめられなければ PR がマージ済みでも残す（#7857）。
+   閉じていれば PR が無くても消す（#6751）。
    メインディレクトリが checkout しているブランチ・リモートの既定ブランチ・今の位置の worktree のブランチは見ない。
    実行中の `ndf run` のブランチは、同じ名前のマージ済みの PR があっても残す（呼び手が渡す `in_use`。#5981）。
    ブランチ戦略の設定が読めれば、ベースブランチ・本番ブランチと、本番に含まれる前のスプリントブランチも残す（`merged.keep_reason`）
@@ -171,17 +172,17 @@ def _drop_review_logs(main_dir: Path, hub: PullReader, rec: merged.Record) -> No
 
 def _branch_pulls(
     main: Git, main_dir: Path, hub: PullReader, cwd: Path, remote: str, closed: Optional[Callable[[Iterable[int]], set[int]]]
-) -> list[tuple[str, list[Pull], bool]]:
-    """見るブランチ（`_protected` を除く）ごとの、head の PR（ほかのリポジトリからのものを除く）と、PR の無い `ndf run` のブランチの
-    Issue が閉じているか。"""
+) -> list[tuple[str, list[Pull], Optional[bool]]]:
+    """見るブランチ（`_protected` を除く）ごとの、head の PR（ほかのリポジトリからのものを除く）と、`ndf run` のブランチの Issue が
+    閉じているか（ほかのブランチは None）。"""
     skip = _protected(main, main_dir, cwd, remote)
     names = [b for b in main.run("for-each-ref", "--format=%(refname:short)", "refs/heads").split() if b not in skip]
-    found = hub.pulls_by_head(names) if names else {}
-    issues = {b: n for b in names if not found[b] and (n := tracker.run_issue(b, main_dir)) is not None}
+    found = {b: [p for p in pulls if not p.cross_repository] for b, pulls in hub.pulls_by_head(names).items()} if names else {}
+    issues = {b: n for b in names if (n := tracker.run_issue(b, main_dir)) is not None}
     if closed is None and tracker.kind_of(main_dir) != tracker.REDMINE:  # チケットの番号で、別物の GitHub の Issue を読まない（#7045）
         closed = closed_on_github(hub)
     shut = closed(issues.values()) if issues and closed is not None else set()
-    return [(b, [p for p in found[b] if not p.cross_repository], issues.get(b) in shut) for b in names]
+    return [(b, found[b], issues[b] in shut if b in issues else None) for b in names]
 
 
 def sweep(

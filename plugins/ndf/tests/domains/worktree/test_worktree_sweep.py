@@ -114,6 +114,8 @@ def test_判断は_PR_の状態と閉じた日数で決まる() -> None:
     assert sweep_decide.verdict([state("closed", False, _closed(14))], NOW) == sweep_decide.CLOSED
     assert sweep_decide.verdict([state("closed", False, _closed(13))], NOW) == sweep_decide.RECENT
     assert sweep_decide.verdict([state("closed", False, "")], NOW) == sweep_decide.RECENT
+    assert sweep_decide.verdict([state("closed", True)], NOW, issue_closed=False) == sweep_decide.ISSUE_OPEN
+    assert sweep_decide.verdict([state("closed", True)], NOW, issue_closed=True) == sweep_decide.MERGED
 
 
 def test_閉じた_PR_の_cross_review_の記録を消し_開いている_PR_の分は残す(main_repo: Path) -> None:
@@ -157,6 +159,26 @@ def test_Issue_が閉じて_PR_の無い作業場所を消し_未保存の変更
     assert sorted(kept) == [9, 10]  # 開いた Issue と Issue のブランチでないものは知らせない
     assert "未コミットの変更" in kept[9]["reason"] and kept[9]["worktrees"] == [str(dirty)]
     assert "push していないコミット" in kept[10]["reason"]
+
+
+def test_開いた_Issue_の作業場所は_同じ名前のブランチの前の_PR_が済んでいても消さず_知らせもしない(
+    main_repo: Path, run_git: Callable
+) -> None:
+    """設計の PR がマージされた後も Issue は続く。消すのは Issue が閉じてから（#7857）。"""
+    trees = {n: _pushed(main_repo, run_git, f"run/{n}") for n in (7, 8, 9, 10, 11, 12)}
+    (trees[8][0] / "run-8.txt").write_text("直しかけの設計", encoding="utf-8")
+    (trees[12][0] / "run-12.txt").write_text("閉じた後に残った変更", encoding="utf-8")
+    (trees[9][0] / "more.txt").write_text("y", encoding="utf-8")
+    run_git(trees[9][0], "add", "-A")
+    run_git(trees[9][0], "commit", "-q", "-m", "push していない")
+    run_git(main_repo, "fetch", "-q", "origin")
+    by_head = {f"run/{n}": [_pull(n + 100, f"run/{n}", head, n != 10, _closed(20))] for n, (_, head) in trees.items()}
+    hub = FakeHub(by_head, issues={7: "OPEN", 8: "OPEN", 9: "OPEN", 10: "OPEN", 11: "CLOSED", 12: "CLOSED"})
+
+    rec = sweep.sweep(main_repo, hub, _idle, now=NOW)
+
+    assert [n for n, (tree, _) in trees.items() if tree.exists()] == [7, 8, 9, 10, 12]
+    assert [i["issue"] for i in sweep.kept_issue_items(rec)] == [12]  # 頼むのは閉じた Issue のものだけ
 
 
 # NOTE: 現状固定。`_remove_branch` の構造を直す前に、worktree を外せずにブランチを残す項目の中身（理由の文・Issue の添え方）を固定する。
