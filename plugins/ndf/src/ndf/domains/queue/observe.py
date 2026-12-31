@@ -70,6 +70,7 @@ from ndf.domains.ask import files, intake, verify
 from ndf.domains.queue import (
     admission,
     answers,
+    comparisons,
     debt_first,
     decisions,
     design_moves,
@@ -122,6 +123,7 @@ from ndf.domains.queue.shape import (
     BUSY,
     CHECK_MISSING,
     CI_WAITING,
+    COMPARISONS,
     CONTINUES,
     CUT,
     CUT_OFF,
@@ -176,7 +178,7 @@ from ndf.domains.queue.shape import (
     unapproved_issues,
     waiting_issues,
 )
-from ndf.domains.run import claims, flow, halt, on_github, queue_slot, record, report, talks, transfers
+from ndf.domains.run import ab_decide, claims, flow, halt, on_github, queue_slot, record, report, talks, transfers
 from ndf.domains.settings import scopes
 
 if TYPE_CHECKING:
@@ -873,7 +875,12 @@ def observe_repo(world: World, main: str, entry: dict[str, Any], pause: Optional
     _tidy(world, main, entry)
     entry[TALK_CALLS] = talks.swept(entry[TALK_CALLS])  # 残す期間を過ぎた判断の会話の記録を消す（#6565）
     with _keep_previous("A/B テストの群の集計を読めない"):
-        entry[AB_STOPS] = world.ab_stops(main)  # 途中でやめた群（知らせに出す。#6567）
+        rows = world.run_rows(main)
+        entry[AB_STOPS] = ab_decide.stops(rows)  # 途中でやめた群（知らせに出す。#6567）
+        entry[COMPARISONS] = {**entry[COMPARISONS], comparisons.RUN: comparisons.run_counts(rows)}
+    with _keep_previous("判断の比べ方の記録を数えられない"):
+        judged = world.judge_counts(main, entry[COMPARISONS].get(comparisons.JUDGE))
+        entry[COMPARISONS] = {**entry[COMPARISONS], comparisons.JUDGE: judged}
     release_end.observe_release(world, main, entry)
     _recheck_busy_release(world, main, entry)
     _drop_moved_approval(world, main, entry)

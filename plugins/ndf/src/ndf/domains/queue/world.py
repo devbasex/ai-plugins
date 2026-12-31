@@ -64,7 +64,7 @@ from ndf.domains.queue.shape import (
 from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
 from ndf.domains.run import (
-    ab_decide, children, debt, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot,
+    children, debt, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot,
     report, skill_files, start_conditions, stop, stops, strays, talk_form_decide, tmp_sweep, trackers, upgrade,
 )  # fmt: skip
 from ndf.domains.run.issues import GitHubIssues
@@ -661,9 +661,13 @@ class World(
         looked = self.issue_contents(main, told - set(open_pulls.planned(entry)))
         return admission_rows.hide_waiting(materials, entry, {n: row for n, row in looked.items() if row is not None})
 
-    def ab_stops(self, main: str) -> list[dict[str, str]]:
-        """A/B テストで途中でやめた群と理由（`ndf run --report` と同じ行から `ab_decide.stops` が判定する。#6567）。"""
-        return ab_decide.stops(outcome.recorded_rows(self._run_folder(main)))
+    def run_rows(self, main: str) -> list[dict[str, Any]]:
+        """`ndf run` の記録の集計の行（`ndf run --report` と同じ行）。A/B テストの途中でやめる群（#6567）と群ごとの数（#7865）を数える。"""
+        return outcome.recorded_rows(self._run_folder(main))
+
+    def judge_counts(self, main: str, kept: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+        """判断の比べ方で比べた数。前に数えた値 `kept` に、記録の増えた分だけを足す（#7865）。"""
+        return judge_compare.count_more(main, kept)
 
     def judge(
         self, main: str, materials: Mapping[str, Any], prior: Optional[Mapping[str, Any]] = None

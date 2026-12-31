@@ -41,6 +41,9 @@ UNRECEIVED = "unreceived"
 # 理由は指示 ID の `:` で切れて「…が 300 秒で指示 supervisor」と残る（`judge_compare._keep_call`）
 OLD_UNRECEIVED = re.compile(r"が [\d.]+ 秒で指示 |が時間の上限までに指示を受けられる状態にならない")
 
+# 比べた判断を数えるのに使う、呼び出しの記録の項目
+COUNTED_BY = ("judgment", "arm", "error", UNRECEIVED)
+
 
 class Estimate(NamedTuple):
     """対の差の推定: 使った対の数・差の平均・信頼限界の下と上（対が少なければ None）。"""
@@ -77,6 +80,31 @@ def compared(rows: Sequence[Mapping[str, Any]]) -> dict[str, dict[str, Mapping[s
     left_out = unreceived(rows)
     return {
         j: arms for j, arms in by_judgment(rows).items() if set(arms) == set(FORMS) and arms[FRESH]["error"] is None and j not in left_out
+    }
+
+
+def add_counts(kept: Optional[Mapping[str, Any]], rows: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    """前に数えた値 `kept` に、その後に増えた記録 `rows` を足した、比べた判断の数と、比べる形ごとの数・失敗の数（#7865）。
+
+    記録がそろわない判断の行は、数えるのに使う項目だけを `pending` に残し、次に増えた分と合わせて数える。"""
+    before = {"done": 0, "arms": {arm: {"count": 0, "failed": 0} for arm in FORMS}, "pending": []} if kept is None else kept
+    waiting = [*before["pending"], *rows]
+    found = compared(waiting)
+    return {
+        "done": before["done"] + len(found),
+        "arms": {
+            arm: {
+                "count": had["count"] + len(found),
+                "failed": had["failed"] + sum(arms[arm]["error"] is not None for arms in found.values()),
+            }
+            for arm, had in before["arms"].items()
+        },
+        "pending": [
+            {k: r[k] for k in COUNTED_BY if k in r}
+            for arms in by_judgment(waiting).values()
+            if set(arms) != set(FORMS)
+            for r in arms.values()
+        ],
     }
 
 
