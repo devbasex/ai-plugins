@@ -15,6 +15,7 @@ from ndf.domains.release import version_decide
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run import outcome
 from ndf.domains.run import release as run_release
+from ndf.domains.run import release_approval
 from ndf.domains.run import release_ci
 
 from . import test_run_release
@@ -366,7 +367,7 @@ def test_7451_急ぎの直しを取り下げると_ブランチも消す(stable:
     _asked(stable, hotfix=[8])
     gone: list[tuple[str, str]] = []
     monkeypatch.setattr(stable.hub, "rest", lambda method, path, payload=None: gone.append((method, path)) or {})
-    run_release.withdraw(stable.hub, places.resolve("ndf-run", stable.work), "")
+    release_approval.withdraw(stable.hub, places.resolve("ndf-run", stable.work), "")
     assert gone == [("DELETE", f"/repos/o/r/git/refs/heads/{BRANCH}")]
 
 

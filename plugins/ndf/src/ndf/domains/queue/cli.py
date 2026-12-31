@@ -144,7 +144,7 @@ from ndf.domains.queue import (
 )
 from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION, issue_name
 from ndf.domains.relay import queue_window, signals
-from ndf.domains.run import detach, flow, record, release, spend, status_signal
+from ndf.domains.run import detach, flow, record, release_held, spend, status_signal
 from ndf.domains.settings import write
 
 if TYPE_CHECKING:
@@ -612,7 +612,7 @@ def _refused_approval(main: Path, entry: dict[str, Any], args: argparse.Namespac
         return None
     if not args.guardian or window_kind.ai_session(os.environ):
         return result.stopped(TOOL, "refused", f"{name} の承認を記録しない: {kids.GUARDIAN_ONLY}")
-    if not release.keep_guardian_approval(main, args.head):
+    if not release_held.keep_guardian_approval(main, args.head):
         return result.stopped(TOOL, "precondition", f"{name} への回答を記録しない: 承認を待つ記録の先頭が {args.head} と違う")
     return None
 

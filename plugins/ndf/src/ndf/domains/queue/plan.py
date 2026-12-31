@@ -274,7 +274,14 @@ def forget_cycles(folder: Path, n: int, kept: Optional[int] = None) -> list[str]
 def _publish(state: Mapping[str, Any]) -> None:
     """今の計画を周のイベントへ書き、見える状態が変わっていれば状態の合図を置く（#7710）。"""
     durable_calls.set_event(record.EVENT, dict(state))
+    _guard_releases(state)
     status_signal.tell_change(status_signal.PLAN, _ctx["folder"], state)
+
+
+def _guard_releases(state: Mapping[str, Any]) -> None:
+    """承認を受けた版上げと衝突する PR のマージを、次の読み取りを待たずに止める（`answers.guard_release`。#7754）。"""
+    for main, entry in state["repos"].items():
+        answers.guard_release(_ctx["world"], main, entry)
 
 
 def _absorb_decided(entry: dict[str, Any], message: Mapping[str, Any]) -> None:
@@ -341,6 +348,17 @@ def _absorb(state: dict[str, Any], message: Any) -> None:
         operations.recall(entry, wish_runs.run_numbers(str(message["text"])))
 
 
+def _absorb_resting(state: dict[str, Any], message: Any) -> None:
+    """休む間に読んだメッセージを計画へ書き、次の読み取りが長引く間も、受け取った回答を状態に出す（#7772）。
+
+    `_publish` は版上げと衝突する PR のマージも止める。計画のイベントを書かない前の形の周でも、止める方は行う（#7754）。"""
+    _absorb(state, message)
+    if durable_calls.patched(PUBLISH_READ):
+        _publish(state)
+    else:
+        _guard_releases(state)
+
+
 def _start_reason(entry: Mapping[str, Any], number: int, kind: str) -> Any:
     """起動 `kind` に添える値: 却下の理由・版上げのバージョン種別・棚卸しの起点・課題発見がほかの計画と共有する記録のコミット・計画で流す PR であること。無ければ None。"""
     if kind == REJECT:
@@ -377,9 +395,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
             break
         got = durable.recv(TOPIC, limits.value(LIMIT, "interval"))
         if got is not None:
-            _absorb(state, got)
-            if durable_calls.patched(PUBLISH_READ):  # 次の読み取りが長引く間も、受け取った回答を状態に出す（#7772）
-                _publish(state)
+            _absorb_resting(state, got)
     with _giving_slots(state):  # 判断は AI を呼んで長引くので、スロットを求めた ndf run を待たせない（#7000）
         for main, seen in looked["repos"].items():
             if seen["due"]:

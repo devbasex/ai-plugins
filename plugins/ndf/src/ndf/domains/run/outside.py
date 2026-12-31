@@ -19,7 +19,8 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf import process_group
-from ndf.adapters import ci, github, github_create, github_merge
+from ndf.adapters import ci, github, github_create, github_merge, github_queue
+from ndf.adapters.git import Git
 from ndf.contracts import limits
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.hooks import out_of_scope
@@ -38,6 +39,7 @@ from ndf.domains.run import (
     on_github,
     pulse,
     record,
+    release_hold,
     skill_files,
     start_conditions,
     stops,
@@ -530,7 +532,7 @@ class Outside:
         マージすると断られるので、PR の HEAD が `head` になるまで読み直す。レビューの承認が足りなければ `on_github.ReviewMissing`。
         必須のチェックが待機か実行中で断られたら、`seconds` まで待って送り直し、待つ間の理由を Issue の行へ残す（`check_waits`。#6822）。
         待つ前と、CI を待つ間・送り直しを待つ間に読み直すたびに、PR がマージ先と衝突していれば `Behind`（#6947）。
-        マージを送る直前のたびに、今の工程の Issue を照らす（`confirm_merge`。#7595）。
+        マージを送る直前のたびに、今の工程の Issue と、承認済みの版上げのための止めを照らす（`_before_send`。#7595・#7754）。
         """
         hub = self._hub()
         pull = self._ready(hub, pr, head, seconds, interval)
@@ -542,7 +544,7 @@ class Outside:
             self._await_checks(hub, pull, checks, seconds)
             place = children.issue_place()
             tell = check_waits.teller(*place) if place is not None else None
-            before = partial(self.confirm_merge, place[1], pr) if place is not None else lambda: None
+            before = partial(self._before_send, place, pull) if place is not None else lambda: None
             hooks = on_github.Hooks(tell, _conflict_watch(hub, pr), before)
             outcome = on_github.send_merge(hub, pull, method, seconds, hooks)
             if outcome.behind or outcome.kind == "base_conflict":
@@ -552,6 +554,11 @@ class Outside:
         queued = record.now()
         self._await_queue(hub, pr, seconds, interval)
         return queued
+
+    def _before_send(self, place: tuple[Path, int], pull: github.Pull) -> None:
+        """マージを送る直前に、Issue（`confirm_merge`）と、承認済みの版上げのための止め（`release_hold.Held`。#7754）を確かめる。"""
+        self.confirm_merge(place[1], pull.number)
+        release_hold.refuse_held(*place, Git(self.main), pull)
 
     def can_merge(self, pr: int, head: str, checks: Sequence[str], repaired: bool) -> bool:
         """PR の先頭 `head` がマージ先と衝突せず、必須のチェックが通っているか。待たずに今の状態だけを読む（#6820）。
@@ -674,16 +681,23 @@ class Outside:
             raise Failed(f"#{pull.number} の CI が終わらない: {', '.join([*reading.running, *reading.queued, *reading.missing])}")
 
     def _await_queue(self, hub: github.GitHub, pr: int, seconds: float, interval: float) -> None:
-        """PR がマージされるまで待つ。merge queue から外されたら `Failed`。"""
+        """PR がマージされるまで待つ。merge queue から外されたら `Failed`。待つ間に、衝突する版上げが承認されたら、キューから外して
+        `release_hold.Held`（#7754）。"""
+        issue = children.issue_place()
         deadline = time.monotonic() + seconds
         while time.monotonic() < deadline:
             place = hub.merge_queue_place(pr)  # PR より先に読む（間にマージされても、外れたと読み違えない）
-            if hub.pull(pr).merged:
+            now = hub.pull(pr)
+            if now.merged:
                 return
             if place is None:
                 urls = self._queue_failures(hub, pr)  # 落ちた実行が無ければ、コードの失敗ではないので積み直す（#6068）
                 log = "\n".join([f"{QUEUE_FALLEN} #{pr} が外れた。落ちた実行（gh run view <URL> --log-failed で読める）:", *urls])
                 raise Failed(f"#{pr} が merge queue から外れた", log, transient=not urls)
+            if issue is not None:
+                held = release_hold.pull_wait(*issue, Git(self.main), now)
+                if held is not None and github_queue.leave_queue(hub, pr):
+                    raise release_hold.Held(held)
             pulse.seen(("queue", place))  # キューの中の位置と状態が変われば動いている（#6211）
             time.sleep(interval)
         raise Failed(f"#{pr} が merge queue で {seconds:g} 秒のうちにマージされない")

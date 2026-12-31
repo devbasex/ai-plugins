@@ -169,9 +169,21 @@ def test_本人だけが編集したコメントは_今の文を渡す() -> None
 @pytest.mark.parametrize("desk", [Desk(comment(HINT), fault=GitHubError("落ちている")), Desk(comment(HINT), me=None)])
 def test_コメントを読めなくても_渡さずに知らせて最後まで進む(repo: Path, desk: Desk, capsys: pytest.CaptureFixture[str]) -> None:
     outside = Commented(repo, desk)
-    assert drive(repo, outside)["status"] == "done"
+    data = drive(repo, outside)
+    assert (data["status"], data[issue_comments.COMMENTS_LEFT]) == ("done", issue_comments.UNCOUNTED)
     assert HINT not in outside.prompts[0] and "読めなかった" in outside.prompts[0]
     assert "Issue のコメントを読めなかった" in capsys.readouterr().err
+
+
+def test_渡していないコメントの件数を記録に残し_無くなれば空に戻す(repo: Path) -> None:
+    desk = Desk(comment(EVIL, OTHER))
+    job = flow.Job(7, repo, repo, Commented(repo, desk), {})
+    step = {"prompt": "build.md"}
+    job.prompt(step, **dict.fromkeys(_BUILD_VALUES, ""))
+    assert job.data[issue_comments.COMMENTS_LEFT] == "ほかの人が書いたか編集したもの 1 件"
+    desk.comments.clear()
+    job.prompt(step, **dict.fromkeys(_BUILD_VALUES, ""))
+    assert job.data[issue_comments.COMMENTS_LEFT] == ""
 
 
 def test_渡せないコメントからの引用の行だけを省く() -> None:

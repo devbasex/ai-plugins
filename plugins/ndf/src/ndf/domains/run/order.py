@@ -40,9 +40,7 @@ CI・検査の失敗を直す間は押さえに `fixing` を付けて順番を�
 
 from __future__ import annotations
 
-import json
 import os
-import socket
 import time
 from collections import Counter
 from collections.abc import Callable, Sequence
@@ -58,14 +56,14 @@ from ndf.adapters.git import Git, GitError
 from ndf.core import tracker
 from ndf.core.json_files import read_json, write_json
 from ndf.domains.run import check_waits, halt, lock, outage, pulse, queue_slot, record, regenerate, test_waits
+from ndf.domains.run.merge_hold import BASE_HOLD, base_hold, fixes_base, hold_owner, owner_lives
 from ndf.domains.run.flow import RELAUNCHED, RUNNING, WAITING, Job, approved, check_version, now
 
-# デフォルトブランチの CI が落ちている間の、マージを止める求め（記録の保存先の中）
-BASE_HOLD = "merge-hold.json"
 # 列の先頭へ移した時刻のフォルダ（記録の保存先の中）と、その時刻（`time.time`）を持つ押さえのキー（#6790）
 FIRST, FRONT = "merge-first", "front"
-# 記録の `waiting` の `kind`: 先の PR のマージを待つ・デフォルトブランチの CI の直しを待つ・先の PR が衝突を解き終えるのを待つ（#6969）
-TURN, BASE, RESOLVE = "turn", "base", "resolve"
+# 記録の `waiting` の `kind`: 先の PR のマージを待つ・デフォルトブランチの CI の直しを待つ・先の PR が衝突を解き終えるのを待つ（#6969）・
+# 承認済みの版上げのマージを待つ（#7754）
+TURN, BASE, RESOLVE, RELEASE = "turn", "base", "resolve", "release"
 # 押さえのキー: その Issue が順番を待っている相手の番号（#6812）
 WAITING_FOR = "waiting_for"
 # 押さえのキー: 順番を待ち終えてマージを始めた・CI か検査の失敗を直している・AI が衝突を解いている・その失敗を直して戻った・
@@ -258,7 +256,7 @@ def _in_force(data: Mapping[str, Any]) -> bool:
     """押さえが効いているか: 進行中でプロセスが生きているか、マージの承認が済んだ後に待っている（却下の後の待ちは効かない）。"""
     if data.get("status") == WAITING:
         return approved(data)
-    return data.get("status") == RUNNING and _alive(data["hold"])
+    return data.get("status") == RUNNING and owner_lives(data["hold"])
 
 
 def ahead(job: Job, files: Sequence[str]) -> list[int]:
@@ -387,7 +385,7 @@ def wait_turn(
     skipped: set[int] = set()  # 上限を過ぎて追い越した、止まっている相手
     turn = Turn.MINE
     try:
-        while not _fixes_base(job):
+        while not fixes_base(job.folder, job.number):
             claims = _claims_before(job, files)
             leaving = _passed(job, claims, reads) | _clear_of(job, claims, overtaking.apart, told_apart)
             if time.monotonic() >= deadline:
@@ -476,7 +474,7 @@ def waiting_text(waiting: Mapping[str, Any], at: datetime, shown: Callable[[int]
         return f"{_SLOT_TEXT[waiting.get(queue_slot.ROOM)]}（{spent}）"
     if waiting["kind"] == check_waits.KIND:  # マージを断った必須のチェックが終わるのを待っている（#6822）
         return f"{waiting['reason']}（{spent}）"
-    if waiting["kind"] == outage.KIND:  # 管理先か AI の API に接続できない（#7640）
+    if waiting["kind"] in (outage.KIND, RELEASE):  # 管理先か AI の API に接続できない（#7640）・承認済みの版上げを待つ（#7754）
         return f"{waiting['reason']}（{spent}）"
     fixer = f"{_issue_list(waiting['issues'], shown)} が直すのを" if waiting["issues"] else "直るのを"
     return f"{waiting['reason']} → {fixer}待っている（{spent}）"
@@ -487,59 +485,51 @@ def waiting_text(waiting: Mapping[str, Any], at: datetime, shown: Callable[[int]
 
 def hold_merges(folder: Path, fix: Optional[int], reason: str) -> None:
     """直す Issue `fix` のほかのマージを止める求めを書く（書いたこのプロセスが生きている間だけ効く）。"""
-    pid = os.getpid()
-    owner = {"pid": pid, "start": process_start.recorded_start(pid), "host": socket.gethostname(), "machine": lock.machine()}
-    write_json(folder / BASE_HOLD, {**owner, "fix": fix, "reason": reason})
+    write_json(folder / BASE_HOLD, {**hold_owner(), "fix": fix, "reason": reason})
 
 
 def lift_merges(folder: Path) -> None:
     (folder / BASE_HOLD).unlink(missing_ok=True)
 
 
-def _base_hold(folder: Path) -> Optional[dict[str, Any]]:
-    """効いている止める求め。無いか、書いたプロセスが死んでいれば None（求めは置き換えで書くので、書きかけを読まない）。"""
-    path = folder / BASE_HOLD
-    held = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
-    if held is None:
-        return None
-    if held.get("host") != socket.gethostname():  # 同じマシンの別のホストは作り直す前のコンテナで、書いたプロセスはもう無い
-        return held if held.get("machine") != lock.machine() else None
-    return held if _alive(held) else None
-
-
-def _alive(owner: dict[str, Any]) -> bool:
-    """記録の pid と開始時刻のプロセスが動いているかもしれないか。pid が別のプロセスに使い回されていれば偽。"""
-    return process_start.still_running(int(owner["pid"]), owner.get("start")) is not False
-
-
-def _fixes_base(job: Job) -> bool:
-    """落ちているデフォルトブランチの CI を直す Issue か。"""
-    held = _base_hold(job.folder)
-    return held is not None and held["fix"] == job.number
-
-
 def merges_held(folder: Path, number: int) -> Optional[str]:
     """Issue `number` のマージを止める理由。止めなければ None。"""
-    held = _base_hold(folder)
+    held = base_hold(folder)
     if held is None or held["fix"] == number:
         return None
     return str(held["reason"])
 
 
-def wait_base(job: Job, interval: float, merged: Callable[[], bool] = _never_merged) -> bool:
+def _never_held() -> Optional[str]:
+    """版上げのための止めを読まない待ち。"""
+    return None
+
+
+def _held_waiting(job: Job, release: Callable[[], Optional[str]]) -> Optional[dict[str, Any]]:
+    """マージを止める求めがあれば、記録の `waiting` に書く待ち（待ち始めた時刻を除く）。無ければ None。"""
+    reason = merges_held(job.folder, job.number)
+    if reason is None:
+        reason = release()
+        return None if reason is None else {"kind": RELEASE, "issues": [], "reason": reason}
+    held = base_hold(job.folder)  # 直す Issue の無い求め（`fix` が None）もある
+    return {"kind": BASE, "issues": [held["fix"]] if held is not None and held["fix"] is not None else [], "reason": reason}
+
+
+def wait_base(
+    job: Job, interval: float, merged: Callable[[], bool] = _never_merged, release: Callable[[], Optional[str]] = _never_held
+) -> bool:
     """マージを止める求めが消えるまで待つ。上限で進まない。待つ間も `ndf run --stop` の求めで止まる。
+    `release` は、承認済みの版上げのためにマージを止める理由（無ければ None。`release_hold`。#7754）。
     待つ間に自分の PR がマージされたら（`merged`）、待つのをやめて真を返す。"""
     told, since = None, now()
     try:
-        while (reason := merges_held(job.folder, job.number)) is not None:
+        while (waiting := _held_waiting(job, release)) is not None:
             if _merged_outside(job, merged):
                 return True
-            if reason != told:
-                job.say(f"{reason} → マージを止めて待つ")
-                held = _base_hold(job.folder)  # 直す Issue の無い求め（`fix` が None）もある
-                fixer = [held["fix"]] if held is not None and held["fix"] is not None else []
-                job.save(waiting={"kind": BASE, "issues": fixer, "since": since, "reason": reason})
-                told = reason
+            if waiting != told:
+                job.say(f"{waiting['reason']} → マージを止めて待つ")
+                job.save(waiting={**waiting, "since": since})
+                told = waiting
             pulse.seen(time.monotonic())
             time.sleep(interval)
     finally:

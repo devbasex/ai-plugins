@@ -13,7 +13,7 @@ from ndf.core import places
 from ndf.domains.ask import kids
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import shape, status
-from ndf.domains.run import release
+from ndf.domains.run import release_held
 
 HEAD = "0123456789abcdef0123456789abcdef01234567"
 PULL = "https://github.com/o/r/pull/9"
@@ -75,7 +75,7 @@ def test_子どものセッションでは_リリースの承認を見守る人�
     """見守る人の承認は、承認を待つ版上げの記録に残る（#7510）。"""
     Proofs(tmp_path / "approvals", monkeypatch)
     monkeypatch.setenv("NDF_KIDS_STAGE", "g3")
-    record = places.prepare("ndf-run", tmp_path) / release.APPROVAL_FILE
+    record = places.prepare("ndf-run", tmp_path) / release_held.APPROVAL_FILE
     record.write_text(json.dumps({"pr": 9, "head": HEAD, "approved": False}), encoding="utf-8")
     approve = ["--approve", "release", "--head", HEAD]
     assert queue_cli.main(approve) != 0
@@ -135,7 +135,7 @@ def test_送らない承認の回答は_今の種類と理由で断る(
     Proofs(tmp_path / "approvals", monkeypatch)
     for name, value in env.items():
         monkeypatch.setenv(name, value)
-    record = places.prepare("ndf-run", tmp_path) / release.APPROVAL_FILE
+    record = places.prepare("ndf-run", tmp_path) / release_held.APPROVAL_FILE
     record.write_text(json.dumps({"pr": 9, "head": "e" * 40, "approved": False}), encoding="utf-8")
     assert queue_cli.main(argv) != 0
     cause = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["cause"]

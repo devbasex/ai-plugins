@@ -380,6 +380,15 @@
       },
       {
         "paths": [
+          "README.md",
+          "plugins/ndf/README.md"
+        ],
+        "tests": [
+          "scripts/tests/test_skill_count_merges_with_version.py"
+        ]
+      },
+      {
+        "paths": [
           "docs/glossary.md",
           "docs/glossary/glossary.json",
           "plugins/ndf/README.md",

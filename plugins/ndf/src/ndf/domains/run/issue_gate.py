@@ -41,6 +41,7 @@ from ndf.domains.run import (
     issue_approval,
     issue_check,
     issue_comment_admission,
+    issue_comments,
     issue_guard,
     issue_pull_note,
     issue_trail,
@@ -233,7 +234,9 @@ class Gate:
             left = issue_comment_admission.count_withheld(desk, job.number, (base.title, base.body), self._comment_checks())
         except FAILURES as exc:
             job.say(f"渡していないコメントの件数を読めない: {exc}")
-            left = "件数を読めなかった"
+            left = issue_comments.UNCOUNTED
+        if changed := issue_comments.changed_left(job.data, left):
+            job.save(**changed)
         checks = job.data[ISSUE_CHECKS] if ISSUE_CHECKS in job.data else {}
         requests = checks[issue_admission.ADOPTED_AS] if issue_admission.ADOPTED_AS in checks else {}
         return issue_pull_note.note_text(base, requests, _kept_rows(job, ADOPTED_COMMENTS), left)
