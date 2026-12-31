@@ -92,7 +92,7 @@ def _file_debt(run: Run, filed: trackers.Tracker, version: str, text: str, until
     """負債のリファクタリングの Issue の URL。同じユニットの版上げの題か巡回の題の開いた Issue があれば起票せず、題と本文を最新の測定で
     書き直し、測りの差をコメントに残す。`ndf run` が流している最中の Issue なら、書き直さずにコメントだけ足す。無ければ起票する（#6534・#6685）。"""
     title = debt.TITLE.format(unit=run.unit.name, version=version)
-    row = debt.latest_open(filed.open_rows(), run.unit.name)
+    row = debt.latest_open((row for row in filed.open_rows() if filed.is_mine(row)), run.unit.name)
     if row is None:
         return filed.file(title, text, gather.committed_at(run.git, until))
     return debt.rewrite_open(filed, row, debt.Rewrite(title, text), debt.running_by_lock(run.git, run.remote))

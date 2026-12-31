@@ -20,7 +20,6 @@ GitHub にあって Redmine に無い概念の写し方（#5418 の決定 14 と
 | 起票の本文の `## 着手の条件` | NDF のまとまりの同じ章 | 対応先。NDF が後から書き換える章なので、人の文に置かない |
 | 待つ相手が始まったか（`ndf: running` のラベル・閉じる PR） | なし | 対応先なし。閉じたかだけを読む（流している最中かは計画とロックで見る） |
 | 担当者（`assignees`） | 担当者（`assigned_to`。1 人） | 対応先。本人を付けるのは、担当者がいないときだけ（#7115）。グループの担当は、本人の担当とみなさない |
-| `ndf: go`（作成者の絞り） | なし | 対応先なし。チケットを書けるのはプロジェクトのメンバーだけなので、作成者で絞らない |
 | リポジトリの Issue の一覧 | 設定のプロジェクトのうち、抽出条件（`issues.redmine.filter`）に当たるチケット（#7178） | 対応先。番号の名指しと待つ相手は、条件の外でも読む |
 | closing keywords（`Closes #<番号>`） | なし | 対応先なし。PR の本文は `Refs #R<番号>` にし、マージの後に `close` で閉じる |
 """
@@ -207,6 +206,9 @@ class RedmineIssues(ReusedFiling):
         return [] if leftover.read_note(body) is not None else referenced_numbers(body, self.referenced)
 
     # --- 書き込み ---
+
+    def _writer_id(self) -> Optional[int]:
+        return self.my_id()
 
     def _updated_since(self, after: str) -> Iterable[dict[str, Any]]:
         """探すのは抽出条件で絞らない（条件の外の同じ題は `_usable` が知らせる。#7178）。"""

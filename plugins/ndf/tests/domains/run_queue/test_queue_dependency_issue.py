@@ -12,7 +12,6 @@ import httpx
 import pytest
 from ndf.adapters import github
 from ndf.adapters.git import Git
-from ndf.domains.queue import authors
 from ndf.domains.queue import dependency_issue as di
 from ndf.domains.queue.dependency_issue import HandOver, Outcome
 from ndf.domains.queue.dependency_judge import Change, Decision, Judged
@@ -115,8 +114,7 @@ def _commit(main: Path, files: dict[str, str]) -> None:
 
 
 def _place(repo: Git, hub: Hub) -> di.Place:
-    limits = {"authors": "auto", "go_label": "ndf: go"}
-    return di.Place(GitHubIssues.of(hub), repo, repo.run("rev-parse", "HEAD").strip(), authors.reusable(hub, limits))
+    return di.Place(GitHubIssues.of(hub), repo, repo.run("rev-parse", "HEAD").strip())
 
 
 def _newer(version: str) -> Judged:

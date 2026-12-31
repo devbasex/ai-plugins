@@ -243,7 +243,7 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `bump_undistributed` | boolean | `false` | — | 任意 | リリース対象に関わらない変化だけのバージョンの単位もバージョンを上げるか |
 | `debt` | object | — | — | 任意 | ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と量（#5800）。どれかの量を超えたらリファクタリングの Issue を 1 件起票する。ndf supervisor の巡回と全体の測り（#6153）も同じ値を使う。書かないキーは default |
-| `queue` | object | — | — | 任意 | ndf supervisor が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・キューが空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、ci_time_ratio は CI のジョブの所要時間を知らせる上限の割合（#6484）、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label は流してよい Issue の作成者（#6000・#6134）。既定は仮の値で、実績を見て決め直す。書かないキーは default |
+| `queue` | object | — | — | 任意 | ndf supervisor が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・キューが空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、ci_time_ratio は CI のジョブの所要時間を知らせる上限の割合（#6484）、patch_interval_hours は自動の PATCH の最短の間隔（#6076）。既定は仮の値で、実績を見て決め直す。書かないキーは default |
 | `steps` | array of object | — | — | 任意 | コマンドの並び。書いた順に実行し、最初に落ちたコマンドで止める。無ければ手順なし |
 | `undistributed` | array of string | — | — | 任意 | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表（contracts/domains/test-files.json）から作る既定へ足す |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
@@ -352,7 +352,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.stocktake_interval_seconds`（秒） | `604800` | 所有PC | 上書き | すぐ | リリースを持たないリポジトリで差分の棚卸しを流す間隔 |
 | `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |
 | `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue。範囲の中の Issue を ndf run が分けると、残りの Issue も範囲に入れる |
-| `queue.assignee` | `"me"` | 個人設定 | 上書き | すぐ | 計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope・release.queue.authors とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる |
+| `queue.assignee` | `"me"` | 個人設定 | 上書き | すぐ | 計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる |
 | `queue.dependencies` | `true` | 所有PC・リポジトリ・個人設定 | 上書き | すぐ | ndf supervisor が依存の更新を見るか。真なら、依存の種類（npm・Python・GitHub Actions・イメージ・サブリポジトリなど）ごとに、更新を受け持つのが Renovate・Dependabot か ndf supervisor かを、動いた記録から決めて状態に出す。CI で落ちた Renovate・Dependabot の PR は計画に入れて直す。サブリポジトリでは見ない |
 | `queue.sub_patrols` | — | リポジトリ | 上書き | すぐ | このリポジトリをメインとする、サブリポジトリごとの巡回。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。計画に入れたほかのリポジトリは、名前を書いていなくてもサブリポジトリになり、巡回は棚卸しと文書の巡回だけを行う。サブリポジトリは、必要な理由の行の無い Issue を流さず（人が名指しした Issue は流す）、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。独立したリポジトリは、自分の queue.sub_patrols に {} を書くと、ほかのメインに名前を書かれていない限り、サブリポジトリから外れる |
 | `verify.enabled` | `true` | 所有PC | 上書き | すぐ | ndf supervisor が確かめのサイクル（check: の行を確かめの Issue にまとめ、待機中のキューの順に ndf verify で流す）を回すか。偽なら確かめを流さず、check: の行は人の作業待ちに残る。確かめの Issue は通常の Issue と同じキューに並び、確かめのための別枠は持たない |

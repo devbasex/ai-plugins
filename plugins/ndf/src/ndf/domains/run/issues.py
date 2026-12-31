@@ -164,6 +164,15 @@ class ReusedFiling(ABC):
     @abstractmethod
     def create(self, title: str, text: str, labels: Sequence[str] = ()) -> dict[str, Any]: ...
 
+    @abstractmethod
+    def _writer_id(self) -> Optional[int]:
+        """この管理先で起票する利用者（本人）の ID。読めなければ None。"""
+
+    def is_mine(self, row: Mapping[str, Any]) -> bool:
+        """本人が作成した Issue の行か。起票の代わりに使い回してよいのは、本人のものだけである（#7752）。本人か作成した人を読めなければ偽。"""
+        me = self._writer_id()
+        return me is not None and row["user"] is not None and row["user"]["id"] == me
+
     def _usable(self, row: Mapping[str, Any]) -> bool:
         """同じ題の Issue `row` を、新しく作る代わりに使ってよいか。"""
         return True
@@ -176,10 +185,10 @@ class ReusedFiling(ABC):
         reusable: Callable[[dict[str, Any]], bool] = lambda _found: True,
         labels: Sequence[str] = (),
     ) -> str:
-        """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された Issue に同じ題で `reusable` なものがあれば作らずにその URL。
+        """`title` の Issue を作り、URL を返す。`after`（ISO 8601）より後に更新された、本人が作成した Issue に同じ題で `reusable` なものがあれば作らずにその URL。
         `labels` は作るときに付ける。"""
         for found in self._updated_since(after):
-            if found.get("title") == title and reusable(found) and self._usable(found):
+            if found.get("title") == title and self.is_mine(found) and reusable(found) and self._usable(found):
                 return str(found["html_url"])
         return str(self.create(title, text, labels)["html_url"])
 
@@ -279,6 +288,11 @@ class GitHubIssues(ReusedFiling):
         return closing_keyword_issues(body, self.repo)
 
     # --- 書き込み ---
+
+    def _writer_id(self) -> Optional[int]:
+        """token の利用者の ID。担当者になれないボットの token でも、自分の起票を見分ける（`my_id` は None を返す）。"""
+        found = self.hub.viewer().account_id
+        return found if found > 0 else None
 
     def _updated_since(self, after: str) -> Iterable[dict[str, Any]]:
         return self.hub.pages(f"/repos/{self.hub.repo}/issues", {"state": "all", "since": after})
@@ -539,7 +553,7 @@ class GitHubIssues(ReusedFiling):
         return str(self._raw(number)["updated_at"])
 
     def trust_source(self) -> Optional[github.GitHub]:
-        """作成者と書き込み権限を確かめる GitHub（`queue.authors`。#6000）。"""
+        """作成者と書き込み権限を確かめる GitHub。"""
         return self.hub
 
     def my_id(self) -> Optional[int]:

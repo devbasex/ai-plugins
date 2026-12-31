@@ -26,7 +26,7 @@ from ndf.adapters.git_untracked import tracked_files
 from ndf.contracts import limits, result
 from ndf.core import branch_strategy, json_files, json_pointer
 from ndf.core.converge.participants import READ_TOOLS
-from ndf.domains.queue import authors, base_span, debt_run, doc_catalog, doc_patrol_issue, release_run
+from ndf.domains.queue import base_span, debt_run, doc_catalog, doc_patrol_issue, release_run
 from ndf.domains.queue.doc_catalog import Catalog, Finding
 from ndf.domains.queue.scope import is_issue
 from ndf.domains.records import assembled
@@ -344,9 +344,8 @@ def _put_issue(look: Look, issues: trackers.Tracker, findings: Sequence[Finding]
     `ndf run` が流している最中の Issue は、もう本文を読んでいて足しても直らないので、使わない。"""
     if not findings:
         return None
-    usable = authors.reusable(issues.trust_source(), ndf_settings.load(look.main).queue)
     same = (r for r in issues.open_rows() if is_issue(r) and r["title"] == doc_patrol_issue.TITLE and not _is_running(r))
-    number = next((int(r["number"]) for r in same if usable(dict(r))), None)
+    number = next((int(r["number"]) for r in same if issues.is_mine(r)), None)
     if number is None:
         number = int(issues.create(doc_patrol_issue.TITLE, doc_patrol_issue.new_body(look.catalog, findings))["number"])
     else:

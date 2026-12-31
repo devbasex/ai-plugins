@@ -202,7 +202,7 @@ class Fake:
         return self.scopes[main] if main in self.scopes else scope_mod.scope_of(main, os.environ)
 
     def in_scope(self, main: str, scope: Any) -> authors.Inside:
-        return authors.Inside("all", [], {})
+        return authors.Inside([], {})
 
     def block(self, main: str, issue: int, by: int) -> None:
         self.calls.append(("block", issue, by))

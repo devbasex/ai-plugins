@@ -222,7 +222,7 @@ def new_entry() -> dict[str, Any]:
     `name` は GitHub のリポジトリ（owner/name）、`foreign` は起票元のラベルのある Issue（#5897）、
     `priority` はこのマシンでのリポジトリの優先（小さいほど先。無ければ None で最後。#5947）、`version` は直近に測ったバージョン。
     `scope` は流してよい範囲（無ければ None ですべて）、`in_scope` は範囲の中の開いている Issue（#5958）。
-    `authors` は作成者の絞り方（`write` か `all`。まだ読めていなければ None で、何も流さない）、
+    `authors` は流してよい範囲を読めたかを表す値（読めたら `all`。まだ読めていなければ None で、何も流さない）、
     `outside_why` は範囲の外の Issue の番号を、外にある理由（`authors.WHYS`）ごとに分けたもの（#6134）。
     `assignee` は担当者で絞るか（`me` か `all`）、`assignee_unread` は照らす本人を管理先から読めないので絞っていないか（#7113）。`needs_reason` はサブリポジトリなので、本文に必要な理由の無い Issue を流さないか（#7104）。
     `named` は人が要望で名指しして流すと決めた Issue で、計画が持つ間は範囲の外でも流す（#6134）。
@@ -452,7 +452,7 @@ def release_fixes(entry: Mapping[str, Any]) -> set[int]:
 
 
 def outside_scope(entry: Mapping[str, Any], numbers: Collection[int]) -> set[int]:
-    """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、作成者でも担当者でも対象の抽出条件でもサブリポジトリの必要な理由でも絞っていなければ空。
+    """`numbers` のうち、流してよい範囲の外の Issue。人が範囲を決めておらず、担当者でも対象の抽出条件でもサブリポジトリの必要な理由でも絞っていなければ空。
 
     デフォルトブランチを直す Issue は、ほかの Issue のマージを止めているので、範囲に関わらず流す。
     人が要望で名指しした Issue は、人の明示の指示なので範囲に入れる（#6134）。計画で流すと決めた PR も入れる（#7119）。

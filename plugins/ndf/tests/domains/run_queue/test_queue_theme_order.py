@@ -269,7 +269,7 @@ def test_AI_の確かめと棚卸しの結果と_権限の無い人の本文で�
     issues = [{**i, "body": body} if i["number"] == 22 else i for i in THREE]
     assert planned(issues, MIXED_UP)["queue"][:3] == [1, 2, 3]
     issues = [ADDED if i["number"] == 22 else i for i in THREE]
-    assert planned(issues, MIXED_UP, **{OUTSIDE_WHY: {"no_label": [22]}})["queue"][:3] == [1, 2, 3]
+    assert planned(issues, MIXED_UP, **{OUTSIDE_WHY: {"waits_check": [22]}})["queue"][:3] == [1, 2, 3]
     assert instructions.said_in({**ADDED, "state": "closed", "author_association": "NONE"}) is None
 
 

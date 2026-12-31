@@ -138,6 +138,7 @@ def test_担当者とラベルを付けた結果と失敗の理由は_管理先�
     failed = [{"number": 6, "error": "権限が無い"}]
     monkeypatch.setattr(actions, "each_number", lambda *_args: ([4], failed))
     monkeypatch.setattr(take_ready, "_ready_numbers", lambda *_args: [4, 6])
+    monkeypatch.setattr(take_ready.stocktake_wanted, "waiting_among", lambda *_args: set())
     got = take_ready.take_result("queue", issues, main, {}, ())
     assert got["summary"].endswith(f"本人に付けた {mark}4") and got["metrics"]["assigned"] == [4]
     assert got["warnings"] == [f"本人に付けられなかった Issue: {mark}6（権限が無い）"]

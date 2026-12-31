@@ -34,7 +34,7 @@ class Scoped(Fake):
 
     def in_scope(self, main: str, wanted: Any) -> authors.Inside:
         rows = [{"number": n, "milestone": None if t is None else {"title": t}, "labels": []} for n, t in self.titles.items()]
-        return authors.Inside("all", [r["number"] for r in rows if wanted is None or trackers.scope_covers(wanted, r)], {})
+        return authors.Inside([r["number"] for r in rows if wanted is None or trackers.scope_covers(wanted, r)], {})
 
     def put_in_scope(self, main: str, number: int, wanted: Any) -> None:
         self.titles[number] = wanted["name"]
@@ -163,8 +163,8 @@ def test_範囲の中の_Issue_は一覧のマイルストーンとラベルで�
     monkeypatch.setattr(world, "limits", lambda main: {"authors": "all", "go_label": "ndf: go"})
     monkeypatch.setattr(world, "assignee", lambda main: "all")  # 担当者の絞り（既定）は test_queue_assignee.py が見る
     assert (world.in_scope("/repo", NOW), world.in_scope("/repo", label)) == (
-        authors.Inside("all", [1], {"scope": [2, 3]}),
-        authors.Inside("all", [2], {"scope": [1, 3]}),
+        authors.Inside([1], {"scope": [2, 3]}),
+        authors.Inside([2], {"scope": [1, 3]}),
     )
     world.put_in_scope("/repo", 9, NOW)
     world.put_in_scope("/repo", 9, label)

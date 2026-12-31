@@ -101,7 +101,7 @@ def audit(filed: Tracker, scope: Scope) -> Outcome:
         elif known.places:  # 人が見送った所をすぐに起票し直さない
             _save_ledger(scope, replace(known, issue=None, places=()))
             return Outcome("受け持つ Issue が完了でなく閉じたので、次の間隔まで起票しない")
-    waiting = debt.latest_open(filed.open_rows())
+    waiting = debt.latest_open(row for row in filed.open_rows() if filed.is_mine(row))
     if waiting is not None:
         _save_ledger(scope, replace(known, issue=int(waiting["number"]), places=places_in(str(waiting["body"]))))
         return Outcome("開いている負債の Issue が終わるのを待つ")

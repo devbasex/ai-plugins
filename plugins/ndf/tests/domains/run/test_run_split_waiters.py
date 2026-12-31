@@ -10,6 +10,7 @@ from typing import Any, Optional
 
 import pytest
 
+from ndf.adapters import github
 from ndf.adapters.github_limits import GitHubError
 from ndf.core import issue_body
 from ndf.domains.run import issues, start_conditions
@@ -36,7 +37,7 @@ class GitHub:
 
     def add(self, number: int, body: str = "", repo: str = "o/r", **more: Any) -> dict[str, Any]:
         url = f"https://github.com/{repo}/issues/{number}"
-        row = {"id": len(self.rows) + 9000, "number": number, "title": f"題 {number}", "body": body, "html_url": url, "state": "open",
+        row = {"id": len(self.rows) + 9000, "number": number, "title": f"題 {number}", "body": body, "html_url": url, "state": "open", "user": {"id": 1},
                "labels": [], "blocked_by": [], "parent": None, "milestone": None, **more}  # fmt: skip
         self.rows[repo, number] = row
         return row
@@ -56,6 +57,9 @@ class GitHub:
         """マイルストーンの一覧（`MILESTONES`）。"""
         rows = [{"number": number, "title": title} for number, title in MILESTONES.items()]
         return {"milestones": {"nodes": rows, "pageInfo": {"hasNextPage": False}}}
+
+    def viewer(self) -> github.Viewer:
+        return github.Viewer("runner", 1)
 
     def pages(self, path: str, query: Optional[dict] = None) -> list[dict[str, Any]]:
         repo, number, tail = self._parsed(path)

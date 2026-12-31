@@ -30,9 +30,10 @@ def test_要望が承認の前にマージしないと求めた_Issue_に指定�
 def test_範囲の外の_Issue_には承認の前にマージしない指定を付けない(tmp_path: Path) -> None:
     class Scoped(Fake):
         def in_scope(self, main: str, scope: Any) -> authors.Inside:
-            return authors.Inside("write", [2], {})
+            return authors.Inside([2], {})
 
     world = Scoped([answer(require_approval=[1])], concurrency=1)
+    world.scopes[MAIN] = {"kind": "label", "name": "now"}
     plan.turn(tmp_path, world, [MAIN])
     assert ("require_approval", 1) not in world.calls
 

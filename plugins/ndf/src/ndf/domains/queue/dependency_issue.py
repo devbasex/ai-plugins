@@ -1,6 +1,6 @@
 """依存の更新の Issue を組み、同じ依存の Issue を探して作るか書き換え、担当が替わったら閉じる（#7717。設計は `issues/7705/design.md` の決定 8・9・11）。
 
-依存ごとに、開いている Issue を 1 件に保つ。見分けるのは題でなく本文の目印（`_START`）で、使うのは `authors.reusable` で使える Issue だけである。
+依存ごとに、開いている Issue を 1 件に保つ。見分けるのは題でなく本文の目印（`_START`）で、使うのは本人が作成した Issue（`Tracker.is_mine`）だけである。
 目印の間は NDF が書き直し、外側（人が書き足した文）は変えない。
 
 | 今の Issue | すること（`Outcome`） |
@@ -16,7 +16,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from enum import StrEnum
 from typing import Any, NamedTuple, Optional
 
@@ -58,12 +58,11 @@ class Text(NamedTuple):
 
 
 class Place(NamedTuple):
-    """起票する先。`commit` は使っている所を探すベースブランチの先頭、`usable` は Issue の行を使ってよいか（`authors.reusable`）。"""
+    """起票する先。`commit` は使っている所を探すベースブランチの先頭。"""
 
     issues: GitHubIssues
     git: Git
     commit: str
-    usable: Callable[[dict[str, Any]], bool]
 
 
 class Outcome(StrEnum):
@@ -176,7 +175,7 @@ def _carried_version(row: Mapping[str, Any], key: str) -> Optional[str]:
 def read_updates(place: Place, key: str) -> list[dict[str, Any]]:
     """依存 `key` の目印があり、使える Issue の行（開いているものと閉じたもの。番号の順）。"""
     rows = {row["number"]: row for row in [*place.issues.labeled_rows(LABEL), *place.issues.open_rows()] if is_issue(row)}
-    return [rows[n] for n in sorted(rows) if _mark_of(rows[n], key) and place.usable(rows[n])]
+    return [rows[n] for n in sorted(rows) if _mark_of(rows[n], key) and place.issues.is_mine(rows[n])]
 
 
 def file_update(place: Place, found: Found, judged: Judged) -> Filed:

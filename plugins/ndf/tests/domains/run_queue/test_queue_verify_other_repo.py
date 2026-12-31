@@ -75,6 +75,8 @@ class Hub:
         return {"number": number, "title": title, "body": body, "html_url": url, "state": state} | AUTHOR
 
     def _graphql(self, query: str) -> dict[str, Any]:
+        if "viewer" in query:
+            return {"data": {"viewer": {"login": "u", "databaseId": 1}}}
         rows = re.findall(r'(a\d+): repository\(owner: "([^"]+)", name: "([^"]+)"\) \{ visibility \}', query)
         return {"data": {a: None if (v := self.seen[f"{o}/{n}"]) is None else {"visibility": v} for a, o, n in rows}}
 

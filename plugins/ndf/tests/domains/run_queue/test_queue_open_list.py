@@ -19,7 +19,7 @@ from .test_queue_plan import Fake, answer
 MAIN = "/repo"
 BY = {"user": {"login": "w", "id": 1}, "author_association": "MEMBER"}
 OLD, NEW = "2026-12-01T00:00:00Z", "2026-12-15T00:00:00Z"
-# 範囲で絞るリポジトリ（流してよいラベル）
+# 範囲で絞るリポジトリ（ラベル）
 SCOPED = {"kind": "label", "name": "go"}
 
 
@@ -175,7 +175,7 @@ class Stocktaking(Fake):
         return {**super().materials(main, entry, looked, wishes), "stocktake": entry[shape.STOCKTAKE_AT] is None}
 
     def in_scope(self, main: str, scope: Any) -> authors.Inside:
-        return authors.Inside("all", [], {})
+        return authors.Inside([], {})
 
 
 def test_棚卸しの周の判断を実行したら時刻を計画に残し_次の判断は棚卸しにしない(tmp_path: Path) -> None:

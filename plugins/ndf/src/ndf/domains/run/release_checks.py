@@ -201,7 +201,7 @@ def gather_into(issues: Tracker, version: str, gate: str, pulls: Mapping[int, st
     """含む PR（番号 → 本文）`pulls` に残った確認を機会ごとに分けて起票し、起票した番号を返す。前の実行が起票し終えていれば何もしない。
     途中で止まっていれば、開いた確認の Issue にまだ無い行だけを起票する。前のバージョンの Issue にある行も起票しない。"""
     opened = [r for r in issues.labeled_rows(LABEL) if r["state"] == "open"]
-    own = [r for r in opened if _is_of(r, version)]
+    own = [r for r in opened if _is_of(r, version) and issues.is_mine(r)]
     if _all_filed(own):
         return []
     filed = _filed_rows([*own, *_close_unreleased(issues, version, [r for r in opened if not _is_of(r, version)])])

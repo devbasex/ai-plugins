@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 from relay_children import put_usage, register
 from strategy_fixture import section
+from ndf.adapters import github
 from ndf.contracts import facts
 from ndf.domains.queue import account_state, account_usage, judge_materials, ndf_bug, run_progress, settle, shape
 from ndf.domains.queue import scope as scope_mod
@@ -476,6 +477,9 @@ class NdfHub(Hub):
 
     repo = ndf_bug.NDF_REPO
 
+    def viewer(self) -> github.Viewer:
+        return github.Viewer("me", 42)
+
     def __init__(self, same: Any = None) -> None:
         super().__init__()
         self.same = same
@@ -489,9 +493,9 @@ class NdfHub(Hub):
     def pages(self, path: str, params: Any = None) -> list[dict[str, Any]]:
         assert path == f"/repos/{self.repo}/issues" and params["state"] == "open"
         url = f"https://github.com/{self.repo}"
-        other = {"title": "ほかの題", "number": 1, "body": None, "html_url": f"{url}/issues/1"}
+        other = {"title": "ほかの題", "number": 1, "body": None, "html_url": f"{url}/issues/1", "user": BY["user"]}
         pull = {"title": TITLE, "number": 2, "body": ndf_bug.cause_line(FAULT), "html_url": f"{url}/pull/2"}
-        return [other, pull, *([] if self.same is None else [{**self.same, "html_url": f"{url}/issues/5990"}])]
+        return [other, pull, *([] if self.same is None else [{"user": {"id": 42}, **self.same, "html_url": f"{url}/issues/5990"}])]
 
 
 def _report(monkeypatch: pytest.MonkeyPatch, ndf: NdfHub, main: str) -> tuple[Hub, int]:
@@ -510,7 +514,7 @@ def test_NDF_の不具合は起票元のラベルつきで_NDF_のリポジト�
     ndf = NdfHub()
     source, got = _report(monkeypatch, ndf, "/repo/fac")
     assert got == 5990
-    created = [s for s in ndf.sent if s[0] == "POST"]
+    created = [s for s in ndf.sent if s[0] == "POST" and s[1].endswith("/issues")]
     assert len(created) == 1 and created[0][1] == f"/repos/{ndf_bug.NDF_REPO}/issues"
     payload = created[0][2]
     assert payload["labels"] == ["ndf: from o/fac"]
@@ -533,6 +537,12 @@ def test_同じ題か同じ原因の_NDF_の不具合の_2_回目は新しく起
     assert patch[0][1] == f"/repos/{ndf_bug.NDF_REPO}/issues/5990"
     assert patch[0][2]["body"].startswith("元の本文\n\n## 再発") and "検査が落ちた" in patch[0][2]["body"]
     assert source.sent == [("POST", "/repos/o/fac/issues/12/dependencies/blocked_by", {"issue_id": 77})]
+
+
+def test_ほかの人が作成した同じ題の_NDF_の不具合には追記せず新しく起票する(monkeypatch: pytest.MonkeyPatch) -> None:
+    ndf = NdfHub({"title": TITLE, "body": None, "number": 5000, "id": 70, **BY})
+    _source, got = _report(monkeypatch, ndf, "/repo/fac")
+    assert got == 5990 and not [s for s in ndf.sent if s[0] == "PATCH"]
 
 
 def test_起票の本文に利用先の環境の値が載らない(monkeypatch: pytest.MonkeyPatch) -> None:

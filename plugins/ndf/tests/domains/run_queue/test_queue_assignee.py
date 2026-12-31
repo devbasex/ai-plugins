@@ -16,7 +16,7 @@ from ndf.domains.run import record
 from ndf.domains.settings import write
 from tickets_world import joined
 
-from .test_queue_authors import LIMITS, ME, Hub, row, world_of
+from .test_queue_authors import ME, Hub, row, world_of
 from .test_queue_open_list import Hub as ListHub
 from .test_queue_open_list import world_of as redmine_world_of
 from .test_queue_plan import MAIN, Fake, _turn_with_wish, answer
@@ -52,7 +52,7 @@ def test_設定を書かなくても_GitHub_では本人が担当者に含まれ
 ) -> None:
     world = world_of(monkeypatch, Hub(ROWS, "PRIVATE"))
     by_settings(monkeypatch, world)
-    assert world.in_scope(MAIN, None) == authors.Inside("all", [1, 4], LEFT)
+    assert world.in_scope(MAIN, None) == authors.Inside([1, 4], LEFT)
 
 
 def test_設定を書かなくても_Redmine_では_API_キーの利用者が担当者のチケットだけが範囲に入り_all_で外れる(
@@ -65,12 +65,12 @@ def test_設定を書かなくても_Redmine_では_API_キーの利用者が担
     world = redmine_world_of(monkeypatch, tmp_path, ListHub([]))
     by_settings(monkeypatch, world)
     git_sandbox.sh(w.main, "init", "-q")
-    assert world.in_scope(str(w.main), None) == authors.Inside("all", [1], LEFT)
+    assert world.in_scope(str(w.main), None) == authors.Inside([1], LEFT)
     assert write.set_value(w.main, "queue.assignee", "all", "local")["status"] == result.OK
-    assert world.in_scope(str(w.main), None) == authors.Inside("all", [], {})
+    assert world.in_scope(str(w.main), None) == authors.Inside([], {})
 
 
-def test_人の決めた範囲と作成者とは_すべてを満たすものだけが入り_理由は範囲_作成者_担当者の順に採る(
+def test_人の決めた範囲とは_両方を満たすものだけが入り_理由は範囲_担当者の順に採る(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     rows = [
@@ -83,14 +83,14 @@ def test_人の決めた範囲と作成者とは_すべてを満たすものだ�
     world = world_of(monkeypatch, Hub(rows))
     monkeypatch.setattr(world, "assignee", lambda main: "me")
     got = world.in_scope(MAIN, {"kind": "label", "name": "now"})
-    assert got == authors.Inside("write", [1], {"scope": [2], "no_assignee": [3], "no_label": [4, 5]})
+    assert got == authors.Inside([1, 4], {"scope": [2], "no_assignee": [3, 5]})
 
 
 def test_対応する_PR_の担当者がだれでも_いなくても_Issue_の担当者で決める(monkeypatch: pytest.MonkeyPatch) -> None:
     rows = [issue(1, ME), pull(11, OTHER), issue(2, OTHER), pull(12, ME), issue(5, ME), pull(15)]  # 11 は 1 の、12 は 2 の、15 は 5 の PR
     world = world_of(monkeypatch, Hub(rows, "PRIVATE"))
     monkeypatch.setattr(world, "assignee", lambda main: "me")
-    assert world.in_scope(MAIN, None) == authors.Inside("all", [1, 5], {"other_assignee": [2]})
+    assert world.in_scope(MAIN, None) == authors.Inside([1, 5], {"other_assignee": [2]})
 
 
 @pytest.mark.parametrize("viewer", [github.Viewer("", 0), github.Viewer("ndf-app[bot]", ME)])
@@ -99,7 +99,7 @@ def test_本人を読めないかボットなら_絞らずにそのことを返�
     hub.viewer = lambda: viewer  # type: ignore[method-assign]
     world = world_of(monkeypatch, hub)
     monkeypatch.setattr(world, "assignee", lambda main: "me")
-    assert world.in_scope(MAIN, None) == authors.Inside("all", [], {}, unread=True)
+    assert world.in_scope(MAIN, None) == authors.Inside([], {}, unread=True)
 
 
 def test_clone_の個人設定で_all_にすると担当者で絞らず_一覧も読まない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -108,7 +108,7 @@ def test_clone_の個人設定で_all_にすると担当者で絞らず_一覧�
     world = world_of(monkeypatch, hub)
     by_settings(monkeypatch, world)
     assert write.set_value(tmp_path, "queue.assignee", "all", "local")["status"] == result.OK
-    assert (world.in_scope(str(tmp_path), None), hub.read) == (authors.Inside("all", [], {}), [])
+    assert (world.in_scope(str(tmp_path), None), hub.read) == (authors.Inside([], {}), [])
     assert write.set_value(tmp_path, "queue.assignee", "me", "local")["status"] == result.OK
     assert world.in_scope(str(tmp_path), None).numbers == [1, 4]
 
@@ -122,7 +122,7 @@ class Assigned(Fake):
         self.assignee = lambda main: self.rule
 
     def in_scope(self, main: str, scope: Any) -> authors.Inside:
-        return authors.read_inside(None, lambda: self.rows, scope, LIMITS, self.rule, lambda: self.me)
+        return authors.read_inside(lambda: self.rows, scope, self.rule, lambda: self.me)
 
     def launched(self) -> list[int]:
         return [c[1] for c in self.calls if c[0] == "launch"]
