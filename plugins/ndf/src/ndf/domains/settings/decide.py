@@ -1,5 +1,6 @@
 """`ndf settings decide`: 設定の今の値を、決めた者・根拠・前提とともに記録する（#7718）。設定の値は書かない。
-`ndf settings setup`: 「NDF の設定を行うか」への人の回答を記録する（#7910）。どちらも、作業場所の `.ndf/upgrades.json` に書く。
+`ndf settings setup`: 「NDF の設定を行うか」への人の回答を記録する（#7910）。`decide` は作業場所の `.ndf/upgrades.json` に書き、
+`setup` は既定のブランチの同じファイルへ直接入れる（`setup_record`。#7944）。
 
 AI の会話の中では、人が決めるキー・人が決めた値・決めた者の分からない値の変更・書いてあるコマンドの変更を断る。リポジトリの設定が変わったかは、
 ベースブランチから分かれた所のコミットと比べる。1 つでも断る理由があれば、何も書かない。
@@ -14,13 +15,15 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts, identity
 from ndf.adapters import secret_lines
 from ndf.adapters.git import Git, GitError
+from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import result
 from ndf.core import branch_strategy, settings, start_point, upgrades
 from ndf.core import setting_decisions as core
 from ndf.domains.ask import setting_choice, window_kind
 from ndf.domains.records import jsonl
-from ndf.domains.settings import decisions, scopes, write
+from ndf.domains.settings import decisions, scopes, setup_record, write
 from ndf.domains.settings.decisions import SCHEMA, Survey, decision_item, personal_path, read_personal
+from ndf.domains.settings.default_branch import committed_repo
 from ndf.domains.settings.upgrades import change_record, with_fresh
 
 STOPS = (upgrades.UpgradeError, settings.SettingsError, contracts.ContractError, GitError, start_point.StartPointError)
@@ -61,13 +64,7 @@ def _before_work(survey: Survey) -> Optional[upgrades.Repo]:
     base = branch_strategy.load(survey.top).base if strategy else git.remote_default_branch(remote)
     if base is None:
         return None
-    commit = git.merge_base("HEAD", start_point.resolve(git, base, remote)[1])
-
-    def read(name: str) -> Optional[dict[str, Any]]:
-        (raw,) = git.blobs(f"{commit}:{settings.SETTINGS_DIR}/{name}")
-        return None if raw is None else upgrades.parsed_settings(name, raw.decode("utf-8"))
-
-    return upgrades.Repo(read, lambda _patterns: False)
+    return committed_repo(git, git.merge_base("HEAD", start_point.resolve(git, base, remote)[1]))
 
 
 def _prior(survey: Survey, before: Optional[upgrades.Repo], found: settings.Definition) -> core.Prior:
@@ -191,9 +188,13 @@ def decide_keys(root: Path, key: Optional[str], reason: Optional[str], file: Opt
 # --- 「NDF の設定を行うか」 ---
 
 
-def record_setup(root: Path, answer: str, reason: Optional[str], choice: Optional[str]) -> dict[str, Any]:
+def record_setup(
+    root: Path, answer: str, reason: Optional[str], choice: Optional[str], hub_of: setup_record.HubOf = setup_record.github_of
+) -> dict[str, Any]:
     """「NDF の設定を行うか」への回答 `answer` を、理由と、まだ決めていない数とともに記録する。人の端末か、質問 `choice` での人の選択が
-    あるときだけ受ける。断る理由があれば、何も書かずに止まる。"""
+    あるときだけ受ける。断る理由があれば、何も書かずに止まる。
+
+    人の選択は、記録を入れた後に使用済みにする。push に失敗しても、人に聞き直さずに同じ選択でやり直せる。"""
     try:
         survey = Survey(root)
         name, said, spend = _setup_answer(survey, answer, choice)
@@ -206,13 +207,14 @@ def record_setup(root: Path, answer: str, reason: Optional[str], choice: Optiona
             **({"reason": why} if why is not None else {}),
             **{"at": jsonl.now(), scopes.NDF_VERSION: identity.version_of(identity.ROOT)},
         }
+        text = setting_choice.setup_text(answer)
+        where = setup_record.put_setup(survey.top, survey.main, row, text, hub_of)
         spend()
-        change_record(survey.top, survey.main, lambda before: before._replace(setup=row))
     except setting_choice.Refused as exc:
         return write.refused_result(write.Refused("refused", str(exc)))
-    except (write.Refused, *STOPS) as exc:
+    except (write.Refused, GitHubError, *STOPS) as exc:
         return write.refused_result(exc)
-    summary = f"{setting_choice.setup_text(answer)}。まだ決めていない設定は {undecided} 個"
+    summary = f"{text}。まだ決めていない設定は {undecided} 個。{where}"
     return result.result(scopes.TOOL, result.OK, summary, [], {**scopes.stamp(), "setup": answer, core.UNDECIDED: undecided})
 
 
