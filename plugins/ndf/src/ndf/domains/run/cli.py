@@ -25,7 +25,7 @@ stable と dev のチャンネルを持つリポジトリ（`release.version_for
 ブランチ戦略の設定が `merge.actor: human` なら人のマージを、`approval.via: review` なら GitHub のレビューの承認を待って止まり（材料の `on_github`）、済んだ後の実行が続きから進む（#6011）。
 始めに、段階（`phase`）の無い作り始めのリポジトリには `initial` を書く（`project.phase_start`。書いたか見送ったかは `warnings`。#7756）。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
-続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
+続けて、期間を過ぎて終わった Issue の記録を退避して消し、終わった実行の途中の状態の写しを消す（`retention`。`--report` の値は変わらない。#5889・#7851）。
 `--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・時間の内訳（AI の作業・検査・CI の待ち・merge queue・人の回答の待ち・止まり）・費用・直した回数・止まりから再開までの時間と、バージョンごとの集計・止めた実行の費用と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）と、PR を出してからマージまでの時間・取り消した PR の数と割合（既定ブランチの履歴の revert。#6824）を集計して出す（端末なら表）。
 週ごとに、着手からマージまでの中央値・費用・手戻り率を前の週と比べた差も出す（`by_week`。AI を使わない。#6304）。
 フィーチャートグルの On と Off ごとの集計も出す（`by_feature`。#6709）。
@@ -211,13 +211,14 @@ def _sweep(main: Path) -> list[str]:
 
 
 def _prune(main: Path) -> list[str]:
-    """期間を過ぎた続ける会話の会話の記録を消し、期間を過ぎた Issue の記録を退避して消す（`retention`）。失敗しても Issue は進め、知らせる文を返す。"""
+    """期間を過ぎた続ける会話の会話の記録を消し、期間を過ぎた Issue の記録を退避して消し、終わった実行の途中の写しを消す（`retention`）。失敗しても Issue は進め、知らせる文を返す。"""
     try:
         folder = places.prepare("ndf-run", main)
         dropped = retention.drop_talks(folder)  # 退避すると会話の記録を指す記録が読めなくなるので、先に消す（#6565）
         gone = retention.prune(folder, keep=dropped.failed)  # 会話の記録を消せなかった Issue は退避しない（#6623）
+        copies = retention.drop_copies(folder)
     except Exception as exc:  # noqa: BLE001 ファイル: 記録の DB のどの失敗でも、Issue の作業は止めずに知らせる
-        return [advance.say(f"記録の退避に失敗した: {exc}")]
+        return [advance.say(f"記録の片付けに失敗した: {exc}")]
     notes = []
     if dropped.failed:
         sample = "、".join(f"{record.shown_number(folder, n)}: {why}" for n, why in sorted(dropped.failed.items())[:5])
@@ -226,6 +227,8 @@ def _prune(main: Path) -> list[str]:
         advance.say(f"期間を過ぎた {len(dropped.paths)} 件の会話の記録を消した")
     if gone:
         advance.say(f"期間を過ぎた {len(gone)} 件の Issue の記録を退避した")
+    if copies:
+        advance.say(f"終わった {copies} 件の実行の途中の状態の写しを消した")
     return notes
 
 
