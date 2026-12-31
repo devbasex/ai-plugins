@@ -39,6 +39,7 @@ REPLIED = "ask-replied"  # 学ぶ問い（`learn`）を終わらせない返事�
 # 今の中身が何回目の直しの後か（0 から）・回答した人が読んだのは何回目の直しの後か（分からなければ null）
 REVISION, ANSWERED_REVISION = "revision", "answered_revision"
 BY_AI = "by_ai"  # 回答の項目: AI の中から記録したか（#7711）
+FIRST_READ = "first_read"  # 人へ出す直前の、初見の確かめの結果（`first_read.kept_result`。#7827）
 PLAIN = "plain"  # 利用者の段階に合わせて直した項目（`beginner_exit`）
 # 質問を残した時刻の項目
 ASKED_AT = "asked_at"
@@ -104,7 +105,12 @@ def as_sent(folder: Path, row: Mapping[str, Any]) -> dict[str, Any]:
     if row.get("intake") is None or (forwarded := read_json(question_file(folder, FORWARDED, row["id"]))) is None:
         return dict(row)
     intake = {**row["intake"], "state": SENT_ON, "language": forwarded["language"], "forwarded_at": forwarded["at"]}
-    return {**row, **forwarded["question"], "intake": intake}
+    return {**row, **forwarded["question"], **_first_read_in(forwarded), "intake": intake}
+
+
+def _first_read_in(record: Mapping[str, Any]) -> dict[str, Any]:
+    """出すか直した記録が持つ、初見の確かめの結果。確かめる前のバージョンが書いた記録には無い。"""
+    return {k: record[k] for k in (FIRST_READ,) if k in record}
 
 
 def revision_file(folder: Path, ident: str, number: int) -> Path:
@@ -135,7 +141,7 @@ def with_revision(row: Mapping[str, Any], record: Mapping[str, Any]) -> dict[str
     if row.get("kind") == VERIFICATION:
         request = {**row["request"], **fields}
         fields = {"request": request, "question": request_name(request["title"])}
-    return {**row, **fields, PLAIN: record[PLAIN]}
+    return {**row, **fields, **_first_read_in(record), PLAIN: record[PLAIN]}
 
 
 def _with_read_revision(answer: Mapping[str, Any], revision: int) -> dict[str, Any]:

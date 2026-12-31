@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.core import places
-from ndf.domains.ask import files, materials, revise, store, verify
+from ndf.domains.ask import files, first_read, materials, revise, store, verify
 from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import observe, shape, verifications
 
@@ -173,7 +173,7 @@ def _revised(main: Path, option: str, read: Optional[int]) -> dict[str, Any]:
     steps = [{"open": "会話", "do": "送る", "expect": "名前が出る"}]
     kept = store.keep_question(folder, verify.stored({"kind": "verification", **request, **texts, "steps": steps}), main, None)
     fields = {"steps": [{**steps[0], "do": "ログインしてと送る"}]}
-    assert revise.append(folder, kept, fields, revise.Why("文を直すため", "ja"), {})
+    assert revise.append(folder, kept, fields, revise.Why("文を直すため", "ja"), first_read.kept_result(first_read.UNDERSTOOD, None), {})
     said = {"option": option, "note": "出ない", "by": "オーナー", "step": 1 if option == verify.DIFFERENT else None}
     value = said if read is None else {**said, files.REVISION: read}
     return store.settle(folder, kept["id"], store.ANSWERED, value).question

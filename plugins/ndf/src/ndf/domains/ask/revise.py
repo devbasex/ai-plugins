@@ -267,14 +267,26 @@ def _fixed(name: str, found: str, reason: str, rewrite: str = _ASK_AGAIN) -> dic
     return {"kind": FIXED, "name": name, "found": found, "reason": reason, "rewrite": rewrite}
 
 
-def append(folder: Path, question: Mapping[str, Any], fields: Mapping[str, Any], why: Why, env: Mapping[str, str]) -> bool:
-    """直しを 1 回追記する。ほかの直しが先に同じ番号を書いていれば、何も書かずに偽。"""
+def with_fields(question: Mapping[str, Any], fields: Mapping[str, Any]) -> dict[str, Any]:
+    """残す前の直し `fields` を重ねた質問。初見の確かめが、直した後の全体を読むのに使う。"""
+    return files.with_revision(question, {"fields": fields, files.PLAIN: None})
+
+
+def append(
+    folder: Path,
+    question: Mapping[str, Any],
+    fields: Mapping[str, Any],
+    why: Why,
+    first_read: Mapping[str, Any],
+    env: Mapping[str, str],
+) -> bool:
+    """直しを、初見の確かめの結果 `first_read` と一緒に 1 回追記する。ほかの直しが先に同じ番号を書いていれば、何も書かずに偽。"""
     record = dict(
         by=window.asking_session(env),
         reason=materials.redacted(why.reason),
         language=why.language,
         fields=dict(fields),
-        **{files.PLAIN: None},
+        **{files.FIRST_READ: dict(first_read), files.PLAIN: None},
     )
     if not kids.is_for_guardian(question):
         revised = beginner_exit.original_question(files.with_revision(question, record))
