@@ -75,11 +75,13 @@ def phase_rules() -> dict[str, Any]:
     return contracts.load_json(RULES)
 
 
-class _Tips(NamedTuple):
-    """手元とリモートの全ブランチの先頭（手元の今の所・既定のブランチ・ほか、の順。重ならない）と、既定のブランチの先頭。"""
+class Tips(NamedTuple):
+    """手元とリモートの全ブランチの先頭（手元の今の所・既定のブランチ・ほか、の順。重ならない）と、既定のブランチの先頭と、
+    リモートの全ブランチの先頭。"""
 
     shas: tuple[str, ...]
     default: Optional[str]
+    remote: tuple[str, ...] = ()
 
 
 class _Tree(NamedTuple):
@@ -95,13 +97,23 @@ def collect_facts(root: Path, deadline: float, read: Optional[Read] = None, repo
     git の外なら `check.CheckError`、設定のファイルが壊れていれば `jsonfile.JsonFileError` か `upgrades.UpgradeError`。"""
     main = check.repo_dirs(root).main
     git = Git(main, deadline=deadline)
-    tips, why = _Tips((), None), None
+    tips, why = Tips((), None), None
     try:
-        tips = _tips(git)
+        tips = read_tips(git)
     except GitError as exc:
         why = str(exc)
     published, template = _github_facts(git, read if read is not None else Gh(main, "", deadline).get, repo)
     return {**_setting_facts(git, main, tips), **_git_facts(git, tips, template, why), **published}
+
+
+def not_asked(path: str) -> Any:
+    """GitHub を読まずに手元と git の事実だけを集めるときの、`collect_facts` の `read`。"""
+    raise GhUnavailable("GitHub をまだ読んでいない")
+
+
+def published_facts(main: Path, deadline: float, read: Optional[Read] = None, repo: Optional[str] = None) -> dict[str, Fact]:
+    """メインディレクトリ `main` のリポジトリの、GitHub の事実だけ（引数は `collect_facts` と同じ）。"""
+    return _github_facts(Git(main, deadline=deadline), read if read is not None else Gh(main, "", deadline).get, repo)[0]
 
 
 def _decoded(git: Git, *args: str) -> str:
@@ -117,7 +129,7 @@ def _nul_items(git: Git, *args: str) -> list[str]:
 # --- ブランチの先頭 ---
 
 
-def _tips(git: Git) -> _Tips:
+def read_tips(git: Git) -> Tips:
     """全ブランチの先頭。リモートのコミットは、追跡参照を変えずに取得する。履歴の全部を読めなければ `GitError`。"""
     if git.run("rev-parse", "--is-shallow-repository").strip() == "true":
         raise GitError("浅い clone なので、履歴の全部を読めない")
@@ -127,7 +139,7 @@ def _tips(git: Git) -> _Tips:
         raise GitError(f"手元のブランチを読めない: {listed_here.stderr.strip()}")
     local = listed_here.stdout.split()
     if not git.run("remote").split():
-        return _Tips(_distinct(head, *local), head)
+        return Tips(_distinct(head, *local), head)
     remote = git.remote()
     listed = git_remote.remote_refs(git, remote, "HEAD", f"{HEADS}*")
     default = listed["HEAD"] if "HEAD" in listed else None
@@ -137,7 +149,7 @@ def _tips(git: Git) -> _Tips:
         done = git.fetch_commits(remote, sorted(missing), probe=True)
         if done.returncode != 0:
             raise GitError(f"リモートのブランチを取得できない: {mask_urls(done.stderr.strip())}")
-    return _Tips(_distinct(head, default, *local, *there), default)
+    return Tips(_distinct(head, default, *local, *there), default, _distinct(*there))
 
 
 def _distinct(*shas: Optional[str]) -> tuple[str, ...]:
@@ -147,7 +159,7 @@ def _distinct(*shas: Optional[str]) -> tuple[str, ...]:
 # --- 設定 ---
 
 
-def _setting_facts(git: Git, main: Path, tips: _Tips) -> dict[str, Fact]:
+def _setting_facts(git: Git, main: Path, tips: Tips) -> dict[str, Fact]:
     """手元か既定のブランチにある段階・段階を決めないと残した記録・段階を自動で書いたことのあるコミット。"""
     check.load(main)  # 手元の設定が壊れていれば、ここで上げる
     try:
@@ -171,7 +183,7 @@ def _committed(git: Git, sha: str) -> upgrades.Repo:
     return upgrades.Repo(read, lambda patterns: False)
 
 
-def _auto_written(git: Git, tips: _Tips) -> Optional[str]:
+def _auto_written(git: Git, tips: Tips) -> Optional[str]:
     """手元の今の所か既定のブランチの履歴にある、段階を自動で書いた最後のコミット。無ければ None。"""
     from_here = _distinct(*tips.shas[:1], tips.default)
     found = git.run("rev-list", "-1", f"--grep=^{AUTO_TRAILER}$", *from_here).split() if from_here else []
@@ -181,7 +193,7 @@ def _auto_written(git: Git, tips: _Tips) -> Optional[str]:
 # --- git ---
 
 
-def _git_facts(git: Git, tips: _Tips, template: Mapping[str, str], why: Optional[str]) -> dict[str, Fact]:
+def _git_facts(git: Git, tips: Tips, template: Mapping[str, str], why: Optional[str]) -> dict[str, Fact]:
     """履歴とファイルの事実。`why` は全ブランチの先頭を読めなかった理由。"""
     if why is None:
         try:
@@ -192,7 +204,7 @@ def _git_facts(git: Git, tips: _Tips, template: Mapping[str, str], why: Optional
     return dict.fromkeys(FROM_GIT, Fact(why=why))
 
 
-def _history_facts(git: Git, tips: _Tips) -> dict[str, Fact]:
+def _history_facts(git: Git, tips: Tips) -> dict[str, Fact]:
     """コミットの数・期間・書いた人の数。数の最も多いブランチを使い、「ほとんど空」の線を超えたブランチがあれば、残りは数えない。"""
     top, most = 0, None
     for sha in tips.shas:  # noqa: NDF201 上限: ブランチの数まで。線を超えたブランチでやめる
@@ -213,7 +225,7 @@ def _signed(git: Git, *revs: str) -> list[tuple[str, str]]:
     return [(time, email) for time, _, email in rows]
 
 
-def _file_facts(git: Git, tips: _Tips, template: Mapping[str, str], has_content: bool) -> dict[str, Fact]:
+def _file_facts(git: Git, tips: Tips, template: Mapping[str, str], has_content: bool) -> dict[str, Fact]:
     """手元と全ブランチの木のファイルの事実。数は木ごとに数えた最も多いもの、設定と定義はどれかの木にあるもの。
 
     ひな型 `template` と同じファイルは、`ANY_PACKAGE_FILES` のほかでは数えない。`has_content`（コミットの数だけで中身があると決まる）なら、
@@ -245,7 +257,7 @@ def _own_files(tree: _Tree, template: Mapping[str, str]) -> set[str]:
     return {p for p, blob in tree.files.items() if blob is None or p not in template or template[p] != blob}
 
 
-def _file_trees(git: Git, tips: _Tips, template: Mapping[str, str]) -> Iterator[_Tree]:
+def _file_trees(git: Git, tips: Tips, template: Mapping[str, str]) -> Iterator[_Tree]:
     """手元の作業中の木（追跡していないファイルを含む）と、全ブランチの先頭の木。"""
     at = git.workdir()
     yield _Tree(_work_files(git, at, template), lambda path: (at / path).read_bytes() if (at / path).is_file() else None)

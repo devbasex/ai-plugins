@@ -1,0 +1,7 @@
+{
+  "summary": "段階の自動設定の見張りの記録を書く排他の待ちの上限（#7756）",
+  "seconds": 2,
+  "read_by": [
+    "ndf.domains.project.phase_start"
+  ]
+}

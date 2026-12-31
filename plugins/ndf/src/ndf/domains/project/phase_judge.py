@@ -53,6 +53,11 @@ def judge_phase(facts: Facts, rules: Mapping[str, Any], now: datetime) -> Judged
     return Judged(verdict, reason, *_pick_value(facts, rules, now, set(hits)))
 
 
+def since_text(fact: Fact) -> str:
+    """跡の最初の日の句（時刻が分からなければ空）。"""
+    return "" if fact.first is None else f"（{str(fact.first)[:10]} から）"
+
+
 def fact_phrase(name: str, fact: Fact) -> str:
     """読めた事実の 1 句（「コミット 3 個」）。"""
     label, unit = NAMES[name]

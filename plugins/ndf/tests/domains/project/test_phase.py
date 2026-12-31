@@ -7,13 +7,14 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 import git_sandbox
 import pytest
 from git_sandbox import sh
+from phase_world import NOW, SCOPE_403, Hub, World
 
 from ndf.core import approval_route, places
 from ndf.domains.ask import cli as ask_cli
@@ -24,67 +25,7 @@ from ndf.domains.project.measure_ci import GhUnavailable
 from ndf.domains.settings import write
 
 RULES = pf.phase_rules()
-NOW = datetime(2026, 12, 30, tzinfo=timezone.utc)
-SCOPE_403 = "gh: You need at least read:packages scope to list packages. (HTTP 403)"
 OLD, RECENT = "2026-08-01T00:00:00Z", "2026-12-20T00:00:00Z"
-
-
-class Hub:
-    """GitHub の偽の応答。`answers` は API のパスの始まり → 応答（例外なら上げる）。長いものを先に当てる。"""
-
-    def __init__(self, **repo: Any) -> None:
-        self.answers: dict[str, Any] = {
-            "repos/o/r": {
-                "full_name": "o/r",
-                "owner": {"login": "o", "type": "User"},
-                "fork": False,
-                "archived": False,
-                "has_pages": False,
-                "permissions": {"push": True},
-                "template_repository": None,
-                **repo,
-            },
-            **{f"repos/o/r/{name}": [] for name in ("releases", "tags", "deployments", "issues", "collaborators")},
-            "repos/o/r/environments": {"total_count": 0, "environments": []},
-            "users/o/packages": [],
-        }
-
-    def __call__(self, path: str) -> Any:
-        key = max((k for k in self.answers if path.startswith(k)), key=len)
-        answer = self.answers[key]
-        if isinstance(answer, Exception):
-            raise answer
-        return answer
-
-
-class World:
-    """手元のリポジトリと、GitHub の代わりの空のリモート。"""
-
-    def __init__(self, base: Path) -> None:
-        self.base, self.top, self.hub = base, base / "repo", Hub()
-        sh(base, "init", "-q", "--bare", "-b", "main", "hub.git")
-        sh(base, "init", "-q", "-b", "main", "repo")
-        sh(self.top, "remote", "add", "origin", str(base / "hub.git"))
-
-    def put(self, *paths: str, text: str = "x\n") -> None:
-        for path in paths:
-            (self.top / path).parent.mkdir(parents=True, exist_ok=True)
-            (self.top / path).write_text(text, encoding="utf-8")
-
-    def commit(self, *paths: str, text: str = "x\n", times: int = 1, message: str = "c") -> None:
-        self.put(*paths, text=text)
-        sh(self.top, "add", "-A")
-        for _ in range(times):
-            sh(self.top, "commit", "-q", "--allow-empty", "-m", message)
-
-    def push(self, *refs: str) -> None:
-        sh(self.top, "push", "-q", "origin", *(refs if refs else ("main",)))
-
-    def facts(self) -> dict[str, pf.Fact]:
-        return pf.collect_facts(self.top, time.monotonic() + 60, self.hub, "o/r")
-
-    def judged(self) -> pj.Judged:
-        return pj.judge_phase(self.facts(), RULES, NOW)
 
 
 @pytest.fixture
