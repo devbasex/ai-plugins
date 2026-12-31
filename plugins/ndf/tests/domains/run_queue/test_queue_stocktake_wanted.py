@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import subprocess
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
@@ -173,6 +173,31 @@ def test_棚卸しの_AI_は_ndf_issues_のほかのコマンドと_Web_と_MCP_
     assert allowed[-1] == f"Edit(/{launch.readable[-1]}/**)" and str(launch.readable[-1]) in world.prompts[0]
     assert "--strict-mcp-config" in argv and argv[argv.index("--permission-mode") + 1] == "dontAsk"
     assert "--settings" not in argv  # Bash の前の hook は、テストに見えるコマンドを丸ごと許す
+
+
+def test_棚卸しの_AI_が一時の場所へ_cd_しても_次のコマンドは始めのリポジトリで動く形で起動される(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    world.run()
+    (launch,) = world.launches
+    started: list[tuple[Path, Mapping[str, Any]]] = []
+
+    def call_claude(_argv: Any, _prompt: str, _seconds: float, cwd: Path, options: claude.LaunchOptions) -> Any:
+        started.append((cwd, options.env or {}))
+        raise ai.Failed("ここまで")
+
+    monkeypatch.setattr(claude, "call_claude", call_claude)
+    with pytest.raises(ai.Failed):
+        ai.call_ai("指示", world.main, 1.0, stocktake_run.SCHEMA, launch)
+    ((cwd, env),) = started
+    assert cwd == world.main
+    assert env["CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR"] == "1"  # Claude Code が Bash のコマンドごとに `cwd` へ戻す
+
+
+def test_棚卸しの指示に_一時の場所へ_cd_せず絶対パスで渡す書き方がある(world: World) -> None:
+    world.run()
+    ((prompt,), (launch,)) = (world.prompts, world.launches)
+    assert f"`{launch.readable[-1]}` へ `cd` しない" in prompt and "絶対パスで渡す" in prompt
 
 
 def test_選んだメンバーの_Issue_は_確かめに通ると本人に付き_ほかの人の_Issue_は本人の承認を待つ(world: World) -> None:
