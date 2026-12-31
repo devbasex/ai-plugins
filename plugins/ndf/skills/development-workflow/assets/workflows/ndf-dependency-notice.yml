@@ -1,0 +1,26 @@
+name: ndf dependency notice
+
+# サブリポジトリの更新の知らせを受けるワークフローのテンプレート。メインリポジトリの既定ブランチの
+# .github/workflows/ndf-dependency-notice.yml へ、名前を変えずに置く（書き換える所は無い）。
+# 置き方・トークン・漏れたときの扱いは NDF の skills/development-workflow/references/dependency-notice.md にある。
+#
+# 実行の名前に、どのサブリポジトリからの知らせかを残すだけで、ほかのことはしない。入力の値は手順（run）へ渡さない。
+run-name: "ndf-dependency: ${{ inputs.repository }}"
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository:
+        description: 更新されたサブリポジトリ（owner/repo）
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  receive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Leave the notice in the run name
+        run: "true"

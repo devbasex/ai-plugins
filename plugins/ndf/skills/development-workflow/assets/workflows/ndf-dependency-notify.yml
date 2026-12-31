@@ -1,0 +1,29 @@
+name: ndf dependency notify
+
+# サブリポジトリの更新をメインリポジトリへ知らせるワークフローのテンプレート。サブリポジトリの
+# .github/workflows/ndf-dependency-notify.yml へ置く。
+# 置き方・トークン・漏れたときの扱いは NDF の skills/development-workflow/references/dependency-notice.md にある。
+#
+# 置くときに書き換える所:
+# - main: サブリポジトリのベースブランチの名前
+# - OWNER/MAIN_REPOSITORY: 知らせる先のメインリポジトリ
+#
+# 送るのはサブリポジトリの名前だけである。PR のイベントを足さない（PR のコードからトークンを読めるようになる）。
+on:
+  push:
+    branches: [main]
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  notify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Notify the main repository
+        env:
+          GH_TOKEN: ${{ secrets.NDF_DEPENDENCY_TOKEN }}
+          MAIN_REPOSITORY: OWNER/MAIN_REPOSITORY
+        run: gh workflow run ndf-dependency-notice.yml --repo "$MAIN_REPOSITORY" -f repository="$GITHUB_REPOSITORY"
