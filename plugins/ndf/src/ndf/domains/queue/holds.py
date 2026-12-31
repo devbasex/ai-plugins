@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Optional
 
 from ndf.core import tracker
-from ndf.domains.queue.shape import HOLDS, held_here, issue_name, locked_issues, repeated_issues, verifying_issues, waiting_issues
+from ndf.domains.queue.shape import HOLDS, held_here, issue_name, repeated_issues, taken_elsewhere, verifying_issues, waiting_issues
 from ndf.domains.run.issues import CLOSED, STARTED
 
 # 待つ条件: 相手が始まる・閉じる
@@ -99,7 +99,7 @@ def free_holds(entry: dict[str, Any], states: Mapping[Ref, Mapping[str, bool]], 
     """条件が揃った相手の行を `holds` から外し、待つ相手がすべて揃った Issue をキューの先頭へ戻して、その番号を返す。
     `here` はこのリポジトリ（owner/name）。流している・止まった・人に問うている・同じ失敗でやめた・確かめ待ち・条件待ちの Issue は
     キューへ入れない。"""
-    busy = {*entry["running"], *locked_issues(entry)}
+    busy = {*entry["running"], *taken_elsewhere(entry)}
     before = list(dict.fromkeys(h["issue"] for h in holds_of(entry)))
     entry[HOLDS] = [h for h in holds_of(entry) if not _condition_met(h, states, here, busy)]
     freed = [n for n in before if n not in holding(entry)]

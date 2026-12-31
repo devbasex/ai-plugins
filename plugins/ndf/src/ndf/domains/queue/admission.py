@@ -29,9 +29,9 @@ from ndf.domains.queue.shape import (
     UNBLOCK,
     held_here,
     issue_name,
-    locked_issues,
     named_in_plan,
     person_held,
+    taken_elsewhere,
     unapproved_issues,
     waiting_checks,
     waiting_issues,
@@ -59,7 +59,7 @@ def look_waiting(world: World, main: str, entry: dict[str, Any], before: Iterabl
 
 def admit_waiting(world: World, main: str, entry: dict[str, Any]) -> None:
     """待たせている Issue のうち、計画に入ろうとするものを確かめと承認へ回し、まだ流せないものをキューから外す。"""
-    held = {*locked_issues(entry), *entry[PARENTS], *person_held(entry), *waiting_issues(entry)}
+    held = {*taken_elsewhere(entry), *entry[PARENTS], *person_held(entry), *waiting_issues(entry)}
     named = named_in_plan(entry)
     for row in list(entry[ADMISSION]):
         entering = row[CHOSEN] or row["entering"] or row["issue"] in named

@@ -208,7 +208,7 @@ def test_切れている間に別のマシンが取り直していたら_続け�
 def _claiming(repo: Path, monkeypatch: pytest.MonkeyPatch, takes: list[Any]) -> tuple[flow.Job, Callable[[], set[int]]]:
     """着手のロックの取得が `takes` の順に失敗するか取れる Issue と、ロックを掛ける手。"""
 
-    def take(*_: Any) -> lock.Got:
+    def take(*_: Any, **_k: Any) -> lock.Got:
         got = takes.pop(0)
         if isinstance(got, Exception):
             raise got

@@ -53,6 +53,7 @@ from ndf.domains.queue.shape import (
     FILTER_FAULT,
     GONE_KEYS,
     LAUNCH,
+    OWNERS_UNREAD,
     PATROL,
     RELEASE_ASK,
     RELEASE_HELD,
@@ -67,12 +68,13 @@ from ndf.domains.queue.shape import (
     drop_row,
     fix_of,
     kept_approval,
-    locked_issues,
     outside_scope,
+    owned_issues,
     person_held,
     release_row,
     release_state,
     slots_used,
+    taken_elsewhere,
     urgent_issues,
     waiting_issues,
 )
@@ -248,7 +250,7 @@ def _continued_starts(main: str, entry: Mapping[str, Any], world: World, free: i
         free -= 1
     # 待ち終わった ndf verify の続きは、新しい Issue より先に取る（#6386）
     verified = verify_cycle.resumes(entry, free) if free > 0 and not entry["leaving"] else []
-    verified = [n for n in verified if n not in person_held(entry)]
+    verified = [n for n in verified if n not in person_held(entry) | taken_elsewhere(entry)]
     out += [(main, number, verify_cycle.KIND) for number in verified]
     return out, verified, free - len(verified)
 
@@ -384,7 +386,7 @@ def _held_back(entry: Mapping[str, Any]) -> set[int]:
 
 
 def _unstartable(entry: Mapping[str, Any]) -> set[int]:
-    """キューのうち今は始めない Issue。他のマシンが流している・開いた blocked by が残る・範囲の外・本文の着手の条件が揃っていない（#6154）・
+    """キューのうち今は始めない Issue。ほかの計画が受け持つか流している・開いた blocked by が残る・範囲の外・本文の着手の条件が揃っていない（#6154）・
     人の要望で待たせている（#6814）・人が保留した（#6986）・対になる Issue の口を作る側を待つ（#7229）・同じファイルを触る先の Issue を待つリファクタリングの Issue の後に回る（#7254）・
     同じファイルを変えそうな同じテーマの先の Issue を待つ（急ぎの Issue も待つ。#7242）。
     流している・待たせている確かめの Issue と切り出した Issue は流さない（#6386）。流すのを待つ確かめの Issue は `ndf verify` で流す（#6624）。"""
@@ -398,8 +400,10 @@ def file_holders(entry: Mapping[str, Any], number: int, starting: Collection[int
 
 def _barred(entry: Mapping[str, Any]) -> set[int]:
     """キューのうち、同じファイルを変えそうなことのほかの理由で、今は始めない Issue。"""
+    if entry.get(OWNERS_UNREAD):  # どの計画が受け持つか分からない間は、新しく始めない（#7877）
+        return set(entry["queue"])
     return (
-        locked_issues(entry)
+        taken_elsewhere(entry)
         | set(entry["blocked"])
         | outside_scope(entry, entry["queue"])
         | waiting_issues(entry)
@@ -419,7 +423,8 @@ def ready_queue(entry: Mapping[str, Any]) -> list[int]:
 def _resumed_starts(entry: Mapping[str, Any], free: int) -> list[tuple[int, str]]:
     """リポジトリ 1 つの、これから起動する続きと回答を渡す続き。回答と見回りで流し直す続きは空きを待たず（#6098）、
     起動し直しで戻す続きは空いたスロットの数だけ（直す Issue は空きを待たない。#5976）。"""
-    patrol, held = set(entry[PATROL]), person_held(entry)  # 人が保留した Issue は、回答も続きも渡さない（#6986）
+    # 人が保留した Issue（#6986）と、ほかの計画が受け持つ Issue（#7877）は、回答も続きも渡さない
+    patrol, held = set(entry[PATROL]), person_held(entry) | owned_issues(entry)
     out = [(a["issue"], APPROVE if a["approved"] else REJECT) for a in entry[ANSWERS] if a["issue"] not in held]
     out += [(n, AGAIN) for n in entry[AGAIN] if n in patrol - held]
     free -= len(out)

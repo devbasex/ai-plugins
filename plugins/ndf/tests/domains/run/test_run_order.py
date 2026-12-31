@@ -358,7 +358,7 @@ def test_別のマシンの押さえもロックから読んで待ち_止まっ�
     assert (order.ahead(b, ["a.txt"]), order.ahead(b, ["b.txt"])) == ([8], [])
 
     hub = SimpleNamespace()
-    monkeypatch.setattr(own_locks, "_is_closed", lambda *_: False)
+    monkeypatch.setattr(own_locks, "is_issue_closed", lambda *_: False)
     own_locks.tend_locks(ga, hub, "origin", {8: lock.read_locks(ga, "origin")[8]}, {8: {}})
     assert order.ahead(b, ["a.txt"]) == [8]  # 流している間は、queue が延ばしても残る
     own_locks.tend_locks(ga, hub, "origin", {8: lock.read_locks(ga, "origin")[8]}, {})

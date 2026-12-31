@@ -526,6 +526,7 @@ def test_ndf_verify_のサブコマンドは確かめの_Issue_を流して結�
     monkeypatch.setattr(verify_run.places, "main_dir", lambda _cwd: tmp_path)
     monkeypatch.setattr(verify_run, "verify_folder", lambda _main: tmp_path / "verify")
     monkeypatch.setattr(verify_run, "RealOutside", lambda _main: outside)
+    monkeypatch.setattr(verify_run, "not_owned_reason", lambda _main, _number: None)
     with capsys.disabled():  # DBOS のログの出力先が、テストの後に閉じる capsys のストリームを掴まない
         record.launch_for(tmp_path / "verify")
     assert verify_run.main(["201"]) == 0

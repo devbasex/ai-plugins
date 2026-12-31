@@ -44,9 +44,9 @@ from ndf.domains.queue.shape import (
     THEME_MIX,
     THEMES,
     fix_of,
-    locked_issues,
     named_in_plan,
     put_fix_first,
+    taken_elsewhere,
     urgent_issues,
     verify_filed,
 )
@@ -121,7 +121,7 @@ def _slow_themes(entry: Mapping[str, Any], mix: Mapping[str, int], now: datetime
 
 def _movable_behind(entry: Mapping[str, Any], queue: Sequence[int], spots: Collection[int], start: int) -> list[int]:
     """位置 `start` から後ろの、動かしてよく、止まりもロックも無い Issue（キューの順）。"""
-    stopped = {*entry["blocked"], *locked_issues(entry)}
+    stopped = {*entry["blocked"], *taken_elsewhere(entry)}
     return [queue[i] for i in sorted(spots) if i >= start and queue[i] not in stopped]
 
 

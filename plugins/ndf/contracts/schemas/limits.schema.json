@@ -35,6 +35,7 @@
       "description": "読み手の指定: この方針を引くモジュールの名前。実際の読み手との食い違いは規則 limit-readers が落とす"
     },
     "seconds": {"type": "number", "minimum": 0, "description": "上限の秒（合計・寿命・下限の秒）"},
+    "idle_seconds": {"type": "number", "minimum": 0, "description": "理由なく進まない Issue を、ほかの計画が引き継げるまでの秒"},
     "interval": {"type": "number", "minimum": 0, "description": "問い合わせ・打ち直しの間隔の秒"},
     "factor": {"type": "number", "minimum": 1, "description": "倍率（間隔の伸び・実測に掛ける倍率）"},
     "max_interval": {"type": "number", "minimum": 0, "description": "伸ばした間隔の頭打ちの秒"},

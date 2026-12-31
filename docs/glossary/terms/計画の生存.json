@@ -1,0 +1,7 @@
+{
+  "term": "計画の生存",
+  "context": "ndf-parallel",
+  "meaning": "計画が動いていることを示す、計画ごとに 1 つの時刻の記録（refs/ndf/plan/<識別値>）。ndf supervisor が周ごとに、5 分に 1 回まで書き直す",
+  "source": "plugins/ndf/src/ndf/domains/run/owners.py",
+  "code": "Life"
+}

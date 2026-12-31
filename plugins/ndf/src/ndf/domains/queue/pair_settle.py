@@ -31,10 +31,10 @@ from ndf.domains.queue.shape import (
     WAITS,
     escalated_rows,
     held_here,
-    locked_issues,
     outside_scope,
     repeated_issues,
     requeue_unblocked,
+    taken_elsewhere,
     verify_issues,
     waiting_issues,
 )
@@ -165,7 +165,7 @@ def _note_overdue(state: Mapping[str, Any], folder: Path) -> None:
             continue
         half.role.row["overdue"] = True
         entry, number = half.place.entry, half.place.number
-        held = {*held_here(entry), *entry["blocked"], *waiting_issues(entry), *repeated_issues(entry), *locked_issues(entry)}
+        held = {*held_here(entry), *entry["blocked"], *waiting_issues(entry), *repeated_issues(entry), *taken_elsewhere(entry)}
         if number not in held | outside_scope(entry, [number]):
             entry["queue"] = [number, *entry["queue"]]
         history.write(folder, half.place.main, history.Row(HISTORY, history.END, f"#{number}", reason=pairs.half_text(half)))

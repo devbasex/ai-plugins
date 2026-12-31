@@ -16,7 +16,7 @@ from ndf.contracts import result
 from ndf.core import places, tracker
 from ndf.domains.queue import person_holds, plan, queue_order, runner, scope, wish_runs
 from ndf.domains.queue.run_progress import merging
-from ndf.domains.queue.shape import AUTHORS, locked_issues, shown_issues
+from ndf.domains.queue.shape import AUTHORS, shown_issues, taken_elsewhere
 from ndf.domains.run import queue_slot, record, report, transfers
 
 if TYPE_CHECKING:
@@ -140,7 +140,7 @@ def _asked_numbers(entry: Optional[Mapping[str, Any]], given: Sequence[Any]) -> 
     """保留を頼まれた Issue の番号。`all` なら計画に出ているもの（他のマシンが流しているものは除く）で、計画に無ければ None。"""
     if given != [ALL]:
         return list(dict.fromkeys(given))
-    return None if entry is None else [n for n in shown_issues(entry) if n not in locked_issues(entry)]
+    return None if entry is None else [n for n in shown_issues(entry) if n not in taken_elsewhere(entry)]
 
 
 def _hold_summary(desk: Desk, held: Sequence[int], busy: Sequence[int], kept: Sequence[int], everything: bool) -> str:

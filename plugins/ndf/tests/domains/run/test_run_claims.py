@@ -8,13 +8,13 @@ from typing import Any
 
 import pytest
 from ndf.adapters import git
-from ndf.domains.run import claims, flow, lock
+from ndf.domains.run import claims, flow, lock, owners, plan_identity
 
 NEW = lock.Lock(7, "c1", "a", "今", "あと")
 OLD = lock.Lock(7, "c0", "b", "前", "切れた")
 
 
-def _broken(*_args: Any) -> Any:
+def _broken(*_args: Any, **_kw: Any) -> Any:
     raise RuntimeError("届かない")
 
 
@@ -40,9 +40,12 @@ def claimed(monkeypatch: pytest.MonkeyPatch) -> None:
     """期限の切れた b のロックを a が取り直す。閉じた Issue は記録を書かずに終える。"""
     monkeypatch.setattr(git.Git, "remote", lambda self: "origin")
     monkeypatch.setattr(lock, "machine", lambda: "a")
-    monkeypatch.setattr(lock, "take_lock", lambda *a: lock.Got(NEW, took_over=OLD))
+    monkeypatch.setattr(plan_identity, "current", lambda main: plan_identity.Plan("p", "a"))
+    monkeypatch.setattr(owners, "claim_issue", lambda *a: owners.Claim(True))
+    monkeypatch.setattr(lock, "take_lock", lambda *a, **k: lock.Got(NEW, took_over=OLD))
     monkeypatch.setattr(lock, "read_locks", lambda *a: {7: NEW})
     monkeypatch.setattr(lock, "unlock", lambda *a: True)
+    monkeypatch.setattr(owners, "release", lambda *a: True)
     monkeypatch.setattr(flow, "keep", lambda job: None)
     monkeypatch.setattr(flow, "skip_closed", lambda job: job.say("閉じている"))
 
@@ -60,7 +63,7 @@ def test_保存先が分からなければ_ロック無しで進まずにすべ�
     monkeypatch.setattr(git.Git, "remote", broken)
     job = _job(tmp_path)
     assert claims.lock_all([job], tmp_path, _outside()) == {7}
-    reason = "ロックの保存先が分からないので進めない: 無い"
+    reason = "ロックの保存先か計画の識別値が分からないので進めない: 無い"
     assert (job.held, job.data) == (None, {"status": flow.STOPPED, "reason": reason, "step": claims.STEP})
     assert _said(capsys) == [f"#7 止まった: {reason}"]
 
@@ -68,7 +71,7 @@ def test_保存先が分からなければ_ロック無しで進まずにすべ�
 def test_ロックを掛けられなければ_ロック無しで進まずに止まる(
     tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def broken(*_args: Any) -> Any:
+    def broken(*_args: Any, **_kw: Any) -> Any:
         raise lock.LockError("届かない")
 
     monkeypatch.setattr(lock, "take_lock", broken)
@@ -86,7 +89,7 @@ def test_ロックを掛けられなければ_ロック無しで進まずに止�
 def test_負けたら理由を残して進めない(
     tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], holder: Any, reason: str
 ) -> None:
-    monkeypatch.setattr(lock, "take_lock", lambda *a: lock.Got(None, holder=holder))
+    monkeypatch.setattr(lock, "take_lock", lambda *a, **k: lock.Got(None, holder=holder))
     job = _job(tmp_path)
     assert claims.lock_all([job], tmp_path, _outside()) == {7}
     assert (job.held, job.data) == (None, {"status": flow.STOPPED, "reason": reason, "step": claims.STEP})
@@ -97,7 +100,7 @@ def test_別のマシンがロックを持つ承認待ちの記録は_止まり�
     tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """古い先頭の承認の質問が残ると、承認しても戻ってくる（#6396）。止まった工程と承認の材料は変えない。"""
-    monkeypatch.setattr(lock, "take_lock", lambda *a: lock.Got(None, holder=OLD))
+    monkeypatch.setattr(lock, "take_lock", lambda *a, **k: lock.Got(None, holder=OLD))
     kept: list[dict[str, Any]] = []
     monkeypatch.setattr(flow, "keep", lambda job: kept.append(dict(job.data)))
     job = _job(tmp_path, status=flow.WAITING, step="approve_merge", approval={"what": "マージ", "head": "54f8d991"})
@@ -111,7 +114,7 @@ def test_別のマシンがロックを持つ承認待ちの記録は_止まり�
 def test_承認待ちでない続きの記録は_ロックを取れなくても書き換えない(
     tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch, status: str
 ) -> None:
-    monkeypatch.setattr(lock, "take_lock", lambda *a: lock.Got(None, holder=OLD))
+    monkeypatch.setattr(lock, "take_lock", lambda *a, **k: lock.Got(None, holder=OLD))
     kept: list[dict[str, Any]] = []
     monkeypatch.setattr(flow, "keep", lambda job: kept.append(dict(job.data)))
     assert claims.lock_all([_job(tmp_path, status=status, step="merge")], tmp_path, _outside()) == {7}
@@ -157,13 +160,41 @@ def test_自分の_PR_のマージで閉じた_Issue_は_ラベルを付けず�
 def test_ロックを外せなくても_ラベルは外す(
     tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    def broken(*_args: Any) -> Any:
+    def broken(*_args: Any, **_kw: Any) -> Any:
         raise git.GitError("届かない")
 
-    monkeypatch.setattr(lock, "unlock", broken)
+    monkeypatch.setattr(owners, "release", broken)
     marks: list[Any] = []
     job = _job(tmp_path, status=flow.DONE)
     job.held = lock.Held(git.Git(tmp_path), "origin", NEW)
     claims.unlock_finished([job], _outside(mark_running=lambda *a: marks.append(a)))
     assert job.held is None and marks == [(7, "a", False)]
     assert _said(capsys) == ["#7 ロックを外せない（期限で外れる）: 届かない"]
+
+
+def _owner(machine: str) -> owners.Owner:
+    return owners.Owner(7, "s", "q", machine, "2026-12-14T00:00:00+00:00")
+
+
+def test_引き継いだ_Issue_は_手元に残る前の回の続きを流さず_記録を始めから作る(
+    tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(owners, "claim_issue", lambda *a: owners.Claim(True, took_over=_owner("b")))
+    monkeypatch.setattr(lock, "take_lock", lambda *a, **k: lock.Got(NEW))
+    renewed: list[int] = []
+    monkeypatch.setattr(claims, "renew_record", lambda job: renewed.append(job.number))
+    written: list[Any] = []
+    outside = _outside(append_to_issue=lambda *a: written.append(a))
+    assert claims.lock_all([_job(tmp_path, status=flow.STOPPED, step="check", pr=70)], tmp_path, outside) == set()
+    assert renewed == [7]
+    assert "#7 b の計画から引き継いだ" in _said(capsys) and "前に受け持っていた計画のマシン: b" in written[0][1]
+
+
+def test_ほかの計画が受け持つ_Issue_は_ロックを取らずに_受け持つマシンを理由に止まる(
+    tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(owners, "claim_issue", lambda *a: owners.Claim(False, holder=_owner("b")))
+    monkeypatch.setattr(lock, "take_lock", lambda *a, **k: pytest.fail("ロックを取った"))
+    job = _job(tmp_path)
+    assert claims.lock_all([job], tmp_path, _outside()) == {7}
+    assert job.data["reason"] == "b の計画が受け持っている"

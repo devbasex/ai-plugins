@@ -34,9 +34,9 @@ from ndf.domains.queue.shape import (
     drop_row,
     handed_issues,
     issue_name,
-    locked_issues,
     named_in_plan,
     replace_row,
+    taken_elsewhere,
     waiting_issues,
 )
 from ndf.domains.run import operation
@@ -159,7 +159,7 @@ def observe_operations(world: Reader, state: dict[str, Any], main: str, entry: d
     for key in (OPERATIONS, HANDED, POSTPONED, OPERATION_ANSWERS):
         entry.setdefault(key, [])  # 前の形の計画の途中の周には項目が無い
     refresh_marked(world, main, entry)
-    marked, waiting, locked = marked_issues(entry), waiting_issues(entry), locked_issues(entry)
+    marked, waiting, locked = marked_issues(entry), waiting_issues(entry), taken_elsewhere(entry)
     closed = {f["issue"] for f in entry[FACTS] if f.get("closed")}
     for number in handed_issues(entry):
         if number in marked - waiting - closed - locked:

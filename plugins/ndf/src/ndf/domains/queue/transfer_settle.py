@@ -24,10 +24,10 @@ from ndf.domains.queue.shape import (
     VERIFY,
     WAITING,
     handed_issues,
-    locked_issues,
     shown_issues,
+    taken_elsewhere,
 )
-from ndf.domains.run import flow, halt, lock, report, trackers, transfers
+from ndf.domains.run import flow, halt, lock, owners, plan_identity, report, trackers, transfers
 
 # 管理先・git・ロックの失敗。組を変えずに、後でやり直す
 FAILURES = (*trackers.FAILURES, git.GitError, lock.LockError)
@@ -78,7 +78,7 @@ def _plan_reasons(main: str, entry: Mapping[str, Any]) -> dict[int, str]:
         ],
         "オーガナイザーへ渡した運用の Issue": handed_issues(entry),
         "確かめの実行中": _checking(entry),
-        "ほかのマシンが流している": locked_issues(entry),
+        "ほかの計画が受け持つか流している": taken_elsewhere(entry),
     }
     return {n: why for why, numbers in rows.items() for n in numbers}
 
@@ -95,7 +95,7 @@ def keep_reasons(place: Place, numbers: Sequence[int]) -> dict[int, str]:
 def _left_to_giver(place: Place, given: Collection[int], late: Collection[int]) -> list[int]:
     """受け取る側で流さない Issue: 計画に出ているものと承認を待つ記録のうち、渡しておらず、開いているもの。"""
     entry = place.entry
-    shown = [n for n in shown_issues(entry) if n not in locked_issues(entry)] if entry is not None else []
+    shown = [n for n in shown_issues(entry) if n not in taken_elsewhere(entry)] if entry is not None else []
     waiting = [d["issue"] for d in report.issue_records(place.runs) if d.get("status") == flow.WAITING]
     numbers = [n for n in dict.fromkeys([*late, *shown, *waiting]) if n not in given]
     still_open = {int(f["issue"]) for f in place.issues.issue_facts(numbers) if not f["closed"]} if numbers else set()
@@ -106,16 +106,20 @@ def _left_to_giver(place: Place, given: Collection[int], late: Collection[int]) 
 
 
 def _let_go(place: Place, numbers: Sequence[int]) -> None:
-    """止まった Issue の、このマシンのロックとラベルを外す。外せなければ例外（やり直す）。"""
-    who, remote = lock.machine(), place.g.remote()
-    found = lock.read_locks(place.g, remote)
+    """止まった Issue の、この計画のロックと受け持ちとラベルを外す（受け取った計画が、受け持ちの無い Issue として始める。#7877）。
+    外せなければ例外（やり直す）。"""
+    me, remote = plan_identity.current(Path(place.main)), place.g.remote()
+    book = owners.read_owners(place.g, remote)
     for number in numbers:
-        if number in found and found[number].machine == who and not lock.unlock(place.g, remote, found[number]):
+        held, owner = book.locks.get(number), book.owners.get(number)
+        if held is not None and held.held_by(me.machine, me.id) and not lock.unlock(place.g, remote, held):
             raise Unsettled(f"{tracker.shown_ref(Path(place.main), number)} のロックを外せない")
-    label = lock.running_label(who)
+        if owner is not None and owner.plan == me.id and not owners.drop_owners(place.g, remote, [owner]):
+            raise Unsettled(f"{tracker.shown_ref(Path(place.main), number)} の受け持ちを消せない")
+    label = lock.running_label(me.machine)
     for number, row in place.issues.rows_of(numbers).items():
         if label in [found_label["name"] for found_label in row["labels"]]:
-            place.issues.mark_running(number, who, False)
+            place.issues.mark_running(number, me.machine, False)
 
 
 def write_section(place: Place, lead: int, section: transfer_section.Section, note: Optional[str]) -> None:

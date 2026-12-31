@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import account_usage, authors, debt_patrol, observe, plan, priority, settle, shape, starts, trigger
+from ndf.domains.queue import account_usage, authors, debt_patrol, observe, owner_world, plan, priority, settle, shape, starts, trigger
 from ndf.domains.queue.doc_split_world import SplitLook
 from ndf.domains.queue import scope as scope_mod
 from ndf.domains.queue.pause import PAUSE
@@ -171,6 +171,14 @@ class Fake:
 
     def locks(self, main: str, handed: Any = ()) -> dict[int, lock.Lock]:
         return {}
+
+    def owners(self, main: str) -> owner_world.Shared:  # ほかの計画は無い（`test_queue_owned`。#7877）
+        return owner_world.Shared({}, set())
+
+    def tend_owners(self, main: str, idle: Any, running: Any) -> None: ...
+
+    def take_owner(self, main: str, number: int) -> bool:
+        return True
 
     def watch_rows(self, main: str) -> list[dict[str, Any]]:
         return self.watching  # 検証困難から切り出した Issue（#6890）

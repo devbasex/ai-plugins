@@ -109,12 +109,13 @@ graph LR
 | ロック（`run/lock.py`） | 掛けた計画の識別値を足し、「自分のロック」をマシンの名前でなく識別値で見分ける |
 | 実行の入口（`run/claims.py`） | ロックを取る前に、受け持ちを取るか確かめる。マージして閉じたら、ロックと一緒に消す |
 | 確かめの入口（`queue/verify_run.py`） | 確かめの Issue も、流す前に受け持ちを取るか確かめる |
-| サイクルの受け持ち（`queue/owned.py`。新設） | サイクルごとに、生存を知らせ、進まなくなった時刻を書き、ほかの計画の Issue を計画の項目から外し、古い計画を見つけて知らせる |
+| サイクルの受け持ち（`queue/owned.py`。新設） | ほかの計画の Issue を計画の項目から外し、理由なく進まない Issue を見分け、古い計画を見つけて知らせる |
+| 受け持ちの読み書きの口（`queue/owner_world.py`。新設） | サイクルごとに受け持ちを読み、生存を知らせ、進まなくなった時刻を書き、閉じた Issue の受け持ちを消す |
 | 自分のロック（`queue/own_locks.py`） | 延ばす・外すロックを、自分が受け持つ Issue に絞る |
 | 質問と人の作業（`queue/observe.py`・`queue/start_waits.py`） | 出す前に受け持ちを取り、取れた Issue の分だけを出す |
 | 状態（`queue/issue_rows.py`・`queue/status.py`） | ほかの計画が受け持つ Issue を、マシンの名前と、引き継げる時刻を添えて出す |
 | 引き渡し（`queue/transfer_commands.py`・`queue/transfer_settle.py`） | 渡す・受け取る・取り戻すときに、受け持ちも移す |
-| 書き出しと読み戻し（`queue/carry.py`） | 計画の識別値も運び、移した先を同じ計画として続ける |
+| 書き出しと読み戻し（`queue/carry.py`） | 計画の識別値の元の UUID も運び、移した先を同じ計画として続ける。読み戻す前に打ったコマンドが識別値を作っていれば、運んだものに置き換える |
 | 質問の記録（`queue/shared_asks.py`） | 消す。`queue/shared_rows.py` は、ほかの計画に届いた回答を会話へ知らせる部分だけを残す |
 
 計画の項目では、ほかの計画の受け持ちを `owned_elsewhere` に置き、今の `locked`（ほかが実行中）と分けます。`locked` は、同じファイルを変える Issue を待たせる判定にも使われています。混ぜると、承認を待つだけの Issue が、別の Issue の着手まで止めるためです。
@@ -135,7 +136,7 @@ graph LR
 
 **計画の生存 `refs/ndf/plan/<識別値>`**: `machine` と `seen`（最後の知らせの時刻）を持つ。
 
-**計画の識別値**: `ndf supervisor` の保存先（`ndf-queue`）に、初めて使うときに作った UUID を置く。識別値は、その UUID とメインディレクトリのパスを合わせた短いハッシュである。
+**計画の識別値**: `ndf supervisor` の保存先（`ndf-queue`）の `plan-identity.json` に、初めて使うときに作った UUID を置く。識別値は、その UUID とメインディレクトリのパスを合わせた短いハッシュである。
 
 **上限の設定 `contracts/limits/run.owner.json`**
 
@@ -416,17 +417,22 @@ sequenceDiagram
 
 ## 設計の結果
 
-実装は 3 つの PR に分け、この順にマージする。1 つ目だけでも、始めるときの取り合いと、戻った計画の二重の実行が止まる。
+実装は 3 つの Issue に分け、1 つ目を先にマージする。1 つ目だけでも、始めるときの取り合いと、戻った計画の二重の実行が止まる。
 
-1. 受け持ち・計画の生存・識別値の部品と、`ndf run`・`ndf verify` の入口、サイクルごとの知らせと引き継ぎ
-2. 質問・人の作業・`--status`・前のバージョンの知らせと、質問の記録の撤去
-3. 引き渡し・書き出しと、利用者向けの文書
+1. #7877: 受け持ち・計画の生存・識別値の部品と、`ndf run`・`ndf verify` の入口、サイクルごとの知らせと引き継ぎ、書き出しと読み戻し。ほかの計画が受け持つ Issue は、質問・人の作業からも外し、`--status` に「<マシン> の計画が受け持っている」の行だけを出す
+2. 後の Issue（#7902・#7903）: まだだれも受け持っていない Issue の質問と人の作業の前に受け持つこと、`--status` の引き継げる時刻と識別値の先頭 4 桁、前のバージョンの知らせ、質問の記録の撤去
+3. 後の Issue（#7902・#7903）: 引き渡しでの受け持ちの移動と、利用者向けの文書
+
+1 つ目だけがマージされている間は、次の 2 つが上の設計と違う。
+
+- 質問の記録（`refs/ndf/asks`）は残る。まだだれも受け持っていない Issue の質問の重なりは、この記録で防ぐ。前の計画が止まった Issue は、聞く前に引き継ぐ。git の読み取りも、聞く行があれば質問の記録にもう 1 回かかる
+- 人が渡すと、渡し終えるときに、元の計画の受け持ちをロックと一緒に消す。受け取った計画は、受け持ちの無い Issue として始める。渡している途中の印（`giving`）は、項目と書き換えの口だけがあり、まだ使わない
 
 2 つの計画で開発するときのルールは、新しい `docs/ndf/manual/two-plans.md` の 1 か所に書き、ほかの文書はそこを指す。
 
 | Issue | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #7877 | 実装する | — | `plugins/ndf/src/ndf/domains/run/owners.py`（新設）、`plugins/ndf/src/ndf/domains/run/plan_identity.py`（新設）、`plugins/ndf/src/ndf/domains/run/ref_notes.py`、`plugins/ndf/src/ndf/domains/run/lock.py`、`plugins/ndf/src/ndf/domains/run/claims.py`、`plugins/ndf/src/ndf/domains/queue/owned.py`（新設）、`plugins/ndf/src/ndf/domains/queue/own_locks.py`、`plugins/ndf/src/ndf/domains/queue/observe.py`、`plugins/ndf/src/ndf/domains/queue/start_waits.py`、`plugins/ndf/src/ndf/domains/queue/starts.py`、`plugins/ndf/src/ndf/domains/queue/shape.py`、`plugins/ndf/src/ndf/domains/queue/issue_rows.py`、`plugins/ndf/src/ndf/domains/queue/status.py`、`plugins/ndf/src/ndf/domains/queue/shared_asks.py`（削除）、`plugins/ndf/src/ndf/domains/queue/shared_rows.py`、`plugins/ndf/src/ndf/domains/queue/transfer_commands.py`、`plugins/ndf/src/ndf/domains/queue/transfer_settle.py`、`plugins/ndf/src/ndf/domains/queue/carry.py`、`plugins/ndf/src/ndf/domains/queue/verify_run.py`、`plugins/ndf/contracts/limits/run.owner.json`（新設）、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/tests/domains/run/test_run_owners.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_owned.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_shared_asks.py`、`plugins/ndf/tests/domains/run_queue/test_queue_transfer.py`、`plugins/ndf/skills/development-workflow/references/session-transfer.md`、`docs/ndf/manual/two-plans.md`（新設）、`docs/ndf/manual/session-transfer.md`、`docs/ndf/fragments/`（要求・設計・詳細の断片）、`docs/glossary/terms/`（用語の節の 3 語） |
+| #7877・#7902・#7903 | 分けて実装する | — | `plugins/ndf/src/ndf/domains/run/owners.py`（新設）、`plugins/ndf/src/ndf/domains/run/plan_identity.py`（新設）、`plugins/ndf/src/ndf/domains/run/ref_notes.py`、`plugins/ndf/src/ndf/domains/run/lock.py`、`plugins/ndf/src/ndf/domains/run/claims.py`、`plugins/ndf/src/ndf/domains/queue/owned.py`（新設）、`plugins/ndf/src/ndf/domains/queue/owner_world.py`（新設）、`plugins/ndf/src/ndf/domains/queue/own_locks.py`、`plugins/ndf/src/ndf/domains/queue/observe.py`、`plugins/ndf/src/ndf/domains/queue/start_waits.py`、`plugins/ndf/src/ndf/domains/queue/starts.py`、`plugins/ndf/src/ndf/domains/queue/shape.py`、`plugins/ndf/src/ndf/domains/queue/issue_rows.py`、`plugins/ndf/src/ndf/domains/queue/status.py`、`plugins/ndf/src/ndf/domains/queue/shared_asks.py`（削除）、`plugins/ndf/src/ndf/domains/queue/shared_rows.py`、`plugins/ndf/src/ndf/domains/queue/transfer_commands.py`、`plugins/ndf/src/ndf/domains/queue/transfer_settle.py`、`plugins/ndf/src/ndf/domains/queue/carry.py`、`plugins/ndf/src/ndf/domains/queue/verify_run.py`、`plugins/ndf/contracts/limits/run.owner.json`（新設）、`plugins/ndf/contracts/domains/ndf-files.json`、`plugins/ndf/tests/domains/run/test_run_owners.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_owned.py`（新設）、`plugins/ndf/tests/domains/run_queue/test_queue_shared_asks.py`、`plugins/ndf/tests/domains/run_queue/test_queue_transfer.py`、`plugins/ndf/skills/development-workflow/references/session-transfer.md`、`docs/ndf/manual/two-plans.md`（新設）、`docs/ndf/manual/session-transfer.md`、`docs/ndf/fragments/`（要求・設計・詳細の断片）、`docs/glossary/terms/`（用語の節の 3 語） |
 
 ## 人へ残す判断
 
