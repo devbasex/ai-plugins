@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "setting-questions.schema.json",
+  "title": "設定の質問の表",
+  "description": "contracts/data/setting-questions.json の形。読み手は ndf.core.setting_questions と ndf.domains.settings.answers、対応の検査は ndf check の規則 settings-decisions（#7908）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["summary", "version", "questions"],
+  "properties": {
+    "summary": {"type": "string", "minLength": 1},
+    "version": {"const": 1},
+    "questions": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/Question"}, "description": "質問。並びが出す順"}
+  },
+  "$defs": {
+    "Question": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "kind", "title", "text", "options", "values", "ai_keys"],
+      "properties": {
+        "id": {"$ref": "#/$defs/Id"},
+        "kind": {"enum": ["policy", "phase", "operation", "personal"], "description": "守りの方針・段階・運用・PC と個人"},
+        "title": {"type": "string", "minLength": 1},
+        "text": {"type": "string", "minLength": 1, "description": "人に聞く文"},
+        "options": {
+          "type": "array",
+          "minItems": 2,
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/Option"},
+          "description": "選択肢。どの質問にも「今のままにする」（keep）が加わるので、ここには書かない"
+        },
+        "values": {
+          "type": "object",
+          "propertyNames": {"pattern": "^[^*]+$"},
+          "additionalProperties": {"$ref": "#/$defs/Key"},
+          "description": "人が決めるキー → 値の決め方"
+        },
+        "ai_keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {"type": "string", "pattern": "^[^*]+\\*?$"},
+          "description": "AI が決めるキーの名前。末尾の * は、その前の部分で始まるキーのすべて。2 つ以上の名前に当たるキーは、いちばん詳しい名前の質問に属する"
+        }
+      }
+    },
+    "Id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$"},
+    "Option": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "label"],
+      "properties": {
+        "id": {"$ref": "#/$defs/Id", "not": {"const": "keep"}},
+        "label": {"type": "string", "minLength": 1},
+        "loosens": {
+          "type": "boolean",
+          "default": false,
+          "description": "真なら、消える守りと緩む守りを「今の値 → 新しい値」で先頭に並べて選んでもらう選択肢で、表の値をそのまま当てる。偽なら、前からある値を残し、緩い所だけを表の値まで厳しくする"
+        }
+      }
+    },
+    "Key": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stricter", "options"],
+      "properties": {
+        "stricter": {"$ref": "#/$defs/Stricter"},
+        "options": {"type": "object", "propertyNames": {"$ref": "#/$defs/Id"}, "additionalProperties": {"$ref": "#/$defs/Source"}}
+      }
+    },
+    "Stricter": {
+      "description": "どちらの値が厳しいか。値が無いこと（null）は、order に書いたときと、項目にスキーマの既定があるときを除き、いちばん緩い",
+      "oneOf": [
+        {"const": "higher", "description": "大きいほど厳しい"},
+        {"const": "lower", "description": "小さいほど厳しい"},
+        {"const": "more", "description": "並びの行が多いほど厳しい"},
+        {"const": "fewer", "description": "並びの行か、名前の項目が少ないほど厳しい"},
+        {"const": "written", "description": "書いてあるほうが厳しい。違う値どうしは比べられない"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["order"],
+          "properties": {"order": {"type": "array", "minItems": 2, "uniqueItems": true, "description": "緩い値から厳しい値への並び"}}
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fields"],
+          "properties": {
+            "fields": {
+              "type": "object",
+              "minProperties": 1,
+              "additionalProperties": {"$ref": "#/$defs/Stricter"},
+              "description": "値の中の項目ごとの比べ方。書かない項目は比べられない"
+            }
+          }
+        }
+      ]
+    },
+    "Source": {
+      "description": "選択肢ごとの値の決め方",
+      "oneOf": [
+        {"$ref": "#/$defs/Plain"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["use", "value"],
+          "properties": {
+            "use": {"const": "value"},
+            "value": {"description": "設定に書く値"},
+            "when": {"$ref": "#/$defs/Id", "description": "この事実があるときだけ書く。無いと確かめられれば既定、読めなければ決まらない"}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["use", "fact", "note"],
+          "properties": {
+            "use": {"const": "fact"},
+            "fact": {"$ref": "#/$defs/Id", "description": "リポジトリの事実から作る値の名前。無いと確かめられれば既定、読めなければ決まらない"},
+            "note": {"type": "string", "minLength": 1}
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["use", "note"],
+          "properties": {
+            "use": {"const": "draft"},
+            "note": {"type": "string", "minLength": 1, "description": "質問を出す前に AI が作る案の中身"}
+          }
+        }
+      ]
+    },
+    "Plain": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["use"],
+      "properties": {"use": {"enum": ["default", "current"], "description": "設定に書かず既定のまま・今の値"}}
+    }
+  }
+}

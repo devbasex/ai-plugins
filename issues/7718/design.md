@@ -186,7 +186,20 @@ AI の側でも人に聞くのは、次の値です。聞くときは、下の�
 | 事実 | リポジトリの事実から作る値（例: PR で流れる CI のチェックの名前） |
 | 案 | 質問を出す前に AI が作り、選択肢に見せた値（例: 守るパスの一覧） |
 
-「事実」が読めない・「案」を作れない・どの選択肢でもない文で答えた、のどれかに当たると、値は決まりません。
+すでに値が書いてあるキーでは、対応表の値より先に、次の決まりを当てます（#7908）。対応表の値が「既定」でも同じです。
+
+| 選んだ選択肢 | 今の値と対応表の値 | 決まる値 |
+| --- | --- | --- |
+| 厳しい側か標準 | 今の値が、同じか厳しい | 今の値を残す |
+| 厳しい側か標準 | 今の値が緩い（例: `features.design_first` が `false` で「慎重に」を選んだ） | 対応表の値まで厳しくし、「今の値 → 新しい値」の一覧に載せる。パスやチェックの並びは今の行を残して足し、件数の上限は項目ごとに厳しいほうを採る |
+| 厳しい側か標準 | どちらが厳しいかを比べられない（例: 別のテスト環境のコマンド） | 今の値のまま変えない。対応表の値が「既定」なら今の値に決め、ほかは決まらないキーにする |
+| 緩い側（消える守りと緩む守りを明示した選択肢） | どれでも | 対応表の値をそのまま当てる。消える守り・緩む守り（比べられない変更を含む）を「今の値 → 新しい値」で一覧の先頭に並べて見せる |
+
+- 今の守りを消すか緩めるのは、それを明示した選択肢を人が選んだときだけである。明示する選択肢は、対応表の `loosens` が持つ
+- 守る範囲のパスの案は、今のパスを含める
+- どちらの値が厳しいかは、対応表がキーごとに `stricter` で持つ
+
+「事実」が読めない・「案」を作れない・どの選択肢でもない文で答えた・今の値と比べられない、のどれかに当たると、値は決まりません。「事実」が無いと確かめられたときは「既定」にします。
 
 | 決まらないキー | 扱い |
 | --- | --- |
@@ -248,7 +261,8 @@ AI の側でも人に聞くのは、次の値です。聞くときは、下の�
 | 要素 | 責務 | 決定 |
 | --- | --- | --- |
 | キーの注釈 `x-ndf` の `decider`・`no_decision`（追加） | 決める者と、決めなくてよい理由。説明だけの注釈なので、定義のダイジェストに入れない | 3・4 |
-| `contracts/data/setting-questions.json`（新設） | 質問の文・選択肢・属するキーの名前の範囲・答えごとの値の決め方・出す順。[design-detail.md](./design-detail.md) の表を移し、実装の後はこのファイルを正とする | 8 |
+| `contracts/data/setting-questions.json`（新設） | 質問の文・選択肢・属するキーの名前の範囲・答えごとの値の決め方・どちらの値が厳しいか・出す順。[design-detail.md](./design-detail.md) の表を移し、実装の後はこのファイルを正とする | 8 |
+| `core/setting_questions.py`（新設） | 質問の表を読み、キーが属する質問を返す。検査と `answers.py` が使う | 8 |
 | `domains/settings/answers.py`（新設） | 質問・答え・事実・案から、キーごとの値と、決まらないキーを返す純粋な処理 | 8・9 |
 | `core/setting_decisions.py`（新設） | 渡された記録と今の値から、キーごとの状態と数を返す純粋な処理 | 1 |
 | `domains/settings/decisions.py`（新設） | 設定・記録・コミットを読み、一覧と数を返す | 1・2 |
@@ -264,8 +278,8 @@ AI の側でも人に聞くのは、次の値です。聞くときは、下の�
 
 | 記号か表 | 項目 | 変更の前 | 変更の後 |
 | --- | --- | --- | --- |
-| PL1 | `packages` | 無し | `ndf.core.setting_decisions`・`ndf.core.setting_digest`（定義のダイジェスト。検査から移す） |
-| M7 | `packages` | 無し | `ndf.domains.settings.decide`・`ndf.domains.settings.decisions`（一覧） |
+| PL1 | `packages` | 無し | `ndf.core.setting_decisions`・`ndf.core.setting_questions`・`ndf.core.setting_digest`（定義のダイジェスト。検査から移す） |
+| M7 | `packages` | 無し | `ndf.domains.settings.answers`・`ndf.domains.settings.decide`・`ndf.domains.settings.decisions`（一覧） |
 
 ## 入出力のコントラクト
 
@@ -463,6 +477,7 @@ sequenceDiagram
 | 質問のまとめと断り | 同じ質問に属するキーが 1 件に載る。「今のままにする」が根拠として残り、前提が変わるまで出ない | 断りを記録しない |
 | 「行うか」を 1 回だけ聞く | 40 個では聞かず、41 個で聞く。「行う」でまとめて出し、「行わない」で決める質問も Issue も 0 件になる。どちらの後も、バージョンが上がっても聞き直さない | 数を比べない・答えを記録しない |
 | 守りの方針から値を決める | 守りの質問 4 件の選択肢ごとに、20 個のキーの値が対応表のとおりになり、選択肢に見せた値と一致する | 対応表を読まない・見せた値と別の値を書く |
+| 前からある守りの値（#7908） | 守りの質問 4 件の厳しい側と標準で、書いてある守りの値が消えず緩まない。緩い値は対応表の値まで厳しくなって一覧に載る。緩い側では、消える守りと緩む守りが一覧の先頭に並ぶ | 表の「既定」で今の値を消す・緩い値を黙って残す・緩む変更を一覧に載せない |
 | 運用の質問から値を決める | すべてのキーがちょうど 1 つの質問に属し、AI の側で人の値を変えるときも、その質問が出る | キー 1 つの質問を作る・属さないキーを通す |
 | 答えから決まらないキー | 事実が読めない・案が無い・文での答えの 3 通りで、人のキーは今の値のまま残り、追加の質問は 1 回だけ出る。AI のキーは根拠つきで決まる | 既定や推す値で埋める・2 回聞く |
 | 前提の変化 | 前提が 1 つ変わると、それを持つキーだけが見直しになる。同じ段階の中の数の増えでは変わらない | すべてのキーを見直す・数をそのまま比べる |
@@ -493,7 +508,7 @@ sequenceDiagram
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #7718 | 実装する | — | `plugins/ndf/src/ndf/core/upgrades.py`, `plugins/ndf/src/ndf/core/settings.py`, `plugins/ndf/src/ndf/core/setting_decisions.py`（新設）, `plugins/ndf/src/ndf/domains/settings/`（`cli.py`・`upgrades.py`・`write.py` と、新設の `survey.py`・`decide.py`・`answers.py`）, `plugins/ndf/src/ndf/domains/ask/setting_choice.py`, `plugins/ndf/src/ndf/domains/project/`（`phase_facts.py`・`phase_setup.py`）, `plugins/ndf/src/ndf/domains/queue/`（`plan.py`・`status.py`・`shape.py`・`notices.py`・`cli.py`・`scope.py`、新設の `setting_patrol.py`、消す `upgrade_issue.py`）, `plugins/ndf/src/ndf/checks/upgrades.py`, `plugins/ndf/contracts/schemas/settings-upgrades.schema.json`, `plugins/ndf/contracts/schemas/ask.schema.json`, `plugins/ndf/contracts/schemas/ndf-settings/`, `plugins/ndf/contracts/data/`, `plugins/ndf/contracts/limits/`, `plugins/ndf/contracts/upgrades/items/`（`boundary-paths.json`・`verify-environments.json`・`queue-assignee.json`）, `plugins/ndf/skills/development-workflow/`（`organizer-commands.json`、`references/` の `project-analysis.md`・`settings-choice.md`）, `plugins/ndf/skills/local-env/SKILL.md`, 対応するテストと `docs/ndf/fragments/` |
+| #7718 | 実装する | — | `plugins/ndf/src/ndf/core/upgrades.py`, `plugins/ndf/src/ndf/core/settings.py`, `plugins/ndf/src/ndf/core/setting_decisions.py`・`setting_questions.py`（新設）, `plugins/ndf/src/ndf/domains/settings/`（`cli.py`・`upgrades.py`・`write.py` と、新設の `survey.py`・`decide.py`・`answers.py`）, `plugins/ndf/src/ndf/domains/ask/setting_choice.py`, `plugins/ndf/src/ndf/domains/project/`（`phase_facts.py`・`phase_setup.py`）, `plugins/ndf/src/ndf/domains/queue/`（`plan.py`・`status.py`・`shape.py`・`notices.py`・`cli.py`・`scope.py`、新設の `setting_patrol.py`、消す `upgrade_issue.py`）, `plugins/ndf/src/ndf/checks/upgrades.py`, `plugins/ndf/contracts/schemas/settings-upgrades.schema.json`, `plugins/ndf/contracts/schemas/ask.schema.json`, `plugins/ndf/contracts/schemas/ndf-settings/`, `plugins/ndf/contracts/data/`, `plugins/ndf/contracts/limits/`, `plugins/ndf/contracts/upgrades/items/`（`boundary-paths.json`・`verify-environments.json`・`queue-assignee.json`）, `plugins/ndf/skills/development-workflow/`（`organizer-commands.json`、`references/` の `project-analysis.md`・`settings-choice.md`）, `plugins/ndf/skills/local-env/SKILL.md`, 対応するテストと `docs/ndf/fragments/` |
 
 ## 人へ残す判断
 

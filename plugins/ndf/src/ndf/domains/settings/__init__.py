@@ -10,5 +10,6 @@
 | 効いている値の一覧と、公開の設定から外したキーが残っているときの停止理由の文（#6247・#7719） | `scopes` |
 | `ndf settings upgrades`（新しいバージョンへの対応の項目を示し、済んだ対応を記録する。#6855） | `upgrades` |
 | `ndf settings move-sub-repository`（個人設定 `queue.sub_repository` をメインの `queue.sub_patrols` へ移す。#7305） | `sub_move` |
+| 設定の質問の回答から、キーごとの値と決まらないキーを返す（まだどこからも呼ばない。#7908） | `answers` |
 | サブコマンド `ndf settings` の引数 | `cli` |
 """

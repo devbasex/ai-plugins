@@ -152,6 +152,7 @@ data = os.environ.get("X", "")  # noqa: NDF502 利用者の入力: 未設定は�
 | 規則 | 違反と数えるもの |
 | --- | --- |
 | `settings-public` | 公開の設定（`contracts/schemas/ndf-settings/` のキー）のうち、置く理由の種類（注釈 `x-ndf` の `public`）が無いか `class` と合わないもの、選べる値が 1 つだけのもの、数のキーで、既定があるのに `fact` のものか、選ぶ手がかり（`trouble`）が無いもの、一度外したキー（改名表の `reason` を持つ行）とその下のキー。指摘に直し方を示す |
+| `settings-decisions` | 設定の質問の表（`contracts/data/setting-questions.json`）と設定のキーの対応の誤り。ちょうど 1 つの質問に属さないキー（決めなくてよいキーを除く）、値の決め方の無い選択肢がある、人が決めるキー、設定に無いキーか質問に無い選択肢の行、形に合わない表 |
 
 キーを足す前に、置く所を設計書の詳細（`docs/ndf/fragments/detail/settings`）の「値をどこに置くか」の表で決める。
 

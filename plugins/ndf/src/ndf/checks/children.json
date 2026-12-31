@@ -735,6 +735,7 @@
       "issue": 3302,
       "packages": [
         "ndf.domains.records",
+        "ndf.domains.settings.answers",
         "ndf.domains.settings.cli",
         "ndf.domains.settings.decide",
         "ndf.domains.settings.decisions",
@@ -1062,6 +1063,7 @@
         "ndf.core.disk_space",
         "ndf.core.setting_decisions",
         "ndf.core.setting_digest",
+        "ndf.core.setting_questions",
         "ndf.core.settings",
         "ndf.core.strategy_section",
         "ndf.core.upgrades",
