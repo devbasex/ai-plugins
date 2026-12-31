@@ -286,18 +286,23 @@ def _settle_silent(turn: Turn, silent: Sequence[str], look: Look) -> None:
 
 
 def _next_at(turn: Turn, key: str, module: Module, before: Optional[Module], found: Sequence[Found]) -> datetime:
-    """次に見る時刻。サブリポジトリは、更新に気づけるもの（計画に入っている・知らせで気づいた）を 1 日、ほかを 6 時間とする。"""
-    if key in turn.unread or module.looked_at != turn.at:
-        return max(module.next_at, turn.retry_at) if key in turn.unread else module.next_at
-    if not key.startswith(_SUB):
+    """次に見る時刻。サブリポジトリの時刻は、ここで決める間隔（`_sub_interval`）で置き換える。"""
+    if key in turn.unread:
+        return max(module.next_at, turn.retry_at)
+    if module.looked_at != turn.at or not key.startswith(_SUB):
         return module.next_at
+    return turn.at + _sub_interval(turn, key, before, found)
+
+
+def _sub_interval(turn: Turn, key: str, before: Optional[Module], found: Sequence[Found]) -> timedelta:
+    """サブリポジトリを次に見るまでの間隔。更新に気づけるもの（計画に入っている・知らせで気づいた）を 1 日、ほかを 6 時間とする。"""
     often, seldom = (timedelta(seconds=seconds) for seconds in (limits.value(LIMIT, "interval"), limits.seconds(LIMIT)))
     name, prior = key.removeprefix(_SUB).lower(), _last_decision(turn.before, key)
     if name in {n.lower() for n in turn.asked.planned}:
-        return turn.at + seldom
+        return seldom
     if any(f.key == key and (prior is None or prior["version"] != f.new) for f in found):
-        return turn.at + (seldom if name in {n.lower() for n in turn.asked.noticed} else often)
-    return turn.at + (seldom if before is not None and before.next_at - before.looked_at > often else often)
+        return seldom if name in {n.lower() for n in turn.asked.noticed} else often
+    return seldom if before is not None and before.next_at - before.looked_at > often else often
 
 
 def _tell_left_out(turn: Turn, keys: Iterable[str]) -> None:
