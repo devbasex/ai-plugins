@@ -1,0 +1,6 @@
+{
+  "term": "サブリポジトリの知らせ",
+  "context": "ndf-issue-upkeep",
+  "meaning": "サブリポジトリのワークフローが、ベースブランチへの push とリリースのときに、メインリポジトリの受け口のワークフローを起動して残す記録。「見る時期が来た」としか読まず、サブリポジトリの名前と時刻だけを使う",
+  "source": "plugins/ndf/src/ndf/domains/queue/dependency_notice.py"
+}
