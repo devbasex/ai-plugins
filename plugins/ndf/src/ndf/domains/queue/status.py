@@ -617,13 +617,13 @@ def _state_text(metrics: Mapping[str, Any], count: int) -> str:
 
 
 def _outside_said(metrics: Mapping[str, Any]) -> list[str]:
-    """流してよい範囲の外なので流さない Issue の数と、外にある理由ごとの数。"""
+    """流してよい範囲の外なので流さない Issue の数と、外にある理由ごとの数。廃止した理由のキーは数だけに含める（#7816）。"""
     outside = sum(row["outside"] for row in metrics["repos"])
     if not outside:
         return []
     counts = Counter(why for row in metrics["repos"] for why, numbers in row[scope.OUTSIDE_WHY].items() for _ in numbers)
-    whys = "、".join(f"{authors.WHYS[why]}: {n} 件" for why, n in counts.items())
-    return [f"。流してよい範囲の外なので流さない Issue が {outside} 件ある（{whys}）"]
+    whys = "、".join(f"{authors.WHYS[why]}: {n} 件" for why, n in counts.items() if why in authors.WHYS)
+    return [f"。流してよい範囲の外なので流さない Issue が {outside} 件ある{f'（{whys}）' if whys else ''}"]
 
 
 def _assignee_said(metrics: Mapping[str, Any]) -> list[str]:
