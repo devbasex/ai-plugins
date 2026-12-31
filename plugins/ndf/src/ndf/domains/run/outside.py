@@ -83,7 +83,11 @@ class Conflict(Failed):
 
 
 class NotAdmitted(Failed):
-    """Issue の題と本文に承認の無い内容があるか、管理先を読めない。AI へ渡さず、マージもせずに止まる（`issue_gate`。#7595）。"""
+    """Issue の題と本文に承認の無い内容があるか、管理先を待っても直らない理由で読めない。AI へ渡さず、マージもせずに止まる（`issue_gate`。#7595）。"""
+
+
+class TrackerUnread(Failed):
+    """GitHub の上限か一時的な失敗が、待っても直らず、Issue の題と本文を読めない。内容の承認は不要である（`issue_gate`。#7855）。"""
 
 
 class IssueGate(Protocol):
