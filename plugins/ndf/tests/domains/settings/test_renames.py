@@ -38,6 +38,16 @@ def test_rename_table_matches_the_schemas():
         "review-limits-rounds",
         "instructions-released-changelog",
         "worktree-guard",
+        "queue-discover-min-seconds",
+        "queue-history-days",
+        "queue-judge-interval-seconds",
+        "queue-merge-full",
+        "queue-theme-mix-count",
+        "queue-theme-mix-days",
+        "queue-theme-mix-head",
+        "queue-theme-mix-left",
+        "run-conflicts",
+        "run-repairs",
     ]
     for r in rows:
         if r.new is None:

@@ -6,8 +6,12 @@ Issue の記録の移行（`issues_migrate`・`issues_refs`）と承認した文
 
 from __future__ import annotations
 
+import tempfile
+from pathlib import Path
+from typing import Optional
 
 from ndf.adapters.git import Git, GitError, mask_urls, nul_paths
+from ndf.adapters.git_isolated import INDEX_FILE, git_with_env
 
 
 def unmerged_entries(git: Git) -> dict[tuple[str, str], tuple[str, str]]:
@@ -24,6 +28,20 @@ def unmerged_entries(git: Git) -> dict[tuple[str, str], tuple[str, str]]:
 def commit_tree(git: Git, tree: str, *parents: str, message: str) -> str:
     """木 `tree` と親 `parents` のコミットを作り、その id を返す。ブランチは進めない。"""
     return git.run_bytes("commit-tree", *(w for p in parents for w in ("-p", p)), "-m", message, tree).decode().strip()
+
+
+def commit_file(git: Git, base: Optional[str], path: str, text: str, message: str) -> str:
+    """`base`（None なら空）の木のファイル `path` を `text` に替えただけのコミットを作り、その id を返す。
+
+    一時のインデックスで作り、利用者のインデックス・作業中のファイル・ブランチを変えない。"""
+    with tempfile.TemporaryDirectory() as folder:
+        staged = git_with_env(git, {INDEX_FILE: str(Path(folder) / "index")})
+        if base is not None:
+            staged.run_bytes("read-tree", base)
+        blob = staged.run_bytes("hash-object", "-w", "--stdin", stdin=text.encode("utf-8")).decode().strip()
+        staged.run_bytes("update-index", "--add", "--cacheinfo", f"100644,{blob},{path}")
+        tree = staged.run_bytes("write-tree").decode().strip()
+        return commit_tree(staged, tree, *([base] if base is not None else []), message=message)
 
 
 def move_head(git: Git, new: str, old: str, message: str, *, deref: bool = True) -> None:

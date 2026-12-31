@@ -226,7 +226,7 @@ def look_dependencies(main: Path, commit: str, past: Past, now: datetime, hub: G
     days = wait_days(git, commit)
     written = [file for file in dependency_files(tracked_files(git, commit)) if file.path not in scope.left_files]
     listed = _renovate_rows(git, commit, days, now, scope.left_files, unread) if any(f.kind != SUBMODULE for f in written) else []
-    rows = [row for row in listed if owned_kind(_kind_of_row(row), [row["packageFile"]]) not in scope.left_kinds]
+    rows = [row for row in listed if owned_kind(_dependency_kind(row), [row["packageFile"]]) not in scope.left_kinds]
     submodules = _submodules(git, commit, hub.repo, subs) if any(f.kind == SUBMODULE for f in written) else []
     items = [*_grouped_items(rows, subs), *submodules]
     asked = Asked(timedelta(days=days), now)
@@ -242,7 +242,7 @@ def look_dependencies(main: Path, commit: str, past: Past, now: datetime, hub: G
         vulnerabilities_at=now if is_risk_read and OSV not in unread else past.vulnerabilities_at,
         environment=_environment(rows),
         unread=unread,
-        off=tuple(sorted({f"{_kind_of_row(row)}/{row['packageName']}" for row in rows if _is_off(row)})),
+        off=tuple(sorted({f"{_dependency_kind(row)}/{row['packageName']}" for row in rows if _is_off(row)})),
     )
 
 
@@ -304,7 +304,7 @@ def _dependency_item(row: Mapping[str, Any], subs: Collection[str]) -> Optional[
     current = digest or version
     if not current:
         return None
-    kind = _kind_of_row(row)
+    kind = _dependency_kind(row)
     latest = row.get("mostRecentTimestamp") or (None if offered else row.get("currentVersionTimestamp"))
     return base._replace(
         key=f"{kind}/{base.name}", kind=kind, current=current, offered=offered,
@@ -312,12 +312,10 @@ def _dependency_item(row: Mapping[str, Any], subs: Collection[str]) -> Optional[
     )  # fmt: skip
 
 
-def _kind_of_row(row: Mapping[str, Any]) -> str:
-    return IMAGE if row.get("datasource") == "docker" else _manager_kind(row["manager"])
-
-
-def _manager_kind(manager: str) -> str:
-    return _KINDS[manager] if manager in _KINDS else manager
+def _dependency_kind(row: Mapping[str, Any]) -> str:
+    if row.get("datasource") == "docker":
+        return IMAGE
+    return _KINDS[row["manager"]] if row["manager"] in _KINDS else row["manager"]
 
 
 def _offered_release(updates: Sequence[Mapping[str, Any]]) -> Optional[Release]:
@@ -338,7 +336,7 @@ def _git_item(base: Item, row: Mapping[str, Any], subs: Collection[str]) -> Opti
     # `uses-with` は CI が使う言語のバージョン（`node-version` など）で、使っている依存ではない
     if row.get("depType") == "uses-with" or not (is_tag or commit):
         return None
-    kind = _manager_kind(row["manager"])
+    kind = _dependency_kind(row)
     # CLI の警告は、トークンが無くて読めなかったことなので使わない
     return _upstream_item(base._replace(kind=kind, current=value if is_tag else commit, warning=""), pin, subs)
 

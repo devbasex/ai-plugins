@@ -73,6 +73,11 @@ def _tail(file: str, path: str) -> str:
     return file.rsplit("/", 1)[-1] if file == path else file[len(path) + 1 :]
 
 
+def _moved_to(files: Sequence[str], tail: str) -> Optional[str]:
+    """移す先のファイル `files` のうち、相対のパス `tail` で終わる最初のもの。"""
+    return next((f for f in files if f == tail or f.endswith(f"/{tail}")), None)
+
+
 @dataclass
 class Survey:
     """移す元 `source` と移す先の状態。同じリポジトリは 1 回だけ読む。"""
@@ -175,7 +180,7 @@ class Survey:
         wanted = {f: _tail(f, p) for p in self.progress.paths for f in _inside(ours, p)}
         if not wanted:
             return _cannot_tell("移すパスのファイルが移す元にもう無く、比べられない")
-        found = {f: next((t for t in theirs if t == tail or t.endswith(f"/{tail}")), None) for f, tail in wanted.items()}
+        found = {f: _moved_to(theirs, tail) for f, tail in wanted.items()}
         missing = [f for f, t in found.items() if t is None]
         if len(missing) == len(wanted):
             return _met_if(False, "移すパスのファイルが移す先に 1 つも無い")

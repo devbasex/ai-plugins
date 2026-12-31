@@ -34,14 +34,30 @@ def test_report_counts_and_never_lets_the_oom_increase_go_negative(tmp_path):
     ]
     (tmp_path / records.EVENTS_FILE).write_text("".join(json.dumps(r) + "\n" for r in rows))
     got = records.report(tmp_path, 7 * 86400, now=now, current_oom=3)
-    assert got == {"runs": 3, "waited_runs": 2, "waited_seconds": 10.0, "memory_stopped": 1, "gave_up": 1, "oom_kill_increase": 4}
+    assert got == {
+        "runs": 3,
+        "waited_runs": 2,
+        "waited_seconds": 10.0,
+        "memory_stopped": 1,
+        "gave_up": 1,
+        "light_runs": 0,
+        "oom_kill_increase": 4,
+    }
 
 
 # --- 現状固定テスト（report の経路: 記録が無い・読めない行・期間の境・並べ替え・OOM の数でない値） ---
 
 
 def test_report_without_records_counts_zero(tmp_path):
-    expected = {"runs": 0, "waited_runs": 0, "waited_seconds": 0, "memory_stopped": 0, "gave_up": 0, "oom_kill_increase": 0}
+    expected = {
+        "runs": 0,
+        "waited_runs": 0,
+        "waited_seconds": 0,
+        "memory_stopped": 0,
+        "gave_up": 0,
+        "light_runs": 0,
+        "oom_kill_increase": 0,
+    }
     assert records.report(tmp_path, 86400, now=1000.0) == expected
     # 記録が無ければ今の回数だけでは増分にならない
     assert records.report(tmp_path, 86400, now=1000.0, current_oom=5) == expected
@@ -65,7 +81,7 @@ def test_report_skips_unreadable_rows_sorts_by_time_and_ignores_non_integer_oom(
         {"at": iso(now + 10), "waited_seconds": 2, "result": "gave_up", "oom_kill": 10},  # 先の時刻も含む
     ]
     _write_rows(tmp_path, rows, tail="not json\n[1]\n")
-    whole = {"runs": 6, "waited_runs": 4, "waited_seconds": 3.1, "memory_stopped": 1, "gave_up": 2, "oom_kill_increase": 9}
+    whole = {"runs": 6, "waited_runs": 4, "waited_seconds": 3.1, "memory_stopped": 1, "gave_up": 2, "light_runs": 0, "oom_kill_increase": 9}
     assert records.report(tmp_path, 3600, now=now) == whole
     assert records.report(tmp_path, 3600, now=now, current_oom=True) == whole  # 今の回数も真偽値なら数えない
     # 境を 1 秒縮めると境の行が外れ、今の回数（7）が並びの最後に付く（10 → 7 は負なので足さない）
@@ -75,5 +91,6 @@ def test_report_skips_unreadable_rows_sorts_by_time_and_ignores_non_integer_oom(
         "waited_seconds": 2.1,
         "memory_stopped": 1,
         "gave_up": 1,
+        "light_runs": 0,
         "oom_kill_increase": 8,
     }

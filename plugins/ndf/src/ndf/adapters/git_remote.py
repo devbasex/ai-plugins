@@ -9,7 +9,9 @@ push の URL は、ブランチの削除（`release_ports`）と設計文書の�
 
 from __future__ import annotations
 
-from ndf.adapters.git import END_OF_OPTIONS, Git, GitError, mask_urls
+from typing import Optional
+
+from ndf.adapters.git import END_OF_OPTIONS, HEADS, Git, GitError, mask_urls
 from ndf.adapters.git_parse import NO_REDIRECTS
 
 
@@ -56,6 +58,12 @@ def remote_refs(g: Git, url: str, *names: str, tags_only: bool = False) -> dict[
     """URL `url` のリモートの参照の名前 → SHA。`names` があれば、末尾がそのどれかに一致する参照だけを読む。照会できなければ `GitError`。"""
     listed = g.run("ls-remote", *(("--tags", "--refs") if tags_only else ()), END_OF_OPTIONS, url, *names)
     return {name: sha for sha, _, name in (line.partition("\t") for line in listed.splitlines())}
+
+
+def served_default_branch(g: Git, url: str) -> Optional[str]:
+    """リモート `url` の既定のブランチの名前。リモートが示さなければ None。照会できなければ `GitError`。"""
+    rows = g.run("ls-remote", "--symref", END_OF_OPTIONS, url, "HEAD").splitlines()
+    return next((row.split()[1].removeprefix(HEADS) for row in rows if row.startswith(f"ref: {HEADS}")), None)
 
 
 def _fetch_by_sha(g: Git, remote: str, ref: str, probe: bool = False) -> str:

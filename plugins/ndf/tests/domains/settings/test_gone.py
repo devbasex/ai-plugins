@@ -15,7 +15,7 @@ import pytest
 from gone_rows import DAYS, FULL, SESSIONS, put_rows, write_settings
 from settings_records import records
 
-from ndf import cli
+from ndf import cli, identity
 from ndf.contracts import causes, result
 from ndf.core import settings as core
 
@@ -212,3 +212,46 @@ def test_コンテナでは元の_PC_での直し方を示し_receive_は外し�
 def test_書いてある値が外した時点の既定と同じかを示す(world: World, value: int, same: bool) -> None:
     world.put("pc", {"queue": {"sample_days": value}})
     assert ("書いてある値は、外した時点の既定と同じ" in world.reason()) is same
+
+
+# --- 実際に外したキー（#7758）---
+
+INTERNAL, CONSTANT = "NDF が内部で決める値にした", "値を固定した"
+TAKEN = {  # キー → （外した理由の文, 外した時点の既定）
+    "queue.discover_min_seconds": (INTERNAL, 21600),
+    "queue.history_days": (INTERNAL, 90),
+    "queue.judge_interval_seconds": (INTERNAL, 300),
+    "run.conflicts": (INTERNAL, 5),
+    "run.repairs": (INTERNAL, 3),
+    "queue.merge_full": (CONSTANT, None),
+    "queue.theme_mix_count": (CONSTANT, 1),
+    "queue.theme_mix_days": (CONSTANT, 7),
+    "queue.theme_mix_head": (CONSTANT, 5),
+    "queue.theme_mix_left": (CONSTANT, 2),
+}
+
+
+def test_外した_10_個は_一覧にもスキーマにも文書にも出ない(world: World) -> None:
+    shown = {i["key"] for i in world.ndf("settings", "schema")["items"]}
+    assert "queue.concurrency" in shown and not TAKEN.keys() & {*core.definitions(), *shown}
+    page = (identity.ROOT / "docs/contracts/ndf-settings.md").read_text(encoding="utf-8")
+    assert "`queue.concurrency`" in page and [key for key in TAKEN if f"`{key}`" in page] == []
+
+
+@pytest.mark.parametrize("scope", ["repo", "pc"])
+@pytest.mark.parametrize("key", TAKEN)
+def test_外した_10_個のどれを書いても止まり_示したコマンドで直すと動く(world: World, key: str, scope: str) -> None:
+    section, name = key.split(".")
+    world.put(scope, {section: {name: 12}})
+    why, (reason, then) = world.reason(), TAKEN[key]
+    assert f"{key}: 書いてある値は 12。{reason}" in why
+    assert ("既定は" not in why) if then is None else (f"外した時点の既定は {then}）" in why)
+    (left,) = [i for i in world.ndf("settings", "list")["items"] if i["kind"] == "gone-setting"]
+    assert left["key"] == key
+    if scope == "repo":
+        assert "ndf settings migrate" in why
+        _migrate(world)
+    else:
+        assert f"ndf settings unset {key} --scope pc" in why
+        world.ndf("settings", "unset", key, "--scope", "pc")
+    assert world.runs()

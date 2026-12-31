@@ -87,13 +87,14 @@ def test_issue_6253_the_longer_time_limit_of_a_step_wins(world: World, pc: int, 
 
 
 def test_min_takes_the_strictest_written_value_and_ignores_the_default(world: World):
-    world.put("pc", {"run": {"repairs": 7}})
-    assert world.get("run.repairs").value == 7  # 既定の 3 より緩い値も選べる
-    world.put("user", {"run": {"repairs": 4}})
-    world.put("repo", {"run": {"repairs": 9}})
-    got = world.get("run.repairs")
-    assert (got.value, got.scope) == (4, "user")
-    assert _unused(got) == [("repo", 9, "larger"), ("pc", 7, "larger"), ("default", 3, "overridden")]
+    key = "relay.context_limit"
+    world.put("pc", {"relay": {"context_limit": 700000}})
+    assert world.get(key).value == 700000  # 既定の 450000 より緩い値も選べる
+    world.put("user", {"relay": {"context_limit": 500000}})
+    world.put("repo", {"relay": {"context_limit": 900000}})
+    got = world.get(key)
+    assert (got.value, got.scope) == (500000, "user")
+    assert _unused(got) == [("repo", 900000, "larger"), ("pc", 700000, "larger"), ("default", 450000, "overridden")]
 
 
 def test_max_takes_the_largest_written_value():

@@ -209,6 +209,20 @@ def test_dependency_a_person_turned_off_is_left_out(world: World) -> None:
     assert set(world.look().modules) == {"npm/leaf"}
 
 
+def test_image_with_only_a_new_content_is_compared_by_its_digest(world: World) -> None:
+    old, new = f"sha256:{'a' * 64}", f"sha256:{'b' * 64}"
+    digest_only = [{"updateType": "digest", "newDigest": new, "newValue": "3.12", "releaseTimestamp": ago(30)}]
+    world.report = report(
+        npm("python", "3.12", datasource="docker", currentDigest=old, updates=digest_only),
+        npm("redis", "7.0", "7.2", datasource="docker", currentDigest=old),
+        manager="dockerfile",
+    )
+    assert {row.key: (row.current, row.new) for row in world.look().found} == {
+        "container-image/python": (old, new),
+        "container-image/redis": ("7.0", "7.2"),
+    }
+
+
 def test_action_tag_is_compared_with_tags_of_the_same_shape(world: World) -> None:
     world.report = report(
         from_github("acme/setup", currentValue="v4"), from_github("acme/cache", currentValue="v1.2.3"), manager="github-actions"

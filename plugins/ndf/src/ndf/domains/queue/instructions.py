@@ -40,7 +40,7 @@ TYPED_BY = "typed_by"
 # 本文を読んでよい、閉じた Issue の書き手（GitHub の author_association）
 _WRITERS = frozenset({OWNER_ASSOCIATION, *PERMISSION_CHECKED_ASSOCIATIONS})
 # 書き手のために流してよい範囲の外にある理由
-_STRANGERS = (authors.NO_LABEL, authors.NOT_OWNER, authors.CHANGED, authors.WAITS_CHECK, authors.WAITS_APPROVAL, authors.REJECTED)
+_STRANGERS = (authors.WAITS_CHECK, authors.WAITS_APPROVAL, authors.REJECTED)
 
 _SAID = re.compile(r"^[ \t]*(?:[-*>][ \t]+)?人の指示（(\d{4}-\d\d-\d\d[^）]*)）[:：][ \t]*(\S.*?)[ \t\r]*$", re.MULTILINE)
 _CHANGED = re.compile(rf"^- {issue_body.CHANGE}: (.*?)（[^（）]*・(\d{{4}}-\d\d-\d\dT[^（）]+)）[ \t]*(.*?)[ \t\r]*$", re.MULTILINE)

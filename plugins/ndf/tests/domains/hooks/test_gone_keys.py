@@ -13,6 +13,7 @@ from ndf.domains.ask import kids
 from ._hooks import advise_text, bash, call_entry, deny_reason, make_repo, records, sample
 
 GONE = {"queue": {"sample_days": 30}}
+MERGE_FULL = {"queue": {"merge_full": 14}}  # 実際に外したキー（#7758）
 
 
 @pytest.fixture
@@ -53,17 +54,18 @@ def _put_stage(host, monkeypatch, where: str, stage: str, extra: dict[str, Any])
 @pytest.mark.parametrize("where", ["pc", "user", "env"])
 def test_キッズモードの守りは_外したキーと並んでも変わらない(host, repo, monkeypatch, where):
     seen = []
-    for extra in ({}, GONE):
+    for extra in ({}, GONE, MERGE_FULL):
         _put_stage(host, monkeypatch, where, "g3", extra)
         seen.append((_ask(repo), _start(repo).split("\n\n", 1)[0]))
-    assert seen[0] == seen[1]
+    assert seen[0] == seen[1] == seen[2]
     assert seen[1][0] and seen[1][1].startswith("【ndf-kids】")  # 質問を止め、子ども向けの指示を入れている
 
 
 @pytest.mark.parametrize("where", ["pc", "user", "env"])
 def test_誤った段は_外したキーと並んでも断る(host, repo, monkeypatch, where):
-    _put_stage(host, monkeypatch, where, "g99", GONE)
-    assert _say(repo)["decision"] == "block"
+    for extra in (GONE, MERGE_FULL):
+        _put_stage(host, monkeypatch, where, "g99", extra)
+        assert _say(repo)["decision"] == "block"
 
 
 def test_ビギナーの段の操作の守りも変わらない(host, repo):

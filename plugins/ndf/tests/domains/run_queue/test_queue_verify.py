@@ -61,6 +61,9 @@ class Issues:
     def body(self, number: int) -> str:
         return self.bodies[number]
 
+    def is_mine(self, _row: Any) -> bool:
+        return True
+
     def file(self, title: str, text: str, after: str, reusable: Callable[[dict[str, Any]], bool] = lambda _found: True) -> str:
         for i, (found, _) in enumerate(self.filed):
             if found == title and reusable({"state": "closed" if 900 + i in self.closed else "open"}):

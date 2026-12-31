@@ -4,12 +4,13 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
 from ndf.adapters.github import GitHubError
 from ndf.domains.ask import files
 from ndf.domains.queue import admission_world, authors, check_notes, history, shape
-from ndf.domains.queue.scope import OUTSIDE_WHY
+from ndf.domains.queue.scope import OUTSIDE_WHY, SCOPE
 from ndf.domains.run import issue_trail
 from ndf.domains.run.issue_check import Conclusion
 
@@ -94,11 +95,12 @@ def test_絞りと検証の両方を満たす_Issue_だけが始まる(case: Cas
     case.issues.put(1, ME)
     case.issues.put(2, GUEST)
     case.issues.put(3, ME)
-    case.inside = authors.Inside("write", [1, 2], {authors.NO_LABEL: [3]})
+    case.entry[SCOPE] = {"kind": "label", "name": "now"}
+    case.inside = authors.Inside([1, 2], {authors.OTHER_SCOPE: [3]})
     case.cycle()
     errors = case.pick(1, 2, 3)
     assert case.cycle() == [1] and any("#3" in e for e in errors)
-    assert case.entry[OUTSIDE_WHY] == {authors.NO_LABEL: [3], APPROVAL: [2]}
+    assert case.entry[OUTSIDE_WHY] == {authors.OTHER_SCOPE: [3], APPROVAL: [2]}
     case.reply("承認する")
     assert set(case.cycle()) == {1, 2}
 
@@ -121,7 +123,7 @@ def test_流してよいラベルも_ほかの人の証跡も_編集された証
     case.reply("承認する")
     approved = case.issues.comments[1][0].text
     case.issues.put(2, GUEST)
-    case.issues.labels[2] = ["go"]
+    case.issues.labels[2] = ["ndf: go"]
     case.issues.put(3, GUEST)
     case.issues.comment(3, approved.replace("#1", "#3"), by=GUEST)
     case.issues.put(4, GUEST)
@@ -273,6 +275,32 @@ def test_管理先から履歴を読めない_Issue_は_本人が作成してい
     assert case.cycle() == [] and case.waits() == {1: CHECK} and case.checked == []
     case.issues.read_error = None
     assert case.cycle() == [1]
+
+
+def test_判断が選んだ_Issue_を読めなくても_判断の結果は写す(case: Case, monkeypatch: pytest.MonkeyPatch, capsys: Any) -> None:
+    def fail(_main: str, _numbers: Any = None) -> Any:
+        raise GitHubError("届かない")
+
+    case.issues.put(1, GUEST)
+    monkeypatch.setattr(case, "issue_contents", fail)
+    case.pick(1)
+    assert (case.entry["queue"], case.checked) == ([1], [])
+    assert "判断が選んだ Issue を照らせない: GitHubError: 届かない" in capsys.readouterr().err
+
+
+def test_判断が選んだ_Issue_は_待っている行に_選ばれたことを足して残す(case: Case) -> None:
+    for number in (1, 2, 3):
+        case.issues.put(number, GUEST)
+    case.cycle()
+
+    def chosen() -> list[tuple[int, bool]]:
+        return [(row["issue"], row[shape.CHOSEN]) for row in case.entry[shape.ADMISSION]]
+
+    assert chosen() == [(1, False), (2, False), (3, False)]
+    case.pick(1)
+    case.entry[shape.ADMISSION] = [row for row in case.entry[shape.ADMISSION] if row["issue"] != 2]
+    case.pick(2)  # 行の無いものは足し、前に選ばれたものは残す。確かめた行は末尾へ移る
+    assert chosen() == [(3, False), (1, True), (2, True)]
 
 
 # --- 開発中に止まったもの ---

@@ -36,7 +36,6 @@ from ndf.domains.queue.dependency_record import Record
 from ndf.domains.queue.dependency_scope import ignore_rules, is_ignored, is_ours, search_scope
 from ndf.domains.queue.dependency_services import Repository, read_outside, read_plans, read_repository
 from ndf.domains.queue.dependency_version import read_numbered
-from ndf.domains.release import ndf_settings
 from ndf.domains.run import record as run_record
 from ndf.domains.run.issues import GitHubIssues
 from ndf.domains.run.spend import Spend
@@ -453,9 +452,8 @@ def _begin_turn(main: Path, asked: Asked) -> Turn:
     base, folder = debt_run.patrol_base(main), debt_run.patrol_folder(main)
     hub = GitHub(base.git.remote_repo(base.git.remote()), client())
     issues = GitHubIssues.of(hub)
-    usable = authors.reusable(hub, ndf_settings.load(main).queue)
     before = _read_record(main, folder)
-    return Turn(base, folder, hub, Place(issues, base.git, base.head, usable), read_repository(base), asked, before, _copied(before))
+    return Turn(base, folder, hub, Place(issues, base.git, base.head), read_repository(base), asked, before, _copied(before))
 
 
 def _go_through(turn: Turn) -> None:

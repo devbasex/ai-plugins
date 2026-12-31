@@ -106,11 +106,11 @@ def due_flags(
 
 
 def file_due(filed: Tracker, found: Sequence[Due], version: str, after: str) -> list[dict[str, Any]]:
-    """数えたフラグごとに Issue を起票し、結果に載せる行を返す。同じ題の開いた Issue があれば、作らずにその URL を載せる。
+    """数えたフラグごとに Issue を起票し、結果に載せる行を返す。本人が作成した同じ題の開いた Issue があれば、作らずにその URL を載せる。
     `after` は版上げのマージの時刻（ISO 8601）。"""
     if not found:
         return []
-    opened = {str(row["title"]): str(row["html_url"]) for row in debt.only_issues(filed.open_rows())}
+    opened = {str(row["title"]): str(row["html_url"]) for row in debt.only_issues(filed.open_rows()) if filed.is_mine(row)}
     rows = []
     for due in found:
         title = due.kind.title.format(key=due.key)

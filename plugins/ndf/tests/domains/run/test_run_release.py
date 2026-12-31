@@ -81,6 +81,7 @@ class Hub:
             number = 100 + len(self.issues)
             self.issues.append(
                 {**(payload or {}), "number": number, "state": "open", "html_url": f"https://example.invalid/issues/{number}"}
+                | {"user": {"login": "runner", "id": 1}}
             )
             return self.issues[-1]
         if (issue := re.fullmatch(r"/repos/o/r/issues/(\d+)(/comments)?", path)) is not None:  # 元の Issue を読む・コメントする・閉じる

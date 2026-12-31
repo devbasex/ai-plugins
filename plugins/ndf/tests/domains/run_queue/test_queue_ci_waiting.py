@@ -2,15 +2,13 @@
 
 from __future__ import annotations
 
-import os
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 import pytest
 from ndf.domains.queue import plan, settle, shape, starts, status
 from ndf.domains.queue.world import World
 from ndf.domains.run import queue_slot, record
-from ndf.domains.settings import write as settings_write
 
 from .test_queue_plan import MAIN, OTHER, Fake, _entry, _quick_rest, answer  # noqa: F401 fixture
 from .test_queue_waits import _items
@@ -22,8 +20,8 @@ def _close() -> Any:
     record.stop_dbos()
 
 
-def _starts(concurrency: int, usage: Any = None, merge_limit: Optional[int] = None, **repos: Any) -> list[tuple[str, int, str]]:
-    state = {**shape.initial(), "repos": {MAIN: _entry(authors="all", **repos)}, "usage": usage, "merge_limit": merge_limit}
+def _starts(concurrency: int, usage: Any = None, **repos: Any) -> list[tuple[str, int, str]]:
+    state = {**shape.initial(), "repos": {MAIN: _entry(authors="all", **repos)}, "usage": usage}
     return starts.plan_starts(state, Fake([], concurrency=concurrency), False)
 
 
@@ -35,19 +33,6 @@ def test_CI_を待つ_ndf_run_があると_その分も上限まで新しい_Iss
 def test_流している数と_CI_を待つ数の合計が上限の_2_倍に達したら新しい_Issue_を始めない() -> None:
     assert _starts(2, running=[1, 2, 3], ci_waiting=[1, 2, 3], queue=[4, 5]) == [(MAIN, 4, "start")]
     assert _starts(2, running=[1, 2, 3, 7], ci_waiting=[1, 2, 3, 7], queue=[4, 5]) == []
-
-
-@pytest.mark.parametrize("concurrency", [7, 3])
-def test_マージ待ちの上限を設定で決めると_同時に流す上限が下がっても変わらない(concurrency: int) -> None:
-    waiting = {"running": list(range(1, 13)), "ci_waiting": list(range(1, 13)), "queue": [20, 21, 22]}
-    assert _starts(concurrency, merge_limit=14, **waiting) == [(MAIN, 20, "start"), (MAIN, 21, "start")]
-
-
-def test_周は_マージ待ちの上限を設定から読む(tmp_path: Path) -> None:
-    world = Fake([answer(queue=[1, 2, 3])], concurrency=3)
-    settings_write.remember(os.environ, "queue.merge_full", 1)
-    plan.turn(tmp_path, world, [MAIN])
-    assert [c for c in world.calls if c[0] == "launch"] == [("launch", 1)]
 
 
 def test_急ぎと指定した_Issue_は_マージ待ちが満杯でも空きスロットの数だけ始める() -> None:

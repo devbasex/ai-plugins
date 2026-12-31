@@ -40,7 +40,7 @@ def test_流すと頼んだ句の番号だけを流すと頼んだ_Issue_とし�
 
 
 def test_流すと頼んだ範囲の外の開いた_Issue_は_判断がキューへ入れなくても次の判断でキューに入り流れる(tmp_path: Path) -> None:
-    hub = Hub([row(1, "writer", "MEMBER"), row(4, "outsider", "NONE")])
+    hub = Hub([row(1, "writer", "MEMBER", ("now",)), row(4, "writer", "MEMBER")])
     world = Public([answer(queue=[1]), answer(queue=[]), answer(queue=[])], hub)  # 判断の AI は #4 を入れない
     plan.turn(tmp_path, world, [MAIN])
     world.concurrency = 1  # スロットが埋まっている

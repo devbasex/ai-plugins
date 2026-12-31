@@ -274,12 +274,10 @@ def test_開いている切り替えの_Issue_と開いている_PR_の数を_Gi
 
     rows = [row(1, "issues", "別の Issue"), row(2, "pull", f"{doc_split_world.TITLE_HEAD}{DESIGN}")]
     world = World(1)
-    issues = SimpleNamespace(trust_source=lambda: None, open_rows=lambda: rows)
+    issues = SimpleNamespace(is_mine=lambda found: True, open_rows=lambda: rows)
     monkeypatch.setattr(world, "_issues", lambda main: issues)
     monkeypatch.setattr(world, "_open_rows", lambda main, found: rows)
     monkeypatch.setattr(world, "_hub", lambda main: None)
-    monkeypatch.setattr(world, "limits", lambda main: {})
-    monkeypatch.setattr(doc_split_world.authors, "reusable", lambda hub, bounds: lambda found: True)
     monkeypatch.setattr(doc_split_world.GitHubIssues, "of", lambda hub: issues)
     assert (world.titled_open(MAIN, doc_split_world.TITLE_HEAD), world.open_pull_count(MAIN)) == (None, 1)
     rows.append(row(3, "issues", f"{doc_split_world.TITLE_HEAD}{DESIGN}"))

@@ -10,7 +10,7 @@ from ndf.checks.model import Scope
 from ndf.core import settings
 from ndf.identity import ROOT
 
-KEY = "queue.merge_full"
+KEY = "queue.max_operations"
 
 
 def _findings(monkeypatch, definitions):

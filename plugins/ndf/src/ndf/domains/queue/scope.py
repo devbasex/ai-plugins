@@ -25,7 +25,7 @@ OLD_FILE = "scope.json"
 MILESTONE, LABEL = "milestone", "label"
 # 範囲を外す（すべての開いている Issue を流してよい）ときに渡す値
 ALL = "all"
-# 計画のリポジトリの、人が決めた範囲・作成者の絞り方（`authors.Inside`。#6000）・直近に読んだ範囲の中の開いている Issue・
+# 計画のリポジトリの、人が決めた範囲・範囲を読めたかを表す値（読めたら `ALL`。`ticket_target.copy_scope`）・直近に読んだ範囲の中の開いている Issue・
 # 範囲の外の開いている Issue（外にある理由 → 番号。`authors.WHYS`。#6134）の項目
 SCOPE, AUTHORS, INSIDE, OUTSIDE_WHY = "scope", "authors", "in_scope", "outside_why"
 # 計画のリポジトリの、人が要望で名指しして流すと決めた Issue の項目。範囲の外でも範囲に入れる（#6134）
@@ -72,13 +72,13 @@ def limits_of(entry: Mapping[str, Any]) -> tuple[Any, str]:
 
 
 def narrowed(entry: Mapping[str, Any]) -> bool:
-    """計画のリポジトリが、人の決めた範囲・作成者・担当者・対象の抽出条件・サブリポジトリの必要な理由のどれかで絞られているか。絞られていなければ `INSIDE` は使わない。
-    作成者の絞り方をまだ読めていない（None）間は絞られているとみなす。前の形の計画の途中の周には項目が無い。"""
+    """計画のリポジトリが、人の決めた範囲・担当者・対象の抽出条件・サブリポジトリの必要な理由のどれかで絞られているか。絞られていなければ `INSIDE` は使わない。
+    範囲をまだ読めていない（`AUTHORS` が None の）間は絞られているとみなす。前の形の計画の途中の周には項目が無い。"""
     scope, assignee = limits_of(entry)
-    by_author = AUTHORS in entry and entry[AUTHORS] != ALL
+    unread = AUTHORS in entry and entry[AUTHORS] != ALL
     return (
         scope is not None
-        or by_author
+        or unread
         or bool(entry.get(FILTERED) or entry.get(NEEDS_REASON))
         or (assignee == ME and not entry.get(ASSIGNEE_UNREAD))
     )

@@ -143,11 +143,11 @@ def local_facts(root: Path, s: Samples) -> None:
             s.workflows[p.name] = p.read_text(encoding="utf-8")
         except OSError:
             s.warnings.append(f"読めないワークフロー: {p}")
-    pkg = Path(root) / "package.json"
+    pkg = Path(root) / check.NPM_MANIFEST
     if pkg.is_file():
         try:
             if "version" in json.loads(pkg.read_text(encoding="utf-8")):
-                s.version_files["package.json"] = "/version"
+                s.version_files[check.NPM_MANIFEST] = "/version"
         except (OSError, ValueError):
             s.warnings.append("読めない: package.json")
     manifest = CLAUDE_MANIFEST.as_posix()

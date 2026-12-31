@@ -14,6 +14,8 @@ from ndf.core.strategy_section import PRODUCTION_PR, SECTION, Strategy
 GATE, REVIEW, MERGE = "gate", "review", "merge"
 # 承認の明示の設定が無ければ人の承認を置かないフェーズ（初期開発）
 INITIAL = "initial"
+# 段階の、設定のファイル（`project.json`）の中のキー
+PHASE = "phase"
 # 設定を替えるときに使う Skill: 使い始め・承認の受け方・マージする主体・リリースの形
 SETUP_SKILL, APPROVAL_SKILL, MERGE_SKILL, RELEASE_SKILL = "ndf-setup", "approval-settings", "merge-settings", "release-settings"
 

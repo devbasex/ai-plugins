@@ -1,0 +1,6 @@
+{
+  "term": "段階の自動設定",
+  "context": "ndf-workflow",
+  "meaning": "新しいかほとんど空と判定したリポジトリに、NDF が人に聞かずに段階（phase）の initial を書くこと。会話か計画の始まりに行い、書いた値・根拠・変え方を 1 回知らせる",
+  "source": "docs/ndf/detail/settings.md"
+}

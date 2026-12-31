@@ -136,6 +136,10 @@
           "type": "string",
           "default": "",
           "description": "mermaid の図を SVG に描くコマンド（-i・-o・-I を足して打つ。省けば図の元を残す）"
+        },
+        "--mermaid-store": {
+          "type": "string",
+          "description": "描いた SVG の保存先。図の元・図の id・描くコマンド（package.json で分かるバージョンを含む）が同じ図は描かずに使い回す（省けば毎回描く）。コマンドに渡す設定ファイルの中身は見ないので、中身を変えたら保存先を変える"
         }
       },
       "required": [

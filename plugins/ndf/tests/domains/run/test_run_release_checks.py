@@ -26,7 +26,7 @@ class Hub:
         self.comments: dict[int, list[str]] = {}
 
     def add(self, number: int, body: str, labels: tuple[str, ...] = (start_conditions.LABEL,), title: str = "t") -> None:
-        self.rows[number] = {"number": number, "title": title, "body": body, "state": "open", "labels": list(labels)}
+        self.rows[number] = {"number": number, "title": title, "body": body, "state": "open", "labels": list(labels), "user": {"id": 1}}
 
     def nodes(self, numbers: list[int], node: str, _fields: str) -> dict[int, dict]:
         assert node == "issue"
@@ -43,6 +43,9 @@ class Hub:
         assert path == "/repos/o/r/issues" and query["state"] == "all"
         rows = [r for r in self.rows.values() if query["labels"] in r["labels"]]
         return [{**r, "html_url": f"https://github.com/o/r/issues/{r['number']}"} for r in rows]
+
+    def viewer(self) -> SimpleNamespace:
+        return SimpleNamespace(login="runner", account_id=1)
 
     def issue_body(self, number: int) -> SimpleNamespace:
         return SimpleNamespace(body=self.rows[number]["body"])

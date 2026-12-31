@@ -80,14 +80,14 @@ def test_担当者がいなくて着手の条件が揃った_Issue_だけを本�
         issue(8, labels=("ndf: running (b)",)),
         issue(9, issue_dependencies_summary={"blocked_by": 1, "blocking": 0}),
         issue(10, sub_issues_summary={"total": 2, "completed": 0}),
-        issue(11, login="outsider", role="NONE"),  # 書き込み権限の無い人が作成した
+        issue(11, login="outsider", role="NONE"),  # 作成した人では絞らない。確かめ待ちは `held` が外す
         issue(12, html_url="https://github.com/o/r/pull/12"),
         issue(13),  # この回に人の判断待ちにした
     ]
     hub = Assigning(rows)
-    assert _take(hub, git_main, (13,)) == take_ready.Assigned([1, 6])
-    assert hub.held() == {1: [ME], 2: [OTHER], 3: [ME], 6: [ME]}
-    assert _take(hub, git_main, (13,)).numbers == [] and hub.posted == [1, 6]  # もう一度実行しても変わらない
+    assert _take(hub, git_main, (13,)) == take_ready.Assigned([1, 6, 11])
+    assert hub.held() == {1: [ME], 2: [OTHER], 3: [ME], 6: [ME], 11: [ME]}
+    assert _take(hub, git_main, (13,)).numbers == [] and hub.posted == [1, 6, 11]  # もう一度実行しても変わらない
 
 
 def test_流してよい範囲の外の_Issue_は本人に付けない(git_main: Path) -> None:
@@ -118,11 +118,12 @@ def test_Redmine_でも担当者のいないチケットを本人に付ける(tm
     assert [w.fake.issues[n]["assigned_to_id"] for n in (1, 2)] == [w.fake.user, OTHER]
 
 
-def test_ndf_supervisor_から打つと_付けた番号が結果に出る(
+def test_ndf_supervisor_から打つと_確かめ待ちを除いて付けた番号が結果に出る(
     git_main: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(places, "main_dir", lambda cwd: git_main)
-    monkeypatch.setattr(queue_cli, "_tracker_at", lambda main: GitHubIssues.of(Assigning([issue(1), issue(2), issue(3)])))
+    monkeypatch.setattr(queue_cli, "_tracker_at", lambda main: GitHubIssues.of(Assigning([issue(1), issue(2), issue(3), issue(4)])))
+    monkeypatch.setattr(take_ready.stocktake_wanted, "waiting_among", lambda _tracker, numbers: {4} & set(numbers))
     assert queue_cli.main(["--take-ready", "--skip", "2"]) == 0
     got = json.loads(capsys.readouterr().out.splitlines()[-1])
     assert got["metrics"]["assigned"] == [1, 3] and "#1 #3" in got["summary"]

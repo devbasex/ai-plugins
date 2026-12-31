@@ -243,7 +243,7 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
 | `bump_undistributed` | boolean | `false` | — | 任意 | リリース対象に関わらない変化だけのバージョンの単位もバージョンを上げるか |
 | `debt` | object | — | — | 任意 | ndf run --release の最後に、前のバージョンのタグから今のバージョンまでの負債を測る範囲と量（#5800）。どれかの量を超えたらリファクタリングの Issue を 1 件起票する。ndf supervisor の巡回と全体の測り（#6153）も同じ値を使う。書かないキーは default |
-| `queue` | object | — | — | 任意 | ndf supervisor が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・キューが空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、ci_time_ratio は CI のジョブの所要時間を知らせる上限の割合（#6484）、patch_interval_hours は自動の PATCH の最短の間隔（#6076）、authors と go_label は流してよい Issue の作成者（#6000・#6134）。既定は仮の値で、実績を見て決め直す。書かないキーは default |
+| `queue` | object | — | — | 任意 | ndf supervisor が判断を回す起点（#5880）。前に判断した時点のデフォルトブランチのコミットから、どれかを超えたら回す。人の要望・Issue の止まり・キューが空いたときは値を待たずに回す。same_failures は同じ失敗の繰り返しを止める回数、ci_time_ratio は CI のジョブの所要時間を知らせる上限の割合（#6484）、patch_interval_hours は自動の PATCH の最短の間隔（#6076）。既定は仮の値で、実績を見て決め直す。書かないキーは default |
 | `steps` | array of object | — | — | 任意 | コマンドの並び。書いた順に実行し、最初に落ちたコマンドで止める。無ければ手順なし |
 | `undistributed` | array of string | — | — | 任意 | リリース対象に関わらないファイルの形（バージョンの単位の根からの gitignore の形）。テストのファイルの表（contracts/domains/test-files.json）から作る既定へ足す |
 | `version` | integer | — | `1` | 必須 | 設定の形のバージョン。読み手は知らないバージョンを読まない |
@@ -270,7 +270,7 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 | キー | 既定 | 置けるスコープ | 重ね方 | 効く時点 | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `resources.test_slots.max_runs`（本） | マシンの CPU とメモリから決まる | 所有PC・リポジトリ | 所有PC を優先 | すぐ | このマシンで同時に流すテストの本数。超えた分は、前のテストが終わるまで待つ。AI の起動も同じスロットで数えるので、減らすと同時に動かせる AI の数も減る |
-| `resources.test_slots.scoped` | `false` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 一部のファイルだけに絞った軽いテストも、順番を待たせるか。false なら、全体テストなど重いテストだけを待たせる |
+| `resources.test_slots.scoped` | `false` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 4 つまでのファイルに絞った軽いテストも、順番を待たせるか。false なら、全体テストや、フォルダーか 5 つ以上のファイルを挙げたテストなど、重いテストだけを待たせる |
 | `resources.test_slots.memory_floor_mib`（MiB） | マシンの CPU とメモリから決まる | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 残しておくメモリの量。使えるメモリがこれを下回る間は、新しいテストと AI の起動を待たせ、流れているテストを止めることもある |
 | `resources.test_slots.wait_limit_seconds`（秒） | `1800` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | テストの順番とメモリの空きを待つ時間の上限。超えたら、テストを流さずに諦める |
 
@@ -312,7 +312,7 @@ worktree・チーム・公開・[review.schema.json](../../contracts/schemas/ndf
 
 ## `.ndf/settings.json`（scoped-settings）
 
-worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`guard beginner-outbound`（外へ出る操作を止めるかを、段階の行の guard で決めるとき（beginner.stage・features.beginner_mode））・`guard kids`（子どものセッションの指示を会話の始めに入れるときと、受けられない段か字の表で発言を断るとき（kids.*））・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、確かめを流すかと環境（verify.*）を読むとき）・`ndf safety`（守りの検査をするか（features.safety_check）を読むとき）・`ndf run`（build の AI へ確かめに使える環境の名前（verify.environments）を渡すときと、工程 game で進めるかと基盤と例題を段（kids.stage）で決めるとき）・`ndf safety`（守りの検査をするか（features.safety_check）を読むとき）・`ndf run`（build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at））・`ndf run`（直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）・`guard organizer・計画の見張りの hook`（オーガナイザーの目録へプロジェクトとフロントの手段（organizer.commands）を足すとき）
+worktree・チーム・内部（予告なく変えてよい）・[scoped-settings.schema.json](../../contracts/schemas/ndf-settings/scoped-settings.schema.json)。読む工程: `ndf settings`（効いている値と決めたスコープを返すとき）・`guard context-limit・ndf relay`（文脈の判断開始の値と運用上限（relay.context_*）を決めるとき）・`guard beginner-outbound`（外へ出る操作を止めるかを、段階の行の guard で決めるとき（beginner.stage・features.beginner_mode））・`guard kids`（子どものセッションの指示を会話の始めに入れるときと、受けられない段か字の表で発言を断るとき（kids.*））・`ndf relay`（名前つきのラッパーの数の上限（relay.max_named）を判定するとき）・`ndf supervisor`（同時に流す数・判断の間隔・リポジトリの優先と流してよい範囲（queue.*）と、確かめを流すかと環境（verify.*）を読むとき）・`ndf safety`（守りの検査をするか（features.safety_check）を読むとき）・`ndf run`（build の AI へ確かめに使える環境の名前（verify.environments）を渡すときと、工程 game で進めるかと基盤と例題を段（kids.stage）で決めるとき）・`ndf safety`（守りの検査をするか（features.safety_check）を読むとき）・`ndf run`（build の AI へ確認を済みとする時点を渡すときと、版上げの PR の承認資料に検証環境での確認の証跡を載せるか決めるとき（verify.settled_at））・`ndf run`（工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき）・`hook の知らせ・ndf ask・ndf supervisor`（Slack の宛て先とメンション（notify.*）を読むとき）・`guard organizer・計画の見張りの hook`（オーガナイザーの目録へプロジェクトとフロントの手段（organizer.commands）を足すとき）
 
 複数の設定のスコープに置けるキー。ユーザー・所有PC の設定ファイルも、ほかの設定のキーと合わせて同じ入れ子の形で書く
 
@@ -340,35 +340,25 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `relay.context_decide_from`（token） | `400000` | ユーザー・所有PC・リポジトリ・個人設定 | 小さい方 | すぐ | 判断開始の値。文脈がこれ以上になると、次のカットポイントで切り替える。運用上限を上回れば運用上限まで下げる |
 | `relay.max_named`（本） | `6` | 所有PC | 上書き | すぐ | 名前つきのラッパーを同時に動かす数の上限 |
 | `queue.concurrency`（件） | `5` | 所有PC | 上書き | すぐ | 同時に流す ndf run の数の上限。環境（PC かコンテナ）ごとに数える |
-| `queue.merge_full`（件） | — | 所有PC | 上書き | すぐ | 流している ndf run の数とマージを待つ数の合計がこの数に達したら、キューから新しい Issue を始めない（人が急ぎと指定した Issue は始める）。書かなければ同時に流す上限（queue.concurrency）の 2 倍で、書けば上限が変わっても変わらない |
 | `queue.max_operations`（件） | `1` | ユーザー・所有PC | 上書き | すぐ | 運用の Issue（ラベル ndf: operation）を、オーガナイザーが同時に人へ渡す数の上限 |
-| `queue.theme_mix_left`（件） | `2` | 所有PC・リポジトリ | 上書き | すぐ | 残りがこの件数以下の Issue のテーマを、人の指示が無くてもキューの前の方に混ぜる |
-| `queue.theme_mix_days`（日） | `7` | 所有PC・リポジトリ | 上書き | すぐ | この日数進んでいない Issue のテーマの次の 1 件を、人の指示が無くてもキューの前の方に混ぜる |
-| `queue.theme_mix_head`（件） | `5` | 所有PC・リポジトリ | 上書き | すぐ | Issue のテーマを混ぜる、キューの先頭の件数（このうち queue.theme_mix_count 件） |
-| `queue.theme_mix_count`（件） | `1` | 所有PC・リポジトリ | 上書き | すぐ | キューの先頭の queue.theme_mix_head 件のうち、残りの少ないテーマと進んでいないテーマの Issue を入れる件数。0 なら混ぜない |
-| `queue.judge_interval_seconds`（秒） | `300` | 所有PC | 上書き | すぐ | AI の判断を回す最短の間隔 |
 | `queue.judge_talk` | `"fresh"` | 所有PC・リポジトリ | 上書き | すぐ | ndf supervisor の判断の AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じリポジトリの前の判断の会話を claude -p --resume で続ける。secretary はリポジトリごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。compare は fresh の回答だけを計画に使い、同じ材料を resume・secretary と、fresh に範囲外の Issueの共通ルールを足した形にも同時に解かせて記録する。比べる分だけ AI の使用量が増える。比べた判断が queue.judge_compare_count に達するか使用量の上限に近い間は、fresh だけで呼ぶ |
 | `queue.judge_compare_count`（件） | `120` | 所有PC・リポジトリ | 上書き | すぐ | queue.judge_talk が compare のとき、リポジトリごとに比べる判断の数。そろうと自分で止まり、fresh だけで呼ぶ |
 | `queue.judge_out_of_scope` | `false` | 所有PC・リポジトリ | 上書き | すぐ | ndf supervisor の判断の AI（レフェリー）の指示に、範囲外の Issue の決まり（見つけたその場で、すぐ直す・起票する・範囲に入れる・何もしないを決める）を入れるか。真なら、計画に使う判断が見つけた範囲外の Issue を、見つけた場所と理由を付けてオーガナイザーへ届ける。どちらでも Issue は自動で作らない。オーガナイザー・バトラー・ワーカーには、この設定によらず決まりを入れる |
 | `queue.discover_below`（件） | `3` | 所有PC・リポジトリ | 上書き | すぐ | 着手できる待機の Issue がこの件数を下回ったら、ndf supervisor が課題発見を呼ぶ |
 | `queue.discover_interval_seconds`（秒） | `604800` | 所有PC・リポジトリ | 上書き | すぐ | 前回の課題発見からこの秒がたったら、ndf supervisor が課題発見を呼ぶ（起票の無かった回の後に延ばす最短の間隔の上限も兼ねる） |
-| `queue.discover_min_seconds`（秒） | `21600` | 所有PC・リポジトリ | 上書き | すぐ | 課題発見を呼ぶ最短の間隔。起票の無かった回が続くと、続いた回数だけ倍にする |
 | `queue.debt_merged_pulls`（本） | — | 所有PC・リポジトリ | 上書き | すぐ | 前に負債を測ってからベースブランチへマージした PR がこの本数に達したら、ndf supervisor が負債を測る。0 ならこの契機で測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の count） |
 | `queue.debt_days`（日） | — | 所有PC・リポジトリ | 上書き | すぐ | 前に負債を測ってからこの日数がたったら、ndf supervisor が負債を測る。0 ならこの契機で測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の days） |
 | `queue.debt_audit_days`（日） | — | 所有PC・リポジトリ | 上書き | すぐ | リポジトリの全体の負債（前から変わっていない所も含む）をこの日数ごとに測り、今の値が上限を超えた所を起票する。0 なら全体を測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の audit_days） |
-| `queue.history_days`（日） | `90` | 所有PC | 上書き | すぐ | 計画の履歴（判断と、起動した子の起動と終わり）を残す日数。過ぎた日の分は自動で消す |
 | `queue.stocktake_interval_seconds`（秒） | `604800` | 所有PC | 上書き | すぐ | リリースを持たないリポジトリで差分の棚卸しを流す間隔 |
 | `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |
 | `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue。範囲の中の Issue を ndf run が分けると、残りの Issue も範囲に入れる |
-| `queue.assignee` | `"me"` | 個人設定 | 上書き | すぐ | 計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope・release.queue.authors とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる |
+| `queue.assignee` | `"me"` | 個人設定 | 上書き | すぐ | 計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる |
 | `queue.dependencies` | `true` | 所有PC・リポジトリ・個人設定 | 上書き | すぐ | ndf supervisor が依存の更新を見るか。真なら、依存の種類（npm・Python・GitHub Actions・イメージ・サブリポジトリなど）ごとに、更新を受け持つのが Renovate・Dependabot か ndf supervisor かを、動いた記録から決めて状態に出す。ndf supervisor が受け持つ種類は、新しいバージョンを探し、上げると決めたものの Issue を作って計画に入れる。CI で落ちた Renovate・Dependabot の PR は計画に入れて直す。サブリポジトリでは見ない |
 | `queue.sub_patrols` | — | リポジトリ | 上書き | すぐ | このリポジトリをメインとする、サブリポジトリごとの巡回。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。計画に入れたほかのリポジトリは、名前を書いていなくてもサブリポジトリになり、巡回は棚卸しと文書の巡回だけを行う。サブリポジトリは、必要な理由の行の無い Issue を流さず（人が名指しした Issue は流す）、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。独立したリポジトリは、自分の queue.sub_patrols に {} を書くと、ほかのメインに名前を書かれていない限り、サブリポジトリから外れる |
 | `verify.enabled` | `true` | 所有PC | 上書き | すぐ | ndf supervisor が確かめのサイクル（check: の行を確かめの Issue にまとめ、待機中のキューの順に ndf verify で流す）を回すか。偽なら確かめを流さず、check: の行は人の作業待ちに残る。確かめの Issue は通常の Issue と同じキューに並び、確かめのための別枠は持たない |
 | `verify.environments` | `{}` | 所有PC・リポジトリ | 下のキーごとに重ねる（`deep`） | すぐ | AI が確かめに使える環境。名前ごとに about（AI に渡す説明）・reach（届く手段）・parallel（同じ環境で同時に流してよい確かめの Issue の数）を書く。needs_env（任意）は届く手段に要る環境変数の名前の一覧で、値は持たない。1 つでも渡っていなければ、その環境の行を AI に渡さず、確かめの Issue も作らずに待たせる。writable_repos（任意）は、確かめの AI が Issue・PR・ブランチに書き込んでよい検証用のリポジトリの一覧で、1 件を {"repo": "<owner>/<名前>"} か、名前を入れた環境変数を指す {"env": "<環境変数の名前>"} で書く（設定が公開なら env で書く）。書かなければ書き込まない。環境変数が無いか形が違えば、その 1 件だけを許さない。同じリポジトリを使う確かめは、同時に流れないように 1 つの環境にまとめる |
 | `verify.arrival` | `{}` | リポジトリ | 上書き | すぐ | 変更が確かめる環境に届いたかの調べ方。届くまで check: の行を確かめ始めない。by が session_ndf なら、変更を含む最初の GitHub Release のバージョンと、入っている NDF・動いている会話の NDF のバージョンを比べる。commit_header なら、環境変数 url_env（名前だけを書き、URL は書かない）の URL の応答のヘッダー header にあるコミットが、変更のマージのコミットを含むかを見る。commit_header に deploy_paths（反映が必要なパスの glob の並び）を足すと、マージで変えたファイルがどれにも当たらない変更は、URL を読まずにマージで届いたとする。deploy_paths を書かなければ、どの変更もヘッダーのコミットで決める。by を書かなければ、GitHub Release を作るリポジトリは変更を含む Release の公開で、作らないリポジトリと verify.settled_at が staging のリポジトリはマージで、届いたとする |
 | `verify.settled_at` | `"release"` | リポジトリ | 上書き | すぐ | 確認を済みとする時点。release はリリースして配ったバージョンで確かめる（今の動き）。staging は本番のリリースの前に検証環境で確かめたら済みとし、リリースの後に確かめる行と Issue を作らず、版上げの PR の承認資料に検証環境での確認の証跡（済んだ行と残った行）を載せる |
-| `run.repairs`（回） | `3` | ユーザー・所有PC・リポジトリ | 小さい方 | 次の起動から | AI が失敗を直す回数の上限 |
-| `run.conflicts`（回） | `5` | ユーザー・所有PC・リポジトリ | 小さい方 | 次の起動から | AI がマージ先との衝突を解く回数の上限 |
 | `run.steps.<ai_step>.seconds`（秒） | `workflow/run#steps.<ai_step>.seconds` の値 | 所有PC・リポジトリ | 大きい方 | 次の工程から | 工程の時間の上限 |
 | `run.steps.<ai_step>.model` | — | ユーザー・所有PC・リポジトリ・個人設定 | 上書き | 次の工程から | 工程で使うモデルの名前。無ければ claude の既定 |
 | `run.steps.<ai_step>.effort` | — | ユーザー・所有PC・リポジトリ・個人設定 | 上書き | 次の工程から | 工程で使う考える深さ（effort）。無ければ claude の既定 |

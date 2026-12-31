@@ -22,7 +22,7 @@ from ndf.adapters import git_untracked
 from ndf.adapters.git import Git
 from ndf.contracts import facts, limits
 from ndf.core import branch_strategy, json_pointer, upgrades
-from ndf.domains.queue import authors, debt_run, upgrade_look
+from ndf.domains.queue import debt_run, upgrade_look
 from ndf.domains.queue.scope import is_issue
 from ndf.domains.records import doc_parts, glossary
 from ndf.domains.records import doc_parts_decide as dp
@@ -190,11 +190,10 @@ class DocSplitOps:
         return upgrade_look.left_at(Path(main), debt_run.patrol_base(Path(main)).head)
 
     def titled_all(self: Any, main: str, head: str) -> dict[int, str]:
-        """題が `head` で始まる開いている Issue の番号 → 題（ほかのマシンが作ったものも含む）。作成者で絞るリポジトリでは、外の人の Issue を数えない。"""
+        """題が `head` で始まる開いている Issue の番号 → 題（ほかのマシンが作ったものも含む）。本人のほかの人が作成した Issue は数えない。"""
         issues = self._issues(main)
-        usable = authors.reusable(issues.trust_source(), self.limits(main))
         rows = (r for r in self._open_rows(main, issues) if is_issue(r) and str(r["title"]).startswith(head))
-        return {int(r["number"]): str(r["title"]) for r in rows if usable(dict(r))}
+        return {int(r["number"]): str(r["title"]) for r in rows if issues.is_mine(r)}
 
     def titled_open(self, main: str, head: str) -> Optional[int]:
         """題が `head` で始まる開いている Issue の番号（`titled_all` の最初の 1 件）。無ければ None。"""

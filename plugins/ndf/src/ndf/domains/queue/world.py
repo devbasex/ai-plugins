@@ -12,7 +12,7 @@
 - マシン間のロック（`domains.run.lock`）は `git fetch` の 1 回で読み、このマシンの動いている `ndf run` のロックを延ばし、閉じた Issue のロックを外す（`own_locks`。#5926）
 - 意味の順序は GitHub の Issue の依存（REST の `/issues/{番号}/dependencies/blocked_by`）へ足し、判断が外すと決めたものを外す。開いた blocked by の数は
   Issue の一覧の `issue_dependencies_summary.blocked_by` で読む
-- 流してよい範囲の中の Issue も、開いている Issue の一覧のマイルストーン・ラベルと作成者から読む（#5958。作成者は `authors`。#6000）
+- 流してよい範囲の中の Issue も、開いている Issue の一覧のマイルストーン・ラベルと担当者から読む（#5958。`authors`）
 - 止まりとみなした `ndf run` を止めるのは `ndf run --stop` と同じ口（`stop.stop_issues`）で行う（#5892）。最初に求めてから `queue.stop-now` の秒を
   過ぎても工程の境目に来なければ、`ndf run --stop --now` と同じ口（`stop.stop_now`）で緊急停止する（バージョンの入れ替えで止める前のバージョンのものも同じ。#6425）
 - 本文の `## 着手の条件` が揃うのを待つ Issue はラベル `ndf: waiting` で絞った一覧で読み、名指しした Issue の状態と検索の件数は 1 回の
@@ -187,6 +187,7 @@ class World(
         self._closed: defaultdict[str, closed_themes.ClosedThemes] = defaultdict(closed_themes.ClosedThemes)
         # リポジトリごとの、メインディレクトリを早送りしなかった前の周の理由（`sync_main`。#6619）
         self._sync_said: dict[str, Optional[str]] = {}
+        self._unused_said: set[tuple[str, tuple[str, ...]]] = set()
         # リポジトリごとの、負債の測りの契機に数えたマージの数（起点の時刻とベースブランチの先頭が同じ間は読み直さない。#6685）
         self._merged: dict[str, tuple[str, str, int]] = {}
         # リポジトリごとの、変更が届いたかを決めるために GitHub から読んだ値（`arrivals`。#7245）
@@ -243,7 +244,12 @@ class World(
         return behind
 
     def limits(self, main: str) -> Mapping[str, Any]:
-        return ndf_settings.load(Path(main)).queue
+        """判断を回す起点の値（`queue`）。使わない設定が残っていれば、名前を標準エラーで 1 度だけ知らせて続ける（#7752）。"""
+        found = ndf_settings.load(Path(main))
+        if found.unused and (main, found.unused) not in self._unused_said:
+            print(f"{main} の {ndf_settings.unused_text(found.unused)}", file=sys.stderr, flush=True)
+            self._unused_said.add((main, found.unused))
+        return found.queue
 
     def auth(self, main: str) -> dict[str, str]:
         return account_state.auth_problems(lambda: self._hub(main), Path(main), self.account)
@@ -706,14 +712,13 @@ class World(
     def umbrella(self, main: str, title: str, body: str) -> int:
         after = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
         issues = self._issues(main)
-        # 同じ題を 2 度起票しない。作成者で絞るリポジトリでは、外の人が同じ題で作成した Issue を自分のものとして使わない（#6000）
-        url = issues.file(title, body, after, authors.reusable(issues.trust_source(), self.limits(main)))
+        url = issues.file(title, body, after)  # 同じ題を 2 度起票しない
         return int(url.rsplit("/", 1)[1])
 
     def notice(self, main: str, title: str, body: str) -> int:
         """`title` の開いた Issue（ワークフローが作成したものも含む。#6819）があればその番号、無ければ `umbrella` で起票する。"""
         issues = self._issues(main)
-        found = authors.open_notice(issues.trust_source(), self.limits(main), self._open_rows(main, issues), title)
+        found = authors.open_notice(issues, self._open_rows(main, issues), title)
         return self.umbrella(main, title, body) if found is None else found
 
     def append(self, main: str, number: int, text: str, step: Optional[str] = None) -> None:
@@ -961,7 +966,7 @@ class World(
         """開いている「確かめの手段が足りない」の Issue のうち、同じ環境のものを 1 件にまとめ（`verify_results.merge_lacking`。#6831）、
         待つ行から済んだ行を外す（`verify_results.prune_lacking`。#6572）。"""
         issues = self._issues(main)
-        groups = verify_results.lacking_groups([row for row in self._open_rows(main, issues) if is_issue(row)])
+        groups = verify_results.lacking_groups([row for row in self._open_rows(main, issues) if is_issue(row) and issues.is_mine(row)])
         for numbers in groups.values():
             verify_results.prune_lacking(issues, verify_results.merge_lacking(issues, numbers))
 

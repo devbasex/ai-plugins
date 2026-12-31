@@ -109,6 +109,11 @@ def _keep_reasons(folder: Path, record: Record, closed: Mapping[str, list[dict[s
         write_json(folder / LOCAL, found)
 
 
+def _publishable_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """判断の行から、公開の書き先にも書ける欄だけを残した写し。"""
+    return {k: v for k, v in row.items() if k in _OPEN}
+
+
 def write_dependencies(main: Path, hub: GitHub, folder: Path, record: Record) -> Optional[Record]:
     """`record` を、読んだときのまま（`sha`）の ref にだけ書き、書いた記録を返す。ほかの計画が先に書いていれば None、書けなければ `NoteError`。
     `hub` は書き先のリポジトリ、`folder` はこの PC の計画の実行フォルダ。"""
@@ -116,7 +121,7 @@ def write_dependencies(main: Path, hub: GitHub, folder: Path, record: Record) ->
     seen = read_visibilities(hub, sources) if record.decisions else None
     closed = {n: [r for r in rows if is_withheld(_read_from(r), seen)] for n, rows in record.decisions.items()}
     _keep_reasons(folder, record, closed)
-    opened = {n: [{k: v for k, v in r.items() if r not in closed[n] or k in _OPEN} for r in rows] for n, rows in record.decisions.items()}
+    opened = {n: [_publishable_row(r) if r in closed[n] else dict(r) for r in rows] for n, rows in record.decisions.items()}
     written = replace(record, decisions=opened)
     body = {k: v for k, v in asdict(written).items() if k != "sha"}
     top, remote = git.Git(main).main_and_remote()

@@ -52,6 +52,8 @@ import sys
 args = sys.argv[1:]
 src, out, ident = args[args.index("-i") + 1], args[args.index("-o") + 1], args[args.index("-I") + 1]
 code = open(src, encoding="utf-8").read()
+with open(__file__ + ".log", "a", encoding="utf-8") as f:
+    f.write("start\\n")
 if "fail" in code:
     sys.stderr.write("parse error")
     sys.exit(1)
@@ -127,3 +129,67 @@ def test_a_diagram_that_cannot_be_drawn_stops(tmp_path: Path, capsys: pytest.Cap
     assert _html(root, tmp_path / "site", "--mermaid", _mmdc(tmp_path)) != 0
     got = json.loads(capsys.readouterr().out)
     assert got["status"] == "stopped" and "detail/run.md" in got["summary"] and "parse error" in got["summary"]
+
+
+def _starts(tmp_path: Path) -> int:
+    """描くコマンドを起動した回数（FAKE_MMDC が 1 回に 1 行を記録する）。"""
+    return len((tmp_path / "fake_mmdc.py.log").read_text(encoding="utf-8").splitlines())
+
+
+def _repo_with_two_diagrams(tmp_path: Path) -> Path:
+    root = _repo(tmp_path)
+    (root / "docs/app/detail/run.md").write_text("# 実行\n\n```mermaid\nflowchart LR\n    C --> D\n```\n", encoding="utf-8")
+    return root
+
+
+def _files(out: Path) -> dict[str, bytes]:
+    return {f.relative_to(out).as_posix(): f.read_bytes() for f in out.rglob("*") if f.is_file()}
+
+
+def test_saved_diagrams_are_reused_and_the_site_is_the_same(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root, mermaid = _repo_with_two_diagrams(tmp_path), ("--mermaid", _mmdc(tmp_path))
+    store = ("--mermaid-store", str(tmp_path / "store"))
+    assert _html(root, tmp_path / "plain", *mermaid) == 0
+    assert _html(root, tmp_path / "first", *mermaid, *store) == 0
+    assert _starts(tmp_path) == 4
+    capsys.readouterr()
+    assert _html(root, tmp_path / "second", *mermaid, *store) == 0
+    assert _starts(tmp_path) == 4
+    metrics = json.loads(capsys.readouterr().out)["metrics"]
+    assert (metrics["drawn"], metrics["reused"]) == (0, 2)
+    assert _files(tmp_path / "second") == _files(tmp_path / "first") == _files(tmp_path / "plain")
+
+
+def test_only_the_changed_diagram_is_drawn_again(tmp_path: Path) -> None:
+    root = _repo_with_two_diagrams(tmp_path)
+    options = ("--mermaid", _mmdc(tmp_path), "--mermaid-store", str(tmp_path / "store"))
+    assert _html(root, tmp_path / "site", *options) == 0
+    (root / "docs/app/design.md").write_text(DESIGN.replace("A --> B", "A --> X"), encoding="utf-8")
+    assert _html(root, tmp_path / "site", *options) == 0
+    assert _starts(tmp_path) == 3
+    assert "X</text></svg>" in (tmp_path / "site/design.html").read_text(encoding="utf-8")
+
+
+def test_every_diagram_is_drawn_again_when_the_command_version_changes(tmp_path: Path) -> None:
+    root = _repo_with_two_diagrams(tmp_path)
+    options = ("--mermaid", _mmdc(tmp_path), "--mermaid-store", str(tmp_path / "store"))
+    for version in ("12.2.0", "12.3.0"):
+        (tmp_path / "package.json").write_text(json.dumps({"version": version}), encoding="utf-8")
+        assert _html(root, tmp_path / "site", *options) == 0
+    assert _starts(tmp_path) == 4
+
+
+def test_every_diagram_is_drawn_each_time_without_a_store(tmp_path: Path) -> None:
+    root, mermaid = _repo_with_two_diagrams(tmp_path), ("--mermaid", _mmdc(tmp_path))
+    for starts in (2, 4):
+        assert _html(root, tmp_path / "site", *mermaid) == 0
+        assert _starts(tmp_path) == starts
+
+
+def test_a_diagram_that_cannot_be_drawn_stops_every_time_with_a_store(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _repo(tmp_path)
+    (root / "docs/app/detail/run.md").write_text("# 実行\n\n```mermaid\nfail\n```\n", encoding="utf-8")
+    for _ in range(2):
+        assert _html(root, tmp_path / "site", "--mermaid", _mmdc(tmp_path), "--mermaid-store", str(tmp_path / "store")) != 0
+        got = json.loads(capsys.readouterr().out)
+        assert got["status"] == "stopped" and "detail/run.md" in got["summary"] and "parse error" in got["summary"]

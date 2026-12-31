@@ -13,7 +13,7 @@ from typing import Any, Optional
 
 from ndf.core import tracker
 from ndf.domains.queue import authors, start_waits
-from ndf.domains.queue.scope import ASSIGNEE_UNREAD, AUTHORS, FILTERED, INSIDE, NEEDS_REASON, OUTSIDE_WHY, is_issue
+from ndf.domains.queue.scope import ALL, ASSIGNEE_UNREAD, AUTHORS, FILTERED, INSIDE, NEEDS_REASON, OUTSIDE_WHY, is_issue
 from ndf.domains.queue.shape import FILTER_FAULT, UNBLOCK, drop_rows, named_in_plan, outside_scope
 from ndf.domains.run import start_conditions, trackers
 
@@ -22,11 +22,9 @@ class TargetOps:
     """対象のチケットの一覧と、抽出条件を使えるかの読み取り。"""
 
     def in_scope(self: Any, main: str, scope: Optional[Mapping[str, str]]) -> authors.Inside:
-        """人が決めた範囲 `scope`・作成者（#6000）・担当者（#7113）・サブリポジトリの必要な理由（#7104）で、流してよい範囲の中の開いている Issue。抽出条件があれば、当たるものだけ。"""
+        """人が決めた範囲 `scope`・担当者（#7113）・サブリポジトリの必要な理由（#7104）で、流してよい範囲の中の開いている Issue。抽出条件があれば、当たるものだけ。"""
         issues = self._issues(main)
-        found = authors.read_inside(
-            issues.trust_source(), lambda: self._open_rows(main, issues), scope, self.limits(main), self.assignee(main), issues.my_id
-        )
+        found = authors.read_inside(lambda: self._open_rows(main, issues), scope, self.assignee(main), issues.my_id)
         if self.is_sub_repository(main):
             found = authors.require_reason(found, self._open_rows(main, issues))
         if issues.target_filter is None:
@@ -71,9 +69,10 @@ def waiting_with_named(world: Any, main: str, entry: Mapping[str, Any]) -> list[
 
 def copy_scope(entry: dict[str, Any], found: authors.Inside) -> None:
     """流してよい範囲の読み取り `found` を計画へ写す。名指しした Issue は流すので、外にあるものに数えない。
+    `AUTHORS` は、範囲を読めたかも表す。作成した人では絞らないので、読めたらいつも `ALL` にする（#7752）。
 
     抽出条件から外れた Issue は、キュー・止まり・人への質問・blocked by の待ちから外す。流している `ndf run` は止めない。"""
-    entry[AUTHORS], entry[INSIDE], entry[ASSIGNEE_UNREAD], entry[FILTERED] = found.authors, found.numbers, found.unread, found.filtered
+    entry[AUTHORS], entry[INSIDE], entry[ASSIGNEE_UNREAD], entry[FILTERED] = ALL, found.numbers, found.unread, found.filtered
     entry[NEEDS_REASON] = found.needs_reason
     named = named_in_plan(entry)
     entry[OUTSIDE_WHY] = {why: left for why, numbers in found.outside.items() if (left := [n for n in numbers if n not in named])}
@@ -81,7 +80,7 @@ def copy_scope(entry: dict[str, Any], found: authors.Inside) -> None:
         return
     entry.setdefault(UNBLOCK, [])  # 前の形の計画の途中の周には項目が無い
     held = [*entry["queue"], *entry[UNBLOCK], *(row["issue"] for key in ("stuck", "asks") for row in entry[key])]
-    # 条件に当たるが、人の決めた範囲・作成者・担当者で外にあるものは、今までどおり残す
+    # 条件に当たるが、人の決めた範囲・担当者で外にあるものは、今までどおり残す
     gone = outside_scope(entry, held) - {n for numbers in found.outside.values() for n in numbers}
     for key in ("queue", UNBLOCK):
         entry[key] = [n for n in entry[key] if n not in gone]

@@ -21,7 +21,6 @@ from .test_queue_plan import MAIN, Fake, _quick_rest, _turn_with_wish, answer  #
 from .test_queue_take_ready import Assigning, git_main, issue  # noqa: F401 fixture も持ち込む
 
 LABEL = {"kind": "label", "name": "needs"}
-LIMITS = {"authors": "all", "go_label": "ndf: go"}
 MAIN_NEEDS = "devbasex/nd-factory#2194"
 
 
@@ -49,7 +48,7 @@ class Sub(Fake):
             {"number": n, "body": body, "html_url": f"https://github.com/o/r/issues/{n}", "labels": [{"name": m} for m in self.labels[n]]}
             for n, body in self.bodies.items()
         ]
-        found = authors.read_inside(None, lambda: rows, scope, LIMITS)
+        found = authors.read_inside(lambda: rows, scope)
         return authors.require_reason(found, rows) if self.is_sub_repository(main) else found
 
     def put_in_scope(self, main: str, number: int, scope: Mapping[str, str]) -> None:
@@ -196,7 +195,7 @@ def test_サブかを読み_GitHub_の一覧の本文で範囲を絞る(monkeypa
     world = world_of(monkeypatch, Hub(rows))
     monkeypatch.setattr(world, "is_sub_repository", lambda main: True)
     got = world.in_scope(MAIN, None)
-    assert got == authors.Inside("write", [1], {"no_label": [4], "no_reason": [2]}, needs_reason=True)
+    assert got == authors.Inside([1], {"no_reason": [2, 4]}, needs_reason=True)
 
 
 def test_担当者を付けるのも_サブでは必要な理由のある_Issue_だけ(git_main: Path) -> None:  # noqa: F811 持ち込んだ fixture

@@ -15,9 +15,8 @@ from ndf.core.issue_body import blocking_start
 from ndf.core.sub_repository import is_sub_repository
 from ndf.domains.backlog import actions
 from ndf.domains.backlog.actions_decide import DECISION_LABEL
-from ndf.domains.queue import authors, judge_materials, start_waits
+from ndf.domains.queue import authors, judge_materials, start_waits, stocktake_wanted
 from ndf.domains.queue.scope import is_issue, scope_of
-from ndf.domains.release import ndf_settings
 from ndf.domains.run.start_conditions import LABEL as WAITING_LABEL
 from ndf.domains.run.trackers import Tracker
 
@@ -40,9 +39,9 @@ def _startable(row: Mapping[str, Any]) -> bool:
 
 
 def _ready_numbers(tracker: Tracker, main: Path, env: Mapping[str, str], skip: Collection[int]) -> list[int]:
-    """担当者のいない Issue のうち、着手の条件が揃い、計画が流してよい範囲（`queue.scope`・`queue.authors`・サブリポジトリの必要な理由）にあるもの。"""
+    """担当者のいない Issue のうち、着手の条件が揃い、計画が流してよい範囲（`queue.scope`・サブリポジトリの必要な理由）にあるもの。"""
     rows = [r for r in tracker.open_rows() if is_issue(r) and not authors.holders(r) and r["number"] not in skip and _startable(r)]
-    inside = authors.read_inside(tracker.trust_source(), lambda: rows, scope_of(str(main), env), ndf_settings.load(main).queue)
+    inside = authors.read_inside(lambda: rows, scope_of(str(main), env))
     if is_sub_repository(main, env):
         inside = authors.require_reason(inside, rows)
     outside = {n for numbers in inside.outside.values() for n in numbers}
@@ -87,9 +86,9 @@ def take_ready(
 
 
 def take_result(tool: str, tracker: Tracker, main: Path, env: Mapping[str, str], skip: Collection[int]) -> dict[str, Any]:
-    """`ndf supervisor --take-ready` の結果 JSON。管理先を読めなければ理由を返して止まる。"""
+    """`ndf supervisor --take-ready` の結果 JSON。確かめ待ちの Issue には付けない。管理先を読めなければ理由を返して止まる。"""
     try:
-        got = take_ready(tracker, main, env, skip)
+        got = take_ready(tracker, main, env, skip, lambda ready: stocktake_wanted.waiting_among(tracker, ready))
     except actions.ERRORS as exc:
         return result.stopped(tool, "precondition", f"担当者のいない Issue を読めない: {exc}")
     summary = f"担当者のいない実行できる Issue {len(got.numbers)} 件を本人に付けた" + "".join(f" {tracker.ref(n)}" for n in got.numbers)
