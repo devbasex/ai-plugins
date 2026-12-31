@@ -12,6 +12,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `ask` | `ndf` repo:.ndf | `ask.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `ask-applied` | `ndf-ask` state:ask | `<id>/applied.json` | exchange | — | ndf supervisor（RN2。検証リクエストの回答で対象の Issue を変えた結果。書いた後は同じ回答で Issue を変え直さない。#6389） | kept | 内部（予告なく変えてよい） |
 | `ask-applying-lock` | `ndf-ask` state:ask | `<id>/applying.lock` | exchange | — | ndf supervisor と ndf ask answer（RN2。1 つの回答で Issue を変える間の排他。2 つのプロセスが同じ回答を重ねて反映しない。#7247） | kept | 内部（予告なく変えてよい） |
+| `ask-first-read` | `ndf-ask` state:ask | `first-read-<id>.json` | exchange | — | 初見の確かめ（RN2。同じリクエストを続けて断った回数と、最後に断った時刻。<id> は同じリクエストを見分けるキーの要約値。リクエストの文は書かない。通じたら消し、1 時間を過ぎたものは次の確かめが消す。#7825） | kept | 内部（予告なく変えてよい） |
 | `ask-forwarded` | `ndf-ask` state:ask | `<id>/forwarded.json` | exchange | — | ndf ask forward（RN3。オーガナイザーが受け付けの質問の形を直して人へ出した項目と言語。書いた質問だけがフロントに出る。#6518） | kept | 内部（予告なく変えてよい） |
 | `ask-journal` | `mvv-state` state:.（NDF_MVV_STATE_DIR で差し替え） | `ask.jsonl` | record | — | 人への質問の守り（M3a） | kept | 公開 |
 | `ask-noted` | `ndf-ask` state:ask | `<id>/noted.json` | exchange | — | ndf supervisor（RN2。オーガナイザーが回答したか取り下げた受け付けの質問を Issue に 1 行残したマーカー。書いた後は残し直さない。#6518） | kept | 内部（予告なく変えてよい） |
