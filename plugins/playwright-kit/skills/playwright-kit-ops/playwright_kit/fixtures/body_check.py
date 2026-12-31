@@ -30,12 +30,14 @@ from playwright_kit.body_check import (
 from playwright_kit.config import BodyCheckConfig, Config
 from playwright_kit.fixtures.evidence import PwkEvidence
 
+_CHECK_NAME = "body_check"
+
 
 def _build_response_handler(cfg: BodyCheckConfig, ev: PwkEvidence):
     """``page.on("response", ...)`` 用の handler を closure として作る。
 
-    listener 内で発生する例外は test 失敗には伝播させず ``ev.log_lines`` に
-    記録するに留める (accessibility / pageerror listener と同じ防御方針)。
+    listener 内で発生する例外は test 失敗には伝播させず、未検査として
+    ``ev`` に理由を残すに留める (accessibility / pageerror listener と同じ防御方針)。
     """
     fatal = tuple(cfg.fatal_patterns)
     warn = tuple(cfg.warning_patterns)
@@ -49,8 +51,11 @@ def _build_response_handler(cfg: BodyCheckConfig, ev: PwkEvidence):
                 return
             try:
                 body = response.text()
-            except Exception:
-                # navigation 中の中断 / closed context などで text() が失敗するケース
+            except Exception as exc:
+                # navigation 中の中断 / closed context などで text() が失敗するケース。
+                # リダイレクトの応答は本文を取れないのが正常なので、未検査に数えない
+                if not 300 <= response.status < 400:
+                    ev.add_unchecked(_CHECK_NAME, f"{response.url[:200]} の本文を取れなかった", exc)
                 return
             violations = scan_body(
                 body,
@@ -62,8 +67,8 @@ def _build_response_handler(cfg: BodyCheckConfig, ev: PwkEvidence):
             )
             for v in violations:
                 ev.body_check_violations.append(v.to_dict())
-        except Exception as exc:  # pragma: no cover - listener 内で test を落とさない
-            ev.log_lines.append(f"[body_check listener] {exc}")
+        except Exception as exc:  # listener 内で test を落とさない
+            ev.add_unchecked(_CHECK_NAME, "listener の実行に失敗", exc)
 
     return _on_response
 
@@ -78,7 +83,7 @@ def _write_jsonl(ev: PwkEvidence) -> None:
             for v in ev.body_check_violations:
                 fp.write(json.dumps(v, ensure_ascii=False) + "\n")
     except Exception as exc:  # pragma: no cover
-        ev.log_lines.append(f"[body_check] jsonl write failed: {exc}")
+        ev.add_failure("body_check.jsonl の書き出し", exc)
 
 
 def _format_violation_summary(violations: list[dict[str, Any]], limit: int = 5) -> str:
@@ -109,7 +114,7 @@ def pwk_body_check_scan(page, pwk_evidence: PwkEvidence, _pwk_config_optional):
         try:
             body = page.content()
         except Exception as exc:
-            pwk_evidence.log_lines.append(f"[body_check] page.content() failed: {exc}")
+            pwk_evidence.add_unchecked(_CHECK_NAME, "page.content() に失敗", exc)
             return []
         violations = scan_body(
             body,
@@ -164,7 +169,7 @@ def _pwk_body_check_autouse(request) -> Iterator[None]:
     try:
         page.on("response", handler)
     except Exception as exc:
-        ev.log_lines.append(f"[body_check] page.on attach failed: {exc}")
+        ev.add_unchecked(_CHECK_NAME, "listener の登録に失敗", exc)
         yield
         return
 

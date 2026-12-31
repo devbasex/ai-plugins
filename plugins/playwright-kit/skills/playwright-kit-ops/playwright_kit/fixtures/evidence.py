@@ -29,6 +29,7 @@ import pytest
 
 from playwright_kit.config import Config, PlaywrightConfig
 from playwright_kit.fixtures.auth import _target_context_args
+from playwright_kit.pytest_report import FAILURE_PREFIX, UNCHECKED_PREFIX
 
 
 # ---------------------------------------------------------------------------
@@ -92,6 +93,7 @@ def pwk_out_dir(pytestconfig) -> Path:
 
 
 _FILENAME_SAFE_RE = re.compile(r"[^\w\-]+")
+_REASON_MAX_CHARS = 500
 
 
 def _safe_slug(name: str, fallback: str = "test") -> str:
@@ -148,6 +150,34 @@ class PwkEvidence:
             self._tolerated_console_re = [re.compile(p) for p in self.config.tolerated_console_errors]
             self._tolerated_page_re = [re.compile(p) for p in self.config.tolerated_page_errors]
 
+    # --- 合否に数えない記録 ----------------------------------------------
+
+    def add_unchecked(self, check: str, reason: str, exc: Exception | None = None) -> None:
+        """検査・計測 ``check`` ができなかったことを、理由付きで report.md と端末の要約に出す。"""
+        self._add_log_line(f"{UNCHECKED_PREFIX}{check} — {reason}", exc)
+
+    def page_is_checkable(self, page: Any, check: str) -> bool:
+        """``page`` が開いていれば True。閉じていれば ``check`` を未検査として残し、False を返す。"""
+        try:
+            if not page.is_closed():
+                return True
+            self.add_unchecked(check, "テストの終わりにページが既に閉じていた")
+        except Exception as exc:
+            self.add_unchecked(check, "ページが閉じているかを確かめられなかった", exc)
+        return False
+
+    def add_failure(self, target: str, exc: Exception) -> None:
+        """検査ではない処理 (trace / overlay など) の失敗を、理由付きで report.md に出す。"""
+        self._add_log_line(f"{FAILURE_PREFIX}{target}", exc)
+
+    def _add_log_line(self, line: str, exc: Exception | None) -> None:
+        if exc is not None:
+            line = f"{line}: {str(exc) or repr(exc)}"
+        # 例外の本文は複数行になりうる。レスポンスごとに同じ失敗が続くこともあるので、同じ行は 1 回だけ残す
+        line = " ".join(line.split())[:_REASON_MAX_CHARS]
+        if line not in self.log_lines:
+            self.log_lines.append(line)
+
     # --- listener ------------------------------------------------------
 
     def attach_listeners(self, page) -> None:
@@ -165,7 +195,7 @@ class PwkEvidence:
                     return
             self.console_errors.append(f"{loc.get('url', '?')}: {text}")
         except Exception as exc:  # pragma: no cover
-            self.log_lines.append(f"[console listener] {exc}")
+            self.add_failure("console listener", exc)
 
     def _on_pageerror(self, exc) -> None:
         try:
@@ -175,7 +205,7 @@ class PwkEvidence:
                     return
             self.page_errors.append(text)
         except Exception as listener_exc:  # pragma: no cover
-            self.log_lines.append(f"[pageerror listener] {listener_exc}")
+            self.add_failure("pageerror listener", listener_exc)
 
     # --- trace lifecycle (context scope) -------------------------------
 
@@ -191,8 +221,8 @@ class PwkEvidence:
                 sources=False,
             )
             self._trace_started = True
-        except Exception as exc:  # pragma: no cover
-            self.log_lines.append(f"[trace] start 失敗: {exc}")
+        except Exception as exc:
+            self.add_failure("trace の開始", exc)
 
     def stop_tracing(self, context) -> None:
         if not self._trace_started or self.trace_path is None:
@@ -200,8 +230,8 @@ class PwkEvidence:
         try:
             context.tracing.stop(path=str(self.trace_path))
             self.trace_relpath = self.trace_path.name
-        except Exception as exc:  # pragma: no cover
-            self.log_lines.append(f"[trace] stop 失敗: {exc}")
+        except Exception as exc:
+            self.add_failure("trace の停止", exc)
 
     def confirm_har(self) -> None:
         if self.har_path and self.har_path.exists():
@@ -377,8 +407,8 @@ def pwk_evidence(
             from playwright_kit.overlay import OVERLAY_INIT_SCRIPT
 
             context.add_init_script(OVERLAY_INIT_SCRIPT)
-        except Exception as exc:  # pragma: no cover
-            ev.log_lines.append(f"[overlay] add_init_script 失敗: {exc}")
+        except Exception as exc:
+            ev.add_failure("overlay の埋め込み", exc)
 
     # request.node に ev を保持して makereport hook から参照可能にする
     request.node._pwk_evidence = ev  # type: ignore[attr-defined]

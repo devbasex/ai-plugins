@@ -271,6 +271,8 @@ def pytest_runtest_makereport(item, call):
         rep.user_properties.append(("pwk_body_check_violations", len(ev.body_check_violations)))
         if ev.body_check_violations:
             rep.user_properties.append(("pwk_body_check_detail", list(ev.body_check_violations)))
+        # 検査・計測と trace の停止は teardown で行うので、記録もここでそろう
+        rep.user_properties.append(("pwk_log_lines", list(ev.log_lines)))
         return
 
     if rep.when != "call":
@@ -382,6 +384,7 @@ def _collect_entries(terminalreporter) -> list[PwkTestEntry]:
             detail = props.get("pwk_body_check_detail")
             if detail:
                 entry.body_check_detail = list(detail)
+            entry.log_lines = list(props.get("pwk_log_lines") or [])
             # body_check や JS エラーの判定が teardown で pytest.fail を起こした場合、call phase
             # は passed / xfailed / xpassed / skipped のまま teardown report
             # のみ failed/error になる。call phase の本物の failure は上書き
@@ -447,6 +450,9 @@ def pytest_terminal_summary(terminalreporter, exitstatus, config):
     )
     terminalreporter.write_sep("-", "pwk report")
     terminalreporter.write_line(f"report.md generated: {path}")
+    for entry in entries:
+        for line in entry.unchecked:
+            terminalreporter.write_line(f"{entry.nodeid} {line}")
 
 
 def _try_load_config_silently(config: pytest.Config) -> Any | None:

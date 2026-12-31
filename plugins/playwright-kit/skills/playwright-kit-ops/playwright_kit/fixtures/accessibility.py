@@ -23,6 +23,9 @@ from playwright_kit import accessibility as accessibility_mod
 from playwright_kit.config import Config
 from playwright_kit.fixtures.evidence import PwkEvidence
 
+_CHECK_NAME = "アクセシビリティ"
+_NOT_INSTALLED = "axe-playwright-python が未インストール (`uv sync --extra a11y` で有効化)"
+
 
 def _page_roles_from_marker(item) -> list[str]:
     """test item から ``page_role`` marker の引数 (役割名 list) を集約する。"""
@@ -43,7 +46,7 @@ def pwk_accessibility_scan(page, pwk_evidence: PwkEvidence, _pwk_config_optional
 
     def _scan(*, tags: tuple[str, ...] | None = None) -> list[dict]:
         if not accessibility_mod.is_available():
-            pwk_evidence.log_lines.append("[accessibility] axe-playwright-python 未インストール — SKIP (`uv sync --extra a11y` で有効化)")
+            pwk_evidence.add_unchecked(_CHECK_NAME, _NOT_INSTALLED)
             return []
         actual_tags = (
             tuple(tags)
@@ -102,13 +105,10 @@ def _pwk_accessibility_autouse(request) -> Iterator[None]:
 
     # teardown phase: closure に保持した ev / page のみを参照する。
     if not accessibility_mod.is_available():
-        pwk_evidence.log_lines.append("[accessibility autouse] axe-playwright-python 未インストール — SKIP")
+        pwk_evidence.add_unchecked(_CHECK_NAME, _NOT_INSTALLED)
         return
 
-    try:
-        if page.is_closed():
-            return
-    except Exception:
+    if not pwk_evidence.page_is_checkable(page, _CHECK_NAME):
         return
 
     violations = accessibility_mod.scan_page(page, tags=tuple(config.accessibility.tags))

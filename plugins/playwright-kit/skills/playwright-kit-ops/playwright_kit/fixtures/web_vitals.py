@@ -15,6 +15,8 @@ from playwright_kit import web_vitals as web_vitals_mod
 from playwright_kit.config import Config
 from playwright_kit.fixtures.evidence import PwkEvidence
 
+_CHECK_NAME = "Web Vitals"
+
 
 def _page_roles_from_marker(item) -> list[str]:
     roles: list[str] = []
@@ -27,6 +29,21 @@ def _page_roles_from_marker(item) -> list[str]:
     return roles
 
 
+def _measure_into(ev: PwkEvidence, page, observe_ms: int) -> dict[str, float]:
+    """計測して ``ev`` に積む。計測の失敗では test を落とさず、未検査として理由を残す。"""
+    try:
+        metrics = web_vitals_mod.measure_page(page, observe_ms=observe_ms)
+    except Exception as exc:
+        ev.add_unchecked(_CHECK_NAME, "計測に失敗", exc)
+        metrics = {}
+    else:
+        if not metrics:
+            ev.add_unchecked(_CHECK_NAME, "指標を 1 つも取れなかった")
+    ev.web_vitals_metrics.update(metrics)
+    ev.web_vitals_passed = web_vitals_mod.passed(ev.web_vitals_metrics)
+    return metrics
+
+
 @pytest.fixture()
 def pwk_web_vitals_measure(page, pwk_evidence: PwkEvidence, _pwk_config_optional):
     """明示呼び出し用: ``metrics = pwk_web_vitals_measure()`` で 1 度計測。"""
@@ -34,10 +51,7 @@ def pwk_web_vitals_measure(page, pwk_evidence: PwkEvidence, _pwk_config_optional
 
     def _measure(*, observe_ms: int | None = None) -> dict[str, float]:
         ms = int(observe_ms) if observe_ms is not None else (int(config.web_vitals.observe_ms) if config is not None else 5000)
-        metrics = web_vitals_mod.measure_page(page, observe_ms=ms)
-        pwk_evidence.web_vitals_metrics.update(metrics)
-        pwk_evidence.web_vitals_passed = web_vitals_mod.passed(pwk_evidence.web_vitals_metrics)
-        return metrics
+        return _measure_into(pwk_evidence, page, ms)
 
     return _measure
 
@@ -80,15 +94,10 @@ def _pwk_web_vitals_autouse(request) -> Iterator[None]:
     yield
 
     # teardown phase: closure 経由でアクセス。
-    try:
-        if page.is_closed():
-            return
-    except Exception:
+    if not pwk_evidence.page_is_checkable(page, _CHECK_NAME):
         return
 
-    metrics = web_vitals_mod.measure_page(page, observe_ms=int(config.web_vitals.observe_ms))
-    pwk_evidence.web_vitals_metrics.update(metrics)
-    pwk_evidence.web_vitals_passed = web_vitals_mod.passed(pwk_evidence.web_vitals_metrics)
+    metrics = _measure_into(pwk_evidence, page, int(config.web_vitals.observe_ms))
 
     detail = ", ".join(f"{k}={v:.1f}({web_vitals_mod.judge(k, v)})" for k, v in metrics.items()) or "no metrics collected"
     pwk_evidence.log_lines.append(f"[web_vitals autouse] {detail}")
