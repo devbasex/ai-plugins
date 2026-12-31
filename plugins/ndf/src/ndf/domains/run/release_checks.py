@@ -18,7 +18,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from typing import Any, NamedTuple, Optional
 
@@ -197,6 +197,13 @@ def _left_texts(body: Optional[str]) -> list[str]:
     return start_conditions.unchecked_texts(body, CONFIRMS)
 
 
+def _unfiled_origins(issues: Tracker, pulls: Mapping[int, str], filed: Collection[tuple[int, str]]) -> list[Origin]:
+    """含む PR（番号 → 本文）`pulls` が指す元の Issue の、まだ起票していない確認の行。`filed` は確認の Issue にもうある行（`_filed_rows`）。"""
+    refs = {pr: referenced_numbers(body, issues.referenced) for pr, body in pulls.items()}
+    found = origins_of(refs, issues.rows_of(sorted({n for numbers in refs.values() for n in numbers})))
+    return [o._replace(rows=[r for r in o.rows if (o.issue, remeasure.undated(r["text"])) not in filed]) for o in found]
+
+
 def gather_into(issues: Tracker, version: str, gate: str, pulls: Mapping[int, str]) -> list[int]:
     """含む PR（番号 → 本文）`pulls` に残った確認を機会ごとに分けて起票し、起票した番号を返す。前の実行が起票し終えていれば何もしない。
     途中で止まっていれば、開いた確認の Issue にまだ無い行だけを起票する。前のバージョンの Issue にある行も起票しない。"""
@@ -205,9 +212,7 @@ def gather_into(issues: Tracker, version: str, gate: str, pulls: Mapping[int, st
     if _all_filed(own):
         return []
     filed = _filed_rows([*own, *_close_unreleased(issues, version, [r for r in opened if not _is_of(r, version)])])
-    refs = {pr: referenced_numbers(body, issues.referenced) for pr, body in pulls.items()}
-    found = origins_of(refs, issues.rows_of(sorted({n for numbers in refs.values() for n in numbers})))
-    groups = _by_occasion(o._replace(rows=[r for r in o.rows if (o.issue, remeasure.undated(r["text"])) not in filed]) for o in found)
+    groups = _by_occasion(_unfiled_origins(issues, pulls, filed))
     count = len(own) + len(groups)
     labels = [start_conditions.LABEL, LABEL]
     made = []
