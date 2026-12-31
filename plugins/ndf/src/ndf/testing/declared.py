@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 from ndf import identity
@@ -86,6 +87,11 @@ def composer_scripts(cwd: Path) -> weight.ScriptReader:
         return scripts if isinstance(scripts, dict) else {}
 
     return read
+
+
+def folder_check(cwd: Path) -> weight.FolderCheck:
+    """`cwd` から見たパスがフォルダーかを確かめる関数。確かめられないパス（コンテナの中など）は偽。"""
+    return lambda path: os.path.isdir(cwd / path)
 
 
 def _suites(cwd: Path) -> list[dict[str, object]]:

@@ -156,17 +156,25 @@ def _long(left: int, days: int) -> tuple[list[dict[str, Any]], list[int]]:
     return [*front, done, *slow], [*range(1, 10), *(101 + i for i in range(left))]
 
 
+def _fixed_mix() -> dict[str, int]:
+    """計画が周ごとに書く混ぜ方。"""
+    entry: dict[str, Any] = {}
+    theme_order.put_mix(entry)
+    mix: dict[str, int] = entry[shape.THEME_MIX]
+    return mix
+
+
 @pytest.mark.parametrize(
     ("left", "days", "mixed"), [(2, 0, True), (3, 7, True), (3, 6, False)], ids=["残り 2 件", "7 日", "どちらでもない"]
 )
 def test_残りの少ないテーマと進んでいないテーマの次の_1_件が_先頭の_5_件に混ざる(left: int, days: int, mixed: bool) -> None:
     issues, queue = _long(left, days)
-    entry = planned(issues, queue, theme_order.mix_settings(MAIN, {}))  # 設定を書かないときの値
+    entry = planned(issues, queue, _fixed_mix())
     assert entry["queue"][:6] == ([1, 2, 3, 4, 101, 5] if mixed else [1, 2, 3, 4, 5, 6])
     assert sorted(entry["queue"]) == sorted(queue)
 
 
-def test_混ぜる件数と先頭の件数は設定で変わり_進んでいない順に選ぶ() -> None:
+def test_混ぜる件数と先頭の件数に従い_進んでいない順に選ぶ() -> None:
     issues, queue = _long(2, 3)
     old = [issue(200, f"{DOOR} 1/3: 作り", closed="2026-12-20"), issue(201, f"{DOOR} 2/3: 作り")]
     entry = planned([*issues, *old], [*queue, 201], {**MIX, "head": 4, "count": 2})

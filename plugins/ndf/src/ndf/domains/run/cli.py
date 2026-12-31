@@ -23,6 +23,7 @@ AI が満たせなかった受け入れ条件を返すと、PR はマージし�
 stable と dev のチャンネルを持つリポジトリ（`release.version_form: channels`）では、日数がたって重い不具合の無いコミットを stable の候補に選び、必ず承認で止まる。`--release patch --hotfix <PR の番号>...` は、本番ブランチに入った直しだけを前の stable に足して、日数を待たずに出す（#7451）。
 途中の進みは標準エラーに 1 行ずつ、結果は最後に結果 JSON で出す。
 ブランチ戦略の設定が `merge.actor: human` なら人のマージを、`approval.via: review` なら GitHub のレビューの承認を待って止まり（材料の `on_github`）、済んだ後の実行が続きから進む（#6011）。
+始めに、段階（`phase`）の無い作り始めのリポジトリには `initial` を書く（`project.phase_start`。書いたか見送ったかは `warnings`。#7756）。
 始めに毎回、マージ・クローズの後に残ったブランチ・worktree・退避先を片付ける（`ndf worktree sweep` と同じ。残して知らせるものは `warnings`）。
 続けて、期間を過ぎて終わった Issue の記録を退避して消す（`retention`。`--report` の値は変わらない。#5889）。
 `--report` は何も進めず、書き込みの排他を取らずに記録から Issue ごとの着手からマージまでの時間・工程ごとの時間・時間の内訳（AI の作業・検査・CI の待ち・merge queue・人の回答の待ち・止まり）・費用・直した回数・止まりから再開までの時間と、バージョンごとの集計・止めた実行の費用と、手戻り率（マージした PR のうち原因の PR を書いたものの割合）と、PR を出してからマージまでの時間・取り消した PR の数と割合（既定ブランチの履歴の revert。#6824）を集計して出す（端末なら表）。
@@ -82,6 +83,7 @@ from ndf.adapters import git, github
 from ndf.contracts import result
 from ndf.core import places, tracker
 from ndf.domains.ask import reflect
+from ndf.domains.project import phase_start
 from ndf.domains.run import (
     advance,
     assignees,
@@ -448,7 +450,8 @@ def _main_body(argv: list[str]) -> int:
     early = _detach(argv, args.issues, main_dir, args.pull) if args.detach else _inside_detached(args) if args.detached else None
     if early is not None:
         return early
-    notes = _sweep(main_dir) + _prune(main_dir)
+    # 宛て先の設定を読む前に、作り始めのリポジトリの段階を決める（#7756）
+    notes = [*map(advance.say, phase_start.settle_for_plan(main_dir)), *_sweep(main_dir), *_prune(main_dir)]
     if args.fix is not None or args.pull:
         try:
             _open_pulls(args, main_dir)

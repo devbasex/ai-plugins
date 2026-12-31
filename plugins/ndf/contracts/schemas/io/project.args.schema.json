@@ -140,6 +140,10 @@
           "const": "phase",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },
+        "--setup": {
+          "type": "boolean",
+          "description": "判定が new（新しいかほとんど空）のときだけ、既定のブランチへ段階の initial を書く"
+        },
         "--root": {
           "type": "string",
           "default": ".",

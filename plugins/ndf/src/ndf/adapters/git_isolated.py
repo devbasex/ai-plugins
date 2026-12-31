@@ -10,6 +10,8 @@ from typing import TypeVar
 
 # `ndf.adapters.git.Git`（そのモジュールがこのモジュールを読むので、型を読まずに受けて同じ型で返す）
 G = TypeVar("G")
+# git が読み書きするインデックスのパスを替える環境変数
+INDEX_FILE = "GIT_INDEX_FILE"
 
 
 def isolated_env(root: Path, objects: Path, id_length: int, base: Mapping[str, str]) -> dict[str, str]:
@@ -32,7 +34,7 @@ def isolated_env(root: Path, objects: Path, id_length: int, base: Mapping[str, s
         "GIT_DIR": str(root),
         "GIT_COMMON_DIR": str(root),
         "GIT_WORK_TREE": str(root / "tree"),
-        "GIT_INDEX_FILE": str(root / "index"),
+        INDEX_FILE: str(root / "index"),
         "GIT_OBJECT_DIRECTORY": str(root / "objects"),
         "GIT_CONFIG_NOSYSTEM": "1",
         "GIT_CONFIG_GLOBAL": os.devnull,

@@ -165,7 +165,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
         out += starts
     slots = free  # 急ぎの Issue に使える空きスロット
     # 流している数（limit - free）とマージを待つ数の合計は、上限まで（#6641）
-    free = min(free, concurrency.merge_limit(state, limit) - (limit - free) - (ci_waiting(state) - given))
+    free = min(free, concurrency.merge_limit(limit) - (limit - free) - (ci_waiting(state) - given))
     # 空きが下限を下回ったリポジトリ（#6751）と、対象のチケットの抽出条件を使えないリポジトリ（#7178）は新しく始めない
     roomy = {main: entry for main, entry in ready.items() if not entry.get(DISK) and not entry.get(FILTER_FAULT)}
     queued = _queued_starts(state, {main: _pulls_capped(entry) for main, entry in roomy.items()}, free, resumed_verify)
@@ -323,7 +323,7 @@ def _urgent_starts(
 def merge_full(state: Mapping[str, Any], limit: int) -> bool:
     """流している数とマージを待つ数の合計が上限（`concurrency.merge_limit`）に達し、キューから新しく始めないか（`plan_starts`。#6641）。
     `limit` は同時に流す上限。急ぎの Issue は、達していても始める（#6820）。"""
-    return slots_used(state) + ci_waiting(state) >= concurrency.merge_limit(state, limit)
+    return slots_used(state) + ci_waiting(state) >= concurrency.merge_limit(limit)
 
 
 def queue_holds(entry: Mapping[str, Any], number: int, own: set[str]) -> list[str]:

@@ -2,7 +2,8 @@
 
 判定は設定（`.ndf/project.json` の `test.suites`）の `runner` と `command` だけを照らし、テストの実行器かを一覧で決めない。
 持つのは並列の指定の語の表、コマンドの位置を探すときに読み飛ばすラッパーの表、対象と取り違えるサブコマンドの表、
-実行器を中で呼ぶコマンドの表だけである。`composer.json` の `scripts` は、呼び手が渡す読み手（`ScriptReader`）から受け取る。
+実行器を中で呼ぶコマンドの表、値がパスに見える選択肢の表だけである。`composer.json` の `scripts` とフォルダーの有無は、
+呼び手が渡す読み手（`ScriptReader`・`FolderCheck`）から受け取る。
 hook の `strict` がラッパーの表を読むため、標準ライブラリだけを読む（`contracts/hooks/imports.json` の `stdlib_only`）。
 """
 
@@ -38,6 +39,18 @@ _NO_ADDITIONAL_ARGS = "@no_additional_args"
 _ADDITIONAL_ARGS = "@additional_args"
 # コマンドを打つ場所から見たディレクトリを受け、その `composer.json` の `scripts`（無ければ空）を返す
 ScriptReader = Callable[[str], Mapping[str, object]]
+# コマンドを打つ場所から見たパスを受け、フォルダーがあるかを返す
+FolderCheck = Callable[[str], bool]
+# 値がパスに見えても、流すテストの指定ではない選択肢（`vitest run --root apps/web a.test.ts` の `apps/web`。#7784）
+_VALUE_FLAGS = (
+    *("-c", "--config", "--configuration", "-r", "--root", "--rootdir", "--rootDir", "--dir", "--confcutdir", "--basetemp", "--project"),
+    *("--cov", "--coverage-html", "--ignore", "--exclude", "-W", "-k", "-t", "--testNamePattern", "-g", "--grep"),
+)
+# 順番を待たせずに流すファイルの数の上限。根拠は docs/ndf/fragments/detail/ci/06323-7784.md
+LIGHT_FILES = 4
+# 1 語で何本ものファイルを指す書き方の文字と、ファイルの名前（拡張子があり、後ろに行の番号が付いてもよい）
+_GLOB = re.compile(r"[*?{]")
+_FILE_NAME = re.compile(r".*\.[A-Za-z]\w*(:\d+)*")
 # シェルの区切り（単純コマンドの境）とリダイレクトを作る文字
 _SEPARATOR_CHARS = frozenset(";&|()\n")
 _REDIRECT_CHARS = frozenset("<>&|")
@@ -165,11 +178,11 @@ def _looks_like_path(word: str) -> bool:
     return "/" in word or "." in word or "::" in word
 
 
-def _drop_parallel_values(args: Sequence[str]) -> Iterator[str]:
-    """並列の指定（`-n` など値を取る形）とその直後の語を除いた語を、元の順で返す。"""
+def _drop_values(args: Sequence[str], flags: Sequence[str]) -> Iterator[str]:
+    """値を取る選択肢 `flags` とその直後の語を除いた語を、元の順で返す。"""
     words = iter(args)
     for arg in words:
-        if arg in PARALLEL_FLAGS:
+        if arg in flags:
             next(words, None)
             continue
         yield arg
@@ -183,7 +196,7 @@ def _targets(args: Sequence[str]) -> list[str]:
     """
     out: list[str] = []
     after_option = False
-    for arg in _drop_parallel_values(args):
+    for arg in _drop_values(args, PARALLEL_FLAGS):
         if arg.startswith("-") or "=" in arg:
             after_option = arg.startswith("-") and "=" not in arg
             continue
@@ -200,23 +213,35 @@ def is_test_suite(suite: Mapping[str, object]) -> bool:
 
 
 def classify(
-    command: str | Sequence[str], suites: Iterable[Mapping[str, object]], *, scoped: bool = False, scripts: ScriptReader | None = None
+    command: str | Sequence[str],
+    suites: Iterable[Mapping[str, object]],
+    *,
+    scoped: bool = False,
+    scripts: ScriptReader | None = None,
+    folders: FolderCheck | None = None,
 ) -> str | None:
     """重い処理なら種類（`whole` / `scope`）、重くなければ None を返す。
 
     `command` は文字列（シェルのコマンド）か語の並び（そのまま 1 つの単純コマンドとして読む）。
     `suites` は設定のうちテストの suite（`kind` が `lint` でないもの）を渡す。
-    `scoped` が真なら、並列の指定の無い範囲のテスト（`runner` がコマンドの位置にあるもの）も `scope` にする（#6374）。
+    フォルダーか、`LIGHT_FILES` を超える数のファイルを挙げたテストは `scope` にする（#7784）。
+    `scoped` が真なら、残りの軽い範囲のテスト（`runner` がコマンドの位置にあるもの）も `scope` にする（#6374）。
     `scripts` を渡すと、`composer <名前>` を `scripts` の中身のコマンドで判定する（#7736）。
+    `folders` を渡すと、パスに見えない語（`tests` など）もフォルダーかを確かめる。
     """
     suite_list = [s for s in suites if is_test_suite(s)]
     if isinstance(command, str) and any(_matches_declared(command, s) for s in suite_list):
         return WHOLE
-    for words in _expanded_commands(command, scripts):
-        kind = _classify_words(words, suite_list, scoped)
+    for directory, words in _expanded_commands(command, scripts):
+        kind = _classify_words(words, suite_list, scoped, _folders_from(directory, folders))
         if kind:
             return kind
     return None
+
+
+def _folders_from(directory: str, folders: FolderCheck | None) -> FolderCheck:
+    """`directory` へ移った後のコマンドの語を、`folders` で確かめる関数。`folders` が無ければいつも偽。"""
+    return lambda path: folders is not None and folders(str(PurePosixPath(directory, path)))
 
 
 def _simple_commands(command: str | Sequence[str]) -> list[list[str]]:
@@ -224,19 +249,20 @@ def _simple_commands(command: str | Sequence[str]) -> list[list[str]]:
     return split_commands(command) if isinstance(command, str) else [list(command)]
 
 
-def _expanded_commands(command: str | Sequence[str], scripts: ScriptReader | None) -> Iterator[list[str]]:
-    """単純コマンドを順に返す。`composer <名前>` の後ろには、`scripts` の中身の単純コマンドを続ける。"""
+def _expanded_commands(command: str | Sequence[str], scripts: ScriptReader | None) -> Iterator[tuple[str, list[str]]]:
+    """単純コマンドを、打つディレクトリと組にして順に返す。`composer <名前>` の後ろには、`scripts` の中身の単純コマンドを続ける。"""
     directory = "."
     for words in _simple_commands(command):
-        yield words
-        if scripts is None:
-            continue
+        yield directory, words
         if len(words) == 2 and words[0] == "cd":
             directory = str(PurePosixPath(directory, words[1]))
-        yield from _composer_commands(words, directory, scripts, frozenset())
+        if scripts is not None:
+            yield from _composer_commands(words, directory, scripts, frozenset())
 
 
-def _composer_commands(words: list[str], directory: str, scripts: ScriptReader, seen: frozenset[tuple[str, str]]) -> Iterator[list[str]]:
+def _composer_commands(
+    words: list[str], directory: str, scripts: ScriptReader, seen: frozenset[tuple[str, str]]
+) -> Iterator[tuple[str, list[str]]]:
     """`composer <名前>` が流す単純コマンド。scripts がほかの scripts を呼べばたどる（`seen` は呼び元。輪を止める）。"""
     call = _composer_call(words, directory)
     if call is None or call[:2] in seen:
@@ -245,7 +271,7 @@ def _composer_commands(words: list[str], directory: str, scripts: ScriptReader, 
     entries = scripts(directory).get(name)
     for entry in entries if isinstance(entries, list) else [entries]:
         for line in _script_lines(entry, extra) if isinstance(entry, str) else []:
-            yield line
+            yield directory, line
             yield from _composer_commands(line, directory, scripts, seen | {(directory, name)})
 
 
@@ -287,7 +313,7 @@ def is_lint(command: str | Sequence[str], suites: Iterable[Mapping[str, object]]
     suite_list = list(suites)
     if isinstance(command, str) and any(_matches_declared(command, s) for s in suite_list):
         return True
-    return any(_runs_lint(words, s) for words in _expanded_commands(command, scripts) for s in suite_list)
+    return any(_runs_lint(words, s) for _, words in _expanded_commands(command, scripts) for s in suite_list)
 
 
 def _runs_lint(words: Sequence[str], suite: Mapping[str, object]) -> bool:
@@ -305,11 +331,11 @@ def _runs_lint(words: Sequence[str], suite: Mapping[str, object]) -> bool:
     return all(word in rest for word in declared[1:])  # `in` が読み進めるので、語の順も見る
 
 
-def _classify_words(words: list[str], suites: list[Mapping[str, object]], scoped: bool) -> str | None:
+def _classify_words(words: list[str], suites: list[Mapping[str, object]], scoped: bool, folders: FolderCheck) -> str | None:
     if any(_matches_declared(words, s) for s in suites):
         return WHOLE
     for suite in suites:
-        kind = _classify_runner(words, suite, scoped)
+        kind = _classify_runner(words, suite, scoped, folders)
         if kind:
             return kind
     return None
@@ -352,27 +378,47 @@ def _front_args(words: Sequence[str], runner: str) -> list[str] | None:
     return args[:at] + args[at + 1 :] if at is not None and args[at] == subcommand else None
 
 
-def _targets_whole(args: Sequence[str], runner: object) -> bool:
-    """対象が全体（無いか `.` だけ）か。先頭の語が `runner` のサブコマンドなら対象に数えない。"""
+def _runner_targets(args: Sequence[str], runner: object) -> list[str]:
+    """対象の語。先頭の語が `runner` のサブコマンドなら対象に数えない。"""
     targets = _targets(args)
-    if targets and targets[0] == RUN_SUBCOMMANDS.get(str(runner)):
-        targets = targets[1:]
-    return all(t == "." for t in targets)
+    return targets[1:] if targets and targets[0] == RUN_SUBCOMMANDS.get(str(runner)) else targets
 
 
-def _classify_runner(words: list[str], suite: Mapping[str, object], scoped: bool) -> str | None:
-    """`runner` がコマンドの位置にあれば、並列の指定で SCOPE、対象が全体なら WHOLE。どちらでもなければ `scoped` なら SCOPE、ほかは None。"""
+def _names_many(args: Sequence[str], runner: object, folders: FolderCheck) -> bool:
+    """対象に、フォルダーか、`LIGHT_FILES` を超える数のファイルを挙げたか。パスが選択肢の値だけなら、対象を絞っていないので真。"""
+    targets = _runner_targets(list(_drop_values(args, _VALUE_FLAGS)), runner)
+    if runner in LAUNCHERS:  # `npm run dev` の `dev` は、同じ名前のフォルダーがあっても対象でない
+        folders = _folders_from(".", None)
+    paths = {target.split("::")[0] for target in targets}
+    return not paths or len(paths) > LIGHT_FILES or any(_is_folder(p, folders) for p in paths)
+
+
+def _is_folder(path: str, folders: FolderCheck) -> bool:
+    """何本ものファイルを指す語か。コンテナの中のパスなど確かめられないものは、拡張子の無いパスをフォルダーと読む（重い側へ倒す）。"""
+    if _GLOB.search(path) or path.endswith("/") or folders(path):
+        return True
+    return _looks_like_path(path) and not _FILE_NAME.fullmatch(PurePosixPath(path).name)
+
+
+def _classify_runner(words: list[str], suite: Mapping[str, object], scoped: bool, folders: FolderCheck) -> str | None:
+    """`runner` がコマンドの位置にあれば、並列の指定で SCOPE、対象が全体なら WHOLE、対象が多ければ SCOPE。ほかは `scoped` なら SCOPE、偽なら None。"""
     args = _runner_args(words, suite)
     if args is None:
         return None
     if _has_parallel(args):
         return SCOPE
-    if _targets_whole(args, suite.get("runner")):
+    runner = suite.get("runner")
+    if all(target == "." for target in _runner_targets(args, runner)):
         return WHOLE
-    return SCOPE if scoped else None
+    return SCOPE if scoped or _names_many(args, runner, folders) else None
 
 
 def is_heavy(
-    command: str | Sequence[str], suites: Iterable[Mapping[str, object]], *, scoped: bool = False, scripts: ScriptReader | None = None
+    command: str | Sequence[str],
+    suites: Iterable[Mapping[str, object]],
+    *,
+    scoped: bool = False,
+    scripts: ScriptReader | None = None,
+    folders: FolderCheck | None = None,
 ) -> bool:
-    return classify(command, suites, scoped=scoped, scripts=scripts) is not None
+    return classify(command, suites, scoped=scoped, scripts=scripts, folders=folders) is not None

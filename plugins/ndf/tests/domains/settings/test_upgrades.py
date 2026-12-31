@@ -119,7 +119,7 @@ def test_サブリポジトリの巡回の設定へ移すコマンドが案内�
 def test_利用者が既定から変えた値を黙って変えない(repo: Path) -> None:
     mine = {"version": 1, "phase": "production", "workflow": {"assembled_docs": "release", "split_docs": {"enabled": False}}}
     _put(repo, "project.json", mine)
-    _put(repo, "settings.json", {"version": 1, "run": {"repairs": 9}})
+    _put(repo, "settings.json", {"version": 1, "run": {"split_files": 9}})
     before = _files(repo)
     shown = _run(repo)
     assert [i["path"] for i in shown["items"] if i["kind"] == "settings-file"] == [".ndf/release.json"]  # 旧いキーの差分だけを見せる

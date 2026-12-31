@@ -156,9 +156,9 @@ def stand(table: Table, done: Collection[str], skipped: Collection[int], facts: 
     """記録（満たした条件 `done` と飛ばした段 `skipped`）と、調べる項目ごとの事実 `facts` から、今の状態を決める。"""
     judged = tuple(_judge_condition(c, s.id in skipped, done, facts) for s in table.stages for c in s.conditions)
     met = {j.condition.id for j in judged if j.result is Result.MET}
-    unfinished = [s for s in table.stages if any(c.id not in met for c in s.conditions)]
+    unfinished = [s for s in table.stages if not met.issuperset(c.id for c in s.conditions)]
     ids = frozenset(s.id for s in unfinished)
     furthest = max((s.id for s in table.stages if s.id not in ids), default=None)
     gaps = tuple(s.id for s in unfinished if furthest is not None and s.id < furthest)
     fix_in = TARGET if table.switch in met else SOURCE
-    return Standing(unfinished[0] if unfinished else None, furthest, gaps, fix_in, judged, ids)
+    return Standing(next(iter(unfinished), None), furthest, gaps, fix_in, judged, ids)

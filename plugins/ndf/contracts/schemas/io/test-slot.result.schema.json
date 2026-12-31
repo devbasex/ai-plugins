@@ -30,7 +30,11 @@
         },
         "runs": {
           "type": "integer",
-          "description": "記録の実行の数（report）"
+          "description": "順番に入った実行の数（report。待たずにすぐ取れたものも含む）"
+        },
+        "light_runs": {
+          "type": "integer",
+          "description": "順番に入らずに流した軽いテストの数（report）"
         },
         "waited_runs": {
           "type": "integer",

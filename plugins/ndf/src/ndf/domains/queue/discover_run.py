@@ -105,8 +105,8 @@ OPEN, NOT_PLANNED = "open", "not_planned"
 AXES = ("U", "I", "A", "S")
 # 結果の metrics のキー（サブコマンドの名前と同じ）
 KEY = TOOL
-# `ndf supervisor` が呼ぶ時期の設定のキー（`discover`）と、書いていないときの値を持つ上限の設定
-BELOW, INTERVAL, MIN_SECONDS = "queue.discover_below", "queue.discover_interval_seconds", "queue.discover_min_seconds"
+# `ndf supervisor` が呼ぶ時期の設定のキー（`discover`）と、書いていないときの値と最短の間隔を持つ上限の設定
+BELOW, INTERVAL = "queue.discover_below", "queue.discover_interval_seconds"
 TIMING = "queue.discover-interval"
 _VALUE = re.compile(r"^\s*(\d+)\.\s+\*\*", re.MULTILINE)
 _FILE_LINE = re.compile(r"^(?P<path>[^:\s]+):(?P<line>\d+)")
@@ -201,14 +201,14 @@ class Timing:
 
 
 def timing_of(main: str, environ: Mapping[str, str]) -> Timing:
-    """リポジトリ `main` から見た呼ぶ時期の設定（書いていなければ上限の設定 `queue.discover-interval` の値）。"""
+    """リポジトリ `main` から見た呼ぶ時期の設定（書いていなければ上限の設定 `queue.discover-interval` の値。最短の間隔はいつも上限の設定の値）。"""
     got = settings.Settings(Path(main), Path(main), environ)
 
     def read(key: str, field: str) -> float:
         found = got.resolve(key)
         return limits.value(TIMING, field) if found.scope == settings.DEFAULT else float(found.value)
 
-    return Timing(int(read(BELOW, "count")), read(INTERVAL, "interval"), read(MIN_SECONDS, "seconds"))
+    return Timing(int(read(BELOW, "count")), read(INTERVAL, "interval"), limits.seconds(TIMING))
 
 
 def discover_budget(clock: Callable[[], float] = time.monotonic) -> Budget:

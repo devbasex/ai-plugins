@@ -5,15 +5,21 @@
 
 mermaid の図は、渡したコマンド（mermaid-cli の `mmdc` など）に `-i <元> -o <SVG> -I <図の id>` を足して 1 枚ずつ描き、
 SVG をページへ埋め込む。JavaScript を止めても読める。コマンドを渡さなければ図の元をコードブロックのまま残す。
+保存先を渡せば、描いた SVG をそこへ残し、図の元・図の id・描くコマンド（バージョンを含む）が同じ図は描かずに使い回す（#7762）。
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
+import shutil
 import subprocess
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
+from functools import cached_property
 from html import escape
+from itertools import count
 from pathlib import Path
 
 import pathspec
@@ -32,11 +38,11 @@ class SiteError(Exception):
 
 @dataclass(frozen=True)
 class Source:
-    """変換する文書の集まり。`folder` は入力のディレクトリ、`include` は文書のパターン、`mermaid` は図を描くコマンド（無ければ空）。"""
+    """変換する文書の集まり。`folder` は入力のディレクトリ、`include` は文書のパターン、`diagrams` は図の描き方。"""
 
     folder: Path
     include: tuple[str, ...]
-    mermaid: tuple[str, ...]
+    diagrams: Diagrams
 
 
 def sources(src: Path, include: tuple[str, ...]) -> list[str]:
@@ -63,14 +69,58 @@ def _draw(command: tuple[str, ...], page: str, code: str, ident: str) -> str:
     return text[start:] if start >= 0 else text
 
 
-def _diagram(command: tuple[str, ...], page: str) -> Callable[[str], str]:
-    drawn: list[str] = []
+def _command_version(command: tuple[str, ...]) -> list[str]:
+    """描くコマンドのバージョン。コマンドの中の実行ファイルとパスごとに、実体から上へたどって最初に見つかる `package.json` の中身
+    （npm で入れた `mmdc` なら mermaid-cli のもの）。コマンドの文字列が同じままバージョンだけが変わったことを見分ける。"""
+    contents = []
+    for word in command:
+        found = shutil.which(word) or (word if "/" in word else "")
+        parents = Path(found).resolve().parents if found else ()
+        manifest = next((d / "package.json" for d in parents if (d / "package.json").is_file()), None)
+        if manifest:
+            contents.append(manifest.read_text(encoding="utf-8"))
+    return contents
+
+
+@dataclass
+class Diagrams:
+    """mermaid の図の描き方と、描いた枚数・使い回した枚数。`command` は図を描くコマンド（無ければ空）、`store` は SVG の保存先（無ければ毎回描く）。"""
+
+    command: tuple[str, ...]
+    store: Path | None = None
+    drawn: int = 0
+    reused: int = 0
+
+    @cached_property
+    def _version(self) -> list[str]:
+        return _command_version(self.command)
+
+    def svg(self, page: str, code: str, ident: str) -> str:
+        if self.store is None:
+            return self._draw(page, code, ident)
+        key = hashlib.sha256(json.dumps([self.command, self._version, ident, code]).encode()).hexdigest()
+        saved = self.store / f"{key}.svg"
+        if saved.is_file():
+            self.reused += 1
+            return saved.read_text(encoding="utf-8")
+        text = self._draw(page, code, ident)
+        self.store.mkdir(parents=True, exist_ok=True)
+        saved.write_text(text, encoding="utf-8")
+        return text
+
+    def _draw(self, page: str, code: str, ident: str) -> str:
+        text = _draw(self.command, page, code, ident)
+        self.drawn += 1
+        return text
+
+
+def _diagram(diagrams: Diagrams, page: str) -> Callable[[str], str]:
+    numbers = count(1)
 
     def draw(code: str) -> str:
-        if not command:
+        if not diagrams.command:
             return f'<pre class="mermaid-source"><code>{escape(code)}</code></pre>'
-        drawn.append(_draw(command, page, code, f"mermaid-{len(drawn) + 1}"))
-        return drawn[-1]
+        return diagrams.svg(page, code, f"mermaid-{next(numbers)}")
 
     return draw
 
@@ -107,7 +157,7 @@ def build_site(root: Path, source: Source, out: Path, stamp: ds.Stamp) -> list[d
         body = ds.render_body(
             (src / path).read_text(encoding="utf-8"),
             lambda href, path=path: ds.rewrite_link(href, path, known, prefix, stamp.source_url),
-            _diagram(source.mermaid, path),
+            _diagram(source.diagrams, path),
         )
         pages.append(ds.Page(path, _source_of(root, f"{prefix}/{path}" if prefix else path), body))
     written = []

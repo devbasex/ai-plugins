@@ -1,5 +1,5 @@
 {
-  "summary": "設定の項目の削除の表（#4882・#5120・#6247）。列は id・file（ndf-files の ID）・old（JSON Pointer）・new（null）。when（JSON Pointer → 値）を持つ行は、全部の値が一致する中身だけを消す。ndf settings migrate と設定を読む側の止める検査が読み、親のキーの行を子のキーの行より先に置く",
+  "summary": "設定の項目の削除の表（#4882・#5120・#6247・#7719）。列は id・file（ndf-files の ID）・old（JSON Pointer）・new（null）。公開の設定から外したキーの行は reason（internal・constant・unused）と then（外した時点の既定。無かったキーには書かない）も持つ。when（JSON Pointer → 値）を持つ行は、全部の値が一致する中身だけを消す。ndf settings migrate と設定を読む側の止める検査が読み、親のキーの行を子のキーの行より先に置く",
   "rows": [
     {
       "id": "release-changelog",
@@ -45,6 +45,95 @@
       "old": "/guard",
       "new": null,
       "issue": 6247
+    },
+    {
+      "id": "queue-discover-min-seconds",
+      "file": "scoped-settings",
+      "old": "/queue/discover_min_seconds",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 21600
+    },
+    {
+      "id": "queue-history-days",
+      "file": "scoped-settings",
+      "old": "/queue/history_days",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 90
+    },
+    {
+      "id": "queue-judge-interval-seconds",
+      "file": "scoped-settings",
+      "old": "/queue/judge_interval_seconds",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 300
+    },
+    {
+      "id": "queue-merge-full",
+      "file": "scoped-settings",
+      "old": "/queue/merge_full",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant"
+    },
+    {
+      "id": "queue-theme-mix-count",
+      "file": "scoped-settings",
+      "old": "/queue/theme_mix_count",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant",
+      "then": 1
+    },
+    {
+      "id": "queue-theme-mix-days",
+      "file": "scoped-settings",
+      "old": "/queue/theme_mix_days",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant",
+      "then": 7
+    },
+    {
+      "id": "queue-theme-mix-head",
+      "file": "scoped-settings",
+      "old": "/queue/theme_mix_head",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant",
+      "then": 5
+    },
+    {
+      "id": "queue-theme-mix-left",
+      "file": "scoped-settings",
+      "old": "/queue/theme_mix_left",
+      "new": null,
+      "issue": 7719,
+      "reason": "constant",
+      "then": 2
+    },
+    {
+      "id": "run-conflicts",
+      "file": "scoped-settings",
+      "old": "/run/conflicts",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 5
+    },
+    {
+      "id": "run-repairs",
+      "file": "scoped-settings",
+      "old": "/run/repairs",
+      "new": null,
+      "issue": 7719,
+      "reason": "internal",
+      "then": 3
     }
   ]
 }

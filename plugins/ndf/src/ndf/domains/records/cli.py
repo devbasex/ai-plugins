@@ -7,7 +7,7 @@
     ndf records docs split <文書>...                # 組み立てた形の文書を断片へ分ける（断片の形へ移すとき）。元に戻らない文書は分けずに理由を出す
     ndf records docs guard --base <ref> --head <ブランチ>  # まとめの文書を版上げで組み立てる設定で、ふだんの PR がまとめの文書を変えたら止まる
     ndf records docs html <ディレクトリ> --out <出力> [--include <パターン>]... [--title <題>] [--version <値>]
-                          [--source-url <URL>] [--mermaid <コマンド>]   # 文書を目次と図つきの HTML のサイトにする（#6172）
+                          [--source-url <URL>] [--mermaid <コマンド>] [--mermaid-store <保存先>]   # 文書を目次と図つきの HTML のサイトにする（#6172）
     ndf records spec finalize --spec <F>... [--remove <設計>...] [--source-of <語>=<F>...] [-m <件名>]
     ndf records handoff check <文書> [--trim --history <退避先>]   # 頭書き・セクションの形・run と supervisor の状態の写し・大きさを確かめる
     ndf records handoff list                       # 生きている引継ぎ文書（.ndf/handoff/ の直下）の目的・最後の更新を並べる
@@ -148,14 +148,16 @@ def _docs_guard(args: argparse.Namespace, root: Path) -> dict[str, Any]:
 
 
 def _docs_html(args: argparse.Namespace, root: Path) -> dict[str, Any]:
+    diagrams = doc_site.Diagrams(tuple(shlex.split(args.mermaid)), args.mermaid_store)
     source = doc_site.Source(
         args.src if args.src.is_absolute() else Path.cwd() / args.src,
         tuple(args.include) if args.include else doc_site.DEFAULT_INCLUDE,
-        tuple(shlex.split(args.mermaid)),
+        diagrams,
     )
     stamp = doc_site_decide.Stamp(args.title, args.version, args.source_url)
     written = doc_site.build_site(root, source, args.out, stamp)
-    return result.result(TOOL, result.OK, f"文書の HTML: {len(written)} ページを {args.out} へ書いた", written)
+    summary = f"文書の HTML: {len(written)} ページを {args.out} へ書いた（図: 描いた {diagrams.drawn} 枚・使い回した {diagrams.reused} 枚）"
+    return result.result(TOOL, result.OK, summary, written, {"drawn": diagrams.drawn, "reused": diagrams.reused})
 
 
 def _spec(args: argparse.Namespace, root: Path) -> dict[str, Any]:
@@ -466,6 +468,12 @@ def _parser() -> argparse.ArgumentParser:
         help="SSOT のパスと入力の外へのリンクの前に付ける URL（例 https://github.com/<所有者>/<名前>/blob/<コミット>）",
     )
     html.add_argument("--mermaid", default="", help="mermaid の図を SVG に描くコマンド（-i・-o・-I を足して打つ。省けば図の元を残す）")
+    html.add_argument(
+        "--mermaid-store",
+        type=Path,
+        help="描いた SVG の保存先。図の元・図の id・描くコマンド（package.json で分かるバージョンを含む）が同じ図は描かずに使い回す（省けば毎回描く）。"
+        "コマンドに渡す設定ファイルの中身は見ないので、中身を変えたら保存先を変える",
+    )
     html.set_defaults(handler=_docs_html)
     _add_spec(sub)
     _add_handoff(sub)

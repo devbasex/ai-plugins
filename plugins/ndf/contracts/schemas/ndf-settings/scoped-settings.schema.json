@@ -14,6 +14,8 @@
       "exclusiveMinimum": 0,
       "description": "工程の時間の上限",
       "x-ndf": {
+        "public": "environment",
+        "trouble": "テストが重いかマシンが遅くて、工程が時間切れで止まる",
         "scopes": [
           "pc",
           "repo"
@@ -38,6 +40,7 @@
           "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/\\[\\]-]*$",
           "description": "工程で使うモデルの名前。無ければ claude の既定",
           "x-ndf": {
+            "public": "choice",
             "scopes": [
               "user",
               "pc",
@@ -59,6 +62,7 @@
           ],
           "description": "工程で使う考える深さ（effort）。無ければ claude の既定",
           "x-ndf": {
+            "public": "choice",
             "scopes": [
               "user",
               "pc",
@@ -104,6 +108,8 @@
           "minimum": 1,
           "description": "文脈の運用上限。これ以上になると引継ぎへ切り替える",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "会話が長くなって費用が増えるか、早く切り替わって前の話を忘れる",
             "scopes": [
               "user",
               "pc",
@@ -125,6 +131,8 @@
           "minimum": 1,
           "description": "判断開始の値。文脈がこれ以上になると、次のカットポイントで切り替える。運用上限を上回れば運用上限まで下げる",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "会話の切り替えが話の途中に入るか、早く切り替わりすぎる",
             "scopes": [
               "user",
               "pc",
@@ -144,6 +152,8 @@
           "minimum": 1,
           "description": "名前つきのラッパーを同時に動かす数の上限",
           "x-ndf": {
+            "public": "environment",
+            "trouble": "名前つきの会話を増やすとマシンが重くなるか、動かしたい会話が上限で始まらない",
             "scopes": [
               "pc"
             ],
@@ -167,6 +177,8 @@
           "minimum": 1,
           "description": "同時に流す ndf run の数の上限。環境（PC かコンテナ）ごとに数える",
           "x-ndf": {
+            "public": "environment",
+            "trouble": "マシンが重くて ndf run が遅いか、空いているのに Issue が進まない",
             "scopes": [
               "pc"
             ],
@@ -177,26 +189,14 @@
             "description_en": "Maximum number of ndf run processes the queue keeps running in this environment"
           }
         },
-        "merge_full": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "流している ndf run の数とマージを待つ数の合計がこの数に達したら、キューから新しい Issue を始めない（人が急ぎと指定した Issue は始める）。書かなければ同時に流す上限（queue.concurrency）の 2 倍で、書けば上限が変わっても変わらない",
-          "x-ndf": {
-            "scopes": [
-              "pc"
-            ],
-            "unit": "件",
-            "applies": "now",
-            "since": "12.4.46",
-            "description_en": "ndf supervisor starts no new issue while running plus merge-waiting ndf run processes reach this number (issues marked urgent still start). Unset means twice queue.concurrency"
-          }
-        },
         "max_operations": {
           "type": "integer",
           "minimum": 1,
           "default": 1,
           "description": "運用の Issue（ラベル ndf: operation）を、オーガナイザーが同時に人へ渡す数の上限",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "人の手の要る作業が一度に届きすぎるか、1 件ずつしか届かず待つ",
             "scopes": [
               "user",
               "pc"
@@ -205,85 +205,6 @@
             "applies": "now",
             "since": "12.13.2",
             "description_en": "Maximum number of operation issues (label ndf: operation) handed to a person at the same time"
-          }
-        },
-        "theme_mix_left": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 2,
-          "description": "残りがこの件数以下の Issue のテーマを、人の指示が無くてもキューの前の方に混ぜる",
-          "x-ndf": {
-            "scopes": [
-              "pc",
-              "repo"
-            ],
-            "unit": "件",
-            "applies": "now",
-            "since": "12.17.1",
-            "description_en": "Issue themes with at most this many open issues are mixed into the front of the queue without a new instruction"
-          }
-        },
-        "theme_mix_days": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 7,
-          "description": "この日数進んでいない Issue のテーマの次の 1 件を、人の指示が無くてもキューの前の方に混ぜる",
-          "x-ndf": {
-            "scopes": [
-              "pc",
-              "repo"
-            ],
-            "unit": "日",
-            "applies": "now",
-            "since": "12.17.1",
-            "description_en": "The next issue of a theme with no progress for this many days is mixed into the front of the queue"
-          }
-        },
-        "theme_mix_head": {
-          "type": "integer",
-          "minimum": 1,
-          "default": 5,
-          "description": "Issue のテーマを混ぜる、キューの先頭の件数（このうち queue.theme_mix_count 件）",
-          "x-ndf": {
-            "scopes": [
-              "pc",
-              "repo"
-            ],
-            "unit": "件",
-            "applies": "now",
-            "since": "12.17.1",
-            "description_en": "Size of the queue head into which slow themes are mixed"
-          }
-        },
-        "theme_mix_count": {
-          "type": "integer",
-          "minimum": 0,
-          "default": 1,
-          "description": "キューの先頭の queue.theme_mix_head 件のうち、残りの少ないテーマと進んでいないテーマの Issue を入れる件数。0 なら混ぜない",
-          "x-ndf": {
-            "scopes": [
-              "pc",
-              "repo"
-            ],
-            "unit": "件",
-            "applies": "now",
-            "since": "12.17.1",
-            "description_en": "How many issues of slow themes are kept in the queue head. 0 disables the mixing"
-          }
-        },
-        "judge_interval_seconds": {
-          "type": "number",
-          "minimum": 0,
-          "description": "AI の判断を回す最短の間隔",
-          "x-ndf": {
-            "scopes": [
-              "pc"
-            ],
-            "unit": "秒",
-            "default_from": "limits/queue.judge-interval#seconds",
-            "applies": "now",
-            "since": "12.4.0",
-            "description_en": "Minimum interval between AI decisions of the queue"
           }
         },
         "judge_talk": {
@@ -297,6 +218,7 @@
           "default": "fresh",
           "description": "ndf supervisor の判断の AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じリポジトリの前の判断の会話を claude -p --resume で続ける。secretary はリポジトリごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。compare は fresh の回答だけを計画に使い、同じ材料を resume・secretary と、fresh に範囲外の Issueの共通ルールを足した形にも同時に解かせて記録する。比べる分だけ AI の使用量が増える。比べた判断が queue.judge_compare_count に達するか使用量の上限に近い間は、fresh だけで呼ぶ",
           "x-ndf": {
+            "public": "choice",
             "scopes": [
               "pc",
               "repo"
@@ -312,6 +234,8 @@
           "default": 120,
           "description": "queue.judge_talk が compare のとき、リポジトリごとに比べる判断の数。そろうと自分で止まり、fresh だけで呼ぶ",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "AI の呼び方を比べる判断の数が少なくて差が分からないか、多くて費用がかさむ",
             "scopes": [
               "pc",
               "repo"
@@ -327,6 +251,7 @@
           "default": false,
           "description": "ndf supervisor の判断の AI（レフェリー）の指示に、範囲外の Issue の決まり（見つけたその場で、すぐ直す・起票する・範囲に入れる・何もしないを決める）を入れるか。真なら、計画に使う判断が見つけた範囲外の Issue を、見つけた場所と理由を付けてオーガナイザーへ届ける。どちらでも Issue は自動で作らない。オーガナイザー・バトラー・ワーカーには、この設定によらず決まりを入れる",
           "x-ndf": {
+            "public": "choice",
             "scopes": [
               "pc",
               "repo"
@@ -341,6 +266,8 @@
           "minimum": 0,
           "description": "着手できる待機の Issue がこの件数を下回ったら、ndf supervisor が課題発見を呼ぶ",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "流せる Issue が尽きて手が空くか、余っているのに新しい Issue を探す費用がかかる",
             "scopes": [
               "pc",
               "repo"
@@ -357,6 +284,8 @@
           "minimum": 0,
           "description": "前回の課題発見からこの秒がたったら、ndf supervisor が課題発見を呼ぶ（起票の無かった回の後に延ばす最短の間隔の上限も兼ねる）",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "新しい Issue を探す AI の費用がかさむか、直す所がなかなか見つからない",
             "scopes": [
               "pc",
               "repo"
@@ -368,28 +297,14 @@
             "description_en": "The queue calls issue discovery when this many seconds passed since the last run"
           }
         },
-        "discover_min_seconds": {
-          "type": "number",
-          "minimum": 0,
-          "description": "課題発見を呼ぶ最短の間隔。起票の無かった回が続くと、続いた回数だけ倍にする",
-          "x-ndf": {
-            "scopes": [
-              "pc",
-              "repo"
-            ],
-            "unit": "秒",
-            "default_from": "limits/queue.discover-interval#seconds",
-            "applies": "now",
-            "since": "12.4.26",
-            "description_en": "Minimum interval between issue discovery runs; doubled for each run in a row that filed nothing"
-          }
-        },
         "debt_merged_pulls": {
           "type": "integer",
           "minimum": 0,
           "maximum": 100,
           "description": "前に負債を測ってからベースブランチへマージした PR がこの本数に達したら、ndf supervisor が負債を測る。0 ならこの契機で測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の count）",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "負債を測る費用がかさむか、PR が増えても負債に気付くのが遅れる",
             "scopes": [
               "pc",
               "repo"
@@ -405,6 +320,8 @@
           "minimum": 0,
           "description": "前に負債を測ってからこの日数がたったら、ndf supervisor が負債を測る。0 ならこの契機で測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の days）",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "負債を測る費用がかさむか、しばらく測られず負債に気付くのが遅れる",
             "scopes": [
               "pc",
               "repo"
@@ -420,6 +337,8 @@
           "minimum": 0,
           "description": "リポジトリの全体の負債（前から変わっていない所も含む）をこの日数ごとに測り、今の値が上限を超えた所を起票する。0 なら全体を測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の audit_days）",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "前からある負債が見つからないか、全体を測る費用がかさむ",
             "scopes": [
               "pc",
               "repo"
@@ -430,26 +349,13 @@
             "description_en": "The queue measures the debt of the whole repository, including code that has not changed, every this many days; 0 turns it off. Unset means the phase default"
           }
         },
-        "history_days": {
-          "type": "integer",
-          "minimum": 1,
-          "description": "計画の履歴（判断と、起動した子の起動と終わり）を残す日数。過ぎた日の分は自動で消す",
-          "x-ndf": {
-            "scopes": [
-              "pc"
-            ],
-            "unit": "日",
-            "default_from": "limits/queue.history#count",
-            "applies": "now",
-            "since": "12.4.32",
-            "description_en": "Days to keep the plan history (judgments, launches and ends of child processes)"
-          }
-        },
         "stocktake_interval_seconds": {
           "type": "number",
           "minimum": 0,
           "description": "リリースを持たないリポジトリで差分の棚卸しを流す間隔",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "不要になった Issue が残り続けるか、棚卸しの AI の費用がかさむ",
             "scopes": [
               "pc"
             ],
@@ -464,6 +370,8 @@
           "type": "integer",
           "description": "リポジトリの優先。小さいほど先に流し、無ければ最後に流す",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "急ぎたいリポジトリの Issue が、ほかのリポジトリの後に回る",
             "scopes": [
               "local"
             ],
@@ -477,6 +385,7 @@
           "pattern": "^(milestone|label):.*\\S",
           "description": "流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue。範囲の中の Issue を ndf run が分けると、残りの Issue も範囲に入れる",
           "x-ndf": {
+            "public": "choice",
             "scopes": [
               "local"
             ],
@@ -494,6 +403,7 @@
           "default": "me",
           "description": "計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる",
           "x-ndf": {
+            "public": "choice",
             "scopes": [
               "local"
             ],
@@ -507,6 +417,7 @@
           "default": true,
           "description": "ndf supervisor が依存の更新を見るか。真なら、依存の種類（npm・Python・GitHub Actions・イメージ・サブリポジトリなど）ごとに、更新を受け持つのが Renovate・Dependabot か ndf supervisor かを、動いた記録から決めて状態に出す。CI で落ちた Renovate・Dependabot の PR は計画に入れて直す。サブリポジトリでは見ない",
           "x-ndf": {
+            "public": "choice",
             "scopes": [
               "pc",
               "repo",
@@ -612,6 +523,7 @@
             }
           },
           "x-ndf": {
+            "public": "fact",
             "scopes": [
               "repo"
             ],
@@ -632,6 +544,7 @@
           "default": true,
           "description": "ndf supervisor が確かめのサイクル（check: の行を確かめの Issue にまとめ、待機中のキューの順に ndf verify で流す）を回すか。偽なら確かめを流さず、check: の行は人の作業待ちに残る。確かめの Issue は通常の Issue と同じキューに並び、確かめのための別枠は持たない",
           "x-ndf": {
+            "public": "choice",
             "scopes": [
               "pc"
             ],
@@ -696,6 +609,7 @@
             }
           },
           "x-ndf": {
+            "public": "fact",
             "scopes": [
               "pc",
               "repo"
@@ -765,6 +679,7 @@
             }
           ],
           "x-ndf": {
+            "public": "fact",
             "scopes": [
               "repo"
             ],
@@ -782,6 +697,7 @@
           "default": "release",
           "description": "確認を済みとする時点。release はリリースして配ったバージョンで確かめる（今の動き）。staging は本番のリリースの前に検証環境で確かめたら済みとし、リリースの後に確かめる行と Issue を作らず、版上げの PR の承認資料に検証環境での確認の証跡（済んだ行と残った行）を載せる",
           "x-ndf": {
+            "public": "choice",
             "scopes": [
               "repo"
             ],
@@ -797,42 +713,6 @@
       "additionalProperties": false,
       "description": "ndf run の設定",
       "properties": {
-        "repairs": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "AI が失敗を直す回数の上限",
-          "x-ndf": {
-            "scopes": [
-              "user",
-              "pc",
-              "repo"
-            ],
-            "merge": "min",
-            "applies": "launch",
-            "unit": "回",
-            "default_from": "workflow/run#repairs",
-            "since": "12.4.0",
-            "description_en": "Maximum number of AI repair attempts"
-          }
-        },
-        "conflicts": {
-          "type": "integer",
-          "minimum": 0,
-          "description": "AI がマージ先との衝突を解く回数の上限",
-          "x-ndf": {
-            "scopes": [
-              "user",
-              "pc",
-              "repo"
-            ],
-            "merge": "min",
-            "applies": "launch",
-            "unit": "回",
-            "default_from": "workflow/run#conflicts",
-            "since": "12.4.0",
-            "description_en": "Maximum number of AI merge-conflict resolutions"
-          }
-        },
         "steps": {
           "type": "object",
           "additionalProperties": false,
@@ -921,6 +801,7 @@
             "pattern": "\\S"
           },
           "x-ndf": {
+            "public": "fact",
             "scopes": [
               "repo"
             ],
@@ -935,6 +816,8 @@
           "default": 25,
           "description": "1 つの PR で変えるファイルの数の目安（生成物と文書（.md）は数えない）。着手の前の見積もりが超えたら、単独でマージできる Issue に分けて順番（after:）を付ける。実装の後に 2 倍（見積もりが目安に収まっていれば 1.5 倍）を超えたら、PR を出す前に分けられるかを見直す。0 なら分けない",
           "x-ndf": {
+            "public": "choice",
+            "trouble": "1 つの PR が大きくてレビューしきれないか、細かく分かれて PR が増えすぎる",
             "scopes": [
               "repo"
             ],
@@ -955,6 +838,7 @@
           "default": "fresh",
           "description": "ndf run が実装・直し・文書合わせの AI を呼ぶ形。fresh は呼び出しのたびに新しい claude -p で呼ぶ（今の動き）。resume は同じ Issue の前の会話を claude -p --resume で続ける。secretary は Issue ごとに tmux に常駐する対話の Claude（セクレタリー）に任せ、使えなければ fresh で呼ぶ。ab は A/B テストで、モードごとに着手した順に fresh・resume・secretary を回して Issue に割り当て、流し直しても替えない（途中でやめた群は fresh にする）",
           "x-ndf": {
+            "public": "choice",
             "scopes": [
               "pc",
               "repo"
@@ -975,6 +859,7 @@
           "type": "string",
           "description": "通知を送る Slack のチャンネル。無ければ通知しない",
           "x-ndf": {
+            "public": "fact",
             "scopes": [
               "user",
               "pc",
@@ -991,6 +876,7 @@
           "type": "string",
           "description": "通知に付ける Slack のメンション",
           "x-ndf": {
+            "public": "fact",
             "scopes": [
               "user",
               "pc",
@@ -1062,6 +948,7 @@
             }
           },
           "x-ndf": {
+            "public": "fact",
             "scopes": [
               "user",
               "pc",
@@ -1085,6 +972,7 @@
           "enum": ["grade2", "grade3", "grade4", "grade5", "grade6", "starter", "familiar"],
           "description": "人へ出す文を合わせる段階（段階ごとの決まりは contracts/beginner/stages.json）。並びの前ほど小さく、書いた値の中で最も前の段階が効く。無ければビギナーモードを使わない",
           "x-ndf": {
+            "public": "choice",
             "scopes": ["user", "pc", "local", "launch"],
             "env": "NDF_BEGINNER_STAGE",
             "merge": "min",
@@ -1105,6 +993,7 @@
           "enum": ["g2", "g3", "g4", "g5", "g6", "junior_first", "junior_familiar"],
           "description": "子どものセッションの段（段ごとの決まりは contracts/kids/writing.json）。会話の指示の先頭に、使ってよい字・言葉の調子・1 文の長さの決まりを入れ、ndf run は工程 game で、段の基盤と例題（contracts/kids/game.json）の順に進める。並びの前ほど小さく、書いた値の中で最も前の段が効く。知らない段なら、理由を出して発言を断り、ndf run は止まる。無ければ何も変えない。features.beginner_mode には依らない",
           "x-ndf": {
+            "public": "choice",
             "scopes": ["user", "pc", "launch"],
             "env": "NDF_KIDS_STAGE",
             "merge": "min",
@@ -1118,6 +1007,7 @@
           "pattern": "^[々㐀-䶿一-鿿豈-﫿𠀀-𯿿]{1,2200}$",
           "description": "子どもが読める字の表（読みを付けずに書いてよい漢字を、区切らずに並べた文字列）。kids.stage があるときだけ使う。無ければ、段の学年の漢字の表（contracts/beginner/kanji.json）を使う",
           "x-ndf": {
+            "public": "fact",
             "scopes": ["user", "pc", "launch"],
             "env": "NDF_KIDS_KANJI",
             "applies": "launch",
@@ -1137,6 +1027,7 @@
           "default": true,
           "description": "ビギナーモードとキッズモードを使うか。Off なら、段階（beginner.stage）を書いていても使わない。リポジトリと個人設定には置けない（作業する AI が書き換えて、段階の守りを外せないようにするため）",
           "x-ndf": {
+            "public": "choice",
             "scopes": ["user", "pc", "launch"],
             "merge": "min",
             "applies": "now",
@@ -1151,6 +1042,7 @@
           "default": true,
           "description": "ndf run が着手のときに、設計書か画面モックを実装より先に作るかを判定し、結果と理由を Issue の本文に残し、作る前の承認を分けるか。先に作る Issue は設計の承認だけを求め、先に作らない Issue は prototype なら承認を求めず、ほかは要求の承認を求める。本文に判定があれば、それに従う。実装の後は、設計書の章と画面モックを実装に合わせて整えさせ、整うまで PR を出さず、本番へ入れる前の承認の資料に Issue ごとに並べる。light と hotfix の Issue では、どれも行わない。Off ならどれも行わない",
           "x-ndf": {
+            "public": "choice",
             "scopes": ["user", "pc", "repo", "local", "launch"],
             "merge": "min",
             "applies": "step",
@@ -1165,6 +1057,7 @@
           "default": true,
           "description": "ndf run が、ほかの人の書いた Issue の文を、AI へ渡す前とマージの前に確かめるか。既定は On。本人（NDF が使う GitHub の利用者）の文はそのまま使い、メンバー（nd-factory が置く、チームの一覧にいる人）の文は、確かめの AI が範囲の中と見たものだけを承認なしで取り入れ、他人（ほかの人）の文は、本人が承認するまで使わない。題と本文は、着手・AI へ渡す所・マージの直前で確かめ、承認の無い内容があれば、AI へ渡さず、マージもせずに止まる。計画が流す棚卸しも、AI が選んだ確かめ待ちの Issue を確かめへ回し、通るまで本人に付けない。コメントは、本人が決めるものを 1 つの Issue につき 1 件の質問で聞き、渡すと決めたものだけを渡す（渡せないものがあっても開発は止めない）。マージの前には 2 つのことも確かめ、当たれば止まって本人に聞く。取り入れた文のある Issue の変更が守りのファイル（CI・権限・NDF とエージェントの設定）に触れているときと、取り入れた文を書いた人がメンバーの一覧から外れたときである。取り入れた文・使わなかった書き換え・渡していないコメントの件数は PR の本文に載せる。Off なら、どれも確かめず、今の題と本文をそのまま使い、コメントは本人のものだけを渡して、ほかは件数だけを出す。リポジトリと個人設定には置けない（作業する AI が書き換えて、守りを外せないようにするため）",
           "x-ndf": {
+            "public": "choice",
             "scopes": ["user", "pc", "launch"],
             "merge": "min",
             "applies": "launch",
@@ -1179,6 +1072,7 @@
           "default": false,
           "description": "ndf safety check が、作るものの宛て先・量・費用・禁じた手口を調べるか（守りの検査）。ビギナーモードかどうかに関わらず効く。Off なら調べず、結果を返さない",
           "x-ndf": {
+            "public": "choice",
             "scopes": ["user", "pc", "repo", "local", "launch"],
             "merge": "min",
             "applies": "now",
@@ -1235,7 +1129,7 @@
     },
     {
       "by": "ndf run",
-      "when": "直す回数の上限（run.repairs・run.conflicts）を起動のときに、工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき"
+      "when": "工程の時間の上限・モデル・考える深さ（run.steps.*）を工程ごとに読むとき"
     },
     {
       "by": "hook の知らせ・ndf ask・ndf supervisor",
