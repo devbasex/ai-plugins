@@ -5,7 +5,7 @@
     ndf settings schema [<キーか区分>]                              キーの定義の一覧（省けば全部のキー）
     ndf settings list [--scope <スコープ>] [--root <リポジトリ>]    効いている値・決めたスコープ・使わなかった値
     ndf settings get <キー> [--root <リポジトリ>]                   1 つのキーの同じもの
-    ndf settings set <キー> <値> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--choice <質問の ID>] [--root <リポジトリ>]
+    ndf settings set <キー> <値> [<キー> <値> ...] --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--choice <質問の ID>] [--root <リポジトリ>]
     ndf settings unset <キー> --scope <スコープ> [--if-revision <ハッシュ>] [--by <人>] [--choice <質問の ID>] [--root <リポジトリ>]
     ndf settings receive --scope user|pc [--by <人>] < コピーの全体
 
@@ -77,9 +77,12 @@ def _parser() -> argparse.ArgumentParser:
     revision = "list が返したファイルの中身のハッシュ（SHA-256）。読んだ後にファイルが変わっていれば書かずに断る"
     by = "書いた人として記録に残す名前。省けば OS の利用者の名前"
     chosen = "人が値を選んだ質問（区分 ndf-ask:setting）か、書く値を載せた設計の承認の質問の ID。AI の中から project.phase を書くか消すときに必要"
-    st = sub.add_parser("set", help="1 つのキーの値を、1 つのスコープのファイルへ確かめてから書く")
+    st = sub.add_parser("set", help="キーの値を、1 つのスコープのファイルへ確かめてから書く。同じファイルのキーは、まとめて渡せる")
     st.add_argument("key", help="キーの名前（例: worktree.follow_branch）")
     st.add_argument("value", help="値。文字列のキーならそのまま、ほかは JSON として読む")
+    st.add_argument(
+        "more", nargs="*", help="続けて書く、同じファイルのキーと値の組（<キー> <値> ...）。1 つでも書けなければ、どれも書かない"
+    )
     un = sub.add_parser("unset", help="1 つのキーの値を、1 つのスコープのファイルから消す")
     un.add_argument("key", help="キーの名前（例: worktree.follow_branch）")
     for one in (st, un):
@@ -104,7 +107,7 @@ def main(argv: list[str]) -> int:
     try:
         return _run_subcommand(argv)
     except write.Unrecorded as exc:
-        return result.emit(write.unrecorded_result(TOOL, exc, [exc.item]))
+        return result.emit(write.unrecorded_result(TOOL, exc, exc.items))
 
 
 def _run_subcommand(argv: list[str]) -> int:
@@ -119,7 +122,8 @@ def _run_subcommand(argv: list[str]) -> int:
     if args.cmd == "get":
         return result.emit(scopes.got(root, args.key))
     if args.cmd == "set":
-        return result.emit(write.set_value(root, args.key, args.value, args.scope, write.Terms(args.if_revision, args.by, args.choice)))
+        terms = write.Terms(args.if_revision, args.by, args.choice)
+        return result.emit(write.set_value(root, args.key, args.value, args.scope, terms, args.more))
     if args.cmd == "unset":
         return result.emit(write.unset_value(root, args.key, args.scope, write.Terms(args.if_revision, args.by, args.choice)))
     if args.cmd == sub_move.NAME:

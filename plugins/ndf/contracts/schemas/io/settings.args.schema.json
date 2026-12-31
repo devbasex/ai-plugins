@@ -169,6 +169,14 @@
           "description": "値。文字列のキーならそのまま、ほかは JSON として読む",
           "x-ndf-positional": true
         },
+        "more": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "続けて書く、同じファイルのキーと値の組（<キー> <値> ...）。1 つでも書けなければ、どれも書かない",
+          "x-ndf-positional": true
+        },
         "--scope": {
           "type": "string",
           "enum": [

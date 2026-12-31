@@ -1,7 +1,8 @@
 """`ndf settings set`・`unset`・`receive`: 1 つのスコープのファイルへ値を書き、書いた記録を残す（#6247。設計は docs/ndf/detail/settings.md）。
 
 書く前に、キー・スコープ・値の形・秘密の形・ファイルの中身のハッシュを確かめ、1 つでも外れれば何も書かない。書くときは、ファイルごとの排他の中で
-読み直し、渡したキーだけを替えて、一時ファイルから置き換える（違うキーを同時に書いても互いを消さない）。値を解くのは `ndf.core.settings`。
+読み直し、渡したキーだけを替えて、一時ファイルから置き換える（違うキーを同時に書いても互いを消さない）。`set` に渡した
+同じファイルの複数のキーは、1 回の置き換えで書く（必須のキーが複数あるファイルを、無い状態から作れる。#7847）。値を解くのは `ndf.core.settings`。
 """
 
 from __future__ import annotations
@@ -10,7 +11,7 @@ import getpass
 import hashlib
 import json
 import os
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Optional
@@ -33,7 +34,7 @@ INDENT = 2
 LOCK_LIMIT = "locks.append"
 # 新しく作るファイルの中身。形のバージョンを受けないリポジトリのファイル（estimate.json・runtimes.json）では空にする（`_new_file`）
 NEW_FILE = {"version": 1}
-# 消すことを表す値（`write_value` へ渡す）
+# 消すことを表す値（`Edit` の値）
 UNSET: Any = object()
 # 前のバージョンが状態の保存先に覚えた値を移したときの、書いた記録の書いた人
 ADOPTED_BY = "ndf（前のバージョンの値を移した）"
@@ -50,12 +51,12 @@ class Refused(Exception):
 
 
 class Unrecorded(Exception):
-    """設定のファイルは書き終えたが、書いた記録へ 1 行を足せなかった。`item` は書いた結果 JSON の項目。"""
+    """設定のファイルは書き終えたが、書いた記録へ 1 行を足せなかった。`items` は、記録の無い書いた結果 JSON の項目。"""
 
-    def __init__(self, path: Path, item: dict[str, Any], cause: Exception) -> None:
-        what = f"{item['key']} の変更" if "key" in item else "設定のコピー"
+    def __init__(self, path: Path, items: list[dict[str, Any]], cause: Exception) -> None:
+        what = f"{'・'.join(i['key'] for i in items)} の変更" if "key" in items[0] else "設定のコピー"
         super().__init__(f"{what}は {path} へ書き終えたが、変更の記録（settings-changes）は残っていない: {cause}")
-        self.item = item
+        self.items = items
 
 
 @dataclass(frozen=True)
@@ -69,8 +70,17 @@ class Target:
 
 
 @dataclass(frozen=True)
+class Edit:
+    """書くこと 1 つ: キー `found` の値を、書く先 `place` へ置く（`value` が `UNSET` なら除く）。"""
+
+    found: core.Definition
+    place: Target
+    value: Any
+
+
+@dataclass(frozen=True)
 class Change:
-    """書いた結果。`existed` は前に値があったか。`changed` が偽なら、ファイルを書いていない（同じ値・消す値が無い）。"""
+    """書いた結果。`existed` は前に値があったか。`changed` が偽なら、この値を書き換えていない（同じ値・消す値が無い）。"""
 
     target: Target
     previous: Any
@@ -253,39 +263,69 @@ def _removed_at(data: dict[str, Any], at: tuple[str, ...]) -> dict[str, Any]:
     return {k: v for k, v in data.items() if k != at[0]} if not below else {**data, at[0]: below}
 
 
-def write_value(
+def write_values(
     opened: core.Settings,
-    found: core.Definition,
-    place: Target,
-    value: Any,
+    edits: Sequence[Edit],
     if_revision: Optional[str],
-    before_write: Optional[Callable[[], None]] = None,
-) -> Change:
-    """書く先 `place` の位置へ `value` を置く（`value` が `UNSET` なら除く）。ファイルの中身のハッシュが `if_revision` と違えば `Refused`。
+    before_write: Callable[[], None],
+) -> list[Change]:
+    """同じファイルへ書く `edits` を、1 回の置き換えで書く。ファイルの中身のハッシュが `if_revision` と違えば `Refused`。
     `before_write` は、確かめが全部通り、ファイルを替える直前に呼ぶ。"""
+    place = edits[0].place
     with settings_lock(place.path, opened.main if place.scope in (core.REPO, core.LOCAL) else None):
         raw, data = _load_for_write(place.path, place.whole)
         revision = None if raw is None else core.revision_of(raw)
         if if_revision is not None and if_revision != revision:
             shown = "無い" if revision is None else revision
             raise Refused("refused", f"{place.path} は読んだ後に変わった（今のハッシュ: {shown}）。読み直してから書く", revision)
-        existed, previous = core.value_at(data, place.at)
-        if value is UNSET:
-            after = _removed_at(data, place.at) if existed else data
-        else:
-            after = _with_value(data, place.at, value)
+        before = [core.value_at(data, e.place.at) for e in edits]
+        after = data
+        for edit in edits:
+            after = _edited(after, edit)
         if after == data and raw is not None:
-            return Change(place, previous, existed, value, False, revision)
+            return [Change(e.place, old, existed, e.value, False, revision) for e, (existed, old) in zip(edits, before)]
         if place.whole is not None:
-            errors = contracts.validator_errors(Draft202012Validator(place.whole), after)
-            if errors:
-                raise Refused("invalid", f"書いた後の {place.path} がスキーマに合わない: {'; '.join(errors)}")
-        if before_write is not None:
-            before_write()
+            _check_whole(place.path, place.whole, after, edits)
+        before_write()
         text = settings_text(after)
         place.path.parent.mkdir(parents=True, exist_ok=True)
         replace_file(place.path, text)
-        return Change(place, previous, existed, value, True, core.revision_of(text.encode("utf-8")))
+        written = core.revision_of(text.encode("utf-8"))
+        return [Change(e.place, old, existed, e.value, not existed or old != e.value, written) for e, (existed, old) in zip(edits, before)]
+
+
+def _edited(data: dict[str, Any], edit: Edit) -> dict[str, Any]:
+    """`data` に `edit` を行った写し。消す値が無ければ `data` のまま。"""
+    if edit.value is not UNSET:
+        return _with_value(data, edit.place.at, edit.value)
+    existed, _ = core.value_at(data, edit.place.at)
+    return _removed_at(data, edit.place.at) if existed else data
+
+
+def _check_whole(path: Path, whole: dict[str, Any], after: dict[str, Any], edits: Sequence[Edit]) -> None:
+    """書いた後の中身 `after` がファイルの全体のスキーマに合わなければ `Refused`。必須のキーが足りなければ、その名前と打ち方を添える。"""
+    validator = Draft202012Validator(whole)
+    errors = contracts.validator_errors(validator, after)
+    if not errors:
+        return
+    detail = f"書いた後の {path} がスキーマに合わないので、何も書いていない: {'; '.join(errors)}"
+    lacking = _lacking_keys(validator, after, edits[0].found.file)
+    if lacking and all(e.value is not UNSET for e in edits):
+        pairs = " ".join(f"{key} <値>" for key in [*(e.found.key for e in edits), *lacking])
+        detail += f"。足りないキー: {'・'.join(lacking)}。まとめて渡す: ndf settings set {pairs} --scope {edits[0].place.scope}"
+    raise Refused("invalid", detail)
+
+
+def _lacking_keys(validator: Draft202012Validator, data: dict[str, Any], file: str) -> list[str]:
+    """ファイル `file` の中身 `data` に足りない、必須のキーの名前。"""
+    missing = {
+        (*error.absolute_path, name)
+        for error in validator.iter_errors(data)
+        if error.validator == "required"
+        for name in error.validator_value
+        if name not in error.instance
+    }
+    return [key for key, d in core.definitions().items() if d.file == file and d.pointer in missing]
 
 
 # --- 受け取る ---
@@ -365,11 +405,17 @@ def writer_name(by: Optional[str]) -> str:
 
 def record_change(row: Mapping[str, Any], written: Path, item: dict[str, Any]) -> None:
     """ファイル `written` を書いた記録へ 1 行足す。足せなければ、書いた結果の項目 `item` を持つ `Unrecorded`。"""
-    full = {**row, "path": str(written), "ndf_version": identity.version_of(identity.ROOT)}
-    try:
-        jsonl.append_locked(places.file_path("settings-changes", Path.cwd()), full, kind="settings-changes")
-    except (OSError, internal.InternalError, places.PlaceError) as exc:  # OSError は錠の時間切れを含む
-        raise Unrecorded(written, item, exc) from exc
+    record_changes([(row, item)], written)
+
+
+def record_changes(rows: Sequence[tuple[Mapping[str, Any], dict[str, Any]]], written: Path) -> None:
+    """ファイル `written` を書いた記録へ、`rows`（記録の行と、書いた結果の項目）を順に足す。足せなければ、残りの項目を持つ `Unrecorded`。"""
+    for done, (row, _) in enumerate(rows):
+        full = {**row, "path": str(written), "ndf_version": identity.version_of(identity.ROOT)}
+        try:
+            jsonl.append_locked(places.file_path("settings-changes", Path.cwd()), full, kind="settings-changes")
+        except (OSError, internal.InternalError, places.PlaceError) as exc:  # OSError は錠の時間切れを含む
+            raise Unrecorded(written, [item for _, item in rows[done:]], exc) from exc
 
 
 # --- 結果 ---
@@ -403,9 +449,20 @@ def change_key(opened: core.Settings, key: str, scope: str, value: Any, terms: T
     """確かめてから、キー `key` の値 `value`（`UNSET` なら消す）をスコープ `scope` のファイルへ書き、変わったら記録を残す。
 
     書けなければ `Refused`、今のファイルが読めないか形が違えば `core.SettingsError`、書いた後に記録を残せなければ `Unrecorded`。"""
-    found = core.definition(key)
-    opened.resolve(key)  # 今のファイルが読めて形が合うことを、書く前に確かめる
-    return commit_change(opened, found, write_target(opened, found, scope), value, terms)
+    return change_keys(opened, {key: value}, scope, terms)[0]
+
+
+def change_keys(opened: core.Settings, values: Mapping[str, Any], scope: str, terms: Terms = NO_TERMS) -> list[Change]:
+    """`change_key` を、同じファイルに置く複数のキー `values`（キー → 値）へまとめて行う。1 つでも書けなければ、どれも書かない。"""
+    edits = []
+    for key, value in values.items():
+        found = core.definition(key)
+        opened.resolve(key)  # 今のファイルが読めて形が合うことを、書く前に確かめる
+        edits.append(Edit(found, write_target(opened, found, scope), value))
+    files = sorted({str(e.place.path) for e in edits})
+    if len(files) > 1:
+        raise Refused("invalid", f"まとめて書けるのは、同じファイルのキーだけなので、何も書いていない（書く先: {'・'.join(files)}）")
+    return commit_changes(opened, edits, terms)
 
 
 def remember(env: Mapping[str, str], key: str, value: Any) -> Change:
@@ -420,22 +477,45 @@ def remember(env: Mapping[str, str], key: str, value: Any) -> Change:
 
 def commit_change(opened: core.Settings, found: core.Definition, place: Target, value: Any, terms: Terms = NO_TERMS) -> Change:
     """確かめた書く先 `place` へ値を書き、変わったら記録を残す。記録を残せなければ `Unrecorded`。"""
-    if value is not UNSET:
-        check_value(value, found)
+    return commit_changes(opened, [Edit(found, place, value)], terms)[0]
+
+
+def commit_changes(opened: core.Settings, edits: Sequence[Edit], terms: Terms) -> list[Change]:
+    """同じファイルへ書く `edits` を 1 回で書き、変わったキーごとに記録を残す。記録を残せなければ `Unrecorded`。"""
+    for edit in edits:
+        if edit.value is not UNSET:
+            check_value(edit.value, edit.found)
     who = writer_name(terms.by)
-    wanted = {setting_choice.UNSET: True} if value is UNSET else {setting_choice.VALUE: value}
     try:
-        claim = setting_choice.claim_choice(opened.main or place.path.parent, found.key, wanted, terms.choice, opened.env)
-        change = write_value(opened, found, place, value, terms.if_revision, claim and claim.spend)
+        claims = [_choice_claim(opened, edit, terms.choice) for edit in edits]
+
+        def spend() -> None:
+            for claim in claims:
+                if claim is not None:
+                    claim.spend()
+
+        changes = write_values(opened, edits, terms.if_revision, spend)
     except setting_choice.Refused as exc:
         raise Refused("refused", str(exc)) from exc
-    if change.changed:
-        row = {"action": "set" if value is not UNSET else "unset", "scope": place.scope, "key": found.key, "by": who}
-        row |= {"before": secret_lines.masked_value(change.previous)} if change.existed else {}
-        row |= {"after": value} if value is not UNSET else {}
-        row |= {"approval": claim.approval} if claim is not None and claim.approval is not None else {}
-        record_change(row, place.path, change_item(found.key, change))
-    return change
+    done = zip(edits, claims, changes)
+    rows = [(_change_row(e, claim, c, who), change_item(e.found.key, c)) for e, claim, c in done if c.changed]
+    record_changes(rows, edits[0].place.path)
+    return changes
+
+
+def _choice_claim(opened: core.Settings, edit: Edit, choice: Optional[str]) -> Optional[setting_choice.Claim]:
+    """`edit` を書いてよいと人が選んだ記録。必要の無い設定なら None。"""
+    wanted = {setting_choice.UNSET: True} if edit.value is UNSET else {setting_choice.VALUE: edit.value}
+    return setting_choice.claim_choice(opened.main or edit.place.path.parent, edit.found.key, wanted, choice, opened.env)
+
+
+def _change_row(edit: Edit, claim: Optional[setting_choice.Claim], change: Change, who: str) -> dict[str, Any]:
+    """書いた記録の 1 行。"""
+    row = {"action": "set" if edit.value is not UNSET else "unset", "scope": edit.place.scope, "key": edit.found.key, "by": who}
+    row |= {"before": secret_lines.masked_value(change.previous)} if change.existed else {}
+    row |= {"after": edit.value} if edit.value is not UNSET else {}
+    row |= {"approval": claim.approval} if claim is not None and claim.approval is not None else {}
+    return row
 
 
 def adopt(opened: core.Settings, key: str, scope: str, value: Any) -> bool:
@@ -465,27 +545,34 @@ def adopt_retired(env: Mapping[str, str], key: str) -> bool:
     return moved
 
 
-def _write_key(root: Path, key: str, scope: str, value: Any, terms: Terms) -> dict[str, Any]:
+def _write_keys(root: Path, values: Mapping[str, Any], scope: str, terms: Terms) -> dict[str, Any]:
     """`set` と `unset` の共通: 確かめて書き、記録を残し、前の値と次に効く値を返す。"""
     try:
-        change = change_key(scopes.opened_at(root), key, scope, value, terms)
+        changes = change_keys(scopes.opened_at(root), values, scope, terms)
         now = scopes.opened_at(root)
-        effective = now.resolve(key)
+        effective = [now.resolve(key) for key in values]
     except (Refused, core.SettingsError, internal.InternalError) as exc:
         return refused_result(exc)
-    verb = "書いた" if change.changed else "書き換えるものが無かった"
-    summary = f"{key} を {scope} に{verb}。次に効くのは {effective.scope} の値"
-    items = [change_item(key, change), scopes.value_item(effective)]
+    verb = "書いた" if any(c.changed for c in changes) else "書き換えるものが無かった"
+    deciding = "・".join(dict.fromkeys(e.scope for e in effective))
+    summary = f"{'・'.join(values)} を {scope} に{verb}。次に効くのは {deciding} の値"
+    items = [*(change_item(key, c) for key, c in zip(values, changes)), *(scopes.value_item(e) for e in effective)]
     return result.result(scopes.TOOL, result.OK, summary, items, {**scopes.stamp(), "revisions": now.revisions})
 
 
-def set_value(root: Path, key: str, raw: str, scope: str, terms: Terms = NO_TERMS) -> dict[str, Any]:
-    """キー `key` の値 `raw`（文字列のキーならそのまま、ほかは JSON）を、スコープ `scope` のファイルへ書く。"""
+def set_value(root: Path, key: str, raw: str, scope: str, terms: Terms = NO_TERMS, more: Sequence[str] = ()) -> dict[str, Any]:
+    """キー `key` の値 `raw`（文字列のキーならそのまま、ほかは JSON）を、スコープ `scope` のファイルへ書く。
+    `more` は、同じファイルへ 1 回で書くほかのキーと値を、交互に並べたもの。"""
+    keys, raws = [key, *more[::2]], [raw, *more[1::2]]
     try:
-        value = parse_value(raw, core.definition(key))
+        if len(keys) != len(raws):
+            raise Refused("invalid", f"キーと値の組で渡す。{keys[-1]} の値が無いので、何も書いていない")
+        if len(set(keys)) < len(keys):
+            raise Refused("invalid", "同じキーを 2 回渡しているので、何も書いていない")
+        values = {k: parse_value(v, core.definition(k)) for k, v in zip(keys, raws)}
     except (Refused, core.SettingsError) as exc:
         return refused_result(exc)
-    return _write_key(root, key, scope, value, terms)
+    return _write_keys(root, values, scope, terms)
 
 
 def unset_value(root: Path, key: str, scope: str, terms: Terms = NO_TERMS) -> dict[str, Any]:
@@ -493,7 +580,7 @@ def unset_value(root: Path, key: str, scope: str, terms: Terms = NO_TERMS) -> di
     公開の設定から外したキーも消せる（#7719）。"""
     if key in core.gone_keys():
         return _unset_gone(root, core.gone_keys()[key].definition, scope, terms)
-    return _write_key(root, key, scope, UNSET, terms)
+    return _write_keys(root, {key: UNSET}, scope, terms)
 
 
 def _unset_gone(root: Path, found: core.Definition, scope: str, terms: Terms) -> dict[str, Any]:
