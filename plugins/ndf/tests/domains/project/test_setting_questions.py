@@ -301,3 +301,11 @@ def test_AI_の中では_人が選んだ回答だけを_人の理由とともに
         {"kind": "human", "name": "owner"},
     )
     assert place.settings("setup", "yes", "--choice", ident, ai=True)["cause"]["kind"] == "refused"
+
+
+def test_入れられなければ_人の選択を使用済みにせず_同じ選択でやり直せる(place: Place) -> None:
+    ident = place.answered(SETUP, "--option", "行う")
+    git_sandbox.sh(place.root, "remote", "add", "origin", str(place.root / "no-such.git"))
+    assert place.settings("setup", "yes", "--choice", ident, ai=True)["status"] == "stopped"
+    git_sandbox.sh(place.root, "remote", "remove", "origin")
+    assert place.settings("setup", "yes", "--choice", ident, ai=True)["status"] == "ok"

@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import time
 from collections.abc import Callable, Mapping
 from datetime import datetime, timezone
@@ -16,9 +15,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
-from ndf.adapters import git_index
-from ndf.adapters.git import HEADS, Git, GitError, mask_urls
-from ndf.adapters.git_isolated import git_with_env
+from ndf.adapters.git import HEADS, Git, GitError
 from ndf.adapters.git_remote import remote_refs, served_default_branch
 from ndf.adapters.github import GitHub, client
 from ndf.adapters.github_create import ME, create_pull
@@ -30,6 +27,7 @@ from ndf.domains.project import phase_judge as pj
 from ndf.domains.project.measure_ci import Gh, GhUnavailable
 from ndf.domains.project.phase_facts import Facts, Read
 from ndf.domains.relay import signals
+from ndf.domains.settings import default_branch as target
 from ndf.domains.settings import write
 
 PATH = bs.PROJECT
@@ -38,11 +36,6 @@ BRANCH = f"{identity.FIXED_WORDS['workflow_namespace']}/phase-setup"
 WRITER = "ndf（段階の自動設定）"
 TITLE = "段階（phase）を initial（初期開発）にする"
 HEAD = "【段階の設定】"
-# 先へ進んだブランチへの push と、保護（従来の保護・ruleset）で断られた push の応答
-_MOVED = re.compile(r"\[rejected\]|cannot lock ref")
-_PROTECTED = re.compile(r"GH006|GH013|protected branch|repository rule", re.IGNORECASE)
-# 先に進まれて断られたときのやり直しを含む、push の回数
-_PUSHES = 2
 _FAILURES = (GitError, GhUnavailable, GitHubError, upgrades.UpgradeError, bs.StrategyError, OSError)
 
 # PR を作り、URL を返す: `<所有者>/<リポジトリ>`・宛て先のブランチ・本文
@@ -149,7 +142,7 @@ class _Writer:
     def commit_here(self) -> Attempt:
         """リモートの無いリポジトリ: 手元の今のブランチへコミットする。"""
         self._check_again()
-        here = self._branch()
+        here = target.branch_here(self.git)
         if here is None:
             raise GitError("手元がブランチの上にない")
         commit, project = self._commit(self.git.commit_or_none("HEAD"))
@@ -162,21 +155,21 @@ class _Writer:
         slug = str(self.slug)
         self._refuse_asked(read, slug)
         remote = self.git.remote()
-        for _ in range(_PUSHES):
+
+        def make() -> target.Made:
             self._check_again()
             tips = pf.read_tips(self.git)
             name = self._default_name(remote, tips)
             if (waiting := self._waiting(name, tips)) is not None:
-                return Attempt(waiting=waiting)
+                raise _Stopped(Attempt(waiting=waiting))
             commit, project = self._commit(tips.default)
-            said = self._push(remote, commit, name)
-            if said is None:
-                return self._pushed(commit, project, name)
-            if _PROTECTED.search(said):
-                return self._ask_by_pull(remote, slug, commit, project, name, open_pull)
-            if not _MOVED.search(said):
-                raise GitError(f"push を断られた: {mask_urls(said)}")
-        raise GitError("既定のブランチが先に進み続けている")
+            return target.Made(commit, name, project)
+
+        got = target.put_on_default(make, lambda made: self._push(remote, made.commit, made.name))
+        commit, name, project = got.made
+        if got.protected:
+            return self._ask_by_pull(remote, slug, commit, project, name, open_pull)
+        return self._pushed(commit, project, name)
 
     def _check_again(self) -> None:
         """書く直前の見直し: 段階・「行わない」の記録・取り消し・コミットの数。"""
@@ -198,7 +191,7 @@ class _Writer:
     def _default_name(self, remote: str, tips: pf.Tips) -> str:
         """既定のブランチの名前。リモートが空なら、手元の今のブランチの名前。"""
         if not tips.remote:
-            if (here := self._branch()) is not None:
+            if (here := target.branch_here(self.git)) is not None:
                 return here
             raise GitError("手元がブランチの上にない")
         name = served_default_branch(self.git, remote)
@@ -222,11 +215,6 @@ class _Writer:
     def _count(self, *revs: str) -> int:
         return int(self.git.run("rev-list", "--count", *revs))
 
-    def _branch(self) -> Optional[str]:
-        """手元の今のブランチの名前（コミットが 0 個でも返す）。ブランチの上になければ None。"""
-        done = self.git.attempt("symbolic-ref", "-q", "--short", "HEAD")
-        return done.stdout.strip() if done.returncode == 0 else None
-
     def _commit(self, base: Optional[str]) -> tuple[str, dict[str, Any]]:
         """`base` の上に、設定のファイルの `phase` だけを足したコミットと、書いた設定。一時のインデックスで作る。"""
         raw = self.git.blobs(f"{base}:{PATH}")[0] if base is not None else None
@@ -234,19 +222,7 @@ class _Writer:
         if "phase" in before:
             raise _Stopped(Attempt(why=f"phase がもう {before['phase']} に決まっている"))
         project = {**before, "phase": pj.INITIAL}
-        named = git_with_env(self.git, self._author())
-        return git_index.commit_file(named, base, PATH, write.settings_text(project), f"{TITLE}\n\n{self._story()}"), project
-
-    def _author(self) -> dict[str, str]:
-        """git の利用者の名前が決まっていなければ、コミットを作る名前を NDF にする環境変数。"""
-        if self.git.attempt("var", "GIT_AUTHOR_IDENT").returncode == 0:
-            return {}
-        name = identity.FIXED_WORDS["workflow_namespace"]
-        return {
-            f"GIT_{role}_{part}": value
-            for role in ("AUTHOR", "COMMITTER")
-            for part, value in (("NAME", name), ("EMAIL", f"{name}@localhost"))
-        }
+        return target.commit_settings(self.git, base, PATH, project, f"{TITLE}\n\n{self._story()}"), project
 
     def _story(self) -> str:
         """コミットと PR の本文。末尾の行で、自動で書いたことが分かる。"""
@@ -265,24 +241,24 @@ class _Writer:
 
     def _push(self, remote: str, commit: str, name: str) -> Optional[str]:
         """強制せずに push する。断られたら、その応答。"""
-        done = self.git.attempt("push", "--porcelain", "--", remote, f"{commit}:{HEADS}{name}")
-        return None if done.returncode == 0 else f"{done.stdout}\n{done.stderr}".strip()
+        return target.push_commit(self.git, remote, commit, name)
 
     def _pushed(self, commit: str, project: Mapping[str, Any], name: str) -> Attempt:
-        kept = self._catch_up(commit) if self._branch() == name else f"手元は {name} の上にないので、{name} を pull するまで手元には無い"
+        here = target.branch_here(self.git)
+        kept = self._catch_up(commit) if here == name else f"手元は {name} の上にないので、{name} を pull するまで手元には無い"
         said = f"{name} のコミット {commit[:7]} で {PATH} に書いた"
         return self._done(commit, project, said if kept is None else f"{said}。{kept}")
 
     def _catch_up(self, commit: str) -> Optional[str]:
         """手元の今のブランチを `commit` へ早送りする。書きかけと重なってできなければ、手元を変えずに理由を返す。"""
-        done = self.git.merge_ff(commit, "--no-autostash")
-        return None if done.returncode == 0 else f"手元の書きかけと重なるので、手元のファイルは変えていない（コミット {commit[:7]}）"
+        if target.forward_here(self.git, commit):
+            return None
+        return f"手元の書きかけと重なるので、手元のファイルは変えていない（コミット {commit[:7]}）"
 
     def _ask_by_pull(self, remote: str, slug: str, commit: str, project: Mapping[str, Any], base: str, open_pull: OpenPull) -> Attempt:
         """保護で断られたとき: 同じ中身を PR にする。前に止まってブランチだけがあれば、そのブランチを使う。"""
         if f"{HEADS}{BRANCH}" not in remote_refs(self.git, remote, f"{HEADS}{BRANCH}"):
-            if (said := self._push(remote, commit, BRANCH)) is not None:
-                raise GitError(f"PR のブランチの push を断られた: {mask_urls(said)}")
+            target.check_pull_pushed(self._push(remote, commit, BRANCH))
         if time.monotonic() >= _deadline(self.git):
             raise GitError("PR を作る時間が残っていない")
         url = open_pull(slug, base, self._story())
