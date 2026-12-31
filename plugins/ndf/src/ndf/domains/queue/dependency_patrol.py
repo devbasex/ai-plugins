@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -142,15 +142,9 @@ def _noticed_subs(world: World, main: str, search: Mapping[str, Any], planned: M
 
 
 def _settle_look(world: World, main: str, entry: dict[str, Any], search: dict[str, Any]) -> list[str]:
-    """終わった確認の結果を計画に入れる。脆弱性の直しは急ぎとして、キューの先頭に置く。"""
+    """終わった確認の結果を計画に入れる。"""
     got = world.dependency_result(main)
-    seconds = None if got["seconds"] is None else float(got["seconds"])
-    if got["error"] is not None or got["usd"]:
-        history.keep_ended(
-            entry, history.Row(history.DEPENDENCY, history.END, None, seconds, "依存の更新の確認", got["error"], history.child_usage(got))
-        )
-    if got["error"] is not None:
-        print(f"{main} の{got['error']}", file=sys.stderr, flush=True)
+    _note_look_end(main, entry, got)
     last = got if got["error"] is None or search["last"] is None else {**search["last"], "error": got["error"]}
     search.update(began=None, last={k: last[k] for k in ("kinds", "subs", "left", "unread", "error")}, stop=got["stop"])
     if got["error"] is None:
@@ -158,11 +152,27 @@ def _settle_look(world: World, main: str, entry: dict[str, Any], search: dict[st
     if got["owners"] is not None:
         entry[KEY] = {**entry[KEY], "owners": got["owners"]}
     entry[PLANNED] = [*entry[PLANNED], *(row for row in got["pulls"] if row["pr"] not in planned(entry))]
-    numbers = [row["number"] for row in got["filed"]]
-    urgent = [row["number"] for row in got["filed"] if row["urgent"]]
-    if not numbers:
+    return _plan_updates(entry, got["filed"])
+
+
+def _note_look_end(main: str, entry: dict[str, Any], got: Mapping[str, Any]) -> None:
+    """失敗したか費用のかかった確認の終わりを履歴に残し、失敗の理由を標準エラーへ出す。"""
+    if got["error"] is not None or got["usd"]:
+        seconds = None if got["seconds"] is None else float(got["seconds"])
+        history.keep_ended(
+            entry, history.Row(history.DEPENDENCY, history.END, None, seconds, "依存の更新の確認", got["error"], history.child_usage(got))
+        )
+    if got["error"] is not None:
+        print(f"{main} の{got['error']}", file=sys.stderr, flush=True)
+
+
+def _plan_updates(entry: dict[str, Any], filed: Sequence[Mapping[str, Any]]) -> list[str]:
+    """更新の Issue `filed` を計画に入れ、判断へ渡す文を返す。脆弱性の直しは急ぎとして、キューの先頭に置く。"""
+    if not filed:
         return []
+    numbers = [row["number"] for row in filed]
     periodic_file.plan_filed(entry, numbers)
+    urgent = [row["number"] for row in filed if row["urgent"]]
     if urgent:
         entry[URGENT] = sorted({*urgent_issues(entry), *urgent})
         entry["queue"] = [*(n for n in urgent if n not in {*entry["queue"], *entry["running"]}), *entry["queue"]]
