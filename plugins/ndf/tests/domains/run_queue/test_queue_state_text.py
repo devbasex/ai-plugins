@@ -67,7 +67,7 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
             "comments_left": [],
             "outside": 3,
             status.ASSIGNEE_NOTE: None,
-            scope.OUTSIDE_WHY: {authors.NO_LABEL: [5, 6], authors.OTHER_SCOPE: [7]},
+            scope.OUTSIDE_WHY: {authors.NO_ASSIGNEE: [5, 6], authors.OTHER_SCOPE: [7]},
             "running": [9],
             open_pulls.KEY: {"limit": 2, "pulls": [{"pr": 11, "issue": 1}]},
         },
@@ -105,7 +105,7 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
         **{status.NEWER_VERSION: {"from": "1.0", "to": "1.1", "entrypoint": "ndf"}},
     )
     assert status._state_text(metrics, 3) == _BASE + (
-        "。流してよい範囲の外なので流さない Issue が 3 件ある（流してよいラベルが無い: 2 件、人が決めた範囲に合わない: 1 件）"
+        "。流してよい範囲の外なので流さない Issue が 3 件ある（担当者がいない: 2 件、人が決めた範囲に合わない: 1 件）"
         "。o/a は ndf run が作った開いている PR（#11）と PR を出す前の ndf run が上限 2 件に達したので、新しい Issue を始めない"
         "。o/b は ndf run が作った開いている PR（なし）と PR を出す前の ndf run が上限 0 件に達したので、新しい Issue を始めない"
         "。すべてのアカウントが上限なので、リセット（分からない時刻）まで新しい ndf run を始めない"

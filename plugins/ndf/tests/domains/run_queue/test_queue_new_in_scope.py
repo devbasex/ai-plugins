@@ -39,7 +39,7 @@ def _scope_by_cycle(world: Fake, monkeypatch: pytest.MonkeyPatch, inside_at: Cal
 
     def read(main: str, scope: Any) -> authors.Inside:
         seen.append(len(seen) + 1)
-        return authors.Inside("all", inside_at(len(seen)), {})
+        return authors.Inside(inside_at(len(seen)), {})
 
     monkeypatch.setattr(world, "in_scope", read)
     return seen
@@ -84,7 +84,7 @@ def _judged_entry(**over: Any) -> dict[str, Any]:
 
 def _observed(inside: list[int], outside: list[int], **over: Any) -> list[str]:
     world = Fake([])
-    world.in_scope = lambda main, scope: authors.Inside("all", inside, {"scope": outside})  # type: ignore[method-assign]
+    world.in_scope = lambda main, scope: authors.Inside(inside, {"scope": outside})  # type: ignore[method-assign]
     return observe.observe_repo(world, MAIN, _judged_entry(**over), None)
 
 

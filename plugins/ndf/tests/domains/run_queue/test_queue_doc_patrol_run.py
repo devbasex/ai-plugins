@@ -139,7 +139,7 @@ def _place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **setting: Any) -> P
     monkeypatch.setattr(doc_patrol_run.github, "client", lambda: None)
     monkeypatch.setattr(doc_patrol_run.github, "GitHub", lambda *_: made.hub)
     monkeypatch.setattr(doc_patrol_run, "call_ai", made.ask)
-    monkeypatch.setattr(doc_patrol_run.authors, "reusable", lambda *_: lambda row: True)
+    monkeypatch.setattr(doc_patrol_run.trackers.GitHubIssues, "is_mine", lambda *_: True)
     project = {"version": 1, "workflow": {"doc_patrol": {"catalog": CATALOG, **setting}}}
     made.commit("最初", {".ndf/project.json": json.dumps(project), USE: "# 使い方\n", "src/app.py": "a = 1\n"})
     return made

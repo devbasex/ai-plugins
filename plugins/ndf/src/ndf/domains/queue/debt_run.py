@@ -170,7 +170,7 @@ def _last_version(
 def _file_or_append(filed: trackers.Tracker, base: base_span.Base, text: str, reasons: list[str], span: str) -> str:
     """開いている負債の Issue があれば番号の最も大きい 1 件を書き直して範囲と超えた量をコメントに足し、無ければ巡回の題で起票する。URL を返す。"""
     title = debt.PATROL_TITLE.format(branch=base.branch, head=base.head[:12])
-    row = debt.latest_open(filed.open_rows())
+    row = debt.latest_open(row for row in filed.open_rows() if filed.is_mine(row))
     if row is None:
         return filed.file(title, text, base.git.run("show", "-s", "--format=%cI", base.head).strip())
     detail = "\n".join([f"- 範囲: {span}", *(f"- 超えた量: {r}" for r in reasons)])

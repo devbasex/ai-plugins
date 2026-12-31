@@ -58,9 +58,9 @@ def ndf_bug_body(repo: str, source: int, cause: str, text: str) -> str:
 
 
 def _same_bug(ndf: GitHubIssues, title: str, cause: str) -> Optional[dict[str, Any]]:
-    """NDF のリポジトリの開いた Issue のうち、原因の行が同じもの、無ければ題が同じもの。どちらも無ければ None。
+    """NDF のリポジトリの開いた Issue のうち本人が作成したもので、原因の行が同じもの、無ければ題が同じもの。どちらも無ければ None。
     検索は起票したばかりの Issue をまだ返さないことがあるので、一覧を読む。"""
-    found = [i for i in ndf.open_rows() if is_issue(i)]
+    found = [i for i in ndf.open_rows() if is_issue(i) and ndf.is_mine(i)]
     same_cause = (i for i in found if i["body"] is not None and cause in i["body"].splitlines())
     return next(same_cause, None) or next((i for i in found if i["title"] == title), None)
 

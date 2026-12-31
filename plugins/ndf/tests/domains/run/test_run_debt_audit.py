@@ -39,6 +39,9 @@ class Issues:
     def ref(self, number: int) -> str:
         return f"#{number}"
 
+    def is_mine(self, _row: Any) -> bool:
+        return True
+
     def open_rows(self) -> list[dict[str, Any]]:
         return [r for r in self.rows.values() if r["state"] == "open"]
 

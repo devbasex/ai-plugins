@@ -9,7 +9,7 @@ import pytest
 from ndf.adapters.github import GitHubError
 from ndf.domains.ask import files
 from ndf.domains.queue import admission_world, authors, check_notes, history, shape
-from ndf.domains.queue.scope import OUTSIDE_WHY
+from ndf.domains.queue.scope import OUTSIDE_WHY, SCOPE
 from ndf.domains.run import issue_trail
 from ndf.domains.run.issue_check import Conclusion
 
@@ -94,11 +94,12 @@ def test_絞りと検証の両方を満たす_Issue_だけが始まる(case: Cas
     case.issues.put(1, ME)
     case.issues.put(2, GUEST)
     case.issues.put(3, ME)
-    case.inside = authors.Inside("write", [1, 2], {authors.NO_LABEL: [3]})
+    case.entry[SCOPE] = {"kind": "label", "name": "now"}
+    case.inside = authors.Inside([1, 2], {authors.OTHER_SCOPE: [3]})
     case.cycle()
     errors = case.pick(1, 2, 3)
     assert case.cycle() == [1] and any("#3" in e for e in errors)
-    assert case.entry[OUTSIDE_WHY] == {authors.NO_LABEL: [3], APPROVAL: [2]}
+    assert case.entry[OUTSIDE_WHY] == {authors.OTHER_SCOPE: [3], APPROVAL: [2]}
     case.reply("承認する")
     assert set(case.cycle()) == {1, 2}
 
@@ -121,7 +122,7 @@ def test_流してよいラベルも_ほかの人の証跡も_編集された証
     case.reply("承認する")
     approved = case.issues.comments[1][0].text
     case.issues.put(2, GUEST)
-    case.issues.labels[2] = ["go"]
+    case.issues.labels[2] = ["ndf: go"]
     case.issues.put(3, GUEST)
     case.issues.comment(3, approved.replace("#1", "#3"), by=GUEST)
     case.issues.put(4, GUEST)

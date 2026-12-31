@@ -84,6 +84,8 @@ class Issues(verifications.Issues, Protocol):
 
     def refile(self, number: int, title: str, text: str) -> None: ...
 
+    def is_mine(self, row: Mapping[str, Any]) -> bool: ...
+
 
 def file_verify(issues: Issues, environment: str, rows: Sequence[Mapping[str, Any]], since: str, busy: Collection[int] = ()) -> int:
     """環境 `environment` の確かめの Issue を起票し、ラベル `ndf: verify` を付けて番号を返す。同じ題の Issue は開いているものだけを使い回す
@@ -378,7 +380,7 @@ def _file_lacking(issues: Issues, row: Mapping[str, Any], since: str) -> str:
     found = _NUMBER.search(filed)
     if found is None:
         return filed
-    groups = lacking_groups(issues.changed_rows(since))
+    groups = lacking_groups([row for row in issues.changed_rows(since) if issues.is_mine(row)])
     same = groups[title] if title in groups else []
     return issues.link(merge_lacking(issues, [int(found[1]), *same]))
 

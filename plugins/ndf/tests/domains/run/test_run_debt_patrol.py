@@ -110,6 +110,16 @@ def test_開いている負債の_Issue_があれば起票せず_番号の最も
     assert f"契機: {TRIGGER}" in comment and "コードの行数が +18 行" in comment
 
 
+def test_ほかの人が作成した負債の題の_Issue_は書き直さず_新しく起票する(made: SimpleNamespace) -> None:
+    _debt_over_the_limit(made)
+    GitHubIssues.of(made.hub).create(OLD_DEBT, "ほかの人の本文")
+    made.hub.issues[0]["user"] = {"login": "octo-member", "id": 2}
+    got = _patrol(made)
+    others, filed = made.hub.issues
+    assert (others["title"], others["body"], made.hub.comments) == (OLD_DEBT, "ほかの人の本文", {})
+    assert got["metrics"]["debt"]["filed"] == [filed["html_url"]]
+
+
 def test_流している最中の負債の_Issue_は書き直さずにコメントだけ足す(made: SimpleNamespace) -> None:
     _debt_over_the_limit(made)
     old = GitHubIssues.of(made.hub).create(OLD_DEBT, "前の測定")

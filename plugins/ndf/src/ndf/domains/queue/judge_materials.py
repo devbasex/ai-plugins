@@ -127,7 +127,7 @@ def release_disabled(judged: Mapping[str, Any]) -> bool:
 def held_issues(entry: Mapping[str, Any], numbers: Sequence[int]) -> dict[str, list[int]]:
     """開いている Issue `numbers` のうち流せないものを、理由ごと（範囲の外・ほかのマシンのロック・blocked by・オーガナイザーへ渡している運用の Issue・人が保留した Issue）に分ける（#6155・#7175・#6986）。
 
-    1 つの Issue は最初に当たった理由にだけ入る。範囲でも作成者でも担当者でも絞っていなければ（`scope.narrowed`）、範囲の外は無い。"""
+    1 つの Issue は最初に当たった理由にだけ入る。範囲でも担当者でも絞っていなければ（`scope.narrowed`）、範囲の外は無い。"""
     limited = narrowed(entry)
     inside, locked, blocked = set(entry[INSIDE]), {lk["issue"] for lk in entry["locked"]}, set(entry["blocked"])
     gated = waiting_checks(entry)
