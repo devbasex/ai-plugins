@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, Optional
 
@@ -97,25 +97,35 @@ def observe_updates(world: World, state: Mapping[str, Any], main: str, entry: di
     # 止めた設定は、担当を決め直す（`observe_dependencies`）前のこの周から効かせる
     if paused or entry["auth"] or not _read_or_skip(f"{main} の依存を見るか", lambda: _is_watched(world, state, main, entry), False):
         return happened
-    planned = {row["name"]: other for other, row in state["repos"].items() if other != main and row["name"] and not row["leaving"]}
+    subs = _planned_subs(state, main)
     is_due = search["tick"] != kept["at"] or has_stopped
     if search["fault"] is not None and not is_due:  # 起動できなかった確認は、周ごとに試さず次の間隔でやり直す
         return happened
-    noticed = [*search["missed"], *_noticed_subs(world, main, search, planned)]
+    noticed = [*search["missed"], *_noticed_subs(world, main, search, subs)]
     if is_due or noticed:
-        began = record.now()
-        at = kept["at"] if search["tick"] != kept["at"] else began  # 起動が遅れた秒の分だけ、次に見る時刻が後ろへずれるのを防ぐ
-        states = {
-            name: seen
-            for name, other in planned.items()
-            if (seen := _read_or_skip(f"{main} の{_NEWS}", lambda o=other: world.dependency_state(o), None))
-        }
-        expected = [name for name, other in planned.items() if world.is_sub_repository(other)]
-        search["tick"] = kept["at"]
-        search["fault"] = _start_look(world, main, Asked(at, list(planned), list(planned), sorted(set(noticed)), expected))
-        if search["fault"] is None:  # 起動できなければ、気づいた更新を次の起動で読み直せるように、前の状態のまま残す
-            search.update(began=began, heard_at=began, states=states, missed=sorted(set(noticed)))
+        _search_again(world, main, kept["at"], search, subs, sorted(set(noticed)))
     return happened
+
+
+def _planned_subs(state: Mapping[str, Any], main: str) -> dict[str, str]:
+    """計画に入っているほかのリポジトリの名前 → 場所。"""
+    return {row["name"]: other for other, row in state["repos"].items() if other != main and row["name"] and not row["leaving"]}
+
+
+def _search_again(world: World, main: str, judged_at: str, search: dict[str, Any], subs: Mapping[str, str], noticed: list[str]) -> None:
+    """次の確認を起動し、状態 `search` に残す。`judged_at` は担当を決めた時刻、`noticed` は更新に気づいたサブリポジトリ。"""
+    began = record.now()
+    at = judged_at if search["tick"] != judged_at else began  # 起動が遅れた秒の分だけ、次に見る時刻が後ろへずれるのを防ぐ
+    states = {
+        name: seen
+        for name, other in subs.items()
+        if (seen := _read_or_skip(f"{main} の{_NEWS}", lambda o=other: world.dependency_state(o), None))
+    }
+    expected = [name for name, other in subs.items() if world.is_sub_repository(other)]
+    search["tick"] = judged_at
+    search["fault"] = _start_look(world, main, Asked(at, list(subs), list(subs), noticed, expected))
+    if search["fault"] is None:  # 起動できなければ、気づいた更新を次の起動で読み直せるように、前の状態のまま残す
+        search.update(began=began, heard_at=began, states=states, missed=noticed)
 
 
 def _start_look(world: World, main: str, asked: Asked) -> Optional[str]:
@@ -156,15 +166,9 @@ def _noticed_subs(world: World, main: str, search: Mapping[str, Any], planned: M
 
 
 def _settle_look(world: World, main: str, entry: dict[str, Any], search: dict[str, Any]) -> list[str]:
-    """終わった確認の結果を計画に入れる。脆弱性の直しは急ぎとして、キューの先頭に置く。"""
+    """終わった確認の結果を計画に入れる。"""
     got = world.dependency_result(main)
-    seconds = None if got["seconds"] is None else float(got["seconds"])
-    if got["error"] is not None or got["usd"]:
-        history.keep_ended(
-            entry, history.Row(history.DEPENDENCY, history.END, None, seconds, "依存の更新の確認", got["error"], history.child_usage(got))
-        )
-    if got["error"] is not None:
-        print(f"{main} の{got['error']}", file=sys.stderr, flush=True)
+    _note_look_end(main, entry, got)
     last = got if got["error"] is None or search["last"] is None else {**search["last"], "error": got["error"]}
     search.update(began=None, last={k: last[k] for k in ("kinds", "subs", "left", "unread", "error")}, stop=got["stop"])
     if got["error"] is None:
@@ -172,11 +176,27 @@ def _settle_look(world: World, main: str, entry: dict[str, Any], search: dict[st
     if got["owners"] is not None:
         entry[KEY] = {**entry[KEY], "owners": got["owners"]}
     entry[PLANNED] = [*entry[PLANNED], *(row for row in got["pulls"] if row["pr"] not in planned(entry))]
-    numbers = [row["number"] for row in got["filed"]]
-    urgent = [row["number"] for row in got["filed"] if row["urgent"]]
-    if not numbers:
+    return _plan_updates(entry, got["filed"])
+
+
+def _note_look_end(main: str, entry: dict[str, Any], got: Mapping[str, Any]) -> None:
+    """失敗したか費用のかかった確認の終わりを履歴に残し、失敗の理由を標準エラーへ出す。"""
+    if got["error"] is not None or got["usd"]:
+        seconds = None if got["seconds"] is None else float(got["seconds"])
+        history.keep_ended(
+            entry, history.Row(history.DEPENDENCY, history.END, None, seconds, "依存の更新の確認", got["error"], history.child_usage(got))
+        )
+    if got["error"] is not None:
+        print(f"{main} の{got['error']}", file=sys.stderr, flush=True)
+
+
+def _plan_updates(entry: dict[str, Any], filed: Sequence[Mapping[str, Any]]) -> list[str]:
+    """更新の Issue `filed` を計画に入れ、判断へ渡す文を返す。脆弱性の直しは急ぎとして、キューの先頭に置く。"""
+    if not filed:
         return []
+    numbers = [row["number"] for row in filed]
     periodic_file.plan_filed(entry, numbers, patrol=DEPENDENCIES)
+    urgent = [row["number"] for row in filed if row["urgent"]]
     if urgent:
         entry[URGENT] = sorted({*urgent_issues(entry), *urgent})
         entry["queue"] = [*(n for n in urgent if n not in {*entry["queue"], *entry["running"]}), *entry["queue"]]

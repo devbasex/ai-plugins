@@ -1,4 +1,7 @@
-"""依頼の 4 項目（頼んでいること・対象・背景・すぐ起きること）の見出しと順番を持つただ 1 つの場所（#7572）。
+"""依頼の 6 見出し（#7795）と、前の形の依頼の 4 項目（#7572）の、見出しと順番を持つただ 1 つの場所。
+
+3 つの欄（`SUBJECT`）を持つ質問と検証リクエストは、「頼んでいること」「対象」の 2 行と 6 つの見出しで組む（`headed`）。
+持たないものは、前の形の 4 項目（頼んでいること・対象・背景・すぐ起きること）で見せる。
 
 質問と検証リクエストを人へ見せるときに、足した項目を今のフロントが読む項目へ写し（`projected`）、全文の Markdown を
 組む（`full_text`）。写した形は保存しない。`ndf ask` に残さない承認の行などには、見出しと中身の並び（`rows`）を付ける。4 項目の無い前の形の質問には、ID の行だけを足す。
@@ -14,12 +17,37 @@ from urllib.parse import urlsplit
 
 from ndf.contracts import limits
 from ndf.domains.ask import approval_proof, evidence, files, materials, permit, shape, verify
-from ndf.domains.ask.summary import ASKS_FOR, BACKGROUND, HAPPENS_NEXT, MATERIALS, TARGET, asks_label, is_approval
+from ndf.domains.ask.summary import (
+    ASKS_FOR,
+    BACKGROUND,
+    BLOCKED,
+    HAPPENS_NEXT,
+    MATERIALS,
+    PROBLEM,
+    PURPOSE,
+    SUBJECT,
+    TARGET,
+    asks_label,
+    is_approval,
+    is_headed,
+)
 
 # 実物を読めなかったバージョンに書く文
 UNREAD = "読めなかった"
 # 題を読めなかった対象の名前の後ろに書く文
 NO_TITLE = "（題を読めなかった）"
+# 質問と検証リクエストの、依頼の 6 見出しの中身の項目。前の形には無い
+BRIEF = "brief"
+_ADVICE, _EFFECTS, _FACTS = "advice", "effects", "facts"
+# 項目の名前 → 見出し。見せる順に並び、始めの 2 つは 6 つの見出しの前に 1 行ずつ置く
+_LINES = {ASKS_FOR: "頼んでいること", TARGET: "対象"}
+_HEADINGS = {
+    **SUBJECT,
+    _ADVICE: "推す回答と理由",
+    _EFFECTS: "選ぶとどうなるか",
+    _FACTS: "分かったこと・資料",
+}
+_AT_ONCE, _NO_MATERIAL = "すぐ起きること", "資料は無い"
 _MATERIAL, _UNOPENED = "資料", "開けるかを確かめていない資料"
 _NO_EXCERPT = "（GitHub から抜粋を取れなかった。リンクを開いて読む）"
 _STATES = {files.WAITING: "回答を待っている", files.ANSWERED: "回答済み", files.RETRACTED: "取り下げ済み"}
@@ -56,8 +84,16 @@ def _is_request(question: Mapping[str, Any]) -> bool:
     return question.get("kind") == verify.KIND
 
 
+def _asked_part(question: Mapping[str, Any]) -> Mapping[str, Any]:
+    """人が読む欄を持つ所: 質問か、検証リクエストのリクエスト。"""
+    part: Mapping[str, Any] = question["request"] if _is_request(question) else question
+    return part
+
+
 def _is_briefed(question: Mapping[str, Any]) -> bool:
-    """4 項目か資料を持つ形か。検証リクエストの対象とすぐ起きることは、前の形も持つので数えない。"""
+    """6 見出しか 4 項目か資料を持つ形か。検証リクエストの対象とすぐ起きることは、前の形も持つので数えない。"""
+    if is_headed(_asked_part(question)):
+        return True
     if _is_request(question):
         return BACKGROUND in question["request"] or MATERIALS in question["request"]
     return any(key in question for key in (ASKS_FOR, TARGET, BACKGROUND, HAPPENS_NEXT, MATERIALS))
@@ -83,16 +119,55 @@ def _four(question: Mapping[str, Any], say: Say) -> list[tuple[str, Optional[str
     asks = None if label is None else say(label)
     if _is_request(question):
         request = question["request"]
-        target, background, following = verify.target_text(question), request.get(BACKGROUND), request["purpose"]
+        target, background, following = verify.target_text(question), request.get(BACKGROUND), request[PURPOSE]
     else:
         target = _material_text(question[TARGET]) if TARGET in question else None
         background, following = question.get(BACKGROUND), question.get(HAPPENS_NEXT)
-    return [("頼んでいること", asks), ("対象", target), ("背景", background), ("すぐ起きること", following)]
+    return [(_LINES[ASKS_FOR], asks), (_LINES[TARGET], target), ("背景", background), (_AT_ONCE, following)]
 
 
 def rows(given: Mapping[str, Any], say: Say = str) -> list[dict[str, str]]:
     """4 項目のキーを持つ `given`の、見出し `name` と中身 `text` の並び。書かれていない項目は入らない。"""
     return [{"name": say(name), "text": text} for name, text in _four(given, say) if text is not None]
+
+
+def headed(question: Mapping[str, Any], say: Say = str) -> list[dict[str, str]]:
+    """依頼の 6 見出しの形の質問か検証リクエスト（写す前の形）の、「頼んでいること」「対象」と 6 つの見出しの中身。見せる順にいつも 8 件。"""
+    part, is_request = _asked_part(question), _is_request(question)
+    texts = {
+        **{name: part[name] for name in SUBJECT},
+        ASKS_FOR: say(str(asks_label(question))),
+        TARGET: verify.target_text(question) if is_request else _material_text(question[TARGET]),
+        _ADVICE: "\n".join(_advice_lines(question, say)),
+        _EFFECTS: "\n".join(_effect_lines(question, say)),
+        _FACTS: "\n".join(_known_lines(question, say)) or say(_NO_MATERIAL),
+    }
+    return [{"key": key, "name": say(name), "text": texts[key]} for key, name in (_LINES | _HEADINGS).items()]
+
+
+def _front_rows(question: Mapping[str, Any], say: Say) -> list[dict[str, str]]:
+    """今のフロントの項目と端末の質問の文で、先頭に見せる行。6 見出しの形では 3 つの欄を先に置く。"""
+    if not is_headed(_asked_part(question)):
+        return rows(question, say)
+    by_key = {row["key"]: row for row in headed(question, say)}
+    at_once = [] if _is_request(question) else [{"name": say(_AT_ONCE), "text": question[HAPPENS_NEXT]}]
+    return [*(by_key[key] for key in (*SUBJECT, *_LINES)), *at_once]
+
+
+def _advice_lines(question: Mapping[str, Any], say: Say) -> list[str]:
+    return [say(verify.NO_ADVICE)] if _is_request(question) else _advice(question, say)
+
+
+def _effect_lines(question: Mapping[str, Any], say: Say) -> list[str]:
+    """選択肢ごとに変わることと、すぐ起きること。検証リクエストは、回答の 3 つのそれぞれで起きることだけを持つ。"""
+    at_once = [] if _is_request(question) else [f"{say(_AT_ONCE)}: {question[HAPPENS_NEXT]}"]
+    return [*map(_option_text, question["options"]), *at_once]
+
+
+def _known_lines(question: Mapping[str, Any], say: Say) -> list[str]:
+    """分かったこと・根拠の場所・資料。抜粋と全文は長いので、今の項目（`evidence`・`preparation`）で見せる。"""
+    known = [] if _is_request(question) else [*question["findings"], *map(_evidence_named, question["evidence"])]
+    return [*known, *_material_lines(question, say)]
 
 
 def led(said: str, shown: Sequence[Mapping[str, str]]) -> str:
@@ -123,17 +198,21 @@ def issue_evidence(link: str, note: str, excerpt: str) -> dict[str, Any]:
 
 def _head_lines(question: Mapping[str, Any], say: Say) -> list[str]:
     """先頭に見せる行。残していない質問は ID を持たないので、ID の行も無い。"""
-    lines = [f"{row['name']}: {row['text']}" for row in rows(question, say)] if _is_briefed(question) else []
-    if "id" in question:
-        times = files.times_revised(question)
-        ident = files.short_id(question["id"]) + (f"（直し {times} 回目）" if times else "")
-        lines.append(f"{say('依頼の ID')}: {ident}")
-    return lines
+    lines = [f"{row['name']}: {row['text']}" for row in _front_rows(question, say)] if _is_briefed(question) else []
+    return [*lines, *_id_lines(question, say)]
+
+
+def _id_lines(question: Mapping[str, Any], say: Say) -> list[str]:
+    if "id" not in question:
+        return []
+    times = files.times_revised(question)
+    ident = files.short_id(question["id"]) + (f"（直し {times} 回目）" if times else "")
+    return [f"{say('依頼の ID')}: {ident}"]
 
 
 def _materials(question: Mapping[str, Any]) -> list[tuple[str, Mapping[str, Any]]]:
     """見出しと、対象か資料の並び。検証リクエストの対象は資料の形でなく、守りの質問の対象は止めた操作で開く物ではないので、入らない。"""
-    given = question["request"] if _is_request(question) else question
+    given = _asked_part(question)
     target = [("対象", question[TARGET])] if TARGET in question and not permit.holds_operation(question) else []
     return [*target, *((_MATERIAL, m) for m in (given[MATERIALS] if MATERIALS in given else []))]
 
@@ -229,30 +308,35 @@ def _preparation_lines(question: Mapping[str, Any], say: Say) -> list[str]:
 
 
 def projected(question: Mapping[str, Any], say: Say = str) -> dict[str, Any]:
-    """今のフロントが読む項目へ、4 項目と資料を写した質問。学ぶ問いは頼みごとではないので、短い ID だけを足す。"""
+    """今のフロントが読む項目へ、見出しと資料を写した質問。6 見出しの形には、見せる順の中身（`BRIEF`）も足す。学ぶ問いは頼みごとではないので、短い ID だけを足す。"""
     out = {**question, "short_id": files.short_id(question["id"])} if "id" in question else dict(question)
     if files.is_learn(question):
         return out
+    is_new = is_headed(_asked_part(question))
+    if is_new:
+        out[BRIEF] = headed(question, say)
     head, unopened = _head_lines(question, say), _unopened_lines(question, say)
     if not _is_request(question):
         shown = {
             "findings": [*head, *question["findings"], *unopened],
             "evidence": _shown_evidence(question),
             **_links_with_materials(question),
+            # 今のフロントは、この項目が無いと質問を読めない
+            **({BLOCKED: question[PROBLEM]} if is_new else {}),
         }
         return {**out, **shown}
     request = question["request"]
-    # 4 項目があれば、目的は「すぐ起きること」の行に入っている
-    purpose = head if _is_briefed(question) else [*head, request["purpose"]]
+    # 見出しがあれば、目的は「すぐ起きること」か「決めたいこと」の行に入っている
+    purpose = head if _is_briefed(question) else [*head, request[PURPOSE]]
     preparation = "\n".join([request["preparation"], *_preparation_lines(question, say), *unopened])
     return {
         **out,
-        "request": {**request, TARGET: verify.front_target(request[TARGET]), "purpose": "\n".join(purpose), "preparation": preparation},
+        "request": {**request, TARGET: verify.front_target(request[TARGET]), PURPOSE: "\n".join(purpose), "preparation": preparation},
     }
 
 
 def question_with_brief(question: Mapping[str, Any], say: Say) -> str:
-    """フロントの無い会話で聞く質問の文。先頭に 4 項目を置く。"""
+    """フロントの無い会話で聞く質問の文。先頭に見出しの行を置く。"""
     return "\n".join([*_head_lines(question, say), question["question"]])
 
 
@@ -263,38 +347,75 @@ def material_names(question: Mapping[str, Any]) -> list[str]:
 
 def full_text(question: Mapping[str, Any], revised: Sequence[str] = ()) -> str:
     """残した質問か検証リクエスト（写す前の形）の全文の Markdown。`revised` は直した経緯（1 回ごとの文。古い順）。"""
-    head = "\n".join(f"- {line}" for line in _head_lines(question, str))
     if _is_request(question):
         title = f"検証リクエスト: {question['request']['title']}"
-        aim = "" if _is_briefed(question) else verify.aim_text(question)
-        body = [f"{aim}{verify.work_text(question)}".strip()]
     else:
         title = f"{'承認の依頼' if is_approval(question) else '質問'}: {question['question']}"
-        body = [
-            _bullet_section("分かったこと", question["findings"]),
-            _evidence_section(question),
-            _bullet_section("選択肢", [_option_text(o) for o in question["options"]]),
-            _bullet_section("推奨", _advice(question)),
-        ]
-    links = [f"{link['title']}: {link['url']}" for link in (question["links"] if "links" in question else [])]
-    given = [m for _, m in _materials(question)]
+    head, body = (_headed_parts if is_headed(_asked_part(question)) else _four_parts)(question)
     rest = [
-        "\n".join(part for part in (_bullet_section("資料", [*map(_material_row, given), *links]), *map(_inline_body, given)) if part),
         _bullet_section("出した理由", _reason_rows(question)),
         _bullet_section("直した経緯", [*revised]),
         _bullet_section("状態", _state_rows(question)),
     ]
-    return "\n\n".join([f"# {title}", head, *(part for part in (*body, *rest) if part)])
+    return "\n\n".join([f"# {title}", _bulleted(head), *(part for part in (*body, *rest) if part)])
+
+
+def _headed_parts(question: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """6 見出しの形の全文の、先頭の行と、6 つの見出しの章（検証リクエストは手順の章も）。"""
+    texts = {row["key"]: row["text"] for row in headed(question)}
+    lists = {_ADVICE: _advice_lines(question, str), _EFFECTS: _effect_lines(question, str)}
+    texts |= {key: _bulleted(lines) for key, lines in lists.items()} | {_FACTS: _facts_text(question) or _NO_MATERIAL}
+    lines = [*(f"{name}: {texts[key]}" for key, name in _LINES.items()), *_id_lines(question, str)]
+    steps = [verify.procedure_text(question).strip()] if _is_request(question) else []
+    return lines, [*(f"## {name}\n\n{texts[key]}" for key, name in _HEADINGS.items()), *steps]
+
+
+def _facts_text(question: Mapping[str, Any]) -> str:
+    """全文の「分かったこと・資料」の中身。根拠の抜粋と、質問の中で読む全文も続ける。"""
+    known = [] if _is_request(question) else [_bulleted(question["findings"]), *map(_evidence_text, _shown_evidence(question, ("github",)))]
+    return "\n\n".join(part for part in (*known, _materials_text(question)) if part)
+
+
+def _four_parts(question: Mapping[str, Any]) -> tuple[list[str], list[str]]:
+    """前の形の全文の、先頭の行と章。"""
+    if _is_request(question):
+        aim = "" if _is_briefed(question) else verify.aim_text(question)
+        body = [f"{aim}{verify.work_text(question)}".strip()]
+    else:
+        body = [
+            _bullet_section("分かったこと", question["findings"]),
+            _evidence_section(question),
+            _bullet_section("選択肢", [_option_text(o) for o in question["options"]]),
+            _bullet_section("推奨", _advice(question, str)),
+        ]
+    found = _materials_text(question)
+    return _head_lines(question, str), [*body, f"## 資料\n\n{found}" if found else ""]
+
+
+def _materials_text(question: Mapping[str, Any]) -> str:
+    """資料とリンクの箇条書きと、質問の中で読む全文。無ければ空。"""
+    bodies = (_inline_body(m) for _, m in _materials(question))
+    return "\n".join(part for part in (_bulleted(_material_lines(question, str)), *bodies) if part)
+
+
+def _material_lines(question: Mapping[str, Any], say: Say) -> list[str]:
+    """対象と資料とリンクを 1 行ずつ。対象も入れるのは、開けるかを確かめていないことを読めるようにするためである。"""
+    links = question["links"] if "links" in question else []
+    return [*(_material_row(m, say) for _, m in _materials(question)), *(f"{link['title']}: {link['url']}" for link in links)]
+
+
+def _bulleted(lines: Sequence[str]) -> str:
+    return "\n".join(f"- {line}" for line in lines)
 
 
 def _bullet_section(name: str, lines: list[str]) -> str:
     """見出しと箇条書き。中身が無ければ空。"""
-    return "\n".join([f"## {name}", "", *(f"- {line}" for line in lines)]) if lines else ""
+    return f"## {name}\n\n{_bulleted(lines)}" if lines else ""
 
 
-def _material_row(material: Mapping[str, Any]) -> str:
-    """「資料」の章の 1 行。"""
-    return f"{_UNOPENED}: {_material_text(material)}" if _is_unopened(material) else _material_text(material)
+def _material_row(material: Mapping[str, Any], say: Say) -> str:
+    """「資料」の 1 行。"""
+    return f"{say(_UNOPENED)}: {_material_text(material)}" if _is_unopened(material) else _material_text(material)
 
 
 def _inline_body(material: Mapping[str, Any]) -> str:
@@ -319,9 +440,13 @@ def _fenced(text: str) -> str:
 
 def _evidence_text(row: Mapping[str, Any]) -> str:
     """根拠 1 つの場所と抜粋。"""
-    said = " ".join(str(row[key]) for key in ("ref", "url", "command", "note") if key in row)
     clipped = "（抜粋は一部）" if row["clipped"] else ""
-    return f"- {said}{clipped}\n\n{_fenced(row['excerpt'])}"
+    return f"- {_evidence_named(row)}{clipped}\n\n{_fenced(row['excerpt'])}"
+
+
+def _evidence_named(row: Mapping[str, Any]) -> str:
+    """根拠 1 つの場所と、何を示すか。"""
+    return " ".join(str(row[key]) for key in ("ref", "url", "command", "note") if key in row)
 
 
 def _option_text(option: Mapping[str, Any]) -> str:
@@ -331,16 +456,16 @@ def _option_text(option: Mapping[str, Any]) -> str:
     return f"{name}: {option['changes']}{compared}{sample}"
 
 
-def _advice(question: Mapping[str, Any]) -> list[str]:
+def _advice(question: Mapping[str, Any], say: Say) -> list[str]:
     more = (("推奨が変わる条件", "changes_if"), ("後から変えられるか", "reversible"))
-    return [shape.recommended_text(question), *(f"{name}: {question[key]}" for name, key in more if key in question)]
+    return [shape.recommended_text(question), *(f"{say(name)}: {question[key]}" for name, key in more if key in question)]
 
 
 def _reason_rows(question: Mapping[str, Any]) -> list[str]:
     """出した理由: 区分・決めないと止まるもの・元の行・出した会話。"""
     rows = [f"区分: {question['source']}"]
-    if "blocked" in question:
-        rows.append(f"決めないと止まるもの: {question['blocked']}")
+    if BLOCKED in question and not is_headed(question):  # 6 見出しの形では、`PROBLEM` の章で読める
+        rows.append(f"決めないと止まるもの: {question[BLOCKED]}")
     if (decided := question.get("decide")) is not None:
         rows.append(f"元の行: Issue {decided['issue']} の `{decided[approval_proof.CONDITION]}`")
     if "session" not in question:  # 残していない質問は、出した会話がそのまま聞く

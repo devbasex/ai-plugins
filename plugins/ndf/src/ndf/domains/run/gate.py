@@ -242,6 +242,42 @@ class Landing(NamedTuple):
     base: str
 
 
+class PullItems(NamedTuple):
+    """含む PR 1 件の、承認の材料に載せる行: 通ったデプロイ・未検証の危険・直す中身。"""
+
+    deploys: list[str]
+    risks: list[str]
+    fixes: list[str]
+
+
+def _pull_items(number: int, data: Optional[Mapping[str, Any]], read: IncludedPulls) -> PullItems:
+    """含む PR `number` の行。`data` は `ndf run` の記録で、無ければ `read` の PR と Issue から読む。設計だけの PR は CI の行だけにする。"""
+    facts = read.unrecorded[number] if data is None and number in read.unrecorded else None
+    risks, fixes = _unpassed_ci(number, facts.tally) if facts is not None else ([], [])
+    if number in read.designs:
+        return PullItems([], risks, fixes)
+    if facts is not None:
+        more, fix = _unrecorded_items(number, facts)
+        return PullItems([], risks + more, fixes + fix)
+    if data is None:
+        return PullItems([], [f"#{number}: ndf run の記録が無いので、検証環境で確かめたかが分からない"], [])
+    return _recorded_items(number, data)
+
+
+def _recorded_items(number: int, data: Mapping[str, Any]) -> PullItems:
+    """`ndf run` の記録 `data` のある PR `number` の行。"""
+    unmet = _listed(data, "unmet")
+    urls = [v["deploy"] for v in _verify_rows(data).values() if v.get("deploy")]
+    return PullItems(
+        [f"#{number}: デプロイが通った {', '.join(urls)}"] if urls else [],
+        [
+            *([] if urls else [f"#{number}: 検証環境のデプロイの記録が無い"]),
+            *(f"#{number} の満たしていない受け入れ条件: {u}" for u in unmet),
+        ],
+        [f"#{number}: 残りにコードの作業がある。Issue の続きを ndf run で流す"] if unmet and leftover.code_left(data) else [],
+    )
+
+
 def release_material(
     what: str,
     landing: Landing,
@@ -260,30 +296,10 @@ def release_material(
     risks: list[str] = []
     fixes: list[str] = []
     for number in numbers:
-        data = by_pr.get(number)
-        facts = read.unrecorded[number] if data is None and number in read.unrecorded else None
-        if facts is not None:
-            more, fix = _unpassed_ci(number, facts.tally)
-            risks += more
-            fixes += fix
-        if number in read.designs:
-            continue
-        if facts is not None:
-            more, fix = _unrecorded_items(number, facts)
-            risks += more
-            fixes += fix
-            continue
-        if data is None:
-            risks.append(f"#{number}: ndf run の記録が無いので、検証環境で確かめたかが分からない")
-            continue
-        urls = [v["deploy"] for v in _verify_rows(data).values() if v.get("deploy")]
-        if urls:
-            deploys.append(f"#{number}: デプロイが通った {', '.join(urls)}")
-        else:
-            risks.append(f"#{number}: 検証環境のデプロイの記録が無い")
-        risks += [f"#{number} の満たしていない受け入れ条件: {u}" for u in _listed(data, "unmet")]
-        if _listed(data, "unmet") and leftover.code_left(data):
-            fixes.append(f"#{number}: 残りにコードの作業がある。Issue の続きを ndf run で流す")
+        found = _pull_items(number, by_pr.get(number), read)
+        deploys += found.deploys
+        risks += found.risks
+        fixes += found.fixes
     only = [f"#{n}: 設計だけが入る。作りは別の Pull Request で出す" for n in numbers if n in read.designs]
     return {
         "what": what,

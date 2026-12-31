@@ -231,10 +231,10 @@ def look_dependencies(main: Path, commit: str, past: Past, now: datetime, hub: G
     git, unread = Git(main), {}
     subs = frozenset(repo.lower() for repo in scope.subs)
     days = wait_days(git, commit)
-    written = [file for file in dependency_files(tracked_files(git, commit)) if file.path not in scope.left_files]
-    listed = _renovate_rows(git, commit, days, now, scope.left_files, unread) if any(f.kind != SUBMODULE for f in written) else []
+    kinds = {file.kind for file in dependency_files(tracked_files(git, commit)) if file.path not in scope.left_files}
+    listed = _renovate_rows(git, commit, days, now, scope.left_files, unread) if kinds - {SUBMODULE} else []
     rows = [row for row in listed if owned_kind(_dependency_kind(row), [row["packageFile"]]) not in scope.left_kinds]
-    submodules = _submodules(git, commit, hub.repo, subs) if any(f.kind == SUBMODULE for f in written) else []
+    submodules = _submodules(git, commit, hub.repo, subs) if SUBMODULE in kinds else []
     items = [*_grouped_items(rows, subs), *submodules]
     asked = Asked(timedelta(days=days), now)
     picked = [_pick_release(item, past.modules.get(item.key), asked, git, hub, unread) for item in items]
@@ -244,30 +244,35 @@ def look_dependencies(main: Path, commit: str, past: Past, now: datetime, hub: G
     found = [row for one in picked if one and (row := _found_of(one, risks))]
     return Look(
         found=tuple(found),
-        # 読めた一覧に無い依存は、使わなくなったので外す
-        modules={**(past.modules if RENOVATE in unread else {}), **_modules(items, picked, past)},
+        modules=_modules(items, picked, past, RENOVATE not in unread),
         vulnerabilities_at=now if is_risk_read and OSV not in unread else past.vulnerabilities_at,
         environment=_environment(rows),
         unread=unread,
-        pinned=frozenset(sub for sub in subs if any(_is_from(item, sub) for item in [*_versioned_items(listed, subs), *submodules])),
-        off=tuple(sorted({f"{_dependency_kind(row)}/{row['packageName']}" for row in rows if _is_off(row)})),
+        pinned=_pinned_subs(subs, listed, submodules),
+        off=_off_keys(rows),
     )
 
 
 def _renovate_rows(
-    git: Git, commit: str, days: int, now: datetime, left_out: Collection[str], unread: dict[str, str]
+    git: Git, commit: str, days: int, now: datetime, left_files: Collection[str], unread: dict[str, str]
 ) -> list[dict[str, Any]]:
+    """CLI の一覧の行。`left_files` は探さないファイル。読めなければ理由を `unread` に残し、空とする。"""
     try:
-        return dependency_renovate.lookup(git, commit, days, places.resolve("dependency-cli", git.workdir()), now, left_out)
+        return dependency_renovate.lookup(git, commit, days, places.resolve("dependency-cli", git.workdir()), now, left_files)
     except dependency_renovate.Unreadable as exc:
         unread[RENOVATE] = str(exc)
         return []
 
 
-def _modules(items: Iterable[Item], picked: Iterable[Optional[Picked]], past: Past) -> dict[str, Module]:
-    """次に渡す記録。読めなかった依存は前の値のまま残す。"""
-    kept = {item.key: past.modules[item.key] for item in items if item.key in past.modules}
-    return kept | {one.item.key: one.module for one in picked if one}
+def _modules(items: Iterable[Item], picked: Iterable[Optional[Picked]], past: Past, is_listed: bool) -> dict[str, Module]:
+    """次に渡す記録。読めなかった依存は前の値のまま残す。一覧を読めた（`is_listed`）回は、一覧に無い依存を、使わなくなったので外す。"""
+    kept = {item.key: past.modules[item.key] for item in items if item.key in past.modules} if is_listed else past.modules
+    return {**kept, **{one.item.key: one.module for one in picked if one}}
+
+
+def _off_keys(rows: Iterable[Mapping[str, Any]]) -> tuple[str, ...]:
+    """人が Renovate の設定で外した依存のキー。"""
+    return tuple(sorted({f"{_dependency_kind(row)}/{row['packageName']}" for row in rows if _is_off(row)}))
 
 
 def _environment(rows: Iterable[Mapping[str, Any]]) -> dict[str, str]:
@@ -280,6 +285,12 @@ def _versioned_items(rows: Iterable[Mapping[str, Any]], subs: Collection[str]) -
     return [
         item for row in rows if (_is_target(row) or _is_off(row)) and (item := _dependency_item({"updates": [], **row}, subs)) is not None
     ]
+
+
+def _pinned_subs(subs: Collection[str], listed: Iterable[Mapping[str, Any]], submodules: Iterable[Item]) -> frozenset[str]:
+    """サブリポジトリ `subs`（小文字）のうち、使っているバージョンが CLI の一覧 `listed` か git サブモジュールに書かれているもの。"""
+    items = [*_versioned_items(listed, subs), *submodules]
+    return frozenset(sub for sub in subs if any(_is_from(item, sub) for item in items))
 
 
 def _is_from(item: Item, sub: str) -> bool:

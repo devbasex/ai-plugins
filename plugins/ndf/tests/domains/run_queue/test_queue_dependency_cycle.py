@@ -818,6 +818,19 @@ def test_依存を書いたファイルが無くても知らせ_読めない回�
     assert len(_unpinned_told(turns)) == 1
 
 
+def test_読めなかったサブリポジトリは_前に見た記録を残し_6_時間後に見直す(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    turns, _sub = _with_sub(rig, planned=True)
+    turns.cycle()
+    assert turns.shown()["submodule"]["next_at"] == (START + timedelta(days=1)).isoformat()
+
+    def unreadable(*_: Any) -> Answer:
+        raise GitHubError("届かない")
+
+    monkeypatch.setattr(dependency_upstream, "find_newer_release", unreadable)
+    turns.cycle(24)
+    assert turns.shown()["submodule"]["next_at"] == (rig.clock.at + timedelta(hours=6)).isoformat()
+
+
 def test_計画に入っているサブリポジトリの更新には_周ごとの取得で気づき_すぐに見る(rig: Rig) -> None:
     turns, sub = _with_sub(rig, planned=True)
     turns.cycle(times=4)

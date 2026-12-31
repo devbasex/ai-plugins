@@ -1,0 +1,7 @@
+{
+  "term": "初見の確かめ",
+  "context": "ndf-workflow",
+  "meaning": "人へのリクエストの文だけを初見の AI に読ませ、初めて読む人に通じるかを見る確かめ。通じなければ直す所を返し、同じリクエストを断るのは続けて 2 回までにする",
+  "source": "plugins/ndf/src/ndf/domains/queue/first_read_call.py",
+  "code": "first_read_call"
+}

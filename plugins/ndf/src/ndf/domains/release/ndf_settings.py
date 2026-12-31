@@ -159,8 +159,9 @@ def _queue_settings(raw: dict) -> dict:
     queue = {k: v for k, v in _queue_section(raw).items() if k not in _UNUSED_QUEUE_KEYS}
     if unknown := sorted(set(queue) - set(_PUBLIC_QUEUE)):
         raise NdfSettingsError(f"queue に知らないキーがある（{settings.UNKNOWN}）: {', '.join(unknown)}")
-    if any(isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0 for v in queue.values()):
-        raise NdfSettingsError("queue の値は正の数")
+    for key, value in queue.items():
+        if (wrong := settings.shape_error(value, _SCHEMA["queue"]["properties"][key])) is not None:
+            raise NdfSettingsError(f"queue.{key} の値が使えない（{wrong}）: {value!r}")
     return {**QUEUE_DEFAULTS, **queue}
 
 
