@@ -38,6 +38,14 @@ THRESHOLDS: dict[str, dict[str, float]] = {
     "longest_task_ms": {"good": 50, "poor": 200},
 }
 
+# 指標 → (_PERF_JS が返すキー, 計測に使う PerformanceObserver の種類)
+_SOURCES: dict[str, tuple[str, str]] = {
+    "lcp_ms": ("lcp", "largest-contentful-paint"),
+    "cls": ("cls", "layout-shift"),
+    "ttfb_ms": ("ttfb", "navigation"),
+    "longest_task_ms": ("longest_task", "longtask"),
+}
+
 # page_role × Web Vitals 自動実行のデフォルト対象。インタラクション主体 (form / cart) は
 # 過度な負荷になるため除外し、初回表示性能が UX に直結する role に限定する。
 DEFAULT_AUTO_ROLES: frozenset[str] = frozenset({"lp", "list", "dashboard", "search"})
@@ -49,69 +57,54 @@ DEFAULT_AUTO_ROLES: frozenset[str] = frozenset({"lp", "list", "dashboard", "sear
 _PERF_JS = r"""
 (observeMs) => new Promise((resolve) => {
     const result = {lcp: null, cls: 0, longest_task: 0, ttfb: null};
+    const supported = new Set(globalThis.PerformanceObserver?.supportedEntryTypes ?? []);
 
-    try {
-        const lcpObs = new PerformanceObserver((list) => {
-            const entries = list.getEntries();
-            const last = entries.at(-1);
-            if (last) result.lcp = last.startTime;
-        });
-        lcpObs.observe({type: 'largest-contentful-paint', buffered: true});
-    } catch (e) {}
+    const observe = (type, onEntry) => {
+        try {
+            new PerformanceObserver((list) => list.getEntries().forEach(onEntry)).observe({type, buffered: true});
+        } catch (e) {
+            supported.delete(type);
+        }
+    };
 
-    try {
-        const clsObs = new PerformanceObserver((list) => {
-            for (const entry of list.getEntries()) {
-                if (!entry.hadRecentInput) {
-                    result.cls += entry.value;
-                }
-            }
-        });
-        clsObs.observe({type: 'layout-shift', buffered: true});
-    } catch (e) {}
+    observe('largest-contentful-paint', (entry) => { result.lcp = entry.startTime; });
+    observe('layout-shift', (entry) => { if (!entry.hadRecentInput) result.cls += entry.value; });
+    observe('longtask', (entry) => { result.longest_task = Math.max(result.longest_task, entry.duration); });
 
-    try {
-        const ltObs = new PerformanceObserver((list) => {
-            for (const entry of list.getEntries()) {
-                if (entry.duration > result.longest_task) {
-                    result.longest_task = entry.duration;
-                }
-            }
-        });
-        ltObs.observe({type: 'longtask', buffered: true});
-    } catch (e) {}
+    const nav = performance.getEntriesByType('navigation')[0];
+    if (nav) result.ttfb = nav.responseStart - nav.requestStart;
 
-    try {
-        const nav = performance.getEntriesByType('navigation')[0];
-        if (nav) result.ttfb = nav.responseStart - nav.requestStart;
-    } catch (e) {}
-
-    setTimeout(() => resolve(result), observeMs);
+    setTimeout(() => resolve({...result, supported: [...supported]}), observeMs);
 });
 """
 
 
-def measure_page(page: Page, *, observe_ms: int = 5000) -> dict[str, float]:
+def measure_page(page: Page, *, observe_ms: int = 5000) -> dict[str, float | None]:
     """既にロード済みの Page で Core Web Vitals を `observe_ms` ミリ秒観察し、metrics dict を返す。
 
     Returns: `{"lcp_ms": float, "cls": float, "ttfb_ms": float, "longest_task_ms": float}`
-            取れなかった metric は dict から除外される。
+            ブラウザーが対応していない metric は None。対応しているが値が出なかった metric は dict から除外される。
+
+    対応していない種類は、監視しても例外が出ないことがあり、初期値の 0 が残る。そのため、対応しているかは
+    ブラウザーが返す一覧 (`PerformanceObserver.supportedEntryTypes`) で決める。
 
     計測そのものの失敗は例外のまま伝える。空の dict にすると ``passed`` が True になり、
     呼出側が未検査を合格と区別できない。
     """
     raw: dict[str, Any] = page.evaluate(_PERF_JS, int(observe_ms))
 
-    out: dict[str, float] = {}
-    if raw.get("lcp") is not None:
-        out["lcp_ms"] = float(raw["lcp"])
-    if raw.get("cls") is not None:
-        out["cls"] = float(raw["cls"])
-    if raw.get("ttfb") is not None:
-        out["ttfb_ms"] = float(raw["ttfb"])
-    if raw.get("longest_task") is not None:
-        out["longest_task_ms"] = float(raw["longest_task"])
+    out: dict[str, float | None] = {}
+    for metric, (key, entry_type) in _SOURCES.items():
+        if entry_type not in raw["supported"]:
+            out[metric] = None
+        elif raw[key] is not None:
+            out[metric] = float(raw[key])
     return out
+
+
+def unsupported(metrics: dict[str, float | None]) -> list[str]:
+    """``measure_page`` の結果のうち、ブラウザーが対応しておらず測れなかった metric の名前。"""
+    return [k for k, v in metrics.items() if v is None]
 
 
 def judge(metric: str, value: float | None) -> str:
@@ -128,7 +121,7 @@ def judge(metric: str, value: float | None) -> str:
     return "poor"
 
 
-def passed(metrics: dict[str, float]) -> bool:
+def passed(metrics: dict[str, float | None]) -> bool:
     """すべての metric が good または needs-improvement なら True (poor が 1 件でも あれば False)。"""
     return all(judge(k, v) != "poor" for k, v in metrics.items())
 

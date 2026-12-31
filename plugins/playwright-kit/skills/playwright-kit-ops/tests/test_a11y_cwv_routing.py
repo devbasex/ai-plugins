@@ -2,7 +2,48 @@
 
 from __future__ import annotations
 
+from unittest.mock import MagicMock
+
+import pytest
+
 from playwright_kit import accessibility, web_vitals
+
+ENTRY_TYPES = {
+    "lcp_ms": "largest-contentful-paint",
+    "cls": "layout-shift",
+    "ttfb_ms": "navigation",
+    "longest_task_ms": "longtask",
+}
+
+
+def _measure(*, unsupported: str | None = None, **raw: float | None) -> dict[str, float | None]:
+    """ずれも長い処理も無かったページを、``unsupported`` の指標に対応していないブラウザーで計測する。"""
+    supported = [t for metric, t in ENTRY_TYPES.items() if metric != unsupported]
+    page = MagicMock()
+    page.evaluate.return_value = {"lcp": 1000, "cls": 0, "ttfb": 100, "longest_task": 0, "supported": supported, **raw}
+    return web_vitals.measure_page(page)
+
+
+class TestMeasurePage:
+    @pytest.mark.parametrize("metric", ENTRY_TYPES)
+    def test_metric_missing_from_supported_list_is_unknown(self, metric):
+        # 監視が例外にならず初期値の 0 が返っても、対応の一覧に無ければ値にしない
+        metrics = _measure(unsupported=metric)
+
+        assert metrics[metric] is None
+        assert web_vitals.judge(metric, metrics[metric]) == "unknown"
+        assert web_vitals.unsupported(metrics) == [metric]
+
+    def test_zero_is_good_when_supported(self):
+        metrics = _measure()
+
+        assert metrics == {"lcp_ms": 1000, "cls": 0, "ttfb_ms": 100, "longest_task_ms": 0}
+        assert web_vitals.judge("cls", metrics["cls"]) == "good"
+        assert web_vitals.judge("longest_task_ms", metrics["longest_task_ms"]) == "good"
+        assert web_vitals.unsupported(metrics) == []
+
+    def test_supported_metric_without_entry_is_excluded(self):
+        assert "lcp_ms" not in _measure(lcp=None)
 
 
 class TestA11yIsAvailable:

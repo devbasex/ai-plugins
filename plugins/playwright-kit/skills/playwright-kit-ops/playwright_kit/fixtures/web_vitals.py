@@ -29,7 +29,7 @@ def _page_roles_from_marker(item) -> list[str]:
     return roles
 
 
-def _measure_into(ev: PwkEvidence, page, observe_ms: int) -> dict[str, float]:
+def _measure_into(ev: PwkEvidence, page, observe_ms: int) -> dict[str, float | None]:
     """計測して ``ev`` に積む。計測の失敗では test を落とさず、未検査として理由を残す。"""
     try:
         metrics = web_vitals_mod.measure_page(page, observe_ms=observe_ms)
@@ -37,8 +37,8 @@ def _measure_into(ev: PwkEvidence, page, observe_ms: int) -> dict[str, float]:
         ev.add_unchecked(_CHECK_NAME, "計測に失敗", exc)
         metrics = {}
     else:
-        if not metrics:
-            ev.add_unchecked(_CHECK_NAME, "指標を 1 つも取れなかった")
+        if missing := web_vitals_mod.unsupported(metrics):
+            ev.add_unchecked(_CHECK_NAME, f"ブラウザーが対応していない指標: {', '.join(missing)}")
     ev.web_vitals_metrics.update(metrics)
     ev.web_vitals_passed = web_vitals_mod.passed(ev.web_vitals_metrics)
     return metrics
@@ -49,7 +49,7 @@ def pwk_web_vitals_measure(page, pwk_evidence: PwkEvidence, _pwk_config_optional
     """明示呼び出し用: ``metrics = pwk_web_vitals_measure()`` で 1 度計測。"""
     config: Config | None = _pwk_config_optional
 
-    def _measure(*, observe_ms: int | None = None) -> dict[str, float]:
+    def _measure(*, observe_ms: int | None = None) -> dict[str, float | None]:
         ms = int(observe_ms) if observe_ms is not None else (int(config.web_vitals.observe_ms) if config is not None else 5000)
         return _measure_into(pwk_evidence, page, ms)
 
@@ -99,7 +99,10 @@ def _pwk_web_vitals_autouse(request) -> Iterator[None]:
 
     metrics = _measure_into(pwk_evidence, page, int(config.web_vitals.observe_ms))
 
-    detail = ", ".join(f"{k}={v:.1f}({web_vitals_mod.judge(k, v)})" for k, v in metrics.items()) or "no metrics collected"
+    detail = (
+        ", ".join(f"{k}={'-' if v is None else f'{v:.1f}'}({web_vitals_mod.judge(k, v)})" for k, v in metrics.items())
+        or "no metrics collected"
+    )
     pwk_evidence.log_lines.append(f"[web_vitals autouse] {detail}")
 
     if not pwk_evidence.web_vitals_passed and config.web_vitals.fail_on_poor:
