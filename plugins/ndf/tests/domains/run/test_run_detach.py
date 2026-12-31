@@ -235,7 +235,7 @@ def test_status_shows_each_kind_and_rerun_clears_it(
     notes = {
         1: stops.login_note(repo / "conf"),
         2: stops.limit_note("2026-12-13T10:00+09:00"),
-        3: stops.input_note("tmux -L ndf-run-main-1 attach -t =ndf-run-main-1"),
+        3: {"kind": stops.INPUT_WAIT, "attach": "tmux -L ndf-run-main-1 attach -t =ndf-run-main-1"},
         4: {"kind": stops.RELAUNCH_LIMIT, "limit": 5, "exit_code": 1},
     }
     for number, note in notes.items():

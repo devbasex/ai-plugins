@@ -171,17 +171,13 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
     if pull is not None:
         deciding, problem, options = "設計を承認するか", f"承認するまで {name} は作り始めない", OPTIONS
         question = f"{named}の{deciding}"
-        ahead = _has_material(facts.body)
-        points = _design_points(facts.design, facts.unread)
-        points += requirement_gate.question_points(facts.body, design_ahead.HEADING) if ahead else []
-        links += _design_links(pull, facts.design, ahead)
+        points = _design_points(facts)
+        links += _design_links(pull, facts.design, _has_material(facts.body))
     elif requirement_gate.is_requirement(condition):
         deciding, problem, options = "要求を承認するか", f"承認するまで {name} は作り始めない", REQUIREMENT_OPTIONS
         question = f"{named}の{deciding}"
         points = requirement_gate.question_points(facts.body)
-        material = criteria_marks.requirement_design(facts.body)
-        links += [] if material is None else [window.make_link("pr", design_gate.link_of(material, link), "材料の設計の PR")]
-        links += [window.make_link(_link_kind(u), u, u) for u in dict.fromkeys(_URL.findall("\n".join(points)))]
+        links += _requirement_links(facts.body, link, points)
     else:
         deciding = " ".join(_URL.sub("", what).split()) or what
         question = f"{named}について決める: {deciding}"
@@ -255,11 +251,13 @@ def _link_kind(url: str) -> str:
     return "pr" if "/pull/" in url else "issue" if "/issues/" in url else "doc"
 
 
-def _design_points(design: Optional[Design], unread: str) -> list[str]:
-    """設計の PR の本文の要点（`POINTS` つまで）。読めなければ（理由 `unread`）・要点が無ければ、そう書いた 1 文。"""
-    if design is None:
-        return [f"設計の PR を読めなかった（{unread or '理由は不明'}）。リンクから PR を開いて読む"]
-    return points_of(design.body) or ["設計の PR の本文に要点として読める文が無い"]
+def _design_points(facts: Facts) -> list[str]:
+    """設計の PR の本文の要点（`POINTS` つまで）と、設計を先に作った Issue なら承認の材料。PR を読めなければ・要点が無ければ、そう書いた 1 文。"""
+    if facts.design is None:
+        points = [f"設計の PR を読めなかった（{facts.unread or '理由は不明'}）。リンクから PR を開いて読む"]
+    else:
+        points = points_of(facts.design.body) or ["設計の PR の本文に要点として読める文が無い"]
+    return points + (requirement_gate.question_points(facts.body, design_ahead.HEADING) if _has_material(facts.body) else [])
 
 
 def _has_material(body: str) -> bool:
@@ -288,6 +286,13 @@ def _design_links(pull: str, design: Optional[Design], ahead: bool) -> list[dict
     docs = [p for p in design.files if _is_design_doc(p) or ahead and design_ahead.is_mock(p)]
     base = f"https://github.com/{got[0]}/blob/{design.head}"
     return [*out, *(window.make_link("doc", f"{base}/{quote(p)}", p) for p in docs)]
+
+
+def _requirement_links(body: str, link: str, points: Sequence[str]) -> list[dict[str, str]]:
+    """要求の承認の、材料の設計の PR と、要点 `points` が挙げた URL へのリンク。"""
+    material = criteria_marks.requirement_design(body)
+    out = [] if material is None else [window.make_link("pr", design_gate.link_of(material, link), "材料の設計の PR")]
+    return [*out, *(window.make_link(_link_kind(u), u, u) for u in dict.fromkeys(_URL.findall("\n".join(points))))]
 
 
 def _is_design_doc(path: str) -> bool:

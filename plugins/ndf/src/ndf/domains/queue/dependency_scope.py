@@ -105,14 +105,17 @@ def is_left_out(ignored: Sequence[Rule], allowed: Sequence[Allowed], found: Foun
     """人が `ignore` で外したか、`allow` に書かずに対象の外とした更新か。"""
     kind, folders = owned_kind(found.kind, found.files), {f.directory for f in dependency_files(found.files)} or {"/"}
     is_ignored = any(
-        rule.kind == kind
-        and _is_named_in(rule, found)
-        and any(same_folder(written, folder) for written in rule.folders for folder in folders)
-        and _matches_update(rule, found.current, str(found.new))
+        _is_written_for(rule, kind, folder) and _is_named_in(rule, found) and _matches_update(rule, found.current, str(found.new))
         for rule in ignored
+        for folder in folders
     )
-    here = [[row for row in allowed if row.kind == kind and any(same_folder(w, folder) for w in row.folders)] for folder in folders]
+    here = [[row for row in allowed if _is_written_for(row, kind, folder)] for folder in folders]
     return is_ignored or any(rows and not any(_is_allowed(row, found) for row in rows) for rows in here)
+
+
+def _is_written_for(row: Rule | Allowed, kind: str, folder: str) -> bool:
+    """設定の `row` が、ディレクトリ `folder` に書いた種類 `kind` の依存に当たるか。"""
+    return row.kind == kind and any(same_folder(written, folder) for written in row.folders)
 
 
 def _is_allowed(row: Allowed, found: Found) -> bool:

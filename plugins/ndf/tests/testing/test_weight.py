@@ -55,12 +55,12 @@ def test_runner_subcommand_is_not_a_target(command, kind, scoped_kind):
 
 
 def test_word_list_is_read_as_one_command():
-    assert weight.is_heavy(["python", "-m", "pytest", "-n", "2", "a.py"], SUITES)
-    assert not weight.is_heavy(["pytest", "a.py"], SUITES)
+    assert weight.classify(["python", "-m", "pytest", "-n", "2", "a.py"], SUITES) is not None
+    assert weight.classify(["pytest", "a.py"], SUITES) is None
 
 
 def test_no_ndf_settings_means_not_heavy():
-    assert not weight.is_heavy("pytest . -n 8", [])
+    assert weight.classify("pytest . -n 8", []) is None
 
 
 def test_split_commands_drops_redirects_and_separators():
@@ -232,7 +232,7 @@ def test_php_and_artisan_run_the_phpunit_suite(command, kind, scoped_kind):
 
 
 def test_artisan_test_is_heavy_only_with_a_phpunit_suite():
-    assert not weight.is_heavy("php artisan test", SUITES, scoped=True)
+    assert weight.classify("php artisan test", SUITES, scoped=True) is None
 
 
 @pytest.mark.parametrize(

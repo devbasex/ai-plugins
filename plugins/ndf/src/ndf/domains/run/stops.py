@@ -61,10 +61,6 @@ def limit_note(resets_at: Optional[str]) -> dict[str, Any]:
     return {"kind": USAGE_LIMIT, "resets_at": resets_at}
 
 
-def input_note(attach: str) -> dict[str, Any]:
-    return {"kind": INPUT_WAIT, "attach": attach}
-
-
 def missing_note(checks: Sequence[str]) -> dict[str, Any]:
     return {"kind": CHECK_MISSING, "checks": list(checks)}
 
