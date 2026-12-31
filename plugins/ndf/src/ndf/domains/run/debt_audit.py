@@ -121,6 +121,7 @@ def _counted_once(numbers: Sequence[int], number: int) -> list[int]:
 def _measure_whole(filed: Tracker, scope: Scope, known: Ledger) -> Outcome:
     found = debt.snapshot(scope.git, scope.head, scope.debt)
     exceeding = debt_places.exceeding(found, scope.debt)
+    known = _rekeyed(known, exceeding)
     kept = _forget_settled(known, exceeding, found)
     stopped = {**kept.stopped, **_given_up(exceeding, kept.attempts, int(scope.debt["max_attempts"]), filed.ref)}
     open_places = [p for p in exceeding if p.key not in stopped]
@@ -135,6 +136,23 @@ def _measure_whole(filed: Tracker, scope: Scope, known: Ledger) -> Outcome:
     _tell_stopped(filed, kept.attempts, {k: why for k, why in stopped.items() if k not in known.stopped})
     said = f"上限を超えた所は {len(exceeding)} か所（起票 {len(chosen)}・起票をやめた {len(stopped)}）"
     return Outcome(said, [p.text for p in chosen], url, list(stopped.values()))
+
+
+def _rekeyed(known: Ledger, exceeding: Iterable[debt_places.Place]) -> Ledger:
+    """前の形の `key` で残る重複の回数と打ち切りを、今の `key` へ移した記録。前の形の 1 か所が今の何か所かに分かれたら、どれにも引き継ぐ。"""
+    attempts, stopped, moved = dict(known.attempts), dict(known.stopped), set[str]()
+    for place in exceeding:
+        for old in place.former - {place.key}:
+            if old in known.attempts:
+                attempts[place.key] = sorted({*_done(attempts, place.key), *known.attempts[old]})
+            if old in known.stopped:
+                stopped.setdefault(place.key, known.stopped[old])
+            moved.add(old)
+    return replace(
+        known,
+        attempts={k: v for k, v in attempts.items() if k not in moved},
+        stopped={k: v for k, v in stopped.items() if k not in moved},
+    )
 
 
 def _forget_settled(known: Ledger, exceeding: Iterable[debt_places.Place], found: codemetrics.Snapshot) -> Ledger:

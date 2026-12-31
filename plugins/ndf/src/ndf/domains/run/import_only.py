@@ -73,13 +73,19 @@ def _import_size(lines: Sequence[str], at: int, syntax: _Syntax) -> Optional[int
     return None
 
 
-def import_only(places: Iterable[tuple[str, int, int]], files: Mapping[str, Sequence[str]], kinds: Mapping[str, Sequence[Line]]) -> bool:
-    """`places`（パス, 始まりの行, 終わりの行）のどれもが、import の文と空行・コメントだけか。import の文が無ければ偽。
+def matched_lines(texts: Sequence[Sequence[str]]) -> slice:
+    """重複の箇所ごとの行 `texts` のうち、一致した並びの範囲。
 
     jscpd は、途中まで一致した行も両端に含める（`def f` と `def g` など）。中身の違う両端の行は、一致した並びに数えない。
     """
+    first = 1 if len({lines[0] for lines in texts if lines}) > 1 else 0
+    last = -1 if len({lines[-1] for lines in texts if lines}) > 1 else None
+    return slice(first, last)
+
+
+def import_only(places: Iterable[tuple[str, int, int]], files: Mapping[str, Sequence[str]], kinds: Mapping[str, Sequence[Line]]) -> bool:
+    """`places`（パス, 始まりの行, 終わりの行）のどれもが、import の文と空行・コメントだけか。import の文が無ければ偽。"""
     texts = [(kinds[p][start - 1 : end], [line.strip() for line in files[p][start - 1 : end]]) for p, start, end in places if p in kinds]
-    first = 1 if len({lines[0] for _, lines in texts if lines}) > 1 else 0
-    last = -1 if len({lines[-1] for _, lines in texts if lines}) > 1 else None
-    matched = [set(found[first:last]) for found, _ in texts]
+    span = matched_lines([lines for _, lines in texts])
+    matched = [set(found[span]) for found, _ in texts]
     return bool(matched) and all(Line.IMPORT in m and Line.CODE not in m for m in matched)
