@@ -7,7 +7,7 @@
 
 1. 休む（確かめのサイクル。AI を使わない）: 流している `ndf run` の状態を読み（`queue_observe`）、起点を測る（`queue_look`。`trigger`）。
    判断の時期が来た・空いたスロットと流せる Issue があれば進む。無ければメッセージ（人の要望・中断・再開）を `queue.rest` の間隔まで待って読み直す
-2. 判断する（判断のサイクル。AI を使う）: 起点に当たり、前の判断から設定の `queue.judge_interval_seconds` の秒が経った（人の要望・範囲の変化・初めての判断は
+2. 判断する（判断のサイクル。AI を使う）: 起点に当たり、前の判断から上限の設定 `queue.judge-interval` の秒が経った（人の要望・範囲の変化・初めての判断は
    この間隔を待たない）リポジトリごとに、材料を集めて AI に判断させる（`queue_judge`。回答の形は `workflow/queue/judge.schema.json`）。
    材料は、前の判断から変わった分だけにする（`judge_diff`。#7197）。流す・順を変えるだけの要望は、判断の前に AI を呼ばずに反映し（`plain_wishes`）、
    ほかの要望は急ぎでなければ `queue.wish-gather` の秒だけ待って、続けて届いた要望と出来事を 1 回の判断にまとめる。
@@ -45,7 +45,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
-from ndf.core import durable, durable_calls, settings, tracker
+from ndf.core import durable, durable_calls, tracker
 from ndf.domains.hooks import out_of_scope
 from ndf.domains.queue import (
     acceptance,
@@ -135,7 +135,6 @@ from ndf.domains.queue.shape import (
     STOPPING_BUGS,
     STOCKTAKE_RUN,
     TALK_CALLS,
-    THEME_MIX,
     TRACKER,
     UNBLOCK,
     UNJUDGED,
@@ -164,9 +163,7 @@ LIMIT = "queue.rest"
 UNASKED = "nothing_to_judge"
 # `queue_judge` の出力の、材料の `human:` の行の指紋（`judge_diff.Changed.humans`）
 HUMANS = "humans"
-# AI の判断の最短の間隔の設定のキー（#6247）
-JUDGE_KEY = "queue.judge_interval_seconds"
-# 設定に書いていないときの、AI の判断の最短の間隔（#6185）
+# AI の判断の最短の間隔の上限の設定（#6185）
 JUDGE_INTERVAL = "queue.judge-interval"
 # 急ぎでない要望を、続けて届く要望とまとめるために待つ秒（#7197）
 WISH_GATHER = "queue.wish-gather"
@@ -514,14 +511,13 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
     connections.watch_connections(world, state)  # 切れている間は新しく始めない（#7642）
     happened: dict[str, list[str]] = {}
     state[concurrency.LIMIT] = concurrency.saved_limit(os.environ) or world.concurrency
-    state[concurrency.MERGE_LIMIT] = concurrency.saved_merge_limit(os.environ)
     state[operations.HAND_LIMIT] = operation.hand_limit(os.environ)
     for main, entry in state["repos"].items():
         # マージの後の設定を読む（#6619）。早送りを見送ったままなら知らせる（#7394）
         events.note_main_behind(state, main, world.sync_main(main, entry.get(MAIN_BEHIND)))
         patrol_rules.note_sub_rule(world, state, main, entry)  # この周の判定より先に決める（#7273）
         entry[TRACKER] = tracker.kind_of(Path(main))
-        entry[THEME_MIX] = theme_order.mix_settings(main, os.environ)
+        theme_order.put_mix(entry)
         entry[priority.RANK], allowed = world.rank(main), (world.scope(main), world.assignee(main))
         if limits_of(entry) != allowed:  # 前の範囲の Issue を残さない（読めない間は何も流さない）
             (entry[SCOPE], entry[ASSIGNEE]), entry[ASSIGNEE_UNREAD], entry[INSIDE] = allowed, False, []
@@ -603,9 +599,8 @@ def _arrange_queues(state: Mapping[str, Any]) -> None:
 
 
 def judge_gap() -> float:
-    """AI の判断の最短の間隔の秒。設定に書いていなければ上限の設定の値。"""
-    got = settings.Settings(None, None, os.environ).resolve(JUDGE_KEY)
-    return limits.seconds(JUDGE_INTERVAL) if got.scope == settings.DEFAULT else float(got.value)
+    """AI の判断の最短の間隔の秒。"""
+    return limits.seconds(JUDGE_INTERVAL)
 
 
 @durable.step

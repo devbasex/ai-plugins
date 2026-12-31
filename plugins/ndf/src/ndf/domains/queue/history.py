@@ -1,7 +1,7 @@
 """`ndf supervisor` の計画の履歴: AI の判断と、計画が起動した子（棚卸し・確かめ・課題発見・版上げ・`ndf run`）の起動と終わりを、追記だけで残す（#6642）。
 
 計画の状態（`judgments`・`events`）は直近の件数しか残らないので、後から数えるための記録を別に持つ。計画の保存先の `history/<UTC の日付>.jsonl` に
-1 行 1 件で書き、設定のキー `queue.history_days` の日数を過ぎた日のファイルは、周を始める前に消す（`prune`）。
+1 行 1 件で書き、上限の設定 `queue.history` の日数を過ぎた日のファイルは、周を始める前に消す（`prune`）。
 
 | 項目 | 中身 |
 | --- | --- |
@@ -19,7 +19,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from collections.abc import Iterator, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
@@ -29,13 +28,11 @@ from typing import Any, NamedTuple, Optional
 from ndf.adapters import private_rows
 from ndf.adapters.run_log import redact_output
 from ndf.contracts import limits
-from ndf.core import settings
 from ndf.domains.run import upgrade
 from ndf.domains.run.spend import PAID, TOKENS, USD, Spend
 
 FOLDER = "history"
-# 残す日数の設定のキーと、書いていないときの上限の設定
-SETTING = "queue.history_days"
+# 残す日数の上限の設定
 KEEP = "queue.history"
 # 処理の種類のうち、計画の側に起動の種類の語が無いもの（ほかは起動の種類の語をそのまま使う）
 JUDGE, RUN, RELEASE, USAGE, DOC_PATROL, STOPPING_BUG = "judge", "run", "release", "verify_usage", "doc_patrol", "stopping_bug"
@@ -56,9 +53,8 @@ _TEXT_CHARS = 300
 
 
 def keep_days() -> int:
-    """履歴を残す日数。設定に書いていなければ上限の設定の値。"""
-    got = settings.Settings(None, None, os.environ).resolve(SETTING)
-    return int(limits.value(KEEP, "count") if got.scope == settings.DEFAULT else got.value)
+    """履歴を残す日数。"""
+    return int(limits.value(KEEP, "count"))
 
 
 def _history_files(folder: Path) -> list[Path]:

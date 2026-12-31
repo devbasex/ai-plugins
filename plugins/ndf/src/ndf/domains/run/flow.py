@@ -930,8 +930,6 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
     queue_slot.forget_stale(job.folder, job.number)
     used = dict.fromkeys(REPAIR_KINDS, 0)
     watch = durable_calls.patched(PATCH)  # 確かめを入れる前の形で記録した実行の回復では偽
-    launched = step_settings.opened(job.main)  # 直す回数の上限は起動のときの設定で決める（#6247）
-    workflow = step_settings.with_counts(workflow, launched)
     _restore_tree(job, workflow, actions)
     while True:
         keeping.check_halt(job)
@@ -965,7 +963,7 @@ def _walk(job: Job, workflow: Mapping[str, Any], actions: Mapping[str, Action]) 
         following = _next_workflow(job, workflow, step["id"])
         if following is None:
             return
-        workflow = step_settings.with_counts(following, launched)
+        workflow = following
 
 
 def _repair(
