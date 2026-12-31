@@ -30,7 +30,7 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.contracts import limits
 from ndf.core import places
-from ndf.domains.ask import approval_proof, brief, files, intake, issue_ask, reflect, shape, store, window
+from ndf.domains.ask import approval_proof, brief, files, intake, issue_ask, reflect, shape, store, summary, window
 from ndf.domains.run import ai, issue_approval, issue_authorship, issue_check, issue_trail
 from ndf.domains.run.issue_approval import State, Verdict
 from ndf.domains.run.issue_authorship import Baseline, Difference
@@ -381,7 +381,9 @@ def _question_to_person(desk: Desk, case: _Case, held: list[_Held]) -> dict[str,
     return {
         "source": issue_ask.SOURCE,
         "question": f"{brief.issue_named(name, title)}を、NDF に流してよいですか",
-        "blocked": f"承認するまで {name} の作業は始まらないか、止まったままになる",
+        summary.PREMISE: "本人のほかの人が書いた Issue は、頼みがあなたの権限とマシンで動くので、あなたが承認した内容だけを流す",
+        summary.PROBLEM: f"承認するまで {name} の作業は始まらないか、止まったままになる",
+        summary.TO_DECIDE: "書かれた題と本文の内容で、開発を進めてよいか。承認すると、この内容で作業が始まる",
         "findings": [*facts, *_ai_lines(held)],
         "evidence": evidence,
         "options": [
@@ -394,7 +396,6 @@ def _question_to_person(desk: Desk, case: _Case, held: list[_Held]) -> dict[str,
         },
         brief.ASKS_FOR: "approval",
         brief.TARGET: brief.issue_target(name, title, link, None) | {"version": content.removeprefix("sha256:")[:12]},
-        brief.BACKGROUND: "本人のほかの人が書いた Issue は、頼みがあなたの権限とマシンで動くので、あなたが承認した内容だけを流す",
         brief.HAPPENS_NEXT: "Issue に証跡のコメントが残り、この題と本文で作業が始まる",
         issue_ask.KEY: {
             "number": case.number,

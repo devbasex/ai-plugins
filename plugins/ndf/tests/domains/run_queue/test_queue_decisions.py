@@ -447,7 +447,15 @@ def _design_question(main: Path, reason: Optional[str] = "指針と MVV で決�
 def _shown(asked: dict[str, Any]) -> list[str]:
     """人が読む欄の文（決めること・なぜ聞くか・分かったこと・選択肢の説明・推す理由）。"""
     changes = [o["changes"] for o in asked["options"]]
-    return [asked["question"], asked["blocked"], *asked["findings"], *changes, asked["recommendation"]["reason"]]
+    return [
+        asked["question"],
+        asked["premise"],
+        asked["problem"],
+        asked["to_decide"],
+        *asked["findings"],
+        *changes,
+        asked["recommendation"]["reason"],
+    ]
 
 
 def test_設計の承認の質問は_Issue_の題で決めることを書き_URL_と行の文を出さない(main: Path) -> None:
@@ -586,7 +594,7 @@ def test_判断を待たずに出した設計の承認の質問は_要点_資料
     observe.ask_decisions(world, str(main), entry)  # type: ignore[arg-type] # レフェリーへ回さない
     (early,) = decisions.asked(str(main)).values()
     escalated = _design_question(main)  # 今までの形: レフェリーが決められずに上げた
-    for key in ("question", "blocked", "findings", "evidence", "options"):
+    for key in ("question", "premise", "problem", "to_decide", "findings", "evidence", "options"):
         assert early[key] == escalated[key], key
 
 

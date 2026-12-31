@@ -134,8 +134,8 @@ def _merge_waiting(
     items = material.merge_items(job, head, risks)
     found = {**out, approval_route.KEY: route, **asked, **items, **design_rows.merge_rows(job, head)}
     target = gate_brief.pull_target(out["pulls"][0], job.data["title"] if job.data.get("title") else "", head)
-    background = gate_brief.merge_background(_issue_named(job), items["behavior_change"])
-    return Waiting(gate_brief.briefed(found, target, background, out["into"]))
+    landing = gate_brief.Landing(_issue_named(job), "PR", "")
+    return Waiting(gate_brief.merge_briefed(found, target, landing, job.data, risks))
 
 
 def _issue_named(job: Job) -> str:
@@ -550,10 +550,11 @@ def _waiting_on_github(job: Job, what: str, pr: int, head: str, route: Mapping[s
     bots = destination.approval_bots(job) if wait == on_github.REVIEW else ()
     note = on_github.wait_note(wait, job.outside.repo, pr, head, since, bots)
     if pr != job.data["pr"]:
-        waiting = {"what": what, "pulls": [note["url"]], "head": head, on_github.KEY: note, approval_route.KEY: route}
+        into = "検証環境のブランチへ入り、ndf run が続きを流す"
+        waiting = {"what": what, "pulls": [note["url"]], "head": head, "into": into, on_github.KEY: note, approval_route.KEY: route}
         target = {**gate_brief.pull_target(note["url"], "", head), "title": f"PR #{pr}（検証環境のブランチへの PR）"}
-        background = f"{_issue_named(job)}の変更を、本番の前に検証環境で確かめるために入れる"
-        return Waiting(gate_brief.briefed(waiting, target, background, "検証環境のブランチへ入り、ndf run が続きを流す"))
+        landing = gate_brief.Landing(_issue_named(job), "検証環境のブランチへの PR", "本番の前に検証環境で確かめるために")
+        return Waiting(gate_brief.merge_briefed(waiting, target, landing, job.data, []))
     found = _merge_waiting(job, what, head, destination.verify_targets(job), route).approval
     return Waiting({**found, on_github.KEY: note})
 

@@ -13,10 +13,12 @@ from typing import Any
 
 import git_sandbox
 import pytest
+from ask_forms import assert_headed
 from git_sandbox import sh
 from phase_world import NOW, SCOPE_403, Hub, World
 
 from ndf.core import approval_route, places
+from ndf.domains.ask import brief
 from ndf.domains.ask import cli as ask_cli
 from ndf.domains.project import cli
 from ndf.domains.project import phase_facts as pf
@@ -371,6 +373,12 @@ def test_phase_returns_a_question_which_ask_accepts_and_stops_nothing(
     item = _phase(capsys, last_result)
     question = item["question"]
     assert (item["verdict"], item["recommended"]["value"]) == (verdict, "initial")
+    assert_headed(
+        brief.headed({**question, "evidence": []}),
+        "リポジトリの段階で決める",
+        "今の設定のまま進める",
+        "このリポジトリの段階を、どれにするか",
+    )
     assert {w["value"] for w in question["setting"]["writes"]} == {"initial", "early", "production"}
     initial = next(o for o in question["options"] if "initial" in o["label"])
     assert approval_route.said_of({"phase": "initial"}) in initial["changes"]

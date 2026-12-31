@@ -15,7 +15,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
 from ndf.adapters.git import END_OF_OPTIONS, FIXED_DIFF, Git
-from ndf.domains.ask import brief, files, intake, issue_ask, shape, window
+from ndf.domains.ask import brief, files, intake, issue_ask, shape, summary, window
 from ndf.domains.run import gate_brief, issue_admission, issue_check
 from ndf.domains.run.issue_admission import as_literal
 
@@ -109,7 +109,9 @@ def _guard_question(desk: issue_admission.Desk, number: int, change: Change, pul
     return {
         "source": issue_ask.SOURCE,
         "question": f"Issue {name} の変更は、守りのファイル（CI・権限・NDF とエージェントの設定）に触れています。マージしてよいですか",
-        "blocked": f"承認するまで、{name} の変更はマージされない",
+        summary.PREMISE: "この変更は、チームのメンバーが書いた文を、あなたの承認を待たずに取り入れて作った。守りに触れる変更だけは、あなたが決める",
+        summary.PROBLEM: f"承認するまで、{name} の変更はマージされない",
+        summary.TO_DECIDE: "守りのファイルの差分を、書かれた内容のままマージしてよいか。承認すると、止まった所から続き、マージする",
         "findings": facts,
         "evidence": [{**evidence, "clipped": len(text) > _SHOWN}],
         "options": [
@@ -122,7 +124,6 @@ def _guard_question(desk: issue_admission.Desk, number: int, change: Change, pul
         },
         brief.ASKS_FOR: "approval",
         brief.TARGET: gate_brief.pull_target(pull.url, as_literal(pull.title), pull.head),
-        brief.BACKGROUND: "この変更は、チームのメンバーが書いた文を、あなたの承認を待たずに取り入れて作った。守りに触れる変更だけは、あなたが決める",
         brief.HAPPENS_NEXT: "ndf run が止まった所から続き、マージする",
         issue_ask.GUARD: {"number": number, "content": change.digest, issue_ask.FACTS: facts},
     }

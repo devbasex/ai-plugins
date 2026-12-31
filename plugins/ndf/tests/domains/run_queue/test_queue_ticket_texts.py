@@ -125,7 +125,7 @@ def test_状態の理由と要約とリンクは管理先の書き方で書き_�
 
 @KINDS
 @pytest.mark.parametrize(
-    ("condition", "asks", "blocked"),
+    ("condition", "asks", "problem"),
     [
         ("decide: 設計の承認: https://github.com/o/r/pull/70", "の設計を承認するか", "承認するまで {} は作り始めない"),
         ("decide: 要求の承認", "の要求を承認するか", "承認するまで {} は作り始めない"),
@@ -139,12 +139,12 @@ def test_決めることの質問は組み立てる文だけを管理先の書�
     mark: str,
     condition: str,
     asks: str,
-    blocked: str,
+    problem: str,
 ) -> None:
     _declare(main, kind)
     got = decisions.decision_question(str(main), 12, LINK, condition, decisions.Facts("検索", "## なぜ\n\n今の #12 が遅い\n"))
     assert got["question"] == f"{mark}12『検索』{asks}"
-    assert got["blocked"] == blocked.format(f"{mark}12")
+    assert got["problem"] == problem.format(f"{mark}12")
     assert got["links"][0]["title"] == f"Issue {mark}12"
     assert (got["decide"]["issue"], got["decide"]["condition"], got["evidence"][0]["excerpt"]) == (12, condition, condition)
     if "色" in condition:

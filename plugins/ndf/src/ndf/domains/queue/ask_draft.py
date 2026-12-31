@@ -24,7 +24,7 @@ from ndf.adapters import github
 from ndf.contracts import limits, result
 from ndf.core import places
 from ndf.domains.ask import files, forwarding, intake, shape, store
-from ndf.domains.ask.summary import MATERIALS, TARGET
+from ndf.domains.ask.summary import BACKGROUND, BLOCKED, HAPPENS_NEXT, MATERIALS, PREMISE, TARGET, is_headed
 from ndf.domains.hooks import queue_watch
 from ndf.domains.queue import ask_facts, ask_overlap, decisions, history
 from ndf.domains.queue.ask_overlap import REPLACES
@@ -132,9 +132,9 @@ def _keep_usage(desk: Desk, spent: Spend, error: Optional[str] = None) -> None:
 
 
 def with_script_fields(question: Mapping[str, Any], answer: Mapping[str, Any]) -> dict[str, Any]:
-    """AI の回答に、質問から決まる項目を埋めた、人へ出す形。対象・資料・頼んでいることは `intake.completed` が補う。"""
+    """AI の回答に、質問から決まる項目を埋めた、人へ出す形。対象・資料・頼んでいることと、依頼の 6 見出しの欄は `intake.completed` が補う。"""
     return {
-        **{k: question[k] for k in ("source", "question", "blocked", "happens_next")},
+        **{k: question[k] for k in ("source", "question", BLOCKED, HAPPENS_NEXT) if k in question},
         **answer,
     }
 
@@ -176,6 +176,8 @@ def _previous(desk: Desk) -> str:
     if earlier is None:
         return "（無い）"
     kept = {k: earlier[k] for k in contracts.load_schema(SCHEMA)["required"] if k in earlier}
+    if is_headed(earlier):  # AI は `background` に書き、人へ出すときに `premise` へ移している
+        kept[BACKGROUND] = earlier[PREMISE]
     changed = "\n".join(f"- {line}" for line in ask_overlap.basis_changes(earlier, question))
     return f"変わったもの:\n{changed}\n\n前の資料:\n{json.dumps(kept, ensure_ascii=False)}"
 

@@ -18,7 +18,7 @@ HUMAN_ONLY = "遊んで確かめる回答は人だけが記録する。AI の中
 
 
 def open_question(main: Path, form: Mapping[str, Any], issue: int, title: str, url: str) -> dict[str, Any]:
-    """工程の定義の質問 `form`（背景とすぐ起きることを持つ）に、対象（動かした時刻をバージョンにする）と、遊ぶ所のリンクと根拠（Issue）を付けて残す。オーガナイザーの受け付けは通さず、人へ直に出す。`title` が空なら、読めなかったと書く。"""
+    """工程の定義の質問 `form`（依頼の 6 見出しの 3 つの欄とすぐ起きることを持つ）に、対象（動かした時刻をバージョンにする）と、遊ぶ所のリンクと根拠（Issue）を付けて残す。オーガナイザーの受け付けは通さず、人へ直に出す。`title` が空なら、読めなかったと書く。"""
     evidence = dict(kind="issue", ref=f"#{issue}", excerpt=title or brief.NO_TITLE, clipped=False, redacted=False)
     links = [window.preview_link(url)]
     target = dict(kind="url", place=url, title=brief.issue_named(f"#{issue}", title), version=files.now())
