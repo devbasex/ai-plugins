@@ -78,12 +78,14 @@ graph TB
 | `dependency_kinds.py` | 依存の種類と、それを書くファイル・外部サービスでの名前の対応 |
 | `dependency_pulls.py` | 担当の外部サービスの PR のうち、CI で落ちたものを選ぶ（決定 10） |
 | `dependency_world.py` | 設定・git・GitHub を読み、担当の判定と記録をつなぐ |
-| `dependency_look.py` | 時期を決め、新しい版と脆弱性を探す。子プロセスで動き、AI を呼ばない（決定 3〜5） |
+| `dependency_look.py` | 時期を決め、新しい版と脆弱性を探す。AI を呼ばない（決定 3〜5） |
 | `dependency_renovate.py`・`dependency_upstream.py`・`dependency_osv.py`・`dependency_version.py` | `dependency_look.py` の部品。順に、Renovate の CLI の導入と起動、GitHub と git から引く新しい版、脆弱性の問い合わせ、版の比べ方（#7716） |
-| `dependency_notice.py` | 受け口のワークフローの実行から、どのサブリポジトリからいつ知らせが来たかを読む（決定 3、#7777。まだ呼ばれない） |
+| `dependency_notice.py` | 受け口のワークフローの実行から、どのサブリポジトリからいつ知らせが来たかを読む（決定 3、#7777） |
 | `dependency_judge.py` | 変更の説明を集めて AI に渡し、回答を検算する（決定 6・7） |
 | `dependency_issue.py` | 使っている所と照らし、Issue を作るか書き換える。担当が替わったときの片付けも持つ（決定 8・9） |
-| `dependency_patrol.py` | 計画の周から、担当の判定・検索・判断・起票を順に呼ぶ。CI で落ちた bot の PR を計画へ渡す（決定 10） |
+| `dependency_run.py` | 1 回の確認。子プロセスで動き、担当の交替の片付け・検索・判断・記録・起票を順に行う（決定 3・8・9、#7778） |
+| `dependency_scope.py` | `ndf supervisor` が探すファイルと、人が外した依存を分ける（決定 1・2、#7778） |
+| `dependency_patrol.py` | 計画の周から、担当の判定と 1 回の確認を始め、終わった結果を計画に入れる。CI で落ちた bot の PR を計画へ渡す（決定 10） |
 | `dependency_record.py` | 担当・見た時刻・判断の記録を読み書きする |
 
 ```mermaid
@@ -94,12 +96,15 @@ graph LR
   world --> services["dependency_services"]
   world --> pulls["dependency_pulls"]
   world --> record["dependency_record"]
-  patrol --> look["dependency_look"]
-  patrol --> judge["dependency_judge"]
-  patrol --> issue["dependency_issue"]
+  patrol -->|子プロセス| run["dependency_run"]
+  run --> scope["dependency_scope"]
+  run --> look["dependency_look"]
+  run --> judge["dependency_judge"]
+  run --> issue["dependency_issue"]
+  run --> record
   look --> reno["Renovate の CLI・gh・OSV"]
   judge --> ai["ai.call_without_tools"]
-  issue --> filed["periodic_file.plan_filed"]
+  patrol --> filed["periodic_file.plan_filed"]
 ```
 
 ## データ構造
@@ -112,7 +117,9 @@ graph LR
 | `modules` | 依存（`npm/chalk` の形）→ 今の版・見た時刻・次に見る時刻・見つけた公開日時（直近 5 件） |
 | `decisions` | 依存 → 直近 5 件の判断: 版・上げるか見送るか・理由・根拠・時刻・Issue の番号・変更の説明を読んだ所。決定 11 に当たる依存では、理由と根拠を手元の状態（計画の実行フォルダ）だけに残す |
 | `waiting` | 上限を超えて次の回へ回した更新 |
-| `told` | 知らせ済みの、担当の無い種類 |
+| `told` | 知らせ済みの、担当の無い種類と依存 |
+| `searched` | 最後の検索で見た種類。新しく受け持った種類を、時刻を待たずに探すために使う |
+| `vulnerabilities_at` | 脆弱性を最後に読めた時刻 |
 
 **種類**は npm・Python・GitHub Actions・イメージ・サブリポジトリ、そのほかは Renovate の CLI が返す種類の名前とします。計画に入っているリポジトリか `queue.sub_patrols` に名前のあるリポジトリを取得元とする依存は、書き方（submodule・git の参照・Actions など）にかかわらずサブリポジトリに数えます。Dependabot の記録はディレクトリも持つので、記録に無いディレクトリの依存は、動いていない側に数えます。
 
@@ -142,7 +149,7 @@ graph LR
 
 ### 状態と設定
 
-- `ndf supervisor --status` に `dependencies` を足し、種類ごとの担当と理由、次の時期、直近の判断を出す。検索をつなぐまでは、担当が `ndf supervisor` の種類に「まだ探していない」と出し、次の時期と判断は出さない
+- `ndf supervisor --status` に `dependencies` を足し、種類ごとの担当と理由、次の時期、直近の判断を出す
 - `queue.dependencies`（既定 `true`）を `false` にすると、依存の巡回を止める
 - `queue.sub_patrols` の種類に `dependencies` を足す。書かなければ、サブリポジトリ自身の依存は見ない
 
@@ -339,7 +346,7 @@ graph LR
 | git ref | 版・上げるか見送るか・時刻・Issue の番号 | 理由・根拠の種類・引用 |
 | 手元の状態（計画の実行フォルダ） | 理由・根拠・壊れる変更のすべて | — |
 
-- 公開と数えるのは、GitHub が公開と返したリポジトリと、認証なしで読めたパッケージのレジストリだけとする。1 つの更新の材料に公開でない所が 1 つでもあれば、その更新の全体をこの扱いにする
+- 公開と数えるのは、GitHub が公開と返したリポジトリと、認証なしで読めたパッケージのレジストリと、OSV（認証なしでだれでも読める公開の脆弱性の一覧）だけとする。1 つの更新の材料に公開でない所が 1 つでもあれば、その更新の全体をこの扱いにする
 - 書き先の判定は `Publisher.exposed`、取得元の判定は `publish.is_public` を使い、書くたびに読み直す。ref への書き込みは `publish.py` のエントリポイントを通らないので、**`dependency_record.py` が ref に書く直前に、同じ判定で項目を落とす**。Issue は、本文を組むときに落とし、今の `Publisher` の検査も通す
 - `ndf supervisor --status` は手元の状態から理由を出す。ほかの PC で判断したものは「理由は判断した PC にある」と出す
 - 理由: 今の `Publisher` の検査は、非公開の参照や秘密の形の文は落とすが、要約された中身は見分けられない。この巡回は既定で動き、一度公開した中身は取り消せない
@@ -423,7 +430,7 @@ graph LR
 
 ## 設計の結果
 
-実装は 3 つの PR に分ける。(1) 担当の判定・記録・状態の表示・CI で落ちた PR、(2) 更新の検索と判断の部品（計画の周からは呼ばない）、(3) 起票と計画の周へのつなぎ込み・サブリポジトリの知らせ・担当の交替。(1) と (2) は並べて進め、(3) は両方の後に行う。(1) は実装した。検索が無い間は、期限を過ぎた種類の担当を変えず、判断の記録（`decisions`）は空のままになる。
+実装は 3 つの PR に分ける。(1) 担当の判定・記録・状態の表示・CI で落ちた PR、(2) 更新の検索と判断の部品（計画の周からは呼ばない）、(3) 起票と計画の周へのつなぎ込み・サブリポジトリの知らせ・担当の交替。(1) と (2) は並べて進め、(3) は両方の後に行う。どれも実装した（計画の周へのつなぎ込みは #7778）。
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
@@ -442,7 +449,7 @@ graph LR
 | 項目 | 内容 |
 | --- | --- |
 | App で動く Renovate の記録 | このリポジトリに実例が無い。依存の一覧の Issue と PR の形を、実装の始めに公開リポジトリの実物で確かめる |
-| 知らせの受け渡し | テンプレートどうしの受け渡しは単体テストで確かめた（#7777）。別のリポジトリから実際には送っていない。計画の周へつなぐときに、検証用のリポジトリで確かめる |
+| 知らせの受け渡し | テンプレートどうしの受け渡しは単体テストで確かめた（#7777）。別のリポジトリから実際には送っていない。計画の周へつないだ（#7778）後も、実際の受け渡しは確かめていない |
 | 7 日より新しい版しか返らない場合 | 確かめた（2026-12-30、#7716）。待つ日数を 30 日にすると、イメージの `node` は 30 日を過ぎた 1 つ前の版が返った。過ぎた版が無い依存は、新しい版に `pendingChecks` の印が付いて返るので、公開日時で外して待つ |
 | Node.js が古い PC | 確かめた PC は Node.js 24 だった。Renovate が求める版（24.22.3 以上か 26.13.1 以上）より古い PC での動きは、実装のときに確かめる |
 | AI の費用 | 1 件の判断に掛かる token を測っていない。実装の後、最初の 1 週間の `--status` の値で測る |

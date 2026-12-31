@@ -1,7 +1,7 @@
 """依存の種類（npm・Python・GitHub Actions・イメージ・サブリポジトリ）と、それを書くファイルの表（#7705）。
 
 外部サービスは種類を自分の名前（Renovate のマネージャー・Dependabot のエコシステム）で書くので、ここで 1 つの名前にそろえる。
-表に無い名前（gomod など）は、そのままを種類の名前にする。
+表に無い名前（terraform など）は、そのままを種類の名前にする。
 """
 
 from __future__ import annotations
@@ -47,9 +47,20 @@ FORMATS = (
         frozenset({"docker-compose", "docker_compose", "docker"}),
         re.compile(r"(?:^|/)(?:docker-)?compose[^/]*\.ya?ml$"),
     ),
+    # 名前の違いが無い種類。設定を足さないプロジェクトでも、ファイルがあれば受け持つ
+    Format("gomod", frozenset({"gomod"}), re.compile(r"(?:^|/)go\.mod$")),
+    Format("cargo", frozenset({"cargo"}), re.compile(r"(?:^|/)Cargo\.toml$")),
+    Format("bundler", frozenset({"bundler"}), re.compile(r"(?:^|/)Gemfile$")),
+    Format("composer", frozenset({"composer"}), re.compile(r"(?:^|/)composer\.json$")),
+    Format("maven", frozenset({"maven"}), re.compile(r"(?:^|/)pom\.xml$")),
+    Format("gradle", frozenset({"gradle"}), re.compile(r"(?:^|/)(?:build\.gradle(?:\.kts)?|libs\.versions\.toml)$")),
+    Format("nuget", frozenset({"nuget"}), re.compile(r"\.csproj$")),
     Format(SUBMODULE, frozenset({"git-submodules", "submodules", "gitsubmodule"}), re.compile(r"^\.gitmodules$")),
 )
 _KIND_OF = {name: row.kind for row in FORMATS for name in row.names} | {"go_modules": "gomod"}
+# 新しいバージョンの検索（`dependency_look`）だけが使う種類と、その担当を決める種類。ファイルのパスでは見分けられないときに使う
+SUB_REPOSITORY, IMAGE = "sub-repository", "container-image"
+_OWNED_AS = {SUB_REPOSITORY: SUBMODULE, IMAGE: DOCKER}
 # npm がインストールした依存の中のファイル
 _VENDORED = re.compile(r"(?:^|/)node_modules/")
 
@@ -85,6 +96,14 @@ def dependency_files(paths: Iterable[str]) -> tuple[File, ...]:
     """パスのうち、依存を書いたファイル。"""
     kept = [p for p in paths if not _VENDORED.search(p)]
     return tuple(File(p, row.kind, row.names) for p in kept for row in FORMATS if row.files.search(p))
+
+
+def owned_kind(kind: str, files: Iterable[str]) -> str:
+    """検索で見つけた種類 `kind` の依存の、担当を決める種類。依存を書いたファイル `files` の種類で、サブリポジトリの依存も書いたファイルで決まる。"""
+    written = dependency_files(files)
+    if written:
+        return written[0].kind
+    return _OWNED_AS[kind] if kind in _OWNED_AS else kind
 
 
 def kind_label(kind: str) -> str:

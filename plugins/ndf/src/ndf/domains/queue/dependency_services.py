@@ -23,10 +23,12 @@ from ruamel.yaml import YAML
 from ruamel.yaml.error import YAMLError
 
 from ndf.adapters.github import GitHub
+from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.github_pulls import CREATED_AT, head_in_repo, text_of
 from ndf.contracts import limits
 from ndf.domains.project.items import seq
 from ndf.domains.queue.base_rerun import SCHEDULE
+from ndf.domains.queue.base_span import Base
 from ndf.domains.queue.dependency_kinds import SUBMODULE, File, dependency_files, dependency_kind
 from ndf.domains.queue.scope import is_issue
 from ndf.domains.release.record_decide import glob_matches
@@ -131,6 +133,19 @@ def _yaml(text: str) -> Any:
         raise ValueError(str(exc)) from exc
 
 
+def read_plans(repo: Repository) -> tuple[Plan, ...]:
+    """サービスごとの設定。"""
+    return _service_plan(_DEPENDABOT_PATHS, repo, _yaml, _dependabot_plan), _service_plan(_RENOVATE_PATHS, repo, _json5, _renovate_plan)
+
+
+def dependabot_updates(repo: Repository) -> list[Mapping[str, Any]]:
+    """Dependabot の設定の `updates` の行。設定が無いか読めなければ空。"""
+    path = next((p for p in _DEPENDABOT_PATHS if p in repo.texts), None)
+    if path is None or read_plans(repo)[0].unread is not None:
+        return []
+    return list(_yaml(repo.texts[path])["updates"])
+
+
 def _service_plan(
     paths: Sequence[str], repo: Repository, parse: Callable[[str], Any], build: Callable[[str, Mapping[str, Any], Any], Plan]
 ) -> Plan:
@@ -160,12 +175,13 @@ def _dependabot_plan(path: str, found: Mapping[str, Any], files: Sequence[File])
         why = _dependabot_off(row)
         folders = [str(d) for d in (row["directories"] if "directories" in row else [row["directory"]])]
         if why is not None:
-            dropped.update({f.path: why for f in files if f.kind == kind and any(_same_folder(d, f.directory) for d in folders)})
+            dropped.update({f.path: why for f in files if f.kind == kind and any(same_folder(d, f.directory) for d in folders)})
     left, off = _after_drops(files, dropped)
     return Plan(path, frozenset(takes - off.keys()), off, frozenset(dropped))
 
 
-def _same_folder(written: str, directory: str) -> bool:
+def same_folder(written: str, directory: str) -> bool:
+    """設定に書いたディレクトリ `written`（`*` を使える）が、依存を書いたディレクトリ `directory` に当たるか。"""
     return glob_matches(written.strip("/") or "/", directory.strip("/") or "/")
 
 
@@ -361,3 +377,23 @@ SERVICES = (
 def read_activities(hub: GitHub, repo: Repository, pulls: Sequence[Mapping[str, Any]]) -> tuple[Activity, ...]:
     """サービスごとの稼働の記録。`pulls` は開いている PR（REST）。GitHub を読めなければ `GitHubError`。"""
     return tuple(s.read(hub, repo, [p for p in pulls if _is_pull_of(s, p, hub.repo)]) for s in SERVICES)
+
+
+# --- 1 回の読み取り ---
+
+
+def read_repository(base: Base) -> Repository:
+    """ベースブランチの先頭の、依存を書いたファイルと、設定の文。"""
+    listed = base.git.run("ls-tree", "-r", "-z", "--name-only", "--full-tree", base.head).split("\0")
+    paths = wanted_texts(listed)
+    found = zip(paths, base.git.blobs(*(f"{base.head}:{p}" for p in paths)) if paths else [])
+    return Repository(dependency_files(listed), {p: raw.decode("utf-8", "replace") for p, raw in found if raw is not None})
+
+
+def read_outside(hub: GitHub, repo: Repository) -> tuple[tuple[Activity, ...], Sequence[Mapping[str, Any]]]:
+    """外部サービスの稼働の記録と、開いている PR。GitHub を読めなければ、読めない理由だけを持つ記録にする（前の担当のままにする）。"""
+    try:
+        pulls = hub.pages(f"/repos/{hub.repo}/pulls", {"state": "open"})
+        return read_activities(hub, repo, pulls), pulls
+    except GitHubError as exc:
+        return (Activity("GitHub", Plan(unread=f"GitHub を読めない: {exc}")),), []

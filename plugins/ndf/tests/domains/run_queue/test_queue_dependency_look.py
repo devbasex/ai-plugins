@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import ast
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -143,7 +142,7 @@ class World:
         self.tags[f"https://github.com/{repo}"] = "".join(f"{'0' * 40}\trefs/tags/{name}\n" for name in names)
 
     def look(self, past: Past = Past({}), now: datetime = NOW, subs: tuple[str, ...] = ()) -> Look:
-        return dependency_look.look_dependencies(self.main, "HEAD", past, now, self.hub, subs)  # type: ignore[arg-type]
+        return dependency_look.look_dependencies(self.main, "HEAD", past, now, self.hub, dependency_look.Scope(subs))  # type: ignore[arg-type]
 
 
 @pytest.fixture
@@ -178,8 +177,8 @@ def test_interval_follows_release_pace(ages: list[int], days: int) -> None:
 
 def test_not_due_until_the_next_time_of_any_module() -> None:
     past = Past({"npm/a": Module("1", NOW, NOW + 2 * DAY), "npm/b": Module("1", NOW, NOW + 7 * DAY)}, NOW + 1.5 * DAY)
-    assert not dependency_look.is_due(past, NOW + 1.9 * DAY)
-    assert dependency_look.is_due(past, NOW + 2 * DAY)
+    assert dependency_look.next_look(past) == NOW + 2 * DAY  # 脆弱性は 2.5 日後
+    assert dependency_look.next_look(past._replace(vulnerabilities_at=None)) is None  # まだ最後まで探せていない
 
 
 def test_module_before_its_next_time_is_left_out_and_keeps_its_time(world: World) -> None:
@@ -475,22 +474,6 @@ def test_look_never_calls_ai(world: World, monkeypatch: pytest.MonkeyPatch) -> N
     monkeypatch.setattr(ai, "_call_usable", refuse)
     world.report = report(npm("leaf", "1.0.0", "1.1.0"))
     assert world.look().found
-
-
-def test_nothing_outside_the_parts_uses_them() -> None:
-    """検索と判断は、つなぐ Issue まで、計画の周からもほかの所からも呼ばれない。"""
-    source = Path(dependency_look.__file__).parents[2]
-    users = [path for path in source.rglob("*.py") if not path.name.startswith("dependency_") and _imports_parts(path)]
-    assert users == []
-
-
-def _imports_parts(path: Path) -> bool:
-    text = path.read_text(encoding="utf-8")
-    if "dependency_" not in text:
-        return False
-    nodes = [node for node in ast.walk(ast.parse(text)) if isinstance(node, ast.Import | ast.ImportFrom)]
-    names = [name for node in nodes for name in (getattr(node, "module", None) or "", *(alias.name for alias in node.names))]
-    return any(name.rpartition(".")[2].startswith(("dependency_look", "dependency_judge")) for name in names)
 
 
 def test_osv_answer_of_another_length_is_a_failure(monkeypatch: pytest.MonkeyPatch) -> None:

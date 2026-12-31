@@ -21,13 +21,15 @@ from ndf.adapters.github import GitHub
 from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.publish import Publisher, is_public
 from ndf.core.json_files import read_json, write_json
+from ndf.domains.queue import dependency_osv
 from ndf.domains.run import ref_notes
 
 REF = f"refs/{ref_notes.NAMESPACE}/dependencies"
 # 手元に残す理由のファイル（計画の実行フォルダの中。依存 → 判断の行）
 LOCAL = "dependency-reasons.json"
-# `sources` に書く、認証なしで読めたパッケージの取得元。ほかの値は GitHub のリポジトリの owner/repo
+# `sources` に書く、認証なしでだれでも読める所（パッケージのレジストリと OSV）。ほかの値は GitHub のリポジトリの owner/repo
 OPEN_REGISTRY = "registry"
+_OPEN_SOURCES = frozenset({OPEN_REGISTRY, dependency_osv.SOURCE})
 # 公開の ref に残してよい、判断の項目
 _OPEN = frozenset({"version", "choice", "at", "issue"})
 
@@ -37,7 +39,8 @@ class Record:
     """記録の全体。`sha` は ref が指すコミット（まだ無ければ空）。
 
     `owners` は種類 → 担当の行（`dependency_owner`）、`modules` は依存 → 見たバージョンと時刻、`decisions` は依存 → 判断の行（新しい順）、
-    `waiting` は次の回へ回した更新、`told` は人へ知らせた、担当の無い種類。`waiting` と `modules` には、バージョンと時刻だけを書く。"""
+    `waiting` は次の回へ回した更新、`told` は人へ知らせた、担当の無い種類と依存。`waiting` と `modules` には、バージョン・時刻・書き先のファイルのパス
+    だけを書く。`searched` は最後の検索で見た種類、`vulnerabilities_at` は脆弱性を最後に読めた時刻。"""
 
     sha: str = ""
     owners: dict[str, dict[str, Any]] = field(default_factory=dict)
@@ -45,6 +48,8 @@ class Record:
     decisions: dict[str, list[dict[str, Any]]] = field(default_factory=dict)
     waiting: list[dict[str, Any]] = field(default_factory=list)
     told: list[str] = field(default_factory=list)
+    searched: list[str] = field(default_factory=list)
+    vulnerabilities_at: Optional[str] = None
 
 
 def read_dependencies(main: Path) -> Record:
@@ -59,6 +64,20 @@ def read_dependencies(main: Path) -> Record:
         raise ref_notes.NoteError(f"依存の巡回の記録 {note.sha} を読み取れない: {exc}") from exc
 
 
+def with_reasons(folder: Path, record: Record) -> Record:
+    """`record` の判断のうち、ref に理由を書かなかったものへ、この PC の手元に残した理由を戻した記録。ほかの PC の判断には理由が無い。"""
+    kept = read_json(folder / LOCAL)
+    if kept is None:
+        return record
+    mine = {(name, r["version"], r["at"]): r for name, rows in kept.items() for r in rows}
+
+    def whole(name: str, row: dict[str, Any]) -> dict[str, Any]:
+        key = (name, row["version"], row["at"])
+        return {**mine[key], **row} if key in mine else row
+
+    return replace(record, decisions={n: [whole(n, r) for r in rows] for n, rows in record.decisions.items()})
+
+
 def _read_from(row: Mapping[str, Any]) -> Sequence[str]:
     """変更の説明を読んだ所。前に理由を落とした行には無い。"""
     return row["sources"] if "sources" in row else ()
@@ -67,14 +86,14 @@ def _read_from(row: Mapping[str, Any]) -> Sequence[str]:
 def read_visibilities(hub: GitHub, sources: Collection[str]) -> Optional[dict[str, str]]:
     """変更の説明を読んだ所 `sources` の公開範囲。書き先が公開でなければ、落とすものが無いので None。読めないときは空（すべて公開でないとみなす）。"""
     try:
-        return hub.visibilities({s for s in sources if s != OPEN_REGISTRY}) if Publisher(hub).exposed() else None
+        return hub.visibilities({s for s in sources if s not in _OPEN_SOURCES}) if Publisher(hub).exposed() else None
     except GitHubError:  # 公開範囲を読めないときは、落とす側へ倒す
         return {}
 
 
 def is_withheld(sources: Collection[str], seen: Optional[Mapping[str, str]]) -> bool:
     """変更の説明・理由・引用を書き先に書けないか（決定 11）。`seen` は `read_visibilities` の値。読んだ所が分からないときも書かない。"""
-    return seen is not None and not (sources and all(s == OPEN_REGISTRY or is_public(seen, s) for s in sources))
+    return seen is not None and not (sources and all(s in _OPEN_SOURCES or is_public(seen, s) for s in sources))
 
 
 def _keep_reasons(folder: Path, record: Record, closed: Mapping[str, list[dict[str, Any]]]) -> None:

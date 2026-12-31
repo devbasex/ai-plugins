@@ -29,6 +29,8 @@ SERVICE, SUPERVISOR, EXCLUDED, UNKNOWN = "service", "supervisor", "excluded", "u
 # 担当の行の項目。`OVERDUE` は稼働の記録が期限を過ぎ、上げられるバージョンがあるかを 1 回だけ探すのを待つか、`UNCOVERED` は担当のサービスが
 # 動いた記録の無いディレクトリ（`ndf supervisor` が受け持つ）
 OWNER, OVERDUE, UNCOVERED = "owner", "overdue", "uncovered"
+# 期限を過ぎて、上げられるバージョンを探し終えた時刻。同じ止まり方のまま期限がもう 1 回過ぎるまでは、探し直さない
+SEARCHED = "searched"
 _PATTERNED = {row.kind for row in FORMATS}
 
 
@@ -41,6 +43,7 @@ class _Settled(NamedTuple):
     last: Optional[datetime] = None
     overdue: bool = False
     uncovered: tuple[str, ...] = ()
+    searched: Optional[datetime] = None
 
 
 def deadline(times: Sequence[datetime]) -> datetime:
@@ -87,22 +90,40 @@ def _unchanged(before: Optional[Mapping[str, Any]], reason: str) -> _Settled:
 
 def _unoffered(names: Collection[str], offered: str) -> list[str]:
     """上げられるバージョンのある依存 `names` のうち、サービスの PR にも依存の一覧の更新の行にも名前の無いもの。"""
-    return sorted(n for n in names if not re.search(rf"(?<![\w@/.-]){re.escape(n)}(?![\w/-])", offered))
+    return sorted(n for n in names if not is_named(n, offered))
 
 
-def _silent(kind: str, activity: Activity, before: Optional[Mapping[str, Any]], names: Optional[Collection[str]]) -> _Settled:
+def is_named(name: str, text: str) -> bool:
+    """文 `text` に、依存の名前 `name` がそのまま（ほかの名前の一部でなく）あるか。"""
+    return re.search(rf"(?<![\w@/.-]){re.escape(name)}(?![\w/-])", text, re.IGNORECASE) is not None
+
+
+def _searched_at(times: Sequence[datetime], before: Optional[Mapping[str, Any]], now: datetime) -> Optional[datetime]:
+    """最後に動いた時刻 `times[0]` のまま、もう探し終えていて、期限がもう 1 回過ぎていなければ、その探し終えた時刻。"""
+    if before is None or before.get(SEARCHED) is None or before["last"] != times[0].isoformat():
+        return None
+    at = datetime.fromisoformat(before[SEARCHED])
+    return at if now <= at + (deadline(times) - times[0]) else None
+
+
+def _silent(
+    kind: str, activity: Activity, before: Optional[Mapping[str, Any]], names: Optional[Collection[str]], now: datetime
+) -> _Settled:
     """動いた記録が期限より古い種類。`names` は上げられるバージョンのある依存で、まだ探していなければ None。"""
     last, service = _beats(activity, kind)[0], activity.service
     said = f"{service} が最後に動いたのは {_day(last)} で、期限を過ぎている"
     if before is not None and before[OWNER] == SUPERVISOR:
         return _Settled(SUPERVISOR, said, service, last)
+    kept = _searched_at(_beats(activity, kind), before, now)
+    if names is None and kept is not None:
+        return _Settled(SERVICE, f"{said}が、出していない更新は無い", service, last, searched=kept)
     if names is None:
         owner = SERVICE if before is not None and before[OWNER] == SERVICE else UNKNOWN
-        return _Settled(owner, f"{said}。上げられるバージョンがあるかをまだ探していないので、止まったとは決めていない", service, last, True)
+        return _Settled(owner, f"{said}。上げられるバージョンがあるかを次の確認で探し、止まったかを決める", service, last, True)
     if left := _unoffered(names, activity.offered):
         why = f"{said}。上げられるバージョンがあるのに PR も依存の一覧の行も無いので、止まったとみなす: {'・'.join(left[:3])}"
         return _Settled(SUPERVISOR, why, service, last)
-    return _Settled(SERVICE, f"{said}が、出していない更新は無い", service, last)
+    return _Settled(SERVICE, f"{said}が、出していない更新は無い", service, last, searched=now)
 
 
 def _unheard(kind: str, found: Sequence[Activity]) -> _Settled:
@@ -128,7 +149,7 @@ def _decide_kind(
         return out
     if unread := [a.plan.unread for a in found if a.plan.unread is not None]:
         return _unchanged(before, unread[0])
-    return _silent(kind, heard[0], before, names) if heard else _unheard(kind, found)
+    return _silent(kind, heard[0], before, names, now) if heard else _unheard(kind, found)
 
 
 def _kinds_to_decide(files: Sequence[File], found: Sequence[Activity]) -> list[str]:
@@ -160,5 +181,6 @@ def owners_of(
             "last": None if got.last is None else got.last.isoformat(),
             OVERDUE: got.overdue,
             UNCOVERED: list(got.uncovered),
+            SEARCHED: None if got.searched is None else got.searched.isoformat(),
         }
     return rows

@@ -15,7 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -44,16 +44,18 @@ class Unreadable(Exception):
     """依存の一覧を読めなかった。`str(e)` が理由。「更新なし」ではない。"""
 
 
-def lookup(git: Git, commit: str, wait_days: int, root: Path, now: datetime) -> list[dict[str, Any]]:
+def lookup(git: Git, commit: str, wait_days: int, root: Path, now: datetime, left_out: Collection[str] = ()) -> list[dict[str, Any]]:
     """コミット `commit` のファイルから、依存ごとの今のバージョンと新しいバージョンを返す。読めなければ `Unreadable`。
 
     行は CLI の `deps` の 1 件に、`manager`・`packageFile` と、ファイルの `registryUrls`（`fileRegistryUrls`）・`extractedConstraints` を
-    足したもの。CLI は `root` に置く。公開から `wait_days` 日を過ぎた最も新しいバージョンを選ばせる。"""
+    足したもの。CLI は `root` に置く。公開から `wait_days` 日を過ぎた最も新しいバージョンを選ばせる。`left_out` のファイルは CLI に見せない。"""
     command = _ready_cli(root, now)
     with tempfile.TemporaryDirectory(prefix="ndf-dependency-") as made:
         room = Path(made)
         tree, report = room / "tree", room / "report.json"
         copy_files(git, commit, tree)
+        for path in left_out:
+            (tree / path).unlink(missing_ok=True)
         argv = [str(command), "--platform=local", "--dry-run=lookup", "--onboarding=false", "--require-config=optional"]
         env = {**cli_env(os.environ, room), "RENOVATE_FORCE": json.dumps(_forced(wait_days)), "RENOVATE_BASE_DIR": str(room / "base")}
         run_tool([*argv, "--report-type=file", f"--report-path={report}"], tree, env)

@@ -6,7 +6,7 @@
 | 上げるか見送るか・理由・壊れる変更 | AI |
 
 上げるのが既定で、根拠を確かめられない見送りは「上げる」に直す。資料は外の人が書いた文なので、AI が騙されても、返せるのは決まった形の回答だけに
-する。結果（`Judged`）を返り値で返すだけで、記録への書き込み・起票・計画への追加はしない。まだどこからも呼ばれない（つなぐのは #7705 の残りの Issue）。
+する。結果（`Judged`）を返り値で返すだけで、記録への書き込み・起票・計画への追加は、呼ぶ側（`dependency_run`）が行う。
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ from ndf.adapters.git_parse import repo_of_url
 from ndf.adapters.github import GitHub, GitHubError
 from ndf.contracts import limits
 from ndf.core.worker import Source, quote_source
+from ndf.domains.queue import dependency_osv
 from ndf.domains.queue.dependency_look import Found
 from ndf.domains.queue.dependency_upstream import read_notes
 from ndf.domains.queue.dependency_version import Numbered, read_numbered
@@ -128,7 +129,13 @@ def _upgrade_prompt(found: Found, environment: Mapping[str, str], materials: Seq
 
 def gather(found: Found, version: str, hub: GitHub) -> list[Source]:
     """新しいバージョンの変更の説明と、新しいバージョンの既知の脆弱性。`author` は読んだ所。1 件ごとに上限の字数で切る。無ければ空。"""
-    texts = [("新しいバージョンの既知の脆弱性", "OSV", "\n".join(f"{row.id}: {row.summary}" for row in found.new_vulnerabilities))]
+    texts = [
+        (
+            "新しいバージョンの既知の脆弱性",
+            dependency_osv.SOURCE,
+            "\n".join(f"{row.id}: {row.summary}" for row in found.new_vulnerabilities),
+        )
+    ]
     slug = repo_of_url(found.source) if found.source else None
     if slug:
         texts.insert(0, ("変更の説明", slug, _notes_between(found, version, hub.of_repo(slug))))

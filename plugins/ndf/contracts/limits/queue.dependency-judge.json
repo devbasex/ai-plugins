@@ -1,8 +1,11 @@
 {
-  "summary": "新しいバージョンへ上げるか見送るかの判断（#7716）。seconds は AI の 1 回の呼び出しの上限、max_chars は渡す材料 1 件の文字数の上限",
+  "summary": "新しいバージョンへ上げるか見送るかの判断（#7716）。seconds は AI の 1 回の呼び出しの上限、max_chars は渡す材料 1 件の文字数の上限、count は 1 回の確認で判断する件数の上限（脆弱性の直しは数えない）、attempts は同じバージョンの判断が決まらないときにやり直す回数の上限（#7778）",
   "seconds": 300,
   "max_chars": 20000,
+  "count": 6,
+  "attempts": 3,
   "read_by": [
-    "ndf.domains.queue.dependency_judge"
+    "ndf.domains.queue.dependency_judge",
+    "ndf.domains.queue.dependency_run"
   ]
 }
