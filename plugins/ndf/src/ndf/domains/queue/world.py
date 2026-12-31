@@ -50,7 +50,7 @@ from ndf.domains.ask import other_target, play, verify, window
 from ndf.domains.queue import (
     person_holds,
     admission_rows, admission_world, approval_world,
-    account_state, arrival_world, ask_overlap, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, connection_world, debt_first, debt_run, debt_world, decisions, dependency_world, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
+    account_state, arrival_world, ask_overlap, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, connection_world, debt_run, debt_world, decisions, dependency_world, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
     judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
@@ -59,7 +59,7 @@ from ndf.domains.queue.priority import RANK, rank_of
 from ndf.domains.queue.scope import JUDGE_KEYS, assignee_of, is_issue, scope_of, tells_out_of_scope
 from ndf.domains.queue.shape import (
     APPROVE_OPTION, REJECT_OPTION, ANSWERS, APPROVALS, CUT_OFF, ESCALATED, FACTS, FINISHED, HOLDS, NEWER_VERSION, NOT_ADMITTED, ORDER, DEBTS, STOPPING_BUGS, RELEASE_ANSWER, RELEASE_ASK, RELEASE_HELD,
-    RELEASE_RUN, RELEASE_STOP, REPEATED, STOCKTAKE_AT, STOCKTAKE_PENDING, UNBLOCK, VERIFYING, VERSIONED, WAITS, verify_filed,
+    RELEASE_RUN, RELEASE_STOP, REPEATED, STOCKTAKE_AT, STOCKTAKE_PENDING, UNBLOCK, VERIFYING, VERSIONED, WAITS,
 )  # fmt: skip
 from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
@@ -627,17 +627,12 @@ class World(
         検証困難から切り出した Issue（`ndf: watch`）は `ndf run` で流さないので、棚卸しの周でも、実行の記録と一緒に材料から除く（#6890）。"""
         hub, issues = self._hub(main), self._issues(main)
         folder = self._run_folder(main)
-        everything = self._open_rows(main, issues)
-        watched = {f"#{r['number']}" for r in everything if verify_results.is_watch(r)}
-        listed = [r for r in everything if not verify_results.is_watch(r)]
-        rows = [r for r in report.progress_rows(folder) if r["name"] not in watched]
+        listed, rows = verify_results.without_watch(self._open_rows(main, issues), report.progress_rows(folder))
         faults = run_progress.confirmed_faults(rows, stops.read(folder))
         stocktake = _stocktake_due(entry)
         opened, held, verifying, foreign = judge_materials.sorted_issues(entry, listed, rows, stocktake)
-        merged: list[dict[str, Any]] = []
-        if entry["last"] is not None:
-            found = base_span.pulls_merged_after(hub, self._base(main).branch, entry["last"]["at"])
-            merged = [{"number": p["number"], "title": p["title"], "body": judge_materials.head(p["body"])} for p in found]
+        last = entry["last"]
+        merged = [] if last is None else base_span.merged_material(hub, self._base(main).branch, last["at"])
         materials = {
             "repo": hub.repo,
             "rules": self.rules(main),
@@ -655,11 +650,7 @@ class World(
             "downstream": pairs.with_releases(_read_or_error(lambda: self.downstream(main)), entry),
             judge_needs.UNRELEASED: _read_or_error(lambda: self.release_scope(main)),
             "foreign": foreign,
-            # キューの確かめの Issue と、通常の Issue との並びのかたより（目安 3 : 2。先頭の組の後ろで測る。`queue_order.mix`。#6624・#7254）
-            "queue_mix": {
-                "verify_issues": sorted(verify_filed(entry)),
-                **queue_order.mix(debt_first.split_queue(entry)[1] if "queue" in entry else [], verify_filed(entry)),
-            },
+            "queue_mix": queue_order.mix_material(entry),
             # 残る `check:` の行を確かめる予定: 入っている確かめの Issue か、次に集め直す時刻（#7188）
             "check_waits": verify_plan.check_waits(entry),
             # `human:` の行を `check:` に直す先の環境（#6488）
