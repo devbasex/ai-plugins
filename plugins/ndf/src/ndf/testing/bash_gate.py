@@ -59,15 +59,7 @@ def decide(payload: Mapping[str, Any], ndf_bin: str, environ: Mapping[str, str] 
         return None
     cwd = Path(str(payload.get("cwd") or Path.cwd()))
     try:
-        limits.load_limits(cwd)  # 壊れた設定では `ndf test-slot run` がテストを流さないので、包まない
-        suites, scope, scripts = declared.load_suites(cwd), limits.load_scoped(cwd), declared.composer_scripts(cwd)
-        folders = declared.folder_check(cwd)
-
-        def kind_of(text: str) -> str | None:
-            return weight.classify(text, suites, scoped=scope, scripts=scripts, folders=folders) or limits.lint_kind(text, cwd)
-
-        kind = kind_of(command)
-        before = [] if kind is None or _is_declared(command, cwd) else weight.commands_before(command, lambda text: bool(kind_of(text)))
+        kind, before = _weigh(command, cwd)
     except limits.SlotConfigError:  # noqa: NDF401 利用者の入力: 誤った設定では包まずに流す（スロットが壊れていてもテストを止めない）
         return None
     if kind is None:
@@ -77,10 +69,30 @@ def decide(payload: Mapping[str, Any], ndf_bin: str, environ: Mapping[str, str] 
         return _output({"permissionDecision": "deny", "permissionDecisionReason": CI_ONLY_REASON})
     if before:
         return _output({"permissionDecision": "deny", "permissionDecisionReason": SPLIT_REASON.format(before=shlex.join(before[0]))})
+    return _output({"permissionDecision": "allow", "updatedInput": _wrapped_input(tool_input, command, ndf_bin)})
+
+
+def _weigh(command: str, cwd: Path) -> tuple[str | None, list[list[str]]]:
+    """`command` の重さの種類（スロットを待たせないなら None）と、重いコマンドの前に並ぶ別のコマンド。設定が誤っていれば `SlotConfigError`。"""
+    limits.load_limits(cwd)  # 壊れた設定では `ndf test-slot run` がテストを流さないので、包まない
+    suites, scope, scripts = declared.load_suites(cwd), limits.load_scoped(cwd), declared.composer_scripts(cwd)
+    folders = declared.folder_check(cwd)
+
+    def kind_of(text: str) -> str | None:
+        return weight.classify(text, suites, scoped=scope, scripts=scripts, folders=folders) or limits.lint_kind(text, cwd)
+
+    kind = kind_of(command)
+    if kind is None or _is_declared(command, cwd):
+        return kind, []
+    return kind, weight.commands_before(command, lambda text: bool(kind_of(text)))
+
+
+def _wrapped_input(tool_input: Mapping[str, Any], command: str, ndf_bin: str) -> dict[str, Any]:
+    """`command` を `ndf test-slot run` に包み、時間の上限を延ばした Bash の入力。"""
     wrapped = f"{shlex.quote(ndf_bin)} {WRAPPED} -- {shlex.quote(command)}"
     timeout = tool_input.get("timeout")
     longest = max(timeout, BASH_TIMEOUT_MS) if isinstance(timeout, int) else BASH_TIMEOUT_MS
-    return _output({"permissionDecision": "allow", "updatedInput": {**tool_input, "command": wrapped, "timeout": longest}})
+    return {**tool_input, "command": wrapped, "timeout": longest}
 
 
 def _is_declared(command: str, cwd: Path) -> bool:
