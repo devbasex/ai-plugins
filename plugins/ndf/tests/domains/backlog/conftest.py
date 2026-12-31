@@ -74,8 +74,9 @@ class FakeHub:
         # 作成したときのバージョンの時刻は、Issue の作成の時刻と同じ
         edits = [{"editedAt": made if k == 0 else f"2026-10-02T00:{k:02d}:00Z", "deletedAt": None, "editor": _who(by), "diff": text}
                  for k, (by, text) in enumerate(self.versions.get(n, []))][::-1]  # fmt: skip
-        return {"createdAt": made, "title": i["title"], "body": i["body"], "lastEditedAt": edits[0]["editedAt"] if edits else None,
-                "author": _who(self.authors.get(n, ME)), "titles": {"pageInfo": end, "nodes": []}, "edits": {"pageInfo": end, "nodes": edits}}  # fmt: skip
+        return {"createdAt": made, "updatedAt": i["updated"], "title": i["title"], "body": i["body"],
+                "lastEditedAt": edits[0]["editedAt"] if edits else None, "author": _who(self.authors.get(n, ME)),
+                "titles": {"pageInfo": end, "nodes": []}, "edits": {"pageInfo": end, "nodes": edits}}  # fmt: skip
 
     def _node(self, n: int) -> dict[str, Any] | None:
         i = self.issues.get(n)
