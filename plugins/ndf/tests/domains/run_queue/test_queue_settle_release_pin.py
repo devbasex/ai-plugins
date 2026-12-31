@@ -71,3 +71,38 @@ def test_版上げの_PR_を作らないリポジトリでは出さずに理由�
     entry, errors = _settle({"answer": answer(release="patch"), "rules": _rules(release_pr=False)}, [])
     assert errors == ["このリポジトリの設定は版上げの PR を作らないので、patch の版上げを起動しない"]
     assert (entry["release"], entry["release_ask"], entry["release_answer"]) == (None, None, None)
+
+
+# 次の 4 つは、`settle_release_answer` を分ける前の出力をそのまま期待値にした（#7811）
+
+
+def test_変更要求の直しを待つ間は回答でも出さず_要望の回答にだけ理由を残す() -> None:
+    fix = {"issue": 12, "text": "色", shape.FILED: 900}
+    stop = {"until": None, "evidence": "直しを待つ", shape.FIXES: [fix]}
+    judged = {"answer": answer(release="patch", release_answered=True)}
+    for wishes in ([], [{"text": "12.2.1 で出す"}]):
+        entry, errors = _settle(judged, wishes, release_stop=stop)
+        assert (entry["release"], entry["release_stop"], len(errors)) == (None, stop, len(wishes))
+
+
+def test_版上げの_PR_を作らないリポジトリでは承認の求めも受け取らない() -> None:
+    judged = {"answer": answer(release=None, release_approval=True), "rules": _rules(release_pr=False)}
+    entry, errors = _settle(judged, [{"text": "承認してから出す"}])
+    assert errors == ["このリポジトリの設定は版上げの PR を作らないので、版上げの承認の求めは受け取らない"]
+    assert entry["release"] is None
+
+
+@pytest.mark.parametrize("wishes", [[], [{"text": "対処した"}]])
+def test_失敗した版上げは要望の対処済みの回答でだけ計画から外す(wishes: list[dict[str, Any]]) -> None:
+    failed = shape.release_row("patch", shape.FAILED, "落ちた")
+    entry, _errors = _settle({"answer": answer(release_resolved=True)}, wishes, release_run=failed)
+    assert entry["release_run"] == (None if wishes else failed)
+
+
+@pytest.mark.parametrize("wishes", [[], [{"text": "まだ出さない"}]])
+def test_承認した版上げの続きを待つ間は_まだ出さないという要望だけを受け取る(wishes: list[dict[str, Any]]) -> None:
+    approved = shape.release_row("minor", shape.APPROVED)
+    judged = {"answer": answer(release=None, release_answered=True)}
+    entry, _errors = _settle(judged, wishes, release="minor", release_answer="minor", release_run=approved)
+    kept = (entry["release"], entry["release_run"], entry["release_answer"], entry["release_stop"] is not None)
+    assert kept == ((None, None, None, True) if wishes else ("minor", approved, "minor", False))

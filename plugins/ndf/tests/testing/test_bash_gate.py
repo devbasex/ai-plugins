@@ -306,3 +306,30 @@ def test_slot_is_given_back_when_the_wrapper_process_is_killed(project, tmp_path
 
     with _whole_test_held(project) as held:
         assert held.index is not None
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [{"tool_name": "Read"}, {"tool_input": None}, {"tool_input": "fakerun ."}, {"tool_input": {}}, {"tool_input": {"command": 1}}],
+)
+def test_a_payload_without_a_bash_command_passes(project, ndf_bin, changed):
+    # 現状固定（#7811）
+    assert bash_gate.decide({**_payload(project, "fakerun ."), **changed}, str(ndf_bin), environ={}) is None
+
+
+@pytest.mark.parametrize(
+    ("given", "want"),
+    [({}, bash_gate.BASH_TIMEOUT_MS), ({"timeout": "長く"}, bash_gate.BASH_TIMEOUT_MS), ({"timeout": 700000}, 700000)],
+)
+def test_the_wrapped_command_keeps_only_a_longer_timeout(project, ndf_bin, given, want):
+    # 現状固定（#7811）
+    decided = bash_gate.decide(_payload(project, "fakerun .", **given), str(ndf_bin), environ={})
+    assert decided is not None and decided["hookSpecificOutput"]["updatedInput"]["timeout"] == want
+
+
+def test_the_whole_test_on_ci_only_is_refused_before_being_split(project, ndf_bin):
+    # 現状固定（#7811）: 分けて打っても流せないので、CI だけで流すことを先に伝える
+    suites = [{"name": "fake", "runner": "fakerun", "command": "fakerun ."}]
+    (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites, "ci": {"only": True}}}))
+    decided = bash_gate.decide(_payload(project, "git status && fakerun"), str(ndf_bin), environ={})
+    assert decided is not None and decided["hookSpecificOutput"]["permissionDecisionReason"] == bash_gate.CI_ONLY_REASON
