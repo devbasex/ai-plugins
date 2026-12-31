@@ -1,4 +1,4 @@
-"""リポジトリの識別子。モデルと effort の実験の記録（`model_choice`）と集計が、行を対象のリポジトリへ結び付けるのに使う。"""
+"""リポジトリの識別子。`ndf models report` の集計が、使用量ログの行を対象のリポジトリへ結び付けるのに使う。"""
 
 from __future__ import annotations
 

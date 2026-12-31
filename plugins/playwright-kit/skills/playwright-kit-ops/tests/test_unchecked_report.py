@@ -53,7 +53,13 @@ def page(request):
     page.on = on
     page.respond = lambda **response: handlers["response"](SimpleNamespace(**response))
     page.is_closed.return_value = False
-    page.evaluate.return_value = {{"lcp": 1000, "cls": 0, "ttfb": 100, "longest_task": 0}}
+    page.evaluate.return_value = {{
+        "lcp": 1000,
+        "cls": 0,
+        "ttfb": 100,
+        "longest_task": 0,
+        "supported": ["largest-contentful-paint", "layout-shift", "navigation", "longtask"],
+    }}
     return page
 """
 
@@ -107,8 +113,8 @@ def test_failed_measurement_and_closed_page_are_reported_as_unchecked(run):
         def test_raises(page):
             page.evaluate.side_effect = RuntimeError("context\\ndestroyed")
 
-        def test_empty(page):
-            page.evaluate.return_value = {}
+        def test_unsupported(page):
+            page.evaluate.return_value["supported"] = ["largest-contentful-paint", "navigation"]
 
         def test_closed(page):
             page.is_closed.return_value = True
@@ -123,7 +129,7 @@ def test_failed_measurement_and_closed_page_are_reported_as_unchecked(run):
     result.assert_outcomes(passed=4)
     assert result.ret == 0
     _assert_unchecked(result, report, "test_raises", "Web Vitals", "context destroyed")
-    _assert_unchecked(result, report, "test_empty", "Web Vitals", "指標を 1 つも取れなかった")
+    _assert_unchecked(result, report, "test_unsupported", "Web Vitals", "cls, longest_task_ms")
     _assert_unchecked(result, report, "test_closed", "Web Vitals", "閉じていた")
     _assert_unchecked(result, report, "test_closed", "アクセシビリティ", "閉じていた")
     assert _reported(report, "test_checked") == ""
@@ -206,7 +212,7 @@ def test_violation_and_poor_metric_still_fail(run):
 
         @pytest.mark.page_role("lp")
         def test_poor(page):
-            page.evaluate.return_value = {"lcp": 9000}
+            page.evaluate.return_value["lcp"] = 9000
         """,
         axe_violations=[{"id": "image-alt", "impact": "critical"}],
         accessibility={"auto_roles": ["form"]},

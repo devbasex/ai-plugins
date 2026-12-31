@@ -8735,7 +8735,7 @@
     {
       "term": "起動の設定",
       "context": "ndf-agent-cli",
-      "meaning": "NDF が AI を起動するときの、リポジトリごとの指定を持つ .ndf/launch.json。工程ごとの MCP と Tool の指定、安全装置を外すランタイム、起動の実験の指定を持つ",
+      "meaning": "NDF が AI を起動するときの、リポジトリごとの指定を持つ .ndf/launch.json。工程ごとの MCP と Tool の指定、安全装置を外すランタイムの指定を持つ",
       "source": "plugins/ndf/skills/external-ai/references/cli-codex.md"
     },
     {
@@ -8745,36 +8745,9 @@
       "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-permissions-and-approval.md"
     },
     {
-      "term": "起動の選択肢",
-      "context": "ndf-agent-cli",
-      "meaning": "工程とランタイムごとに設定する、起動で選べるモデルと effort の組の並び。先頭が基準の組",
-      "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-model-experiment.md"
-    },
-    {
-      "term": "実験の試行",
-      "context": "ndf-agent-cli",
-      "meaning": "起動の組を 1 つ割り付け、効果指標を 1 つ記録する作業のまとまり",
-      "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-model-experiment.md",
-      "deprecated": [
-        "実験の単位"
-      ]
-    },
-    {
-      "term": "効果指標",
-      "context": "ndf-agent-cli",
-      "meaning": "実験の試行の成果の良さを 0〜1 で表す値",
-      "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-model-experiment.md"
-    },
-    {
-      "term": "出現率",
-      "context": "ndf-agent-cli",
-      "meaning": "実験の割り付けで、組が選ばれる確率",
-      "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-launch-model-experiment.md"
-    },
-    {
       "term": "値の出所",
       "context": "ndf-agent-cli",
-      "meaning": "起動のモデルか effort を決めた元（引数・環境変数・実験の割り付け・指定なし）",
+      "meaning": "起動のモデルか effort を決めた元（引数・環境変数・工程の基準の組・指定なし）",
       "source": "plugins/ndf/skills/quality-gates/references/definition-of-done.md"
     },
     {

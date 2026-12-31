@@ -14,7 +14,7 @@ from pathlib import Path
 import pytest
 
 from ndf import cli
-from ndf.adapters import model_choice as mc
+from ndf.adapters import repo_ident
 from ndf.contracts import internal
 from ndf.domains.records import jsonl, usage
 from ndf.domains.records import models_cli as mo
@@ -143,7 +143,7 @@ def test_launches_are_broken_down_by_mode_and_filtered_by_stage():
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch) -> Path:
-    monkeypatch.setattr(mc.repo_ident, "repo_key", lambda root: os.path.realpath(root))
+    monkeypatch.setattr(repo_ident, "repo_key", lambda root: os.path.realpath(root))
     monkeypatch.delenv("NDF_USAGE_DIR", raising=False)
     root = tmp_path / "repo"
     (root / ".git").mkdir(parents=True)

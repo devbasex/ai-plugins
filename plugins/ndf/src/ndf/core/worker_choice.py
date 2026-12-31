@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 from collections.abc import Callable, Mapping
-from pathlib import Path
 from typing import Any, Optional, Protocol
 
 from ndf import identity
@@ -35,14 +34,13 @@ class Request(Protocol):
     """値を選ぶ手がかりを持つ worker の作業（`worker.Handoff`）。"""
 
     kind: str
-    cwd: Path
     mode: Optional[str]
     retry: Optional[str]
 
 
 def choose_values(h: Request) -> claude_choice.ChoiceRun:
     """会話の最初に値を選ぶ。値と設定の誤りは選ぶ処理の `InternalError`（precondition）をそのまま送る（起動しない）。"""
-    return claude_choice.ChoiceRun(claude_choice.pick_values("worker", h.kind, cwd=h.cwd, mode=h.mode, retry=h.retry))
+    return claude_choice.ChoiceRun(claude_choice.pick_values("worker", h.kind, mode=h.mode, retry=h.retry))
 
 
 def conversation_env(kind: str, wd: worker_paths.WorkDir, run: claude_choice.ChoiceRun) -> dict[str, Optional[str]]:
