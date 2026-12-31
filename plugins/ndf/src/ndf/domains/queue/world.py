@@ -68,6 +68,7 @@ from ndf.domains.run import (
     children, debt, destination, flow, halt, leftover, lock, need_reason, on_github, order, outcome, queue_slot,
     report, skill_files, start_conditions, stop, stops, strays, talk_form_decide, tmp_sweep, trackers, upgrade,
 )  # fmt: skip
+from ndf.domains.run.issue_history import Histories
 from ndf.domains.run.issues import GitHubIssues
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
@@ -201,6 +202,7 @@ class World(
         self._built: defaultdict[str, arrival_world.Kept] = defaultdict(arrival_world.Kept)
         # Issue ごとの、題と本文を照らした結果（`admission_world`。#7597）
         self._contents: dict[tuple[str, int], admission_world.Look] = {}
+        self._histories: Histories = {}  # 読んだ編集の履歴の覚え（#7856）
         self._tidy = tidy_world.Tidier()  # 作業場所とコンテナの片付けの間隔（#6751）
 
     def _git(self, main: str) -> git.Git:
@@ -211,7 +213,7 @@ class World(
 
     def _issues(self, main: str) -> trackers.Tracker:
         """リポジトリの Issue の管理先のアダプター（GitHub Issues か Redmine。#6347）。"""
-        return trackers.open_tracker(Path(main), lambda: self._hub(main))
+        return trackers.open_tracker(Path(main), lambda: self._hub(main), histories=self._histories)
 
     def repo_name(self, main: str) -> str:
         """リポジトリの名前（`owner/repo`）。"""

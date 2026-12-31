@@ -134,6 +134,32 @@ def test_短い_ID_で直しても_ID_は変わらず_1_回読むだけで全文
     assert contracts.schema_errors(shown["items"][0], shape.SCHEMA) == []
 
 
+def _listed(capsys: pytest.CaptureFixture[str]) -> dict[str, dict[str, Any]]:
+    """`ndf ask list` が返す質問（ID ごと）。どれもコントラクトの形に合う。"""
+    items = _run(capsys, "list")["items"]
+    for item in items:
+        assert contracts.schema_errors(item, shape.SCHEMA) == []
+    return {item["id"]: item for item in items}
+
+
+@pytest.mark.parametrize("given", [CHOICE, REQUEST], ids=["質問", "検証リクエスト"])
+def test_一覧は_直した質問にだけ_時刻と理由と直した項目を古い順に付ける(
+    repo: Path, capsys: pytest.CaptureFixture[str], given: dict[str, Any]
+) -> None:
+    ident, untouched = _open(capsys, given), _open(capsys, APPROVAL)
+    before = _listed(capsys)
+    _revise(capsys, ident, "用語の説明が足りないため", premise="負荷の確かめの話")
+    _revise(capsys, ident, "前提と費用の誤りを直すため", premise="費用の確かめの話", problem="費用が決まっていない")
+    after = _listed(capsys)
+    records = files.revision_records(places.prepare("ndf-ask", repo), ident)
+    assert after[ident]["revisions"] == [
+        {"at": records[0]["at"], "reason": "用語の説明が足りないため", "fields": ["premise"]},
+        {"at": records[1]["at"], "reason": "前提と費用の誤りを直すため", "fields": ["premise", "problem"]},
+    ]
+    assert "revisions" not in before[ident]
+    assert after[untouched] == before[untouched] and "revisions" not in after[untouched]
+
+
 def test_短い_ID_が_2_つに当たれば_何も変えずに候補を返す(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     source = _open(capsys, CHOICE)
     folder = places.prepare("ndf-ask", repo)

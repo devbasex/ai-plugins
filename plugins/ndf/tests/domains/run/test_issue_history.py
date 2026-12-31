@@ -12,6 +12,8 @@ import pytest
 from ndf.adapters import github, redmine
 from ndf.adapters.redmine import RedmineError
 from ndf.contracts import limits
+from ndf.domains.queue import world
+from ndf.domains.run import outside
 from ndf.domains.run.issue_history import Version
 from ndf.domains.run.issues import GitHubIssues
 from ndf.domains.run.issues_redmine import RedmineIssues
@@ -34,12 +36,16 @@ def edit(user: Optional[int], at: str, text: Optional[str], deleted: Optional[st
 
 
 class Hub:
-    """GraphQL の `issue` を順に返す GitHub。"""
+    """GraphQL の `issue` を順に返す GitHub。`row` は REST の今の Issue。"""
 
     repo = "o/r"
 
-    def __init__(self, answers: Sequence[Any]) -> None:
-        self.left = list(answers)
+    def __init__(self, answers: Sequence[Any], row: Optional[dict[str, Any]] = None) -> None:
+        self.left, self.row = list(answers), row
+
+    def rest(self, method: str, path: str) -> Any:
+        assert (method, path) == ("GET", "/repos/o/r/issues/7")
+        return self.row
 
     def repository(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         return {"issue": self.left.pop(0)}
@@ -56,6 +62,7 @@ def on_github(body: str, edits: dict[str, Any], renames: tuple[dict[str, Any], .
     title = renames[-1]["currentTitle"] if renames else "題"
     return {
         "createdAt": MADE,
+        "updatedAt": edited or MADE,
         "title": title,
         "body": body,
         "lastEditedAt": edited,
@@ -99,6 +106,32 @@ def test_GitHub_で_Issue_を読めないか_ページの上限を超えたら�
     monkeypatch.setattr(limits, "value", lambda name, kind: 1)
     with pytest.raises(github.GitHubError):
         issues_on_github(on_github("一", page(edit(ME, LATER, "一"), after="c1"))).authorship(7, texts=True)
+
+
+def test_変わっていない_Issue_の履歴は_口を作り直しても_GraphQL_で読み直さない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    hub = Hub([on_github("一", page())], {"updated_at": MADE, "title": "題", "body": "一"})
+    monkeypatch.setattr(outside.Outside, "_hub", lambda self: hub)
+    monkeypatch.setattr(world.World, "_hub", lambda self, main: hub)
+    run, plan = outside.Outside(tmp_path, "o/r", "Read"), world.World(1)
+    assert len({run.tracker().authorship(7, texts=False) for _ in range(5)}) == 1 and hub.left == []
+    hub.left = [on_github("一", page())]
+    assert len({plan._issues(str(tmp_path)).authorship(7, texts=False) for _ in range(5)}) == 1 and hub.left == []
+
+
+@pytest.mark.parametrize("now", [{"updated_at": LATER}, {"title": "別の題"}, {"body": "二"}, {"body": None}])
+def test_更新の時刻か題か本文が違えば_履歴を読み直す(now: dict[str, Any]) -> None:
+    rewritten = on_github("二", page(edit(OTHER, LATER, None), edit(ME, MADE, None)), edited=LATER)
+    hub = Hub([on_github("一", page()), rewritten], {"updated_at": MADE, "title": "題", "body": "一", **now})
+    issues = GitHubIssues(lambda: hub, "o/r")  # type: ignore[arg-type,return-value]
+    issues.authorship(7, texts=False)
+    assert issues.authorship(7, texts=False).bodies[-1].by == OTHER
+
+
+def test_書き換えの途中を読んだ履歴は覚えない() -> None:
+    torn = on_github("三", page(edit(ME, LATER, "二"), edit(ME, MADE, "一")), edited=LAST)
+    hub = Hub([torn, on_github("一", page())], {"updated_at": LAST, "title": "題", "body": "三"})
+    issues = GitHubIssues(lambda: hub, "o/r")  # type: ignore[arg-type,return-value]
+    assert [issues.authorship(7, texts=True).settled for _ in range(2)] == [False, True]
 
 
 def written(number: int, edited: Optional[str], editors: tuple[Optional[int], ...] = (), oldest: tuple[dict[str, Any], ...] = ()) -> dict:

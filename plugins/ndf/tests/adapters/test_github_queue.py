@@ -93,7 +93,7 @@ def test_a_graphql_error_keeps_its_types(monkeypatch) -> None:
     def refuse(_resp: Any) -> Any:
         raise failed
 
-    hub = github.GitHub(REPO, github.client(auth="t"))
+    hub = github.GitHub(REPO, github.client(auth="t", transport=httpx.MockTransport(lambda r: httpx.Response(500))))
     raw = SimpleNamespace(raw_response=httpx.Response(200))
     monkeypatch.setattr(hub.api.graphql, "_request", lambda *_a: raw)
     monkeypatch.setattr(hub.api.graphql, "parse_graphql_response", refuse)

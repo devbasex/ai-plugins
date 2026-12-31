@@ -245,7 +245,7 @@ def test_増えの測りの本文は_起票をやめた所を名指ししない(
 
 
 def test_前に測ってから差分が無くても_全体を測って起票し_AI_を呼ばない(made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ndf.adapters.llm.ask", lambda *_, **__: pytest.fail("AI を呼んだ"))
+    monkeypatch.setattr("ndf.adapters.claude.call_claude", lambda *_, **__: pytest.fail("AI を呼んだ"))
     _write(made.work, ".ndf/release.json", {"version": 1, "debt": {"paths": ["src"]}})
     (made.work / "src").mkdir()
     code = "".join(f"value_{i} = {i}\n" for i in range(20))

@@ -173,40 +173,54 @@ def _is_admitted(job: flow.Job, outside: Outside) -> bool:
 
 def _work_left(job: flow.Job, outside: Outside) -> bool:
     """マージ済みの PR を読み、この Issue にまだ流す作業があるかを返す。残りが確かめだけなら、ロックを外して流さずに終える（#6059）。
-    本文の `## 着手の条件` が揃った後なら、残りの確かめを行うので流す（#6154）。
-    「変更要求」に沿って直した設計がマージ済みなら、その承認の回答があるまで流さない（`criteria_marks.redesigned_row`。#7639）。
 
-    設計だけを作る回の途中で、その設計が外でマージされていれば、記録を始めからに戻してから読む（`design_outside`。#7871）。
-    ほかの回で PR を出した後の続きは、自分の PR なので読まない。残りを作る続きなら、PR と残りを記録の `before` に残して AI へ渡す。
+    PR を出した後の続きは、自分の PR なので読まない（設計だけを作る回は読む）。残りを作る続きなら、PR と残りを記録の `before` に残して AI へ渡す。
     PR を読めなければ、同じ内容の PR を出さないように止まりにする。"""
     if "pr" in job.data and not design_ahead.is_drawing(job.data):
         return True
     try:
-        pull = branches.merged_pull(outside, job.main, job.number)
-        found = None if pull is None else leftover.read_note(pull.body)
-        if pull is not None and found is not None:
-            # 設計の PR の本文に残った置き換え記号は、PR の URL で埋めて読む（#7400）
-            found["unmet"] = start_conditions.with_design_pr(found["unmet"], pull_url(outside.repo, pull.number))
-        if pull is not None and design_outside.clear_if_merged(job, pull, [] if found is None else found["unmet"]):
-            renew_record(job)
-        if "pr" in job.data or pull is None or found is None:
-            return True
-        body = outside.issue(job.number)["body"]
-        redesigned = criteria_marks.redesigned_row(body, found["unmet"])
-        if redesigned is not None:  # 直した設計の承認の行がまだ本文に無い。足して回答を待ち、同じ設計をもう一度直さない（#7639）
-            left = [c["text"] for c in start_conditions.read_conditions(body) if not c["checked"]]
-            outside.wait_on(job.number, [redesigned, *left])
-        waits = redesigned is not None or (_checks_only(found, body) and not outside.start_settled(job.number))
+        left = _merged_left(job, outside)
+        waits = left is not None and _awaits_answer(job, outside, left)
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、止まるのはこの Issue だけにする
         _raise_if_cut(exc)
         _stop_unlocked(job, f"マージ済みの PR を確かめられないので進めない: {exc}")
         return False
-    left = {**found, "pr": pull.number}
+    if left is None:
+        return True
     if waits:
         _release_lock(job, outside, marked="status" in job.data)
         flow.skip_verifying(job, left)
         return False
     job.data = {**job.data, "before": left}
+    return True
+
+
+def _merged_left(job: flow.Job, outside: Outside) -> Optional[dict[str, Any]]:
+    """マージ済みの PR の番号と残り。PR か残りの一覧が無いか、この回が自分の PR を持てば None。
+    設計だけを作る回の途中で、その設計が外でマージされていれば、記録を始めからに戻す（`design_outside`。#7871）。"""
+    pull = branches.merged_pull(outside, job.main, job.number)
+    if pull is None:
+        return None
+    found = leftover.read_note(pull.body)
+    if found is not None:
+        # 設計の PR の本文に残った置き換え記号は、PR の URL で埋めて読む（#7400）
+        found["unmet"] = start_conditions.with_design_pr(found["unmet"], pull_url(outside.repo, pull.number))
+    if design_outside.clear_if_merged(job, pull, [] if found is None else found["unmet"]):
+        renew_record(job)
+    if "pr" in job.data or found is None:
+        return None
+    return {**found, "pr": pull.number}
+
+
+def _awaits_answer(job: flow.Job, outside: Outside, left: Mapping[str, Any]) -> bool:
+    """残り `left` のある Issue を流さずに、確かめか回答を待つか。本文の `## 着手の条件` が揃った後なら、残りの確かめを行うので流す（#6154）。
+    「変更要求」に沿って直した設計がマージ済みなら、その承認の回答があるまで流さない（`criteria_marks.redesigned_row`。#7639）。"""
+    body = outside.issue(job.number)["body"]
+    redesigned = criteria_marks.redesigned_row(body, left["unmet"])
+    if redesigned is None:
+        return _checks_only(left, body) and not outside.start_settled(job.number)
+    # 直した設計の承認の行がまだ本文に無い。足して回答を待ち、同じ設計をもう一度直さない（#7639）
+    outside.wait_on(job.number, [redesigned, *(c["text"] for c in start_conditions.read_conditions(body) if not c["checked"])])
     return True
 
 

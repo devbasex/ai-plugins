@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 from ndf.adapters import git
-from ndf.domains.run import claims, flow, lock, owners, plan_identity
+from ndf.domains.run import claims, design_ahead, design_gate, flow, leftover, lock, owners, plan_identity
 
 NEW = lock.Lock(7, "c1", "a", "今", "あと")
 OLD = lock.Lock(7, "c0", "b", "前", "切れた")
@@ -198,3 +198,23 @@ def test_ほかの計画が受け持つ_Issue_は_ロックを取らずに_受�
     job = _job(tmp_path)
     assert claims.lock_all([job], tmp_path, _outside()) == {7}
     assert job.data["reason"] == "b の計画が受け持っている"
+
+
+def _merged_design(unmet: str) -> Any:
+    """設計の PR #70 がマージ済みで、残りに `unmet` がある Issue。"""
+    pull = SimpleNamespace(number=70, body=leftover.pull_note({"unmet": [unmet]}))
+    return _outside(repo="o/r", merged_pull=lambda b: pull, issue=lambda n: {"body": "本文"}, start_settled=lambda n: False)
+
+
+def test_設計の承認の行に残った置き換え記号は_マージ済みの_PR_の_URL_で埋めて残す(tmp_path: Path, claimed: None) -> None:
+    job = _job(tmp_path)
+    assert claims.lock_all([job], tmp_path, _merged_design(design_gate.THIS_PR)) == {7}
+    assert job.data["unmet"] == [design_gate.condition("https://github.com/o/r/pull/70")]
+
+
+def test_設計だけを作る回が自分の_PR_のマージの後に止まっていれば_残りを作る続きにせず止まった工程から進める(
+    tmp_path: Path, claimed: None
+) -> None:
+    job = _job(tmp_path, status=flow.STOPPED, step="approve_merge", mode="light", pr=70, **{design_ahead.DRAWING: True})
+    assert claims.lock_all([job], tmp_path, _merged_design("実装を書く")) == set()
+    assert (job.data["pr"], job.data["step"], "before" in job.data) == (70, "approve_merge", False)

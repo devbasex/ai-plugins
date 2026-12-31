@@ -57,7 +57,6 @@
   "plugins/ndf/tests/adapters/test_launch_args_cli.py": 0.0,
   "plugins/ndf/tests/adapters/test_launch_safety.py": 0.0,
   "plugins/ndf/tests/adapters/test_launch_slot.py": 0.1,
-  "plugins/ndf/tests/adapters/test_llm.py": 0.1,
   "plugins/ndf/tests/adapters/test_markdown.py": 0.0,
   "plugins/ndf/tests/adapters/test_merge_queue.py": 0.0,
   "plugins/ndf/tests/adapters/test_model_choice.py": 0.3,

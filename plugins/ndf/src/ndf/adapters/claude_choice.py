@@ -2,12 +2,11 @@
 
 値を選ぶ処理（`ndf.adapters.model_choice`）は、この層より後の子の部品なので読まない。一番上のエントリポイントが
 `set_launch_chooser` で差し込み（`claude.set_launch_recorder` と同じ形）、差し込まれていなければ値を選ばずに起動する
-（エントリポイントを通らない呼び出しとテスト）。効果指標は差し込まれた使用量ログの書き込み処理の `record_outcome` で書く。
+（エントリポイントを通らない呼び出しとテスト）。
 """
 
 from __future__ import annotations
 
-import logging
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -16,9 +15,6 @@ from typing import Any, Callable, Optional, Protocol
 
 from ndf import identity
 from ndf.adapters import claude
-from ndf.contracts import internal
-
-log = logging.getLogger(__name__)
 
 
 class LaunchChooser(Protocol):
@@ -47,18 +43,6 @@ def set_launch_chooser(chooser: Optional[LaunchChooser]) -> None:
 def pick_values(layer: str, name: str, *, cwd: Path, **request: Any) -> Optional[Any]:
     """差し込まれた処理で値を選ぶ。差し込みが無ければ None。値や設定の誤りは処理の `InternalError`（precondition）をそのまま送る。"""
     return None if launch_chooser is None else launch_chooser.launch_choice(layer, name, cwd=cwd, **request)
-
-
-def report_outcome(assign_id: str, quality: Optional[float], detail: dict[str, Any]) -> None:
-    """差し込まれた処理の `record_outcome` で効果指標を書く。受け口が無い・書けなければ警告を出して続ける（単位は数えない）。"""
-    recorder = claude.launch_recorder
-    if recorder is None or not hasattr(recorder, "record_outcome"):
-        log.warning("効果指標の受け口が無いので、割り付け %s の指標を書かない", assign_id)
-        return
-    try:
-        recorder.record_outcome(assign_id, quality, detail)
-    except Exception as exc:  # noqa: BLE001 外部コマンド: 効果指標を書けなくても工程の結果を変えない（#2944 の詳細設計の異常系）
-        log.warning("割り付け %s の効果指標を書けない: %s", assign_id, exc)
 
 
 def _monotonic() -> float:
@@ -141,13 +125,13 @@ class ChoiceRun:
     def fall_back(self, reply: claude.ClaudeReply, ready: Optional[Callable[[], bool]] = None) -> bool:
         """`reply` がモデルを理由にした拒否で、基準の組へ切り替えられたら真。値を替え、`request_try` を 1 増やす。2 回目は切り替えない。
 
-        `ready` は切り替える前に呼ぶ（期限と材料の確かめ）。偽を返すか例外を投げれば切り替えず、記録も書かない。その後の
+        `ready` は切り替える前に呼ぶ（期限の確かめ）。偽を返せば切り替えず、記録も書かない。その後の
         `base_fallback` が基準の組の値を返し、切り替えたことを持つ `launch_error` の行を書く。行は基準の組を起動する前に書かれる
         （基準の組の値を受け取るのと記録が同じ呼び出しのため）。
         """
         if reply.failure is not claude.Failure.MODEL_REFUSED or self.switched or launch_chooser is None or self.choice is None:
             return False
-        if not self.choice.switchable:  # 切り替える対象でない拒否は、期限も材料も確かめず、拒否のまま返す
+        if not self.choice.switchable:  # 切り替える対象でない拒否は、期限を確かめず、拒否のまま返す
             return False
         if ready is not None and not ready():
             return False
@@ -157,14 +141,10 @@ class ChoiceRun:
         self.choice, self.request_try, self.switched = back, self.request_try + 1, True
         return True
 
-    def fall_back_until(
-        self, reply: claude.ClaudeReply, deadline: float, verify: Optional[Callable[[], Optional[str]]] = None
-    ) -> Optional[float]:
+    def fall_back_until(self, reply: claude.ClaudeReply, deadline: float) -> Optional[float]:
         """`fall_back` を期限 `deadline`（`deadline_after`）の中で行い、基準の組で起動し直せる残りの秒を返す。
 
-        切り替えの記録の前に、期限の残り・質問の材料（`verify`）・もう一度期限の残りの順に
-        確かめる。残りが無ければ切り替えず記録も書かずに 0 を返し、`verify` が理由の 1 行を返せば、記録を書かずに
-        `InternalError`（precondition）を送る。切り替えたら、記録を書いた後（錠の待ちを含む）に測り直した残りの秒を返す（0 以下なら
+        残りが無ければ切り替えず記録も書かずに 0 を返す。切り替えたら、記録を書いた後（錠の待ちを含む）に測り直した残りの秒を返す（0 以下なら
         呼び手が起動し直さない）。切り替えなければ None。割り付けの無い起動と基準の組の拒否は、期限が切れていても None。
         起動し直しには `LaunchOptions.left` で `deadline` の残りを渡す。
         """
@@ -172,8 +152,6 @@ class ChoiceRun:
 
         def ready() -> bool:
             nonlocal expired
-            if left_until(deadline) > 0 and verify is not None and (changed := verify()) is not None:
-                raise internal.InternalError("precondition", changed)
             expired = left_until(deadline) <= 0
             return not expired
 

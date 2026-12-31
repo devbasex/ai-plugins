@@ -50,7 +50,7 @@ class _Tracker:
 @pytest.fixture
 def tracker(monkeypatch: pytest.MonkeyPatch) -> _Tracker:
     fake = _Tracker()
-    monkeypatch.setattr(trackers, "open_tracker", lambda main, hub, repo=None: fake)
+    monkeypatch.setattr(trackers, "open_tracker", lambda *_args, **_kw: fake)
     return fake
 
 

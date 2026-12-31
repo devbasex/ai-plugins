@@ -442,6 +442,28 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "usage graphql",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--cwd": {
+          "type": "string",
+          "description": "対象のリポジトリの中の位置（既定はカレントディレクトリ）"
+        },
+        "--hours": {
+          "type": "integer",
+          "default": 24,
+          "description": "今からさかのぼって数える時間（既定は 24）"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "usage report",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

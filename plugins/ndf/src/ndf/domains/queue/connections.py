@@ -5,6 +5,8 @@
   短い間に切れたりつながったりする間は、始めては止まることを繰り返さない
 - 待たせるもの: AI の API が切れていれば、AI を使う起動（`starts.AI_KINDS`）と判断。管理先が切れていれば、そのリポジトリの起動と判断。
   スロットの渡しは、流れている `ndf run` が続くだけなので待たせない。流れている `ndf run` は自分で待って続く（#7640）
+- GitHub の GraphQL の要求が上限で断られたときも（`QUOTA`。#7856）、管理先が切れたときと同じく、どのリポジトリの起動も判断も待たせる。
+  GitHub の残りの点数の表示は使わず、Issue を読む照会が再び通ったかで戻ったとみなす
 - 知らせ（`tell_restored`）: 計画の `OUTAGE` に切れた相手を、リポジトリの `CUT` に接続の切れで待ったか止まった Issue を貯め、すべての相手が
   戻って続きの起動を済ませた次の読み直しで、1 件の事象にまとめる。`CUT` の Issue の止まりは、それまで Issue ごとの事象にしない
 """
@@ -20,7 +22,7 @@ from ndf.contracts import limits
 from ndf.domains.queue import events
 from ndf.domains.queue.shape import AGAIN, CUT, OUTAGE, issue_name, locked_issues
 from ndf.domains.run import outage
-from ndf.domains.run.outage import AI, LABELS, TRACKER
+from ndf.domains.run.outage import AI, LABELS, QUOTA, TRACKER
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -28,12 +30,18 @@ if TYPE_CHECKING:
 # `--status` の項目の `kind` と `result`
 KIND, DISCONNECTED = "connection", "disconnected"
 # `--status` の、まだ流していない Issue が待っている理由の種類
-AI_WAIT, TRACKER_WAIT = "ai_disconnected", "tracker_disconnected"
+AI_WAIT, TRACKER_WAIT, QUOTA_WAIT = "ai_disconnected", "tracker_disconnected", "graphql_limited"
+WAITS = {AI: AI_WAIT, TRACKER: TRACKER_WAIT, QUOTA: QUOTA_WAIT}
 
 
 def is_lost(state: Mapping[str, Any], place: str, main: str) -> bool:
-    """リポジトリ `main` が使う相手 `place` に接続できないか。"""
-    return any(row["place"] == place and row["repo"] in (None, main) for row in lost_rows(state))
+    """リポジトリ `main` が使う相手 `place` を使えないか。GraphQL の上限で断られている間は、管理先も使えない。"""
+    lost = _lost_places(state, main)
+    return place in lost or (place == TRACKER and QUOTA in lost)
+
+
+def _lost_places(state: Mapping[str, Any], main: str) -> set[str]:
+    return {row["place"] for row in lost_rows(state) if row["repo"] in (None, main)}
 
 
 def is_cut(state: Mapping[str, Any], main: str) -> bool:
@@ -63,9 +71,9 @@ def watch_connections(world: World, state: dict[str, Any]) -> None:
 
 
 def _watched_places(state: Mapping[str, Any]) -> list[tuple[str, Optional[str]]]:
-    """確かめる相手。AI の API は計画で 1 つ（リポジトリは None）、管理先はリポジトリごと。"""
+    """確かめる相手。AI の API と GraphQL の上限は計画で 1 つ（リポジトリは None）、管理先はリポジトリごと。"""
     mains = list(state["repos"])
-    return [(AI, None), *((TRACKER, main) for main in mains)] if mains else []
+    return [(AI, None), (QUOTA, None), *((TRACKER, main) for main in mains)] if mains else []
 
 
 def _checked_row(
@@ -150,7 +158,13 @@ def _why_not_resumed(entry: Mapping[str, Any], number: int) -> Optional[str]:
 
 def wait_kinds(state: Mapping[str, Any], main: str) -> list[str]:
     """リポジトリ `main` のまだ流していない Issue が、接続できないために待っている理由の種類。"""
-    return [kind for place, kind in ((AI, AI_WAIT), (TRACKER, TRACKER_WAIT)) if is_lost(state, place, main)]
+    lost = _lost_places(state, main)
+    return [kind for place, kind in WAITS.items() if place in lost]
+
+
+def _lost_text(place: str, since: str = "") -> str:
+    """相手を使えない理由の文。`since` は間に入れる、いつからか。"""
+    return f"{LABELS[place]}で{since}断られている" if place == QUOTA else f"{LABELS[place]}に{since}接続できない"
 
 
 def outage_items(state: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -159,7 +173,7 @@ def outage_items(state: Mapping[str, Any]) -> list[dict[str, Any]]:
         {
             **{"kind": KIND, "name": row["place"], "result": DISCONNECTED, "since": row["since"]},
             **({} if row["repo"] is None else {"repo": row["repo"]}),
-            "reason": f"{LABELS[row['place']]}に接続できない。戻るまで、これを使う作業を新しく始めない",
+            "reason": f"{_lost_text(row['place'])}。戻るまで、これを使う作業を新しく始めない",
         }
         for row in lost_rows(state)
     ]
@@ -169,4 +183,4 @@ def outage_said(state: Mapping[str, Any]) -> str:
     """`--status` の要約に足す、接続できない相手と切れ始めた時刻の文。どれもつながっていれば空。"""
     lost = lost_rows(state)
     since = {row["place"]: min(r["since"] for r in lost if r["place"] == row["place"]) for row in lost}
-    return "".join(f"。{LABELS[place]}に {at} から接続できないので、戻るまでこれを使う作業を新しく始めない" for place, at in since.items())
+    return "".join(f"。{_lost_text(place, f' {at} から')}ので、戻るまでこれを使う作業を新しく始めない" for place, at in since.items())
