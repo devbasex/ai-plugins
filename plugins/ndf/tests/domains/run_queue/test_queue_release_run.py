@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
+from ndf.contracts import causes
 from ndf.domains.queue import history, judge_materials, notices, plan, release_run, settle_release, shape, starts, status, wait
 from ndf.domains.queue import world as world_mod
 from ndf.domains.run import on_github
@@ -510,6 +511,13 @@ def test_issue_6622_停止理由_transient_の版上げの結果だけを一時�
         got = {"status": "stopped", "summary": "落ちた", "metrics": {}, "cause": {"kind": kind}}
         (tmp_path / release_run.OUT).write_text(json.dumps(got) + "\n", encoding="utf-8")
         assert release_run.ended_release(tmp_path).get(release_run.TRANSIENT, False) is transient
+
+
+def test_issue_7905_前のバージョンが書いた_今は無い停止理由の結果を_失敗として読む(tmp_path: Path) -> None:
+    assert not causes.has("needs_human")
+    got = {"status": "stopped", "summary": "人へ戻した", "metrics": {}, "cause": {"kind": "needs_human", "detail": "理由"}}
+    (tmp_path / release_run.OUT).write_text(json.dumps(got) + "\n", encoding="utf-8")
+    assert release_run.ended_release(tmp_path) == {"state": "failed", "reason": "人へ戻した"}
 
 
 def _busy_result(capsys: pytest.CaptureFixture[str], folder: Path, exc: Exception) -> dict[str, Any]:
