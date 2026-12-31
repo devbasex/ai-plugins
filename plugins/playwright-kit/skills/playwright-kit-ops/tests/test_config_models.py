@@ -21,6 +21,12 @@ def test_a_value_that_is_not_a_boolean_is_an_error():
         PlaywrightConfig.from_raw({"headless": "maybe"})
 
 
+def test_an_unknown_video_format_is_an_error():
+    """知らない形式を黙って webm のまま残さない。"""
+    with pytest.raises(ValueError, match="playwright.video_format"):
+        PlaywrightConfig.from_raw({"video_format": "avi"})
+
+
 def test_a_missing_login_field_is_a_value_error_naming_the_field():
     """移す前は ``KeyError('path')`` だった。"""
     with pytest.raises(ValueError, match="path"):

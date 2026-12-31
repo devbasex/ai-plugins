@@ -18,6 +18,8 @@ from __future__ import annotations
 import datetime as _dt
 import re
 import shutil
+import subprocess
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -227,6 +229,29 @@ def _prune_old_runs(out_dir: Path, now: _dt.datetime) -> list[Path]:
     return removed
 
 
+# pytest-playwright が teardown の report に、残した動画のパスを入れる property の名前
+_VIDEO_PROP = "playwright_video"
+
+
+def _convert_videos(rep, base_dir: Path) -> None:
+    """report にある動画を mp4 に変換し、property のパスも mp4 に直す。
+
+    変換できなかった動画は webm のまま残し、警告で知らせる。
+    """
+    from playwright_kit.video import convert_webm_to_mp4
+
+    for i, (name, value) in enumerate(rep.user_properties):
+        if name != _VIDEO_PROP:
+            continue
+        try:
+            convert_webm_to_mp4(base_dir / value)
+        except (ImportError, OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            stderr = (getattr(exc, "stderr", None) or b"").decode(errors="replace").strip()
+            warnings.warn(f"[pwk] mp4 に変換できず webm のまま残しました ({value}): {exc} {stderr[-300:]}", stacklevel=2)
+            continue
+        rep.user_properties[i] = (name, str(Path(value).with_suffix(".mp4")))
+
+
 @pytest.hookimpl(hookwrapper=True)
 def pytest_runtest_makereport(item, call):
     """test の各 phase 終了時に ``pwk_evidence`` の状態をレポートに紐付ける。
@@ -245,12 +270,19 @@ def pytest_runtest_makereport(item, call):
     HAR の存在を確認し直し、確定した path を teardown report の user_properties に
     積む。``_collect_entries()`` が teardown report の pwk_har/pwk_trace を call
     entry に merge することで、report.md に artifact path が反映される。
+
+    動画は pytest-playwright の同じ hook (trylast) が ``test-results/`` へ移すので、
+    ``yield`` の後で設定の ``playwright.video_format`` の形式にする。
     """
     outcome = yield
     rep = outcome.get_result()
 
     if _uses_pwk(item):
         rep.user_properties.append((_PWK_TARGET_PROP, True))
+
+    cfg = getattr(item.config, "_pwk_config", None)
+    if rep.when == "teardown" and cfg is not None and cfg.playwright.video_format == "mp4":
+        _convert_videos(rep, Path(item.config.invocation_params.dir))
 
     ev = getattr(item, "_pwk_evidence", None)
 
@@ -470,8 +502,6 @@ def _try_load_config_silently(config: pytest.Config) -> Any | None:
 
         return Config.load(Path(raw_path).resolve())
     except Exception as exc:  # pragma: no cover - depends on user config
-        import warnings
-
         warnings.warn(
             f"[pwk] config load 失敗 ({raw_path}): {exc}. pwk_role_<id> fixture は動的登録されません。",
             stacklevel=2,

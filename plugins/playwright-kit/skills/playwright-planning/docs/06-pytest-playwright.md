@@ -62,7 +62,7 @@ addopts = "--headed --browser firefox --tracing retain-on-failure"
 | fixture | `pwk_evidence` | NDF | function | HAR / trace / console / pageerror の集中管理 |
 | fixture | `pwk_accessibility_scan` | NDF | function | 任意のタイミングで axe-core を 1 回実行 |
 | fixture | `pwk_web_vitals_measure` | NDF | function | 任意のタイミングで Core Web Vitals を 1 回計測 |
-| fixture | `new_context` (override) | NDF | function | HAR `record_har_path` と、設定の `verify_tls`・Basic 認証をテストごとに inject (上書きしないこと) |
+| fixture | `new_context` (override) | NDF | function | HAR `record_har_path` と、設定の `verify_tls`・Basic 認証・`viewport`・`video_size` をテストごとに inject (上書きしないこと) |
 | marker | `@pytest.mark.page_role(...)` | NDF | — | accessibility / web_vitals autouse の判定 (auto_roles 設定に従う) |
 | marker | `@pytest.mark.role(role_id)` | NDF | — | report.md 集計用 (login は `pwk_role_<id>` 側で行う) |
 | marker | `@pytest.mark.phase(num)` / `priority(level)` | NDF | — | report.md ソート / フェーズ集計 |
@@ -91,7 +91,7 @@ def browser_context_args(browser_context_args):
     }
 ```
 
-上書きの scope は session でも function でもよい。NDF は HAR の `record_har_path` と、設定の `verify_tls`・Basic 認証を `new_context` でテストごとに足すので、この上書きと併用できる。`record_har_*`・`ignore_https_errors`・`http_credentials` を自分で指定した場合は、**利用者の指定が優先される**。
+上書きの scope は session でも function でもよい。NDF は HAR の `record_har_path` と、設定の `verify_tls`・Basic 認証・`viewport`・`video_size` を `new_context` でテストごとに足すので、この上書きと併用できる。`record_har_*`・`ignore_https_errors`・`http_credentials`・`viewport`・`record_video_size` を自分で指定した場合は、**利用者の指定が優先される**。
 
 ### 5.2 1 件のテストだけ context を変える
 
@@ -226,7 +226,7 @@ uv run pytest --pwk-config=./scenario.config.yaml
 
 | pytest-playwright 標準 | NDF 上での扱い |
 |---|---|
-| `--video on` | NDF では `pwk_evidence` が webm を採り `video.py` で mp4 化する。`--video` は併用しないこと (重複) |
+| `--video on` | NDF が既定で `on` にするので指定は要らない。録画は設定の `playwright.video_format` が `mp4` なら `video.py` で mp4 に変換して残す |
 | `--tracing on` | 同上。`pwk_evidence` 側で取るので NDF 経由が推奨 |
 | `--screenshot only-on-failure` | NDF 標準では設定していない。利用者プロジェクトで必要なら有効化可 |
 | `browser_context_args` override | NDF は上書きしない。利用者は受け取った値に `viewport` 等を足して返す |

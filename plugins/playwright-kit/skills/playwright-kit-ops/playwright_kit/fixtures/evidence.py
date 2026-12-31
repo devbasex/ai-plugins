@@ -4,8 +4,9 @@ pytest-playwright が提供する ``new_context`` / ``context`` / ``page``
 fixture と組み合わせて、test 関数ごとに以下を自動収集する:
 
 - HAR: ``new_context`` の引数に ``record_har_path`` を inject
-  (設定の ``verify_tls`` と Basic 認証も同じ fixture で渡す)
-- trace: ``context.tracing.start`` / ``stop`` (``--pwk-no-evidence`` で無効化)
+  (設定の ``verify_tls``・Basic 認証・``viewport``・``video_size`` も同じ fixture で渡す)
+- trace: ``context.tracing.start`` / ``stop`` (``--pwk-no-evidence`` か設定の
+  ``playwright.enable_trace: false`` で無効化)
 - console.error / pageerror: page listener として attach
   (``tolerated_console_errors`` / ``tolerated_page_errors`` でフィルタ)。
   フィルタに当たらないものが 1 件でも残れば teardown で test を FAIL にする
@@ -20,7 +21,9 @@ import datetime as _dt
 import hashlib
 import os
 import re
+import time
 from collections import Counter
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator
@@ -276,6 +279,14 @@ def _context_args_from_config(config: Config, fixturenames: Iterable[str]) -> di
     )
 
 
+def _size_context_args(playwright: PlaywrightConfig) -> dict[str, Any]:
+    """設定の ``viewport`` と ``video_size`` を context の引数にする。"""
+    return {
+        "viewport": {"width": playwright.viewport_width, "height": playwright.viewport_height},
+        "record_video_size": {"width": playwright.video_width, "height": playwright.video_height},
+    }
+
+
 def _har_context_args(har_mode: str, case_dir: Path) -> dict[str, Any]:
     """HAR を ``case_dir/request.har`` に残す context の引数。``none`` なら空。"""
     if har_mode == "none":
@@ -297,6 +308,7 @@ def _har_context_args(har_mode: str, case_dir: Path) -> dict[str, Any]:
 def new_context(new_context, browser_context_args, request, pytestconfig, pwk_out_dir, _pwk_config_optional) -> Callable[..., Any]:
     """pytest-playwright の ``new_context`` を override し、1 test = 1 HAR を実現する (Codex Major 1)。
 
+    - 設定の ``viewport`` と ``video_size`` を渡す。
     - 設定の ``verify_tls`` を渡す。``requires_basic_auth`` のロールを使う test には
       Basic 認証も渡す (HAR の設定に関わらず効く)。ロールは test の引数か、その
       fixture の引数で見分ける。context を作った後に ``request.getfixturevalue`` で
@@ -316,18 +328,55 @@ def new_context(new_context, browser_context_args, request, pytestconfig, pwk_ou
     args: dict[str, Any] = {}
     if _pwk_config_optional is not None:
         args.update(_context_args_from_config(_pwk_config_optional, request.fixturenames))
+        args.update(_size_context_args(_pwk_config_optional.playwright))
     if not pytestconfig.getoption("pwk_no_evidence", default=False):
         args.update(_har_context_args(_resolve_har_mode(pytestconfig, _pwk_config_optional), pwk_out_dir / _safe_case_slug(request.node)))
 
     # 本家は browser_context_args・marker・引数を展開して渡すので、同じ名前を足すと TypeError になる。
     marker = request.node.get_closest_marker("browser_context_args")
     user_args = {**(browser_context_args or {}), **(marker.kwargs if marker else {})}
-    args = {k: v for k, v in args.items() if k not in user_args}
 
     def _new_context(**kwargs: Any) -> Any:
-        return new_context(**{**args, **kwargs})
+        decided = {**user_args, **kwargs}
+        defaults = {k: v for k, v in args.items() if k not in decided}
+        if decided.get("no_viewport"):
+            # 画面の大きさを固定しないという利用者の指定なので、設定の viewport を足さない
+            defaults.pop("viewport", None)
+        return new_context(**defaults, **kwargs)
 
     return _new_context
+
+
+@contextmanager
+def _wait_after_navigation(context, delay_ms: int) -> Iterator[None]:
+    """``context`` のどのページでも、移動が終わる (load) たびに ``delay_ms`` ミリ秒待つ。
+
+    ``page.goto`` だけでなくリンクや送信ボタンでの移動でも待つように、``load`` を受けて止める。
+    受け手の中の ``page.wait_for_timeout`` は test 本体を止めないので ``time.sleep`` を使う。
+    cdp-remote では context を次の test でも使うので、終わりに受け手を外す。
+    """
+    if delay_ms <= 0:
+        yield
+        return
+
+    pages: list[Any] = []
+
+    def wait() -> None:
+        time.sleep(delay_ms / 1000)
+
+    def attach(page) -> None:
+        page.on("load", wait)
+        pages.append(page)
+
+    for page in context.pages:
+        attach(page)
+    context.on("page", attach)
+    try:
+        yield
+    finally:
+        context.remove_listener("page", attach)
+        for page in pages:
+            page.remove_listener("load", wait)
 
 
 @pytest.fixture()
@@ -343,15 +392,22 @@ def pwk_evidence(
 
     - ``--pwk-no-evidence`` が True なら trace/HAR を OFF にし、listener のみ動かす
     - ``page`` fixture から console / pageerror listener を attach
-    - ``context.tracing.start/stop`` を裏で実行 (有効時)
-    - ``--pwk-overlay`` 指定時は ``overlay.OVERLAY_INIT_SCRIPT`` を ``context.add_init_script``
-      で全 page に inject する
+    - ``context.tracing.start/stop`` を裏で実行 (有効時)。設定の ``enable_trace: false`` なら動かさない
+    - ``--pwk-overlay`` か設定の ``enable_overlay: true`` なら ``overlay.OVERLAY_INIT_SCRIPT`` を
+      ``context.add_init_script`` で全 page に inject する
+    - 設定の ``step_delay_ms`` だけ、ページの移動が終わるたびに待つ
+    - 設定ファイルが無ければ、trace は採り、overlay と待ちは入れない
     - trace と HAR の確認の後、許容パターンに当たらない console.error / pageerror が
       1 件でもあれば ``pytest.fail`` で test を失敗させる
     - ``pytest_runtest_makereport`` から FAIL 時に ``pwk_evidence`` の状態を確認可能
     """
     enabled = not bool(pytestconfig.getoption("pwk_no_evidence", default=False))
-    overlay_enabled = bool(pytestconfig.getoption("pwk_overlay", default=False))
+    playwright_cfg = _pwk_config_optional.playwright if _pwk_config_optional is not None else None
+    trace_enabled = enabled and (playwright_cfg is None or playwright_cfg.enable_trace)
+    overlay_enabled = bool(pytestconfig.getoption("pwk_overlay", default=False)) or (
+        playwright_cfg is not None and playwright_cfg.enable_overlay
+    )
+    step_delay_ms = playwright_cfg.step_delay_ms if playwright_cfg is not None else 0
     # _safe_case_slug で nodeid + xdist worker + sha1[:6] の衝突しない slug を使用 (Codex Major 2)
     case_dir = pwk_out_dir / _safe_case_slug(request.node)
     case_dir.mkdir(parents=True, exist_ok=True)
@@ -366,7 +422,7 @@ def pwk_evidence(
         config=_pwk_config_optional,
         enabled=enabled,
         har_path=(case_dir / "request.har") if har_enabled else None,
-        trace_path=(case_dir / "trace.zip") if enabled else None,
+        trace_path=(case_dir / "trace.zip") if trace_enabled else None,
     )
     ev.attach_listeners(page)
     ev.start_tracing(context)
@@ -384,7 +440,8 @@ def pwk_evidence(
     request.node._pwk_evidence = ev  # type: ignore[attr-defined]
 
     try:
-        yield ev
+        with _wait_after_navigation(context, step_delay_ms):
+            yield ev
     finally:
         try:
             ev.stop_tracing(context)

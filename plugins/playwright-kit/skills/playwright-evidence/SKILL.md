@@ -64,7 +64,7 @@ report:
 
 | ファイル | 種別 | セキュリティ考慮 |
 |---|---|---|
-| `video.webm`（複数ページを開いたテストは `video-1.webm` …） | テスト動画 | 画面に表示された情報が含まれる |
+| `video.mp4`（複数ページを開いたテストは `video-1.mp4` …。設定の `playwright.video_format: webm` なら拡張子は `.webm`） | テスト動画 | 画面に表示された情報が含まれる |
 | `test-failed-*.png` | 失敗時スクリーンショット（`--screenshot only-on-failure` を付けたとき） | 画面に表示された情報 |
 
 **セキュリティ注意**: trace.zip / HAR には認証情報 (Cookie, localStorage, Basic Auth) や

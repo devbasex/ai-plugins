@@ -136,8 +136,8 @@ def page(request, context, _cdp_default_context):
         pg.close()
 ```
 
-`context` を書き換えるときも、上の形か `new_context` で作る。`browser.new_context()` を直接呼ぶと、設定の `verify_tls`・Basic 認証・HAR がテスト本体に効かない。
-`cdp-remote` の既存コンテキストには、この 3 つの設定は効かない。証明書と Basic 認証は、接続先の Chrome の側で通しておく。
+`context` を書き換えるときも、上の形か `new_context` で作る。`browser.new_context()` を直接呼ぶと、設定の `verify_tls`・Basic 認証・`viewport`・`video_size`・HAR がテスト本体に効かない。
+`cdp-remote` の既存コンテキストには、これらの設定は効かない。証明書と Basic 認証は、接続先の Chrome の側で通しておく。
 
 ## run.sh での利用
 

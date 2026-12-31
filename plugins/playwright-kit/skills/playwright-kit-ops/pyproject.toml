@@ -13,7 +13,8 @@ dependencies = [
     # pytest 本体と pytest-playwright fixture (page / context / browser_context_args)、
     # pytest-xdist による並列実行を main 依存として要求する。
     "pytest>=8.0",
-    "pytest-playwright>=0.5",
+    # 0.10: 残した動画のパスを report の playwright_video に入れる (mp4 への変換が使う)
+    "pytest-playwright>=0.10",
     "pytest-xdist>=3.0",
     # accessibility autouse は scenario.config.yaml で default 有効。
     # runtime テンプレート (templates/pyproject.toml.runtime) と揃えて main dep に含める。
