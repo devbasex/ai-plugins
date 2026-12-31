@@ -29,18 +29,27 @@
         "type": "string",
         "minLength": 1
       },
-      "minItems": 1
+      "minItems": 1,
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "last": {
       "type": "string",
       "description": "書き手が書くセクションの最後に置く項目の id",
-      "default": "request"
+      "default": "request",
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "record_headings": {
       "type": "array",
       "description": "工程が足すセクションの見出しの語",
       "items": {
         "type": "string"
+      },
+      "x-ndf": {
+        "public": "fact"
       }
     },
     "kind_labels": {
@@ -48,6 +57,9 @@
       "description": "種類 → GitHub のラベルの名前",
       "additionalProperties": {
         "type": "string"
+      },
+      "x-ndf": {
+        "public": "fact"
       }
     },
     "items": {
@@ -151,7 +163,10 @@
           }
         }
       },
-      "minItems": 1
+      "minItems": 1,
+      "x-ndf": {
+        "public": "fact"
+      }
     }
   },
   "x-ndf-location": "worktree",

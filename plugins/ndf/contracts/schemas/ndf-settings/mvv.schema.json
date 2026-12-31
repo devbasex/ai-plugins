@@ -27,14 +27,16 @@
       "type": "string",
       "description": "body（このリポジトリの設定にある最上位のキー）",
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     },
     "settings": {
       "$ref": "#/$defs/MvvSettings",
       "description": "settings（このリポジトリの設定にある最上位のキー）",
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     },
     "versions": {
@@ -45,7 +47,8 @@
       "type": "array",
       "description": "versions（このリポジトリの設定にある最上位のキー）",
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     }
   },

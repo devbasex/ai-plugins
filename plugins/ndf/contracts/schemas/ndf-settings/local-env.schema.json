@@ -20,7 +20,10 @@
     },
     "open": {
       "$ref": "#/$defs/name",
-      "description": "ブラウザーで開くサービスの名前。そのサービスは port を持つ"
+      "description": "ブラウザーで開くサービスの名前。そのサービスは port を持つ",
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "services": {
       "type": "object",
@@ -31,6 +34,9 @@
       },
       "additionalProperties": {
         "$ref": "#/$defs/service"
+      },
+      "x-ndf": {
+        "public": "fact"
       }
     }
   },

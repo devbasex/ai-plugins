@@ -147,6 +147,14 @@ data = os.environ.get("X", "")  # noqa: NDF502 利用者の入力: 未設定は�
 - `--only` がラチェットを当てる規則を選んでいなければ、基準を読まず、比べず、`--write-spec` でも下げない
 - ラチェットを当てる規則を足すときは、`run.py` の `RATCHETED` と `ratchet.json` の両方に書く。件数が 1 件以上で基準の行が無い規則は検査を止める（`config_broken`）。`ratchet.json` に `RATCHETED` に無い規則の行があるとテストが落ちる
 
+## 公開の設定の規則
+
+| 規則 | 違反と数えるもの |
+| --- | --- |
+| `settings-public` | 公開の設定（`contracts/schemas/ndf-settings/` のキー）のうち、置く理由の種類（注釈 `x-ndf` の `public`）が無いか `class` と合わないもの、選べる値が 1 つだけのもの、数のキーで、既定があるのに `fact` のものか、選ぶ手がかり（`trouble`）が無いもの、一度外したキー（改名表の `reason` を持つ行）とその下のキー。指摘に直し方を示す |
+
+キーを足す前に、置く所を設計書の詳細（`docs/ndf/fragments/detail/settings`）の「値をどこに置くか」の表で決める。
+
 ## 上限の設定の読み手の規則
 
 | 規則 | 違反と数えるもの |

@@ -14,7 +14,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from ndf import contracts
-from ndf.checks.model import Finding, Scope
+from ndf.checks.model import Finding, Scope, Source
 from ndf.core import settings, upgrades
 from ndf.core.canonical_digest import sha256_of
 
@@ -98,8 +98,7 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
             found += [Finding(RULE, src.rel, 1, e) for e in errors]
     keys = {key: definition_digest(d) for key, d in definitions.items()}
     for key in keys_without_upgrade(keys, covers):
-        schema = f"{contracts.DEFAULT_DIR.name}/{definition_schema(definitions[key].file)}"
-        rel = where[schema].rel if schema in where else schema
+        rel = schema_rel(where, definitions[key].file)
         detail = (
             f"設定のキー {key} を足したか変えたが、対応の項目も「対応は不要」のマーカーも無い。利用者が設定を直すか選ぶ変化なら "
             f"contracts/{upgrades.ITEMS}/<ID>.json、何もしなくてよいなら理由とともに contracts/{upgrades.NONE}/<名前>.json を足し、"
@@ -107,6 +106,12 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
         )
         found.append(Finding(RULE, rel, 1, detail))
     return found
+
+
+def schema_rel(where: Mapping[str, Source], file: str) -> str:
+    """設定のファイル `file` のスキーマの、リポジトリの根からのパス。集めたファイル `where` に無ければ、プラグインの下のパス。"""
+    schema = f"{contracts.DEFAULT_DIR.name}/{definition_schema(file)}"
+    return where[schema].rel if schema in where else schema
 
 
 def definition_schema(file: str) -> str:

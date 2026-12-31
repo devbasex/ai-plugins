@@ -37,6 +37,7 @@ WHOLE = (SELF, "scripts/contracts_lib", "scripts/lib/allowlist.py")
 SETTINGS_SCHEMAS = "plugins/ndf/contracts/schemas/ndf-settings"
 # 利用先が名指す Skill の下のスキーマ（コピー）と、同じ中身を持つ契約のスキーマの名前
 SCHEMA_COPIES = (
+    ("plugins/ndf/skills/development-workflow/schemas/mvv.schema.json", "mvv"),
     ("plugins/ndf/skills/development-workflow/schemas/project.schema.json", "project"),
     ("plugins/ndf/skills/worktree/schemas/worktree.schema.json", "worktree"),
     ("plugins/ndf/skills/release/schemas/release.schema.json", "release"),

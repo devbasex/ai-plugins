@@ -35,7 +35,8 @@
           "initial": "初期開発: 使うのが作る人だけ",
           "early": "立ち上げ: 作る人のほかに使う人が出てきた",
           "production": "運用中: 多くの人が業務で使う"
-        }
+        },
+        "public": "guard"
       }
     },
     "accountability": {
@@ -72,7 +73,8 @@
         }
       },
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     },
     "branch_strategy": {
@@ -80,7 +82,8 @@
       "description": "ブランチ戦略の設定。ブランチの名前・リリース方式・リリース・承認・マージを 1 か所で持ち、ndf project branch-strategy だけが作る・更新する・移す・消す。工程の部品は ndf.core.branch_strategy で読む",
       "x-ndf": {
         "class": "guard",
-        "writer": "ndf project branch-strategy"
+        "writer": "ndf project branch-strategy",
+        "public": "guard"
       }
     },
     "test": {
@@ -98,7 +101,8 @@
       "default": null,
       "description": "テストの戦略（suites）。テストのコマンドの SSOT",
       "x-ndf": {
-        "class": "command"
+        "class": "command",
+        "public": "guard"
       }
     },
     "ci": {
@@ -116,7 +120,8 @@
       "default": null,
       "description": "CI の必須のチェック",
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     },
     "issues": {
@@ -132,7 +137,10 @@
         }
       ],
       "default": null,
-      "description": "課題の保存先（primary と others）。人が書き、解析（M7）は書かない"
+      "description": "課題の保存先（primary と others）。人が書き、解析（M7）は書かない",
+      "x-ndf": {
+        "public": "fact"
+      }
     },
     "materials": {
       "anyOf": [
@@ -149,7 +157,8 @@
       "default": null,
       "description": "材料の設定（見直しと大整理が読むニーズとシーズの調査の読み先・後回しのマイルストーン・原因の型・裏付けの計測）",
       "x-ndf": {
-        "class": "command"
+        "class": "command",
+        "public": "guard"
       }
     },
     "docs": {
@@ -167,7 +176,8 @@
       "default": null,
       "description": "差分の文書のファイルの分け方（文書・振る舞いを決める文書・テストが読む文書とそのテスト）",
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     },
     "analysis": {
@@ -183,7 +193,8 @@
       "description": "解析（M7）が書いた値の指紋。人は書かない。解析の記録は .ndf/analysis/project.json（git で追跡しない）にある",
       "x-ndf": {
         "class": "guard",
-        "writer": "ndf project write"
+        "writer": "ndf project write",
+        "public": "guard"
       }
     },
     "workflow": {
@@ -199,7 +210,8 @@
           "default": "untracked",
           "description": "断片から組み立てる文書と用語集の文書（まとめの文書）の置き方。untracked はまとめの文書を追跡しない。release はまとめの文書を追跡し、版上げの PR だけが組み立てて入れる。ふだんの PR がまとめの文書を変えたら ndf records docs guard が落とし、ndf run はマージ先のマージでまとめの文書への直の変更を断片へ移す（#6835）",
           "x-ndf": {
-            "class": "guard"
+            "class": "guard",
+            "public": "guard"
           }
         },
         "commit_tools": {
@@ -211,7 +223,8 @@
           },
           "uniqueItems": true,
           "x-ndf": {
-            "class": "guard"
+            "class": "guard",
+            "public": "guard"
           }
         },
         "pull_request": {
@@ -225,7 +238,10 @@
                 "type": "string",
                 "minLength": 1
               },
-              "uniqueItems": true
+              "uniqueItems": true,
+              "x-ndf": {
+                "public": "fact"
+              }
             },
             "labels": {
               "type": "array",
@@ -234,26 +250,44 @@
                 "type": "string",
                 "minLength": 1
               },
-              "uniqueItems": true
+              "uniqueItems": true,
+              "x-ndf": {
+                "public": "fact"
+              }
             },
             "labels_by_kind": {
               "type": "object",
               "description": "PR の変更の種類ごとに足すラベル。種類は実装の AI が選ぶ（fix は不具合の修正、feature は機能の追加か変更、docs は文書だけ、refactoring は振る舞いを変えない構造の変更、other はほか）。ndf run --fix の PR は fix、版上げの PR は other",
               "properties": {
                 "fix": {
-                  "$ref": "#/$defs/LabelNames"
+                  "$ref": "#/$defs/LabelNames",
+                  "x-ndf": {
+                    "public": "fact"
+                  }
                 },
                 "feature": {
-                  "$ref": "#/$defs/LabelNames"
+                  "$ref": "#/$defs/LabelNames",
+                  "x-ndf": {
+                    "public": "fact"
+                  }
                 },
                 "docs": {
-                  "$ref": "#/$defs/LabelNames"
+                  "$ref": "#/$defs/LabelNames",
+                  "x-ndf": {
+                    "public": "fact"
+                  }
                 },
                 "refactoring": {
-                  "$ref": "#/$defs/LabelNames"
+                  "$ref": "#/$defs/LabelNames",
+                  "x-ndf": {
+                    "public": "fact"
+                  }
                 },
                 "other": {
-                  "$ref": "#/$defs/LabelNames"
+                  "$ref": "#/$defs/LabelNames",
+                  "x-ndf": {
+                    "public": "fact"
+                  }
                 }
               },
               "additionalProperties": false
@@ -261,7 +295,10 @@
             "verify_branches": {
               "type": "boolean",
               "default": false,
-              "description": "検証ブランチ（branch_strategy の branches.verify）宛ての PR にも、同じ担当者とラベルを付けるか"
+              "description": "検証ブランチ（branch_strategy の branches.verify）宛ての PR にも、同じ担当者とラベルを付けるか",
+              "x-ndf": {
+                "public": "choice"
+              }
             }
           },
           "additionalProperties": false
@@ -294,28 +331,32 @@
             "additionalProperties": false
           },
           "x-ndf": {
-            "class": "command"
+            "class": "command",
+            "public": "guard"
           }
         },
         "split_docs": {
           "$ref": "#/$defs/SplitDocs",
           "description": "衝突しやすい文書を断片で管理する形へ、ndf supervisor が自動で切り替えるか（#6837）。書かなければ切り替える。設定は PR のマージ先のブランチから読む",
           "x-ndf": {
-            "class": "guard"
+            "class": "guard",
+            "public": "guard"
           }
         },
         "health": {
           "$ref": "#/$defs/Health",
           "description": "ndf supervisor の健全さの見張り（#7198）の、見るものごとの目標・しきい値と、同時に開く Issue の上限。書かなければ既定の値で見張る。設定は PR のマージ先のブランチから読む",
           "x-ndf": {
-            "class": "guard"
+            "class": "guard",
+            "public": "guard"
           }
         },
         "doc_patrol": {
           "$ref": "#/$defs/DocPatrol",
           "description": "ndf supervisor の、利用者向けの文書の巡回（#7224）。巡回する文書の目次の場所と、始める契機。書かなければ巡回しない。設定は PR のマージ先のブランチから読む",
           "x-ndf": {
-            "class": "guard"
+            "class": "guard",
+            "public": "guard"
           }
         }
       },
@@ -325,14 +366,16 @@
       "$ref": "#/$defs/Toolchain",
       "description": "このリポジトリの CI が何で回すか。検査（ndf check の規則 toolchain）が読む。キーごとに独立して効き、無いキーは突き合わせない。NDF 自身が動く条件は配るコントラクト（contracts/data/toolchain.json）が持つ",
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     },
     "budget": {
       "$ref": "#/$defs/Budget",
       "description": "このリポジトリの件数の上限と、使われない依存の数え方。検査（ndf check の規則 budget）が読む。キーが無い項目は上限と比べない",
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     }
   },

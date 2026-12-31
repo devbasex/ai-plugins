@@ -26,6 +26,9 @@
           "description": "代表のリポジトリの種類",
           "items": {
             "type": "string"
+          },
+          "x-ndf": {
+            "public": "fact"
           }
         },
         "paths": {
@@ -33,11 +36,17 @@
           "description": "代表のリポジトリで確かめる変更のパスのパターン",
           "items": {
             "type": "string"
+          },
+          "x-ndf": {
+            "public": "fact"
           }
         },
         "redline": {
           "type": "string",
-          "description": "代表のリポジトリで扱えなくなる変更が当たるレッドライン"
+          "description": "代表のリポジトリで扱えなくなる変更が当たるレッドライン",
+          "x-ndf": {
+            "public": "fact"
+          }
         }
       }
     },
@@ -49,6 +58,9 @@
       "items": {
         "type": "string",
         "minLength": 1
+      },
+      "x-ndf": {
+        "public": "fact"
       }
     }
   },

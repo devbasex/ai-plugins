@@ -1,17 +1,56 @@
-"""キーを外した設定のファイル（`FILES`）のスキーマに残る公開のキーは、公開に置く理由の種類と、選ぶ手がかりになる困りごとを持つ
-（#7758・#7759・#7760）。
+"""公開の設定のすべてのキーは、公開に置く理由の種類を持つ（#7758・#7759・#7760・#7761）。数のキーの困りごとは、規則 `settings-public`
+（`tests/checks/test_settings_public.py`）が見る。
 
-区分は `issues/7719/design-detail.md` の付表のとおり（付表に無い `queue.dependencies` は選択）。"""
+区分は `issues/7719/design-detail.md` の付表のとおり。"""
 
 from __future__ import annotations
 
 from ndf.core import settings
 
-GUARD = ["release.steps"]
+GUARD = [
+    "ask.allow",
+    "ask.cost",
+    "ask.extra",
+    "ask.mode",
+    "mvv.body",
+    "mvv.settings",
+    "mvv.versions",
+    "pace.boundary_paths",
+    "project.accountability",
+    "project.analysis",
+    "project.branch_strategy",
+    "project.budget",
+    "project.ci",
+    "project.docs",
+    "project.materials",
+    "project.phase",
+    "project.test",
+    "project.toolchain",
+    "project.workflow.assembled_docs",
+    "project.workflow.commit_tools",
+    "project.workflow.doc_patrol",
+    "project.workflow.health",
+    "project.workflow.regenerate",
+    "project.workflow.split_docs",
+    "release.steps",
+    "runtimes.allowed",
+    "worktree.deps.copy_as_real",
+    "worktree.deps.copy_from_main",
+    "worktree.deps.run",
+    "worktree.deps.uv_sync_args",
+    "worktree.localenv",
+    "worktree.testenv",
+    "worktree.testenv.expose",
+    "worktree.testenv.shared_store",
+]
 FACT = [
     "backlog.capacity",
     "backlog.label_floor",
     "backlog.quality.label",
+    "design.layers",
+    "design.representative_repos.kinds",
+    "design.representative_repos.paths",
+    "design.representative_repos.redline",
     "estimate.size_unit_seconds",
     "glossary.check.banned.exclude",
     "glossary.check.banned.migrating",
@@ -30,14 +69,30 @@ FACT = [
     "instructions.imports",
     "instructions.pending_marker",
     "instructions.released.pattern",
+    "issue-items.items",
+    "issue-items.kind_labels",
+    "issue-items.kinds",
+    "issue-items.last",
+    "issue-items.record_headings",
     "kids.kanji",
+    "local-env.open",
+    "local-env.services",
     "notify.slack_channel",
     "notify.slack_mention",
     "organizer.commands",
+    "project.issues",
+    "project.workflow.pull_request.assignees",
+    "project.workflow.pull_request.labels",
+    "project.workflow.pull_request.labels_by_kind.docs",
+    "project.workflow.pull_request.labels_by_kind.feature",
+    "project.workflow.pull_request.labels_by_kind.fix",
+    "project.workflow.pull_request.labels_by_kind.other",
+    "project.workflow.pull_request.labels_by_kind.refactoring",
     "queue.sub_patrols",
     "release.debt.exclude",
     "release.debt.paths",
     "release.undistributed",
+    "resources.lint_slots.suites",
     "review.copy_dup.code",
     "review.copy_dup.readme",
     "review.copy_dup.section",
@@ -54,8 +109,18 @@ FACT = [
     "run.review_paths",
     "verify.arrival",
     "verify.environments",
+    "worktree.remote",
 ]
-ENVIRONMENT = ["queue.concurrency", "relay.max_named"]
+ENVIRONMENT = [
+    "queue.concurrency",
+    "relay.max_named",
+    "resources.lint_slots.max_runs",
+    "resources.test_slots.max_runs",
+    "resources.test_slots.memory_floor_mib",
+    "resources.test_slots.scoped",
+    "resources.test_slots.wait_limit_seconds",
+    "worktree.disk.free_floor_gib",
+]
 CHOICE = [
     "backlog.auto_threshold",
     "backlog.depths",
@@ -67,6 +132,7 @@ CHOICE = [
     "features.issue_approval",
     "features.safety_check",
     "kids.stage",
+    "project.workflow.pull_request.verify_branches",
     "queue.assignee",
     "queue.debt_audit_days",
     "queue.debt_days",
@@ -93,6 +159,7 @@ CHOICE = [
     "run.talk",
     "verify.enabled",
     "verify.settled_at",
+    "worktree.follow_branch",
 ]
 KINDS = {
     **dict.fromkeys(GUARD, "guard"),
@@ -100,28 +167,20 @@ KINDS = {
     **dict.fromkeys(ENVIRONMENT, "environment"),
     **dict.fromkeys(CHOICE, "choice"),
 }
-FILES = (settings.SHARED_FILE, "release.json", "instructions.json", "backlog.json", "estimate.json", "glossary.json", "review.json")
 # 工程ごとの設定（`run.steps.<工程>.<項目>`）の区分
 STEPS = "run.steps."
 STEP_FIELDS = {"seconds": "environment", "model": "choice", "effort": "choice"}
 
 
-def _annotated() -> dict[str, settings.Definition]:
-    return {key: found for key, found in settings.definitions().items() if found.file in FILES}
-
-
 def test_残るキーのすべてに_付表と同じ区分がある() -> None:
-    kinds = {key: found.rules.public for key, found in _annotated().items()}
+    kinds = {key: found.rules.public for key, found in settings.definitions().items()}
     steps = {key: kind for key, kind in kinds.items() if key.startswith(STEPS)}
     assert steps == {key: STEP_FIELDS[key.rpartition(".")[2]] for key in steps}
     assert {key: kind for key, kind in kinds.items() if key not in steps} == KINDS
 
 
-def test_数のキーには_効く困りごとがある() -> None:
-    """選択と環境のものと、既定の無い事実のもの。"""
-    numbers = [d for d in _annotated().values() if d.schema.get("type") in ("integer", "number")]
-    asked = [d for d in numbers if d.rules.public != "fact" or settings.default_of(d) is None]
-    assert len(asked) > 24  # 工程の秒のほかも見ている
-    seen = {"release.queue.open_pulls", "instructions.budget.bytes", "backlog.capacity", "estimate.size_unit_seconds"}
-    assert seen <= {d.key for d in asked}
-    assert [d.key for d in asked if not (d.rules.trouble or "").strip()] == []
+def test_守りの区分は_承認と守りと実行するコマンドのキーだけが持つ() -> None:
+    """定義そのものは、規則 `settings-upgrades` がダイジェストで見る。"""
+    guarded = {key for key, found in settings.definitions().items() if found.rules.class_ in (settings.GUARD, settings.COMMAND)}
+    assert guarded == set(GUARD)
+    assert len(guarded) == 34

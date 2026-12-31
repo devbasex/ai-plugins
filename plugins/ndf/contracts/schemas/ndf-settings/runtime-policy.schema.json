@@ -24,7 +24,8 @@
       "minItems": 1,
       "uniqueItems": true,
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     }
   },

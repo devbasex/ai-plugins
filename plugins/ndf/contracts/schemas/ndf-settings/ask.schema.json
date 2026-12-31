@@ -30,7 +30,8 @@
       ],
       "default": "enforce",
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     },
     "allow": {
@@ -40,7 +41,8 @@
         "type": "string"
       },
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     },
     "cost": {
@@ -56,7 +58,8 @@
       },
       "additionalProperties": false,
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     },
     "extra": {
@@ -82,7 +85,8 @@
         ]
       },
       "x-ndf": {
-        "class": "guard"
+        "class": "guard",
+        "public": "guard"
       }
     }
   },
