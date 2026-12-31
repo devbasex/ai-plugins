@@ -14,7 +14,7 @@
         },
         "--layer": {
           "type": "string",
-          "description": "起動の層（worker・skill・judge・seat）"
+          "description": "起動の層（worker・skill・seat）"
         },
         "--name": {
           "type": "string",

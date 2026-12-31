@@ -95,13 +95,6 @@
       "base": {"claude": {}}
     },
     {
-      "id": "judge",
-      "kind": "stage",
-      "launches": {"judge": ["ask"]},
-      "retries": ["invalid_answer"],
-      "base": {"claude": {}}
-    },
-    {
       "id": "review",
       "kind": "stage",
       "launches": {"seat": ["review"]},
@@ -134,7 +127,7 @@
     {
       "id": "records",
       "kind": "records",
-      "success_outcomes": ["ok", "valid", "done"],
+      "success_outcomes": ["ok", "done"],
       "uncounted_outcomes": ["gate"],
       "step_layers": ["worker", "skill"]
     }

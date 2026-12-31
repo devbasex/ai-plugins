@@ -1,6 +1,6 @@
 """起動のモデルと effort を選ぶ（#2944 の「値を選ぶ処理」）。
 
-起動する所は、層（`worker`・`skill`・`judge`・`seat`）・作業の名前・ランタイムを渡し、値と出所（`Choice`）を受け取る。
+起動する所は、層（`worker`・`skill`・`seat`）・作業の名前・ランタイムを渡し、値と出所（`Choice`）を受け取る。
 工程ごとの基準の組は同梱の表（`contracts/domains/launch-experiments.json`）が持つ（`bases`）。
 
 モデルと effort は別々に、上から最初に値があるものを使う。

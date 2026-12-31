@@ -56,10 +56,7 @@
               "requests",
               "success_rate",
               "steps",
-              "retry_rate",
-              "judge_requests",
-              "judge_retry_rate",
-              "judge_returned"
+              "retry_rate"
             ],
             "properties": {
               "kind": {"const": "launch_group"},
@@ -78,10 +75,7 @@
               "requests": {"type": "integer", "minimum": 0, "description": "成功率の分母のリクエストの数（区分は拒否された行を除いた最初の行の指定値、期間は最後の行）"},
               "success_rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "成功のリクエスト ÷ リクエスト。リクエストが無ければ null"},
               "steps": {"type": "integer", "minimum": 0, "description": "worker か Skill の行があるステップの数（区分は attempt が最も小さい行）"},
-              "retry_rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "attempt が 2 以上の行があるステップ ÷ ステップ。ステップが無ければ null"},
-              "judge_requests": {"type": "integer", "minimum": 0, "description": "判定のリクエストの数"},
-              "judge_retry_rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "拒否された行を除いた最初の行が invalid で後の行がある判定のリクエスト ÷ 判定のリクエスト"},
-              "judge_returned": {"type": "integer", "minimum": 0, "description": "2 回とも形に合わず人へ戻した判定のリクエストの数"}
+              "retry_rate": {"type": ["number", "null"], "minimum": 0, "maximum": 1, "description": "attempt が 2 以上の行があるステップ ÷ ステップ。ステップが無ければ null"}
             }
           }
         ]

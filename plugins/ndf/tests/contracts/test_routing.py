@@ -60,7 +60,7 @@ def test_pick_usage_limit_without_retry_after_goes_to_human_as_the_table_says():
     assert routing.pick("usage_limit", on_fail="x", retry=routing.RetryState(used=used_up, retry_after=5)).to == "human"
 
 
-@pytest.mark.parametrize("kind", ["fix_limit", "needs_human", "precondition", "not_ci"])
+@pytest.mark.parametrize("kind", ["fix_limit", "precondition", "not_ci"])
 def test_pick_default_human_ignores_on_fail(kind):
     assert routing.pick(kind, on_fail="fix") == routing.Route("human", None, 0.0, kind)
 

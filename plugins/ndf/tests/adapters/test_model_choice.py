@@ -49,7 +49,7 @@ def test_every_bundled_base_is_accepted_by_its_runtime():
 @pytest.mark.parametrize(
     ("layer", "name", "runtime", "values"),
     [
-        *[(layer, name, "claude", (None, None)) for layer, name in (("worker", "impl"), ("skill", "design"), ("judge", "ask"))],
+        *[(layer, name, "claude", (None, None)) for layer, name in (("worker", "impl"), ("skill", "design"))],
         ("worker", "worktree", "claude", (None, None)),
         ("seat", "review", "claude", (None, None)),
         ("seat", "review", "codex", (None, "low")),
@@ -74,7 +74,6 @@ def test_a_launch_without_any_instruction_takes_the_bundled_base(layer, name, ru
         ("worker", "impl", "impl"),
         ("worker", "ci-fix", "fix"),
         ("worker", "worktree", "mechanical"),
-        ("judge", "ask", "judge"),
         ("seat", "review", "review"),
         ("seat", "delegate", "delegate"),
         ("seat", "fix", None),

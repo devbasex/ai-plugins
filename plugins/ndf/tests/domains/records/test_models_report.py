@@ -88,13 +88,11 @@ def test_a_request_whose_launches_were_all_refused_is_a_failure_of_the_last_laun
     assert (one["requests"], one["success_rate"]) == (1, 0.0)
 
 
-def test_only_the_refused_launch_is_left_out_of_a_judge_request_sharing_the_assignment():
-    def judge(lid: str, step: int, outcome: str, **fields) -> dict:
-        return _row(lid, layer="judge", name="ask", request_id="q", request_try=step, outcome=outcome, **fields)
-
-    rows = [judge("l1", 1, "invalid", assign_id="a1"), judge("l2", 2, "stopped", assign_id="a1", model_refused=True)]
-    one = _launches(_report([*rows, judge("l3", 3, "valid")]), stage="judge")
-    assert (one["judge_requests"], one["judge_retry_rate"], one["success_rate"]) == (1, 1.0, 1.0)
+def test_only_the_refused_launch_is_left_out_of_a_request_sharing_the_assignment():
+    refused = _row("l1", request_id="q", outcome="stopped", effort="high", assign_id="a1", model_refused=True)
+    rows = [refused, _row("l2", request_id="q", request_try=2, outcome="stopped", assign_id="a1", effort="low")]
+    one = _launches(_report([*rows, _row("l3", request_id="q", request_try=3)]), effort="low")
+    assert (one["requests"], one["success_rate"]) == (1, 1.0)
 
 
 def test_a_launch_in_the_last_second_of_the_last_day_is_in_the_period():
@@ -107,16 +105,6 @@ def test_a_launch_in_the_last_second_of_the_last_day_is_in_the_period():
 def test_a_gate_is_left_out_of_the_success_rate():
     one = _launches(_report([_row("l1"), _row("l2", outcome="gate"), _row("l3", outcome="stopped")]), stage="impl")
     assert (one["requests"], one["success_rate"]) == (2, 0.5)
-
-
-def test_judge_retries_and_judgements_returned_to_a_person():
-    def judge(lid: str, request: str, step: int, outcome: str) -> dict:
-        return _row(lid, layer="judge", name="ask", request_id=request, request_try=step, outcome=outcome)
-
-    rows = [judge("1", "a", 1, "invalid"), judge("2", "a", 2, "valid"), judge("3", "b", 1, "invalid"), judge("4", "b", 2, "invalid")]
-    one = _launches(_report([*rows, judge("5", "c", 1, "valid")]), stage="judge")
-    assert (one["judge_requests"], one["judge_retry_rate"], one["judge_returned"]) == (3, 2 / 3, 1)
-    assert (one["requests"], one["success_rate"]) == (3, 2 / 3)
 
 
 def test_a_step_with_a_second_attempt_is_a_retry_of_the_first_attempt_values():
@@ -134,7 +122,7 @@ def test_a_request_over_the_start_of_the_period_falls_in_the_period_of_its_last_
 
 
 def test_launches_are_broken_down_by_mode_and_filtered_by_stage():
-    items = _report([_row("l1", mode="light"), _row("l2", mode="full"), _row("l3", layer="judge", name="ask")], stage="impl")
+    items = _report([_row("l1", mode="light"), _row("l2", mode="full"), _row("l3", name="fix")], stage="impl")
     assert sorted(i["mode"] for i in items if i["kind"] == "launch_group") == ["full", "light"]
 
 
@@ -193,3 +181,18 @@ def test_report_counts_the_past_rows_that_carry_an_assignment(repo, capsys, last
     (item,) = got["items"]
     assert (item["requested_model"], item["launch_count"], item["cost_usd"], item["success_rate"]) == ("sonnet", 2, 3.0, 1.0)
     assert (got["metrics"]["usage_rows"], got["metrics"]["broken_rows"]) == (2, 0)
+
+
+@pytest.mark.parametrize(("stage", "stages"), [([], ["impl"]), (["--stage", "judge"], [])])
+def test_report_reads_the_past_rows_of_the_removed_judge_layer(repo, capsys, last_result, tmp_path, monkeypatch, stage, stages):
+    """前のバージョンが書いた層 `judge` の行は、壊れた行にせず読み、工程の無い行として区分に入れない（#7905）。"""
+    monkeypatch.setenv("NDF_USAGE_DIR", str(tmp_path / "usage"))
+    path = usage.usage_log_path()
+    path.parent.mkdir(parents=True)
+    judged = {"layer": "judge", "name": "ask", "request_id": "q"}
+    past = [_row("a", outcome="invalid", **judged), _row("b", outcome="valid", **{**judged, "request_try": 2}), _row("c")]
+    path.write_text("".join(json.dumps(r) + "\n" for r in past), encoding="utf-8")
+    assert cli.main([*ARGV, *stage]) == 0
+    got = last_result(capsys.readouterr().out)
+    assert [i["stage"] for i in got["items"]] == stages
+    assert (got["metrics"]["usage_rows"], got["metrics"]["broken_rows"]) == (3, 0)

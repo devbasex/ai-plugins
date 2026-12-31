@@ -37,7 +37,7 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog=f"ndf {TOOL}", description="起動のモデルと effort を選ぶ")
     sub = p.add_subparsers(dest="command", required=True)
     pick = sub.add_parser("pick", help="層と作業の名前から、起動のモデルと effort を選ぶ")
-    pick.add_argument("--layer", required=True, help="起動の層（worker・skill・judge・seat）")
+    pick.add_argument("--layer", required=True, help="起動の層（worker・skill・seat）")
     pick.add_argument("--name", required=True, help="作業の名前（worker の作業の名前・Skill の名前など）")
     pick.add_argument("--runtime", default="claude", help="ランタイム（claude か codex）")
     pick.add_argument("--retry", help="同じ失敗への 2 回目以降の起動の理由（省けば引き上げない）")
@@ -77,7 +77,7 @@ NO_RECORDS = "記録なし"
 
 @dataclass
 class _Tally:
-    """区分 1 つの起動の値（行の期間）・リクエスト・ステップ・判定の数。"""
+    """区分 1 つの起動の値（行の期間）・リクエスト・ステップの数。"""
 
     launches: int = 0
     seconds: float = 0.0
@@ -89,9 +89,6 @@ class _Tally:
     succeeded: int = 0
     steps: int = 0
     retried: int = 0
-    judged: int = 0
-    rejudged: int = 0
-    returned: int = 0
 
 
 @dataclass(frozen=True)
@@ -153,7 +150,7 @@ def _add_request(tally: Mapping[tuple, _Tally], group: Sequence[Mapping[str, Any
     """リクエスト 1 件。区分は拒否された行を除いた最初の行（すべて拒否なら最後の行）、結果は最後の行の `outcome`。
 
     拒否された行は、モデルを理由に拒否された起動の行（使用量ログの `model_refused` の欄を持つ行）。すべて拒否なら
-    失敗に数え、判定のやり直し率では分母だけに数える。
+    失敗に数える。
     """
     success = rule["success_outcomes"]
     rows = sorted(group, key=lambda r: r["request_try"] if "request_try" in r else 1)
@@ -163,10 +160,6 @@ def _add_request(tally: Mapping[tuple, _Tally], group: Sequence[Mapping[str, Any
     if not valid or (last is not None and last not in rule["uncounted_outcomes"]):
         t.requests += 1
         t.succeeded += last in success
-    if first["layer"] == "judge":
-        t.judged += 1
-        t.rejudged += bool(valid) and _launch_end(first) == "invalid" and len(valid) > 1
-        t.returned += sum(_launch_end(r) == "invalid" for r in valid) >= 2
 
 
 def _add_step(tally: Mapping[tuple, _Tally], group: Sequence[Mapping[str, Any]]) -> None:
@@ -215,8 +208,7 @@ def _launch_item(key: tuple, t: _Tally) -> dict:
     item = {"kind": "launch_group", "stage": key[0]} | {k: v for k, v in zip(SEGMENT, key[1:]) if v is not None}
     item |= {"launch_count": t.launches, "seconds": t.seconds, "tokens": t.tokens.as_dict(), "cost_usd": t.cost}
     item |= {"unpriced_launches": t.unpriced, "mismatched": t.mismatched, "requests": t.requests, "steps": t.steps}
-    item |= {"success_rate": _rate(t.succeeded, t.requests), "retry_rate": _rate(t.retried, t.steps)}
-    return item | {"judge_requests": t.judged, "judge_retry_rate": _rate(t.rejudged, t.judged), "judge_returned": t.returned}
+    return item | {"success_rate": _rate(t.succeeded, t.requests), "retry_rate": _rate(t.retried, t.steps)}
 
 
 def _report(a: argparse.Namespace) -> int:
