@@ -2,21 +2,22 @@
 
 探すのは、担当が `ndf supervisor` の種類と、担当の外部サービスが動いた記録の無いディレクトリ、止まったかを決めるために 1 回だけ探す種類
 （`dependency_owner.OVERDUE`）のファイルである。外部サービスの設定で人が外したファイルと依存は、サービスが動いていなくても対象にしない。
-依存 1 件ごとの除外のうち、Renovate の設定のものは CLI が読むので、ここでは Dependabot の `ignore` だけを読む。
+依存 1 件ごとの除外のうち、Renovate の設定のものは CLI が読むので、ここでは Dependabot の `ignore` と `allow` だけを読む。
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from fnmatch import fnmatchcase
 from itertools import zip_longest
 from typing import Any, NamedTuple, Optional
 
 from packaging.specifiers import InvalidSpecifier, SpecifierSet
 
+from ndf.adapters.git import Git
 from ndf.domains.project.items import seq
-from ndf.domains.queue.dependency_kinds import File, dependency_files, dependency_kind, owned_kind
+from ndf.domains.queue.dependency_kinds import DOCKER, PYTHON, SUBMODULE, File, dependency_files, dependency_kind, owned_kind
 from ndf.domains.queue.dependency_look import Found, Scope
 from ndf.domains.queue.dependency_owner import OVERDUE, OWNER, SUPERVISOR, UNCOVERED
 from ndf.domains.queue.dependency_services import Plan, Repository, dependabot_updates, same_folder
@@ -28,13 +29,21 @@ _LEVEL = re.compile(r"semver-(?:(major)|(minor)|(patch))$")
 
 
 class Rule(NamedTuple):
-    """Dependabot の `ignore` 1 件。`versions` と `depths`（変わったバージョンの桁。0 が先頭）が空なら、すべてのバージョンに当たる。"""
+    """Dependabot の `ignore` か `allow` の規則 1 件。`versions` と `depths`（変わったバージョンの桁。0 が先頭）が空なら、すべてのバージョンに当たる。"""
 
     kind: str
     folders: tuple[str, ...]
     name: str
     versions: tuple[str, ...]
     depths: tuple[int, ...]
+
+
+class Allowed(NamedTuple):
+    """Dependabot の `updates` 1 行の対象。`rules` は `allow` の規則（`Rule` と `dependency-type`）で、空なら対象を絞っていない。"""
+
+    kind: str
+    folders: tuple[str, ...]
+    rules: tuple[tuple[Rule, Optional[str]], ...]
 
 
 def is_ours(owners: Owners, kind: str, files: Sequence[str]) -> bool:
@@ -62,30 +71,81 @@ def search_scope(files: Sequence[File], owners: Owners, plans: Sequence[Plan], s
 
 def ignore_rules(repo: Repository) -> list[Rule]:
     """Dependabot の設定で、人が外した依存。設定を読めなければ空（担当の判定が、読めないことを理由に残す）。"""
+    return [_written_rule(row, rule) for row in dependabot_updates(repo) for rule in seq(row.get("ignore")) if "dependency-name" in rule]
+
+
+def allow_rules(repo: Repository) -> list[Allowed]:
+    """Dependabot の設定の行ごとの、人が絞った対象。設定を読めなければ空。"""
     return [
-        Rule(
+        Allowed(
             dependency_kind(str(row["package-ecosystem"])),
-            tuple(str(d) for d in (row["directories"] if "directories" in row else [row["directory"]])),
-            str(rule["dependency-name"]).lower(),
-            tuple(str(v) for v in seq(rule.get("versions"))),
-            tuple(found.lastindex - 1 for t in seq(rule.get("update-types")) if (found := _LEVEL.search(str(t))) and found.lastindex),
+            _folders_of(row),
+            tuple((_written_rule(row, rule), rule.get("dependency-type")) for rule in seq(row.get("allow"))),
         )
         for row in dependabot_updates(repo)
-        for rule in seq(row.get("ignore"))
-        if "dependency-name" in rule
     ]
 
 
-def is_ignored(rules: Sequence[Rule], found: Found) -> bool:
-    """人が `ignore` で外した更新か。"""
+def _folders_of(row: Mapping[str, Any]) -> tuple[str, ...]:
+    return tuple(str(d) for d in (row["directories"] if "directories" in row else [row["directory"]]))
+
+
+def _written_rule(row: Mapping[str, Any], rule: Mapping[str, Any]) -> Rule:
+    """`updates` の行 `row` の規則 1 件。名前を書いていなければ、すべての依存に当たる。"""
+    return Rule(
+        dependency_kind(str(row["package-ecosystem"])),
+        _folders_of(row),
+        str(rule["dependency-name"]).lower() if "dependency-name" in rule else "*",
+        tuple(str(v) for v in seq(rule.get("versions"))),
+        tuple(found.lastindex - 1 for t in seq(rule.get("update-types")) if (found := _LEVEL.search(str(t))) and found.lastindex),
+    )
+
+
+def is_left_out(ignored: Sequence[Rule], allowed: Sequence[Allowed], found: Found) -> bool:
+    """人が `ignore` で外したか、`allow` に書かずに対象の外とした更新か。"""
     kind, folders = owned_kind(found.kind, found.files), {f.directory for f in dependency_files(found.files)} or {"/"}
-    return any(
+    is_ignored = any(
         rule.kind == kind
-        and fnmatchcase(found.name.lower(), rule.name)
+        and _is_named_in(rule, found)
         and any(same_folder(written, folder) for written in rule.folders for folder in folders)
         and _matches_update(rule, found.current, str(found.new))
-        for rule in rules
+        for rule in ignored
     )
+    here = [[row for row in allowed if row.kind == kind and any(same_folder(w, folder) for w in row.folders)] for folder in folders]
+    return is_ignored or any(rows and not any(_is_allowed(row, found) for row in rows) for rows in here)
+
+
+def _is_allowed(row: Allowed, found: Found) -> bool:
+    """依存の更新 `found` が、設定の行 `row` の対象か。"""
+    return not row.rules or any(
+        _is_named_in(rule, found) and _is_allowed_use(use, found) and _is_allowed_level(rule, found) for rule, use in row.rules
+    )
+
+
+def _is_allowed_use(use: Optional[str], found: Found) -> bool:
+    """`allow` の `dependency-type` に当たるか。見つけるのはファイルに書いた依存なので、`indirect` には当たらない。"""
+    return use in (None, "direct", "all", "development" if found.is_development else "production")
+
+
+def _is_allowed_level(rule: Rule, found: Found) -> bool:
+    """`allow` の `update-types` に当たるか。脆弱性の直しには効かない。上がる桁を読めなければ、対象を広げないよう当たらないとする。"""
+    return not rule.depths or bool(found.vulnerabilities) or _changed_depth(found.current, str(found.new)) in rule.depths
+
+
+def _is_named_in(rule: Rule, found: Found) -> bool:
+    """規則に書いた名前に当たるか。Dependabot は、イメージはレジストリを除いた名前、サブモジュールはパスで書き、Python の名前の `-`・`_`・`.` を分けない。"""
+    name = found.name.lower()
+    if rule.kind == PYTHON:
+        return fnmatchcase(re.sub(r"[-_.]+", "-", name), re.sub(r"[-_.]+", "-", rule.name))
+    others = {DOCKER: [name.partition("/")[2]], SUBMODULE: [path.lower() for path in found.files]}
+    return any(fnmatchcase(one, rule.name) for one in [name, *(others[rule.kind] if rule.kind in others else [])])
+
+
+def names_repository(git: Git, commit: str, files: Collection[str], name: str) -> bool:
+    """`commit` のファイル `files` のどれかに、リポジトリ `name`（`owner/repo`）の名前の部分があるか。"""
+    word = name.rpartition("/")[2]
+    paths = [f":(top,literal){path}" for path in files]
+    return bool(paths and git.run_bytes("grep", "-l", "-I", "-i", "-F", "-w", "-e", word, commit, "--", *paths, codes=(0, 1)))
 
 
 def _matches_update(rule: Rule, current: str, new: str) -> bool:

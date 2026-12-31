@@ -1,6 +1,6 @@
 {
   "term": "依存の巡回",
   "context": "ndf-issue-upkeep",
-  "meaning": "`ndf supervisor` が、使っているサブリポジトリと外部モジュールの更新を見る巡回。依存の種類ごとに更新の担当を決め、`ndf supervisor` の担当なら、新しいバージョンを探して上げるかを判断し、更新の Issue を作って計画に入れる。外部サービスの担当なら、CI で落ちた外部サービスの更新の PR を計画に入れる",
+  "meaning": "`ndf supervisor` が、使っているサブリポジトリと外部モジュールの更新を見る巡回。依存の種類ごとに更新の担当を決め、`ndf supervisor` の担当なら、新しいバージョンを探して上げるかを判断し、更新の Issue を作って計画に入れる。外部サービスの担当なら、CI で落ちた外部サービスの更新の PR を計画に入れる。サブリポジトリ自身の依存は、主リポジトリの設定 `queue.sub_patrols` で選んだときだけ見る",
   "source": "plugins/ndf/src/ndf/domains/queue/dependency_patrol.py"
 }

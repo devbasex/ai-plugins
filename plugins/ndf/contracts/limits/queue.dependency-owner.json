@@ -8,6 +8,7 @@
   "read_by": [
     "ndf.domains.queue.dependency_owner",
     "ndf.domains.queue.dependency_patrol",
-    "ndf.domains.queue.dependency_services"
+    "ndf.domains.queue.dependency_services",
+    "ndf.domains.queue.sub_patrols"
   ]
 }
