@@ -8,7 +8,7 @@ items に載せる。`--args` を付けると、CLI に渡す引数を 1 行に 
 失敗は標準出力に何も出さず、理由を標準エラーに書いて停止理由の終了コード（`precondition` など）で終える。
 
 `report` は使用量ログを、呼ばれた時点で集計し直す。期間は JST の日付で、両端の日を含む（最後の日の翌日 0 時を含まない
-上限にする）。集計の区分は確定仕様 ndf-launch-model-experiment.md の「入出力のコントラクト」にある。
+上限にする）。集計の区分は、工程と `SEGMENT` の欄である。
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import cli
+from ndf import cli, identity
 from ndf.adapters import model_choice, repo_ident
 from ndf.contracts import causes, internal, result
 from ndf.domains.records import jsonl, usage
@@ -51,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
 
 def _pick_command(a: argparse.Namespace) -> int:
     try:
-        got = model_choice.launch_choice(a.layer, a.name, a.runtime, cwd=Path.cwd(), retry=a.retry)
+        got = model_choice.launch_choice(a.layer, a.name, a.runtime, retry=a.retry)
     except internal.InternalError as exc:
         if not a.args:
             raise
@@ -225,7 +225,7 @@ def _report(a: argparse.Namespace) -> int:
         raise internal.InternalError("invalid", f"--since（{a.since}）が --until（{a.until}）より後。開始日を終了日以前にして指定し直す")
     try:
         usage_rows, broken = jsonl.read_rows(usage.usage_log_path(), kind="usage")
-    except model_choice.STORE_ERRORS as exc:
+    except (OSError, LookupError, identity.IdentityError) as exc:
         raise internal.InternalError("precondition", f"使用量ログを読めない: {exc}") from exc
     items = report_rows(usage_rows, Span(*jst_span(a.since, a.until)), a.stage)
     period = f"{a.since}..{a.until}"

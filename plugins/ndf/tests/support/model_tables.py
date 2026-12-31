@@ -1,22 +1,15 @@
-"""モデルと effort の選択肢の表（`model_choice.table`）の、同梱の値の一部を替えたもの。"""
+"""工程の基準の組（`model_choice.bases`）の、同梱の値の一部を替えたもの。"""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import replace
-from typing import Any
 
 from ndf.adapters import model_choice as mc
 
 # 差し替える前の、同梱の表を読む処理
-BUNDLED = mc.table
+BUNDLED = mc.bases
 
 
-def overlaid(experiments: Mapping[str, Any]) -> mc.Table:
-    """同梱の表に、書いたキー（`enabled`・`allocation`・`stages` の工程とランタイムの `arms`）だけを重ねる。"""
-    base = BUNDLED()
-    arms = {stage: dict(by) for stage, by in base.arms.items()}
-    for stage, spec in experiments.get("stages", {}).items():
-        arms[stage].update({runtime: tuple(a) for runtime, a in spec["arms"].items()})
-    allocation = {**base.allocation, **experiments.get("allocation", {})}
-    return replace(base, enabled=experiments.get("enabled", base.enabled), allocation=allocation, arms=arms)
+def based(changes: Mapping[str, Mapping[str, Mapping[str, str]]]) -> dict[str, dict[str, Mapping[str, str]]]:
+    """同梱の基準の組に、書いた工程とランタイムの組だけを重ねる。"""
+    return {stage: {**by, **changes.get(stage, {})} for stage, by in BUNDLED().items()}

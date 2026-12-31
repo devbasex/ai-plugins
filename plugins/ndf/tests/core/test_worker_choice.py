@@ -11,11 +11,11 @@ from pathlib import Path
 import pytest
 
 from ndf import identity
-from ndf.adapters import claude, model_choice, model_chooser, run_log
+from ndf.adapters import claude, model_choice, run_log
 from ndf.contracts import internal, worker_paths
 from ndf.core import worker
 
-from model_tables import overlaid
+from model_tables import based
 
 EFFORT_ENV = identity.env_name("claude-effort-level")
 # 実測した拒否の結果の最小の欄（tests/adapters/test_claude_choice.py の見本と同じ形）
@@ -106,8 +106,8 @@ RETRY = {"retry": "test_failed"}
     ],
 )
 def test_the_values_reach_the_arguments_and_the_usage_row(tmp_path, monkeypatch, rows, kind, env, request_, row) -> None:
-    table = overlaid({"stages": {"design": {"arms": {"claude": [{"model": "opus", "effort": "high"}]}}}})
-    monkeypatch.setattr(model_choice, "table", lambda: table)
+    bases = based({"design": {"claude": {"model": "opus", "effort": "high"}}})
+    monkeypatch.setattr(model_choice, "bases", lambda: bases)
     for key, value in env.items():
         monkeypatch.setenv(identity.env_name(key), value)
     h = _handoff(tmp_path, kind, **request_)
@@ -148,7 +148,7 @@ def test_a_manual_effort_removes_the_variable_from_the_child(tmp_path, monkeypat
 def test_a_conversation_started_without_effort_does_not_pass_the_variable_to_the_resume(tmp_path, monkeypatch) -> None:
     """会話の最初の値を決めたときに変数が無ければ、親の環境に値があっても最初の起動と再開の子へ渡さない。"""
     picked = model_choice.launch_choice
-    monkeypatch.setattr(model_chooser, "launch_choice", lambda *a, **kw: picked(*a, environ={}, **kw))
+    monkeypatch.setattr(model_choice, "launch_choice", lambda *a, **kw: picked(*a, environ={}, **kw))
     monkeypatch.setenv(EFFORT_ENV, "max")
     h = _handoff(tmp_path)
     fake = Fake(h, [], write_on=2)

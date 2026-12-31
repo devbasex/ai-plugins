@@ -618,7 +618,7 @@ def _launch_row(child: ClaudeReply, meta: Mapping[str, Any], session: Optional[s
         "seconds": child.seconds,
     }
     row |= {"model_usage": tokens} if tokens else {}  # モデルの無い結果は欄を置かない
-    if child.failure is Failure.MODEL_REFUSED:  # 実験の記録の掃除の後も、使用量ログだけで見分ける（#2944）
+    if child.failure is Failure.MODEL_REFUSED:  # 使用量ログだけで見分ける（#2944）
         row["model_refused"] = True
     return row
 
@@ -642,7 +642,7 @@ def _error_reply(payload: dict, text: str, cost: float) -> ClaudeReply:
         return ClaudeReply.failed(text, f"claude の利用上限: {text[:200]}", cost, Failure.USAGE_LIMIT)
     if model_refused(payload):
         names = f"{identity.env_name('launch-model')}・{identity.env_name('launch-effort')}"
-        detail = f"claude がモデルか effort の指定を拒んだ: {text[:200]}。環境変数 {names} か、表 launch-experiments の選択肢を直す"
+        detail = f"claude がモデルか effort の指定を拒んだ: {text[:200]}。環境変数 {names} か、表 launch-experiments の基準の組を直す"
         return ClaudeReply.failed(text, detail, cost, Failure.MODEL_REFUSED)
     unreached = payload.get("api_error_status") is None and connection_lost(text)
     return ClaudeReply.failed(text, f"claude が誤りで終えた: {text[:200]}", cost)._replace(unreached=unreached)
