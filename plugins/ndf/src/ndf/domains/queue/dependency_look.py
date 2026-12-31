@@ -272,7 +272,7 @@ def _dependency_item(row: Mapping[str, Any], subs: Collection[str]) -> Optional[
     current = digest or version
     if not current:
         return None
-    kind = _IMAGE if row.get("datasource") == "docker" else _manager_kind(row["manager"])
+    kind = _dependency_kind(row)
     latest = row.get("mostRecentTimestamp") or (None if offered else row.get("currentVersionTimestamp"))
     return base._replace(
         key=f"{kind}/{base.name}", kind=kind, current=current, offered=offered,
@@ -280,8 +280,10 @@ def _dependency_item(row: Mapping[str, Any], subs: Collection[str]) -> Optional[
     )  # fmt: skip
 
 
-def _manager_kind(manager: str) -> str:
-    return _KINDS[manager] if manager in _KINDS else manager
+def _dependency_kind(row: Mapping[str, Any]) -> str:
+    if row.get("datasource") == "docker":
+        return _IMAGE
+    return _KINDS[row["manager"]] if row["manager"] in _KINDS else row["manager"]
 
 
 def _offered_release(updates: Sequence[Mapping[str, Any]]) -> Optional[Release]:
@@ -302,7 +304,7 @@ def _git_item(base: Item, row: Mapping[str, Any], subs: Collection[str]) -> Opti
     # `uses-with` は CI が使う言語のバージョン（`node-version` など）で、使っている依存ではない
     if row.get("depType") == "uses-with" or not (is_tag or commit):
         return None
-    kind = _manager_kind(row["manager"])
+    kind = _dependency_kind(row)
     # CLI の警告は、トークンが無くて読めなかったことなので使わない
     return _upstream_item(base._replace(kind=kind, current=value if is_tag else commit, warning=""), pin, subs)
 
