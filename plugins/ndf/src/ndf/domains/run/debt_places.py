@@ -5,7 +5,7 @@
 | 所 | 同じ所と数えるもの（`key`） | 今の値と上限 |
 | --- | --- | --- |
 | 関数 | ファイルと関数の名前 | 複雑度（`max_complexity`）か行数（`max_function_lines`） |
-| 重複 | 現れるファイルの組 | 2 か所目からの行数の和（`max_duplicate_lines`） |
+| 重複 | 空白を除いた断片の中身 | 2 か所目からの行数の和（`max_duplicate_lines`） |
 | 使われないコード | ファイル | 候補の件数（`max_unused`） |
 
 効果は、今の値が上限の何倍か（値が 2 つあれば大きいほう）で数える。種類の違う所を 1 つの順に並べるためである。
@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections import defaultdict
 from collections.abc import Collection, Iterable, Mapping
 from dataclasses import replace
@@ -32,6 +33,7 @@ class Place(NamedTuple):
     effect: float
     lines: int  # 直すときに読んで変える行数。使われないコードは消すだけなので 0
     text: str  # 本文と記録に載せる、場所と今の値
+    former: frozenset[str] = frozenset()  # 前の形の `key`（重複を、現れるファイルの組で見分けていた。#7946）
 
 
 def _function_key(found: Function) -> str:
@@ -39,6 +41,11 @@ def _function_key(found: Function) -> str:
 
 
 def _duplicate_key(found: Clone) -> str:
+    """断片の中身で見分ける。中身を読めなければ、現れるファイルの組で見分ける。"""
+    return f"duplicate:{hashlib.sha256(found.fragment.encode()).hexdigest()[:16]}" if found.fragment else _former_key(found)
+
+
+def _former_key(found: Clone) -> str:
     return f"duplicate:{'|'.join(sorted({p for p, _, _ in found.places}))}"
 
 
@@ -109,6 +116,7 @@ def _duplicate_places(found: Snapshot, debt: Mapping[str, Any]) -> list[Place]:
             sum(map(_repeated_lines, same)) / limit,
             sum(c.lines * len(c.places) for c in same),
             f"重複で {sum(map(_repeated_lines, same))} 行多い（上限 {limit} 行）: {'／'.join(map(clone_text, same))}",
+            frozenset(map(_former_key, same)),
         )
         for key, same in grouped.items()
     ]
@@ -138,11 +146,15 @@ def pick(places: Iterable[Place], debt: Mapping[str, Any]) -> list[Place]:
 
 
 def without_places(found: Snapshot, keys: Collection[str]) -> Snapshot:
-    """`found` から所 `keys` の関数・重複・使われないコードを除いたもの（直すものとして名指ししない）。"""
+    """`found` から所 `keys` の関数・重複・使われないコードを除いたもの（直すものとして名指ししない）。重複は前の形の `key` でも除く。"""
+
+    def left(clones: Iterable[Clone]) -> tuple[Clone, ...]:
+        return tuple(c for c in clones if _duplicate_key(c) not in keys and _former_key(c) not in keys)
+
     return replace(
         found,
         functions=tuple(f for f in found.functions if _function_key(f) not in keys),
-        block_places=tuple(c for c in found.block_places if _duplicate_key(c) not in keys),
-        clones=tuple(c for c in found.clones if _duplicate_key(c) not in keys),
+        block_places=left(found.block_places),
+        clones=left(found.clones),
         unused=tuple(u for u in found.unused if _unused_key(u) not in keys),
     )

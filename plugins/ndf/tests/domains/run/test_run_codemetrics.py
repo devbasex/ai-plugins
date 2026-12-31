@@ -82,7 +82,7 @@ def test_Python_と_TypeScript_と_PHP_の指標を測り_測れない指標は�
         ("app/C.php", "c", 2, 4),
     }
     assert [f.name for f in found.complex_functions(2)] == ["b"]
-    assert found.clones == (cm.Clone(9, (("app/C.php", 1, 9), ("web/b.ts", 1, 9))),)
+    assert [c.places for c in found.clones] == [(("app/C.php", 1, 9), ("web/b.ts", 1, 9))]
     assert [u.text for u in found.unused] == ["`src/a.py:1` の `a`"]  # 変数は数えない
     assert found.files == {"src/a.py": 4, "web/b.ts": 4, "app/C.php": 4}
     assert found.gaps_of("complexity") == set() == found.gaps_of("clones")
@@ -138,7 +138,7 @@ def test_ランナーが無ければ_tool_missing_で_重複の塊は自前で�
     assert found.gaps_of("complexity") == {("typescript", cm.TOOL_MISSING)} == found.gaps_of("clones")
     # 3 行の塊 2 つが 1 行ずれて続くので、場所は 1 つにまとめる
     assert len(found.blocks) == 2
-    assert found.block_places == (cm.Clone(4, (("a.ts", 1, 5), ("b.ts", 2, 6))),)
+    assert found.block_places == (cm.Clone(4, (("a.ts", 1, 5), ("b.ts", 2, 6)), "x=1y=2z=3w=4"),)
 
 
 def test_import_の循環に入るファイルと_同じ名前の関数を数える() -> None:
@@ -223,7 +223,7 @@ def test_import_でない行まで一致する塊は_並びの全体を重複に
     found = _blocks(_three(shared, suffix))
     assert [c.lines for c in found.block_places] == [lines]
     assert len(found.blocks) == lines - BOUNDS["block_lines"] + 1
-    assert _duplicate_keys(found) == [f"duplicate:src/a.{suffix}|src/b.{suffix}|src/c.{suffix}"]
+    assert len(_duplicate_keys(found)) == 1
 
 
 @pytest.mark.parametrize(("tail", "grown"), [("", False), ("\nrun(m1)\nrun(m2)", True)])
@@ -235,17 +235,39 @@ def test_import_の並びだけが一致するファイルが増えても_重複
 
 
 @pytest.mark.parametrize(
-    ("shared", "keys"),
+    ("shared", "count"),
     [
-        ("\n".join(f"import m{i}" for i in range(12)), []),
-        ("\n".join([*(f"import m{i}" for i in range(12)), "run(m1)"]), ["duplicate:src/a.py|src/b.py"]),
+        ("\n".join(f"import m{i}" for i in range(12)), 0),
+        ("\n".join([*(f"import m{i}" for i in range(12)), "run(m1)"]), 1),
+        ("\n".join(["  }", "  );"] * 6), 0),
+        ("\n".join([*(["  }", "  );"] * 6), "run()"]), 1),
     ],
 )
-def test_jscpd_の報告も_import_の並びだけの一致は出さず_処理の行まで一致すれば出す(
-    tools: Path, monkeypatch: pytest.MonkeyPatch, shared: str, keys: list[str]
+def test_jscpd_の報告も_import_か閉じる括弧の並びだけの一致は出さず_処理の行まで一致すれば出す(
+    tools: Path, monkeypatch: pytest.MonkeyPatch, shared: str, count: int
 ) -> None:
     """jscpd の範囲は、途中まで一致した次の行（`def f_a` と `def f_b`）も含む。自前の塊は `block_lines` を大きくして外す。"""
     files = {f"src/{n}.py": f"{shared}\ndef f_{n}(): ...".split("\n") for n in "ab"}
     size = len(files["src/a.py"])
     monkeypatch.setattr(cm, "read_jscpd", lambda out, root: [cm.Clone(size, (("src/a.py", 1, size), ("src/b.py", 1, size)))])
-    assert _duplicate_keys(cm.measure(files, 100)) == keys
+    assert len(_duplicate_keys(cm.measure(files, 100))) == count
+
+
+# --- 閉じるタグと括弧だけの一致（#7946） ----------------------------------
+
+CLOSING = "          </li>\n        ))}\n      </ul>\n    </>\n  );\n}"
+
+
+@pytest.mark.parametrize(
+    ("shared", "count"),
+    [
+        (CLOSING, 0),
+        ("      },\n    ],\n  });\n};\n\n/>\n):\n,", 0),  # 区切りの記号が混じる
+        (f"          <b>{{name}}</b>\n{CLOSING}", 1),
+        (f"{CLOSING}\nrun();", 1),
+    ],
+)
+def test_閉じるタグと括弧と区切りの記号だけの一致は重複に数えず_処理を含めば並びの全体を数える(shared: str, count: int) -> None:
+    found = _blocks(_three(shared, "tsx"))
+    assert len(_duplicate_keys(found)) == len(found.block_places) == count
+    assert bool(found.blocks) is bool(count)

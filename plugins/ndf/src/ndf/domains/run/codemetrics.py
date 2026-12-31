@@ -5,8 +5,8 @@
 | 指標 | 測り方 | 言語 |
 | --- | --- | --- |
 | 関数の複雑度と行数 | lizard | `languages` の表で `lizard` が偽でないもの |
-| 重複の塊（空行を除く同じ行の並び。import だけの並びは数えない） | 自前（ツールが無くても測れる） | すべて |
-| 重複の箇所（import だけの並びは数えない） | jscpd | すべて |
+| 重複の塊（空行を除く同じ行の並び。import だけ・閉じるタグや括弧だけの並びは数えない） | 自前（ツールが無くても測れる） | すべて |
+| 重複の箇所（import だけ・閉じるタグや括弧だけの並びは数えない） | jscpd | すべて |
 | copy-dup | `ndf check` の規則の関数 | Python |
 | 使われない関数・import（経路やイベントを登録するデコレータの付いた関数は数えない） | vulture | Python |
 | import の循環 | 構文木 | Python |
@@ -38,7 +38,7 @@ from ndf.checks import copy_dup
 from ndf.checks.model import load_rules
 from ndf.contracts import limits
 from ndf.domains.run import children
-from ndf.domains.run.import_only import Line, import_only, line_kinds
+from ndf.domains.run.import_only import Line, import_only, line_kinds, matched_lines
 from ndf.testing.related import PACKAGE_MARKERS, PYTHON_SUFFIX, code_language, imports_of, is_test_file
 
 # 測れなかった理由
@@ -69,6 +69,8 @@ TOOLS: dict[str, tuple[list[str], tuple[int, ...]]] = {
 }
 # ランナー → 手元のキャッシュだけで起動する引数。最新を取れずに落ちたら、これを足して 1 回だけ起動し直す
 OFFLINE = {"uvx": "--offline", "npx": "--offline"}
+# 閉じるタグ・閉じる括弧・区切りの記号だけの断片（空白を除いたもの）。偶然に一致し、共通化する中身が無い
+_CLOSING_ONLY = re.compile(r"(?:</[^<>]*>|/?>|[)\]},;:])+")
 _UNUSED = re.compile(r"^(.+?):(\d+): unused (?:function|method|import) '(.+?)'")
 
 
@@ -102,6 +104,7 @@ class Clone(NamedTuple):
 
     lines: int
     places: tuple[tuple[str, int, int], ...]
+    fragment: str = ""  # 空白を除いた中身。測ったファイルに無い場所だけなら空
 
 
 class Named(NamedTuple):
@@ -267,9 +270,21 @@ def parse_vulture(text: str) -> list[Named]:
 def _duplicates(
     files: Mapping[str, Sequence[str]], size: int, clones: Iterable[Clone]
 ) -> tuple[tuple[frozenset[str], ...], tuple[Clone, ...], tuple[Clone, ...]]:
-    """自前の塊・その場所と、jscpd の `clones` から import だけの並びを除いたもの。"""
+    """自前の塊・その場所と、jscpd の `clones` から共通化する中身の無い並びを除いたもの。"""
     kinds = {p: line_kinds(p, lines) for p, lines in files.items()}
-    return *repeated_blocks(files, size, kinds), tuple(c for c in clones if not import_only(c.places, files, kinds))
+    read = (c._replace(fragment=_fragment(c.places, files)) for c in clones)
+    return *repeated_blocks(files, size, kinds), tuple(c for c in read if _sharable(c, files, kinds))
+
+
+def _fragment(places: Iterable[tuple[str, int, int]], files: Mapping[str, Sequence[str]]) -> str:
+    """`places` で一致した並びの、空白を除いた中身。"""
+    texts = [[text for line in files[p][start - 1 : end] if (text := "".join(line.split()))] for p, start, end in places if p in files]
+    return "".join(texts[0][matched_lines(texts)]) if texts else ""
+
+
+def _sharable(found: Clone, files: Mapping[str, Sequence[str]], kinds: Mapping[str, Sequence[Line]]) -> bool:
+    """共通化する中身があるか。import だけの並びと、閉じるタグ・閉じる括弧・区切りの記号だけの並びには無い。"""
+    return not _CLOSING_ONLY.fullmatch(found.fragment) and not import_only(found.places, files, kinds)
 
 
 def repeated_blocks(
@@ -277,7 +292,7 @@ def repeated_blocks(
 ) -> tuple[tuple[frozenset[str], ...], tuple[Clone, ...]]:
     """空行を除いて続く `size` 行の塊のうち 2 か所以上に現れるものの、塊ごとのファイルと、続く塊をまとめた場所。
 
-    続く塊をまとめた場所が import の文と空行・コメントだけなら、その中の塊も数えない（`kinds` は `line_kinds` の行の種類）。
+    続く塊をまとめた場所に共通化する中身が無ければ（`_sharable`）、その中の塊も数えない（`kinds` は `line_kinds` の行の種類）。
     """
     numbered = {p: [(n, text.strip()) for n, text in enumerate(lines, 1) if text.strip()] for p, lines in files.items()}
     seen: dict[tuple[str, ...], list[tuple[str, int]]] = defaultdict(list)
@@ -297,8 +312,9 @@ def repeated_blocks(
         more = 0
         while shifted(at, more + 1) in starts:
             more += 1
-        found = Clone(size + more, tuple((p, numbered[p][i][0], numbered[p][i + size + more - 1][0]) for p, i in at))
-        if not import_only(found.places, files, kinds):
+        spots = tuple((p, numbered[p][i][0], numbered[p][i + size + more - 1][0]) for p, i in at)
+        found = Clone(size + more, spots, _fragment(spots, files))
+        if _sharable(found, files, kinds):
             places.append(found)
             blocks += [frozenset(p for p, _ in at)] * (more + 1)
     return tuple(blocks), tuple(sorted(places, key=lambda c: -c.lines))

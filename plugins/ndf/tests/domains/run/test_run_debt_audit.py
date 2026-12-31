@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import asdict
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -209,6 +210,88 @@ def test_測れない指標があれば_下回ったと決めずに回数を残�
     assert repo.ledger.attempts == {"function:src/a.ts#big": [100]}
 
 
+# --- 重複を断片の中身で見分ける（#7946） ----------------------------------
+
+FRAGMENT = "".join(f"  value_{i} = {i}\n" for i in range(12))
+OTHER = "".join(f"  other_{i} = {i}\n" for i in range(12))
+FORMER = "duplicate:src/a.ts|src/b.ts"  # 前の形の `key`
+
+
+def _measured(monkeypatch: pytest.MonkeyPatch, **texts: str) -> cm.Snapshot:
+    """`src/<名前>.ts` の中身を、ツールを起動せずに測った値。前後の行はファイルごとに違う。"""
+    monkeypatch.setattr(cm, "_launch", lambda *_: "")
+    files = {f"src/{n}.ts": f"first_{n}()\n{text}last_{n}()".split("\n") for n, text in texts.items()}
+    return cm.measure(files, BOUNDS["block_lines"])
+
+
+def _give_up(repo: Repo) -> None:
+    """今の値のまま 2 回完了させ、起票をやめさせる。"""
+    for _ in range(2):
+        filed = repo.audit().filed
+        repo.issues.close(int(filed.rpartition("/")[2]))
+    assert repo.audit().filed == "" and len(repo.ledger.stopped) == 1
+
+
+@pytest.mark.parametrize("names", ["abcd", "ab", "bcd"])
+def test_現れるファイルが増減しても_起票をやめた重複は起票しない(repo: Repo, monkeypatch: pytest.MonkeyPatch, names: str) -> None:
+    repo.found = _measured(monkeypatch, **dict.fromkeys("abc", FRAGMENT))
+    _give_up(repo)
+    repo.found = _measured(monkeypatch, **dict.fromkeys(names, FRAGMENT))
+    got = repo.audit()
+    assert got.filed == "" and len(got.stopped) == 1
+
+
+def test_現れるファイルが_2_つに減って_jscpd_の範囲が選ばれても_同じ所のまま(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    """jscpd の範囲は、途中まで一致した両端の行（`first_a()` と `first_b()`）も含むので、自前の塊より長い。"""
+    repo.found = _measured(monkeypatch, **dict.fromkeys("abc", FRAGMENT))
+    _give_up(repo)
+    monkeypatch.setattr(cm, "read_jscpd", lambda *_: [cm.Clone(14, (("src/a.ts", 1, 14), ("src/b.ts", 1, 14)))])
+    repo.found = _measured(monkeypatch, **dict.fromkeys("ab", FRAGMENT))
+    assert repo.audit().filed == ""
+
+
+def test_同じファイルの組にある中身の違う重複は_別の所と数える(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.found = _measured(monkeypatch, **dict.fromkeys("ab", FRAGMENT))
+    _give_up(repo)
+    repo.found = _measured(monkeypatch, a=f"{FRAGMENT}only_a()\n{OTHER}", b=f"{FRAGMENT}only_b()\n{OTHER}")
+    assert len(debt_places.exceeding(repo.found, repo.bounds)) == 2
+    got = repo.audit()
+    assert got.filed != "" and len(got.stopped) == 1
+
+
+def test_字下げや空白の数だけが違う断片は_同じ所と数える(monkeypatch: pytest.MonkeyPatch) -> None:
+    wide = FRAGMENT.replace("  ", "\t\t").replace(" = ", "   =  ")
+    found = _measured(monkeypatch, a=FRAGMENT, b=FRAGMENT, c=wide, d=wide)
+    assert len(found.block_places) == 2
+    assert len(debt_places.exceeding(found, BOUNDS)) == 1
+
+
+def test_前の形の記録で起票をやめた重複は_続けて測っても起票せず_理由も書き直さない(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.found = _measured(monkeypatch, **dict.fromkeys("ab", FRAGMENT))
+    former = debt_audit.Ledger(attempts={FORMER: [7, 9]}, stopped={FORMER: "前の理由"})
+    (repo.folder / debt_audit.RECORD).write_text(json.dumps(asdict(former)), encoding="utf-8")
+    assert [repo.audit().filed for _ in range(2)] == ["", ""]
+    assert FORMER not in repo.ledger.stopped and len(repo.ledger.stopped) == 1
+    repo.found = _measured(monkeypatch, **dict.fromkeys("abc", FRAGMENT))  # 移した後は、ファイルが増えてもやめたまま
+    assert repo.audit().filed == "" and repo.issues.comments == {}
+
+
+def test_前の形の所を受け持つ_Issue_が完了したら_今の所の回数に数える(repo: Repo, monkeypatch: pytest.MonkeyPatch) -> None:
+    repo.found = _measured(monkeypatch, **dict.fromkeys("ab", FRAGMENT))
+    repo.issues.create(OLD_DEBT, f'<!-- ndf-debt-places: ["{FORMER}"] -->')
+    repo.audit()
+    repo.issues.close(100)
+    repo.audit()
+    assert list(repo.ledger.attempts.values()) == [[100]] and FORMER not in repo.ledger.attempts
+
+
+@pytest.mark.parametrize("former", [True, False])
+def test_増えの測りの本文は_起票をやめた重複を_前の形の記録でも名指ししない(monkeypatch: pytest.MonkeyPatch, former: bool) -> None:
+    found = _measured(monkeypatch, **dict.fromkeys("ab", FRAGMENT))
+    (place,) = debt_places.exceeding(found, BOUNDS)
+    assert debt_places.without_places(found, {FORMER if former else place.key}).block_places == ()
+
+
 # --- 増えの測りとの重なり ----------------------------------
 
 
@@ -265,8 +348,9 @@ def test_前に測ってから差分が無くても_全体を測って起票し_
     assert got["status"] == "ok" and got["metrics"]["debt"]["filed"] == [issue["html_url"]]
     assert issue["title"] == f"リファクタリング: main {head[:12]} の全体で上限を超えた所を減らす"
     assert "`src/a.py:1-20`・`src/b.py:1-20`" in issue["body"]
-    assert debt_audit.places_in(issue["body"]) == ("duplicate:src/a.py|src/b.py",)
-    assert json.loads((folder / debt_audit.RECORD).read_text())["issue"] == issue["number"]
+    (key,) = debt_audit.places_in(issue["body"])
+    ledger = json.loads((folder / debt_audit.RECORD).read_text())
+    assert (ledger["issue"], ledger["places"]) == (issue["number"], [key])
 
 
 @pytest.mark.parametrize(
