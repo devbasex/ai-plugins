@@ -215,43 +215,60 @@ def _is_handed(turn: Turn, key: str, number: int, service: str, pulls: Sequence[
 
 def _find_updates(turn: Turn) -> list[Found]:
     """見る時期が来ていれば探し、`ndf supervisor` が受け持つ依存の更新を返す。"""
-    plans, owners = read_plans(turn.repo), turn.now.owners
-    scope = search_scope(turn.repo.files, owners, plans, turn.asked.subs)
+    owners = turn.now.owners
+    scope = search_scope(turn.repo.files, owners, read_plans(turn.repo), turn.asked.subs)
     kinds = sorted({f.kind for f in turn.repo.files if f.path not in scope.left_files})
     silent = [kind for kind in kinds if owners[kind][OVERDUE]]
     # 受け持たなくなった種類は、また受け持ったときにすぐ探す
     turn.now = replace(turn.now, searched=[kind for kind in turn.now.searched if kind in kinds])
     modules = {key: _module_of(row) for key, row in turn.now.modules.items()}
-    noticed = {f"{_SUB}{name}".lower() for name in turn.asked.noticed}
-    ours = {
-        k: m._replace(next_at=turn.at) if k.lower() in noticed else m
-        for k, m in modules.items()
-        if is_ours(owners, *_owned_by(turn.now, k))
-    }
     read_at = turn.now.vulnerabilities_at
-    past = Past(ours, None if read_at is None else datetime.fromisoformat(read_at))
-    due = next_look(past)
-    if not kinds or not (due is None or due <= turn.at or silent or set(kinds) - set(turn.now.searched)):
+    past = Past(_own_modules(turn, modules), None if read_at is None else datetime.fromisoformat(read_at))
+    if not _is_search_due(turn, kinds, silent, past):
         return []
     look = look_dependencies(Path(turn.base.git.workdir()), turn.base.head, past, turn.at, turn.hub, scope)
     turn.unread.update(look.unread)
     _settle_silent(turn, silent, look)
     # 担当は探す前の表で決める。止まったと決めた種類は、次の回から受け持つ
     mine = {k: m for k, m in look.modules.items() if is_ours(owners, owned_kind(k.partition("/")[0], m.files), m.files)}
+    found = _drop_left_out(turn, look, mine)
+    timed = {k: m._replace(next_at=_next_at(turn, k, m, modules.get(k), found)) for k, m in mine.items()}
+    _keep_look(turn, look, past.modules, timed)
+    turn.now = replace(turn.now, searched=[kind for kind in kinds if kind not in silent])
+    return found
+
+
+def _own_modules(turn: Turn, modules: Mapping[str, Module]) -> dict[str, Module]:
+    """前の回の記録 `modules` のうち、受け持つ依存のもの。更新に気づいたサブリポジトリは、見る時刻が来たものとする。"""
+    noticed = {f"{_SUB}{name}".lower() for name in turn.asked.noticed}
+    return {k: m._replace(next_at=turn.at) if k.lower() in noticed else m for k, m in modules.items() if _is_ours_key(turn, k)}
+
+
+def _is_search_due(turn: Turn, kinds: Sequence[str], silent: Sequence[str], past: Past) -> bool:
+    """探す種類 `kinds` があり、見る時刻が来たか、期限を過ぎた種類 `silent` かまだ探していない種類があるか。"""
+    if not kinds:
+        return False
+    due = next_look(past)
+    return due is None or due <= turn.at or bool(silent) or not set(kinds) <= set(turn.now.searched)
+
+
+def _drop_left_out(turn: Turn, look: Look, mine: Mapping[str, Module]) -> list[Found]:
+    """受け持つ依存 `mine` の、上げられるバージョンのある更新。人が設定で外したものは、知らせて除く。"""
     found = [f for f in look.found if f.key in mine and f.new is not None]
     rules = ignore_rules(turn.repo)
     _tell_left_out(turn, [*(k for k in look.off if _is_ours_key(turn, k)), *(f.key for f in found if is_ignored(rules, f))])
-    found = [f for f in found if not is_ignored(rules, f)]
-    timed = {k: m._replace(next_at=_next_at(turn, k, m, modules.get(k), found)) for k, m in mine.items()}
+    return [f for f in found if not is_ignored(rules, f)]
+
+
+def _keep_look(turn: Turn, look: Look, ours: Mapping[str, Module], timed: Mapping[str, Module]) -> None:
+    """探した結果を書く記録に入れる。受け持つ依存 `ours` の行は、次に見る時刻を決めた `timed` に替え、ほかの行は残す。"""
     others = {k: row for k, row in turn.now.modules.items() if k not in ours}
     turn.now = replace(
         turn.now,
         modules={**others, **{k: _module_row(m) for k, m in timed.items()}},
-        searched=[kind for kind in kinds if kind not in silent],
         vulnerabilities_at=None if look.vulnerabilities_at is None else look.vulnerabilities_at.isoformat(),
     )
     turn.environment = look.environment
-    return found
 
 
 def _is_ours_key(turn: Turn, key: str) -> bool:
