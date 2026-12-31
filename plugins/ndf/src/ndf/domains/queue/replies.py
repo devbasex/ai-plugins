@@ -1,6 +1,6 @@
 """人の回答が届いたことを、オーガナイザーへ 1 件につき 1 回だけ知らせる（#7633）。
 
-計画の周ごとに、次の 4 つから事象（`events.HUMAN_ANSWERED`。`--wait` を終える）を作る。計画への反映は変えず、知らせるだけである。
+計画の周ごとに、次の 5 つから事象（`events.HUMAN_ANSWERED`。`--wait` を終える）を作る。計画への反映は変えず、知らせるだけである。
 
 | 回答の届く所 | 知らせる回答 |
 | --- | --- |
@@ -8,6 +8,7 @@
 | 終わった質問への回答（`ask-refused`） | 回答済みか取り下げ済みなので受けなかった回答 |
 | 計画へのメッセージ（`--approve`・`--reject`・人の `--ask`） | 承認・却下（受けなかったものは理由も）と、計画の質問への回答の文 |
 | GitHub の上（レビューの承認・マージ） | 待っていた承認かマージが済んだこと（PR が閉じられたことを含む。#7729） |
+| ほかの計画が人へ聞いた質問 | この計画も待っていた `decide:` の行への、Issue に写った回答の全文（#7853） |
 
 落とさず重ねないために、質問の回答は 2 つのマーカーを順に書く。受け取ったマーカー（`ask-received`。`by` が `ndf-supervisor`）は、会話の待ちと取り合って
 先に書いた方だけが知らせる。知らせたマーカー（`ask-told`）は、事象の入った計画が残った後の周が書く。途中で落ちた周は、マーカーが
@@ -46,6 +47,8 @@ KEY = "reply"
 PENDING, FAULTS = "replies", "reply_faults"
 # この周に GitHub の上で済んだと読んだ承認かマージ（リポジトリの項目。周の中だけ。#7729）
 ON_GITHUB = "github_replies"
+# この周に見つけた、ほかの計画に届いて Issue に写っていた回答（リポジトリの項目。周の中だけ。#7853）
+ELSEWHERE = "elsewhere_replies"
 # 質問を出した会話が、届いた回答を自分で受け取るのを待つ上限
 UNRECEIVED = "queue.reply-unreceived"
 # 知らせ始めた時刻（リポジトリの項目）。初めての周は、それより前に反映まで済んだ回答を知らせない
@@ -162,6 +165,7 @@ def note_replies(state: dict[str, Any], main: str, entry: dict[str, Any], window
     _note_refused(state, main, folder, known)
     _note_messages(state, main, entry, talk, resting)
     _note_settled(state, main, entry, resting)
+    _note_elsewhere(state, main, entry)
 
 
 def _is_left_to_talk(question: Mapping[str, Any], window: Optional[Mapping[str, Any]]) -> bool:
@@ -361,3 +365,21 @@ def _note_settled(state: dict[str, Any], main: str, entry: dict[str, Any], resti
         what = "版上げ" if number is None else " ndf run "
         if not _is_told(state, main, row):
             add_reply(state, main, row, _rested(Next(WORKER, f"すぐに{what}の続きを起動し、止まった工程から進める"), resting))
+
+
+# --- ほかの計画に届いた回答 ----------------------------------------------------------------------
+
+
+def keep_elsewhere(entry: dict[str, Any], number: int, condition: str, answer: Mapping[str, Any]) -> None:
+    """ほかの計画に届き、Issue `number` に写っていた行 `condition` への回答を、周の終わりに事象にするまで計画に置く（#7853）。"""
+    entry.setdefault(ELSEWHERE, []).append({"issue": number, "question": condition, **answer})
+
+
+def _note_elsewhere(state: dict[str, Any], main: str, entry: dict[str, Any]) -> None:
+    for kept in entry.pop(ELSEWHERE, []):
+        row = {
+            "key": None, "id": None, "read": None, "refused": None, **{k: kept[k] for k in ("issue", "question", "option", "note", "by")},
+            "answered_at": kept["at"], "target": issue_name(entry, kept["issue"]), "received_at": files.now(),
+        }  # fmt: skip
+        after = Next(ORGANIZER, "ほかの計画が人から受け、Issue に写した回答である。人に同じことをもう一度聞かず、この回答に従って続ける")
+        add_reply(state, main, row, after)

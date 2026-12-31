@@ -77,6 +77,8 @@ class Fake:
         self.faults: set[int] = set()  # 止まりの原因が NDF のコードにあると記録から確かめられる Issue
         self.hold_reason: Optional[str] = None  # 前のバージョンから間が無ければ、自動の PATCH を待たせる理由
         self.share_release_ask = self.release_asked_by = lambda main: None  # MINOR・MAJOR を人に問うている、ほかのマシンの名前（#6874）
+        self.claim_asks = lambda main, keys: {}  # ほかの計画が人へ聞いている行 → マシンの名前（#7853）
+        self.written_answer = lambda main, number, condition: None
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
         self.waiting: dict[int, dict[str, Any]] = {}  # 条件待ちのラベルの付いた Issue の本文の更新時刻と本文（#6154）
         self.queued_rows = lambda main, numbers: []  # 始める直前の本文に条件が無い（`test_queue_unready_starts` が確かめる。#7093）
@@ -90,7 +92,8 @@ class Fake:
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
         self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
         self.found_outside = lambda main, numbers: {}  # ワーカーが見つけた範囲外の Issue（`test_queue_out_of_scope`。#7568）
-        self.ab_stops, self.filter_fault = (lambda main: []), (lambda main: None)  # A/B テスト（#6567）と抽出条件（#7178）
+        self.run_rows, self.filter_fault = (lambda main: []), (lambda main: None)  # A/B テスト（#6567）と抽出条件（#7178）
+        self.judge_counts = lambda main, kept: {}  # 判断の比べ方で比べた数（#7865）
         self.main_behind: Optional[dict[str, Any]] = None  # 早送りを見送ったメインディレクトリの遅れ（#7394）
         self.moved: Optional[str] = None  # 承認の材料より進んだ PR の先頭（#6590）
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う

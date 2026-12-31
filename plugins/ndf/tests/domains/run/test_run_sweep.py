@@ -6,6 +6,7 @@ import argparse
 import os
 import socket
 import subprocess
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Optional
 
@@ -14,7 +15,7 @@ from ndf import process_start
 from ndf.adapters.git import Git
 from ndf.adapters.github import Pull
 from ndf.domains.run import cli as run_cli
-from ndf.domains.run import flow, report, room, steps
+from ndf.domains.run import flow, prior, report, room, steps
 from ndf.domains.run.outside import Answer
 from ndf.domains.worktree import cli as worktree_cli
 
@@ -23,9 +24,14 @@ from .test_run import Fake
 
 
 class MergedHub:
-    """どのブランチにもマージ済みの PR がある GitHub。"""
+    """どのブランチにもマージ済みの PR があり、`opened` のほかの Issue は閉じている GitHub。"""
+
+    opened: frozenset[int] = frozenset()
 
     def __init__(self, *_: object) -> None: ...
+
+    def nodes(self, numbers: Iterable[int], node: str, fields: str) -> dict[int, dict]:
+        return {n: {"state": "OPEN" if n in self.opened else "CLOSED"} for n in numbers}
 
     def pulls_by_head(self, branches: list[str]) -> dict[str, list[Pull]]:
         closed = "2026-12-13T00:00:00Z"
@@ -92,6 +98,46 @@ def test_どの片付けの入り口も_実行中の作業場所だけを残し_
 
     assert running.exists() and relaunching.exists() and not any(t.exists() for t in gone)
     assert git(merged, "for-each-ref", "--format=%(refname:short)", "refs/heads/run").split() == ["run/8", "run/9"]
+
+
+def test_続きが残る実行の作業場所は_止まっていても_Issue_が開いている間は残す(merged: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """GitHub の上限などで止まり、続きの順番を待つ実行（#7857）。"""
+    monkeypatch.setattr(MergedHub, "opened", frozenset({10}))
+    waiting, closed = _leave(merged, 10, status=flow.STOPPED), _leave(merged, 11, status=flow.STOPPED)
+
+    assert run_cli._sweep(merged) == []
+
+    assert waiting.exists() and not closed.exists()
+
+
+def _merged_tree(repo: Path) -> tuple[Path, str]:
+    """前の PR が squash でマージされた後に残った `run/7` の作業場所と、マージした先頭。マージ先は先へ進んでいる。"""
+    tree = _leave(repo, 7, status=flow.STOPPED)
+    (tree / "design.md").write_text("前の設計\n", encoding="utf-8")
+    git(tree, "add", "-A")
+    git(tree, "commit", "-q", "-m", "設計")
+    git(repo, "merge", "--squash", "-q", "run/7")
+    git(repo, "commit", "-q", "-m", "設計 (squash)")
+    git(repo, "push", "-q", "origin", "HEAD:main")
+    git(repo, "fetch", "-q", "origin")
+    return tree, git(tree, "rev-parse", "HEAD").strip()
+
+
+@pytest.mark.parametrize("merged_before", [True, False])
+def test_残した作業場所の先頭がマージ済みなら_書きかけを保ってマージ先から続ける(repo: Path, merged_before: bool) -> None:
+    tree, head = _merged_tree(repo)
+    (tree / "design.md").write_text("直しかけの設計\n", encoding="utf-8")
+    outside = Fake(repo)
+    pull = Pull(1, "closed", True, head if merged_before else "0" * 40, "run/7", "main", "", "", "u", "MEMBER")
+    outside.merged_pull = lambda branch: pull  # type: ignore[method-assign]
+    job = flow.Job.open(7, repo / ".ndf/run", repo, outside)
+    job.data.update(remote="origin", base="main")
+
+    prior.advance_kept(job, Git(repo), "run/7", tree)
+
+    want = "origin/main" if merged_before else head
+    assert git(tree, "rev-parse", "HEAD") == git(repo, "rev-parse", want)
+    assert (tree / "design.md").read_text(encoding="utf-8") == "直しかけの設計\n"
 
 
 def test_検証ブランチへの短命ブランチも実行中の_Issue_のものとみなし_ほかの名前は見ない(merged: Path) -> None:

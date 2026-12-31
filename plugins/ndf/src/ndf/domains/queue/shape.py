@@ -165,6 +165,8 @@ RETRYING, RETRY_LIMIT = "retrying", 3
 TALK_CALLS = talks.CALLS
 # A/B テストで途中でやめた群と理由（`ab_decide.stops`。周ごとに `ndf run` の記録から読み直す。#6567）
 AB_STOPS = "ab_stops"
+# A/B テストの形ごとの数（`comparisons`。周ごとに数え、比べ方の記録は読んだ位置も残して増えた分だけを読む。#7865）
+COMPARISONS = "comparisons"
 # 計画のリポジトリの、Issue の管理先の種類（`tracker.kind_of` の値。周ごとに設定から読む）の項目。人が読む文の番号の書き方を決める（`issue_name`。#7145）
 TRACKER = "tracker"
 # 計画のリポジトリの、残りのある Issue のテーマの行（済みの数・残りの Issue・始めた日・最後に進んだ日・人の指示）と、閉じると読めなくなる
@@ -250,7 +252,7 @@ def new_entry() -> dict[str, Any]:
     `discover_run` は流している課題発見、`discover_last` は最後に終わった回の結果、`discover_ranks` は次の棚卸しで順位を付けさせる、
     課題発見が起票した Issue（`discover`。#6576）。
     `talk_calls` は判断の AI の会話の呼び出しの記録（会話を残す形と、前の会話を終えた呼び出し。#6565）。
-    `ab_stops` は A/B テストで途中でやめた群と理由（#6567）。
+    `ab_stops` は A/B テストで途中でやめた群と理由（#6567）。`comparisons` は A/B テストの形ごとの数（#7865）。
     `order` は人が決めた待機中の並び順（#6624）。`urgent` は人が急ぎと指定した、始まるまでの Issue（#6820）。
     `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。
     `disk` は空きが下限を下回っている理由（足りていれば None。#6751）。
@@ -268,7 +270,7 @@ def new_entry() -> dict[str, Any]:
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, dependency_kinds.KEY: None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
-        TALK_CALLS: [], AB_STOPS: [], ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, GONE_KEYS: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [], ADMISSION: [],
+        TALK_CALLS: [], AB_STOPS: [], COMPARISONS: {}, ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, GONE_KEYS: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [], ADMISSION: [],
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [], SPLIT_PLACES: [],
     }  # fmt: skip
 

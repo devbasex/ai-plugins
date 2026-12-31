@@ -16,6 +16,7 @@ from ndf.domains import tickets
 from ndf.adapters.github import Pull
 from ndf.domains.queue import start_waits
 from ndf.domains.run import branches, criteria_edits, criteria_marks, requirement_gate, flow, record, report, restart, start_conditions
+from ndf.domains.run import cli as run_cli
 from ndf.domains.run.outside import Failed, Outside
 from ndf.domains.run.spend import Spend
 from ndf.domains.tickets import context_of, read
@@ -359,10 +360,27 @@ def test_片付けは_実行中のものを残し_マージ済みと閉じたチ
         return set(git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads").split()) - {"main"}
 
     sweep.sweep(repo, hub, lambda b: b == "feature/7-a")  # type: ignore[arg-type]
-    assert left() == {"feature/7-a", "feature/9-c", "feature/x"}  # 管理先を渡さなければ、GitHub の #9 で代えない
+    assert left() == {"feature/7-a", "feature/8-b", "feature/9-c", "feature/x"}  # 管理先を渡さなければ、GitHub の番号で代えない
     asked: list[int] = []
     sweep.sweep(repo, hub, lambda b: False, closed=lambda ns: set(asked.extend(ns) or asked))  # type: ignore[arg-type, func-returns-value]
-    assert asked == [9] and left() == {"feature/x"}
+    assert asked == [7, 8, 9] and left() == {"feature/x"}
+
+
+def test_ndf_run_の始めの片付けは_閉じたチケットのものだけを消し_無いチケットのものは残す(
+    redmine_repo: tuple[Path, fake_redmine.FakeRedmine], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    repo, fake = redmine_repo  # チケット 7 は開いている
+    fake.add(8, status=5)
+    names = ("feature/7-a", "feature/8-b", "feature/9-c")
+    for name in names:
+        git(repo, "branch", name)
+    monkeypatch.setattr(run_cli.github, "GitHub", lambda *_: SweepHub(*names))
+    monkeypatch.setattr(run_cli.github, "client", lambda: None)
+    monkeypatch.setattr(run_cli.git.Git, "remote_repo", lambda self: "o/r")
+
+    assert run_cli._sweep(repo) == []
+
+    assert git(repo, "for-each-ref", "--format=%(refname:short)", "refs/heads/feature").split() == ["feature/7-a", "feature/9-c"]
 
 
 def test_実行中のチケットのブランチは使っているとみなす(redmine_repo: tuple[Path, fake_redmine.FakeRedmine]) -> None:

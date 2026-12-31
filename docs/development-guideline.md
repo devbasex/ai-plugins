@@ -249,11 +249,11 @@ NDF の一式の入り口は [docs/ndf/README.md](https://github.com/devbasex/ai
 
 | 作る人 | 名前 | 作るスクリプト | 消すスクリプトと時点 |
 | --- | --- | --- | --- |
-| `ndf run` | `run/<Issue の番号>` | `ndf run` の工程「用意」 | マージの後: GitHub がリモートを消し（リポジトリの設定 `delete_branch_on_merge`）、工程「後片付け」がローカルを消す。マージせずに終わったら、片付けのスクリプト |
+| `ndf run` | `run/<Issue の番号>` | `ndf run` の工程「用意」 | マージの後: GitHub がリモートを消し（リポジトリの設定 `delete_branch_on_merge`）、工程「後片付け」がローカルを消す。マージせずに終わったら、Issue が閉じた後に片付けのスクリプト |
 | `ndf run --release` | `release/v<バージョン>` | `ndf run` のリリース | マージの後: GitHub。作れなかったときは `ndf run` のリリースが消す |
 | 人・AI の手作業 | `<種類>/<Issue の番号>-<英小文字とハイフン>`。Issue が無ければ `<種類>/<英小文字とハイフン>`。種類は `feat`・`fix`・`docs`・`chore` | `ndf worktree create` | マージの後: GitHub がリモートを、片付けのスクリプトがローカルを消す |
 
-- **PR を閉じた（マージしなかった）ブランチは、閉じて 14 日たったら片付けのスクリプトがローカルもリモートも消す。** リモートは GitHub の Restore branch で戻せる
+- **PR を閉じた（マージしなかった）ブランチは、閉じて 14 日たったら片付けのスクリプトがローカルもリモートも消す。** `ndf run` のブランチは、Issue が閉じていることも条件にする。リモートは GitHub の Restore branch で戻せる
 - `sprint/`・`design/`・`impl/` などの名前は 11 系の工程のもので、新しく作らない。11 系の工程と一緒になくなる
 
 ### worktree
@@ -261,7 +261,7 @@ NDF の一式の入り口は [docs/ndf/README.md](https://github.com/devbasex/ai
 - **置き場は `.worktrees/<ブランチ名>` だけにする。** ブランチ名から場所が 1 つに決まる。ほかの場所に作らない
 - **例外は cross-review・cross-refactoring の作業場所である。** ブランチを持たない（切り離した HEAD の）worktree を `.ndf/var/work/<作業の名前>` に作り、終われば同じスクリプトが消す。記録のフォルダ `<作業の名前>-logs` は止まった後の調べに残し、cross-review の分（`review-pr-<PR の番号>-logs`）は PR が閉じたら片付けのスクリプトが消す。cross-refactoring の分（`refactor-logs`）は 1 つだけで、次の実行が作り直す
 - **作る**: `ndf run` の工程「用意」か、`ndf worktree create`
-- **消す**: マージした `ndf run` の worktree は、工程「後片付け」が消す。ほかは片付けのスクリプトが、ブランチと同じ時点（PR のマージ、閉じて 14 日）で消す
+- **消す**: マージした `ndf run` の worktree は、工程「後片付け」が消す。ほかは片付けのスクリプトが、ブランチと同じ時点（PR のマージ、閉じて 14 日）で消す。ただし片付けのスクリプトは、Issue が開いている `ndf run` のブランチと worktree を、PR がマージ済みでも残す
 - 消すときは、追跡していないファイルを退避先（`.ndf/var/worktree-trash/`）へ移し、作り直せる生成物（`.venv`・`node_modules`・キャッシュ）を捨てる。退避先は、退避元のブランチがリリースに入ったら片付けのスクリプトが消す
 
 ### テストの結果（`report.md`）

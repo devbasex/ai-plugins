@@ -159,6 +159,8 @@ def prepare(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
                 job.say(note)
             git.run("worktree", "prune")  # 消された作業場所の登録が残っていると、同じ場所へ作れない（#6256）
             git.run("worktree", "add", "--no-track", "-B", branch, str(tree), prior.start_point(job, git, branch))
+        else:
+            prior.advance_kept(job, git, branch, tree)
     job.save(branch=branch, worktree=str(tree))
     claims.note_waits(job, job.outside)  # 流している間に足された着手の条件を、PR とマージの前に見分ける（#6544）
     ready_deps(job, created)

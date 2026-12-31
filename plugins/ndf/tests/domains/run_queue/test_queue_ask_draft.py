@@ -216,7 +216,7 @@ def test_設計の承認は_PR_の材料と設計の決まりを渡し_対象の
     assert "読めなかった" in prompt.partition("## PR")[2]  # PR の事実を読めなくても、理由を渡して続ける
 
 
-def test_検査に当たった資料は直す所を添えて_1_回だけ書き直させ_通らなければ受け付けに残す(
+def test_検査に当たった資料は直す所を添えて_3_回まで書かせ_通らなければ受け付けに残す(
     main: Path,  # noqa: F811
     github: None,
     asked_ai: dict[str, Any],
@@ -225,7 +225,7 @@ def test_検査に当たった資料は直す所を添えて_1_回だけ書き�
     _cycle(world, main)
     asked_ai["answers"] = [{**ANSWER, "findings": ["保存が止まる。費用も増える。"]}]
     got = _draft(main, world)
-    assert got["status"] == "stopped" and len(asked_ai["prompts"]) == 2
+    assert got["status"] == "stopped" and len(asked_ai["prompts"]) == 3
     assert "findings/0" in asked_ai["prompts"][1]
     assert not intake.shown(_questions(main)[0])
     asked_ai["answers"] = [ANSWER]

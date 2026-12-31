@@ -54,7 +54,7 @@ NDF は、プロジェクトの CI・デプロイ・Issue 管理の操作を、�
 | 何を | 既定 | 必要な扱い | 変わると起きること |
 | --- | --- | --- | --- |
 | 状態の保存先（`NDF_STATE_HOME`、無ければ `XDG_STATE_HOME`、どちらも無ければ `~/.local/state`。その下の `ndf/`） | `~/.local/state/ndf` | 永続する volume へ向ける。マシン（コンテナ）ごとに別にし、ほかのコンテナと共有しない | `ndf supervisor` の計画の記録 `queue/dbos.sqlite` が消え、`ndf supervisor --status` が `0 件の Issue が計画にある` になる。計画は最初から作り直しになる |
-| マシンの名前（`NDF_MACHINE`） | ホスト名 | 作り直しでも同じ値に固定する | Issue のロック（`refs/ndf/lock/<番号>`）が前の名前のまま残り、別のマシンが流しているものとして、期限（上限の設定 [`contracts/limits/run.lock.json`](../contracts/limits/run.lock.json) の `seconds` の秒数）まで同じ Issue を流せない |
+| マシンの名前（`NDF_MACHINE`） | ホスト名 | 作り直しでも同じ値に固定する | Issue のロック（`refs/ndf/lock/<番号>`）が前の名前のまま残り、別のマシンが流しているものとして、期限（上限の設定 [`contracts/limits/run.lock.json`](../contracts/limits/run.lock.json) の `seconds` の秒数）まで同じ Issue を流せない。人へ出していた決めることの質問も、別のマシンが聞いているものとして取り下げ、同じ期限の後に聞き直す |
 
 - `ndf run` の記録は、状態の保存先ではなくリポジトリの `.ndf/run/dbos.sqlite` にある。リポジトリの作業場所（clone）が永続する場所にあれば、
   作り直しでも残る（2026-12-15 の作り直しで確かめた。#6140）

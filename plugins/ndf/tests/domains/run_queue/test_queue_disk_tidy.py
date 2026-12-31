@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from ndf.adapters.github import Pull
 from ndf.core import places
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import observe, plan, referee, shape
+from ndf.domains.queue import observe, plan, referee, shape, tidy_world
+from ndf.domains.queue import world as world_mod
 from ndf.domains.run import record
 
 from .test_queue_cli import _last, repo  # noqa: F401 （fixture）
@@ -77,9 +81,6 @@ def test_片付けは空きが足りていても間隔ごとに働き_閉じた�
     repo: Path,  # noqa: F811
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from ndf.domains.queue import tidy_world
-    from ndf.domains.queue import world as world_mod
-
     real = world_mod.World(1)
     asked: list[list[int]] = []
     tracker = type(
@@ -106,3 +107,37 @@ def test_片付けは空きが足りていても間隔ごとに働き_閉じた�
     assert real.tidy(str(repo)) is not None
     assert swept == ["worktrees", "containers"] * 2 and asked == [[9, 10]] * 2
     assert real.disk_low(str(repo)) is None  # テストの空きは十分（conftest）
+
+
+@pytest.mark.parametrize(("closed", "requested"), [(False, []), (True, [7])])
+def test_同じ名前のブランチの前の_PR_がマージ済みでも_閉じた_Issue_の作業場所だけ削除をリクエストする(
+    repo: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    closed: bool,
+    requested: list[int],
+) -> None:
+    """直しかけの設計（未コミットの変更）の残る、開いている Issue の作業場所を「閉じた」と書いて消させない（#7857）。"""
+
+    def git(cwd: Path, *args: str) -> str:
+        ident = ("-c", "user.name=t", "-c", "user.email=t@example.com")
+        return subprocess.run(["git", *ident, *args], cwd=cwd, check=True, capture_output=True, text=True).stdout
+
+    tree = repo / ".worktrees/run/7"
+    git(repo, "commit", "-q", "--allow-empty", "-m", "init")
+    git(repo, "worktree", "add", "-q", "-b", "run/7", str(tree))
+    (tree / "design.md").write_text("直しかけの設計", encoding="utf-8")
+    git(tree, "add", "design.md")
+    head = git(repo, "rev-parse", "run/7").strip()
+    pull = Pull(1, "closed", True, head, "run/7", "main", "", "", "u", "MEMBER")
+    hub = SimpleNamespace(pulls_by_head=lambda names: {b: [pull] if b == "run/7" else [] for b in names})
+    real = world_mod.World(1)
+    monkeypatch.setattr(real, "_hub", lambda main: hub)
+    monkeypatch.setattr(real, "_issues", lambda main: SimpleNamespace(issue_facts=lambda ns: [{"issue": n, "closed": closed} for n in ns]))
+    monkeypatch.setattr(tidy_world.issue_containers, "sweep", lambda main_dir, closed: [])
+    entry = shape.new_entry()
+
+    observe._tidy(real, str(repo), entry)
+
+    assert [e["issue"] for e in entry[shape.ESCALATED]] == requested
+    assert all("は閉じたが" in e["reason"] for e in entry[shape.ESCALATED])
+    assert tree.exists()

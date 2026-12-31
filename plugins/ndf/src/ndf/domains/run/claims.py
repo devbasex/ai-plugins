@@ -31,7 +31,7 @@ from ndf.domains.run import (
     start_conditions,
     transfers,
 )
-from ndf.domains.run.outside import Failed, Outside
+from ndf.domains.run.outside import Failed, Outside, TrackerUnread
 
 # 並べて進める Issue のロックの読み書きは 1 つずつ行う（同じ ref を同時に取得すると git が断る）
 _TAKING = threading.Lock()
@@ -231,7 +231,10 @@ def recheck_body(job: flow.Job, outside: Outside) -> Optional[str]:
     先に、ほかの人の書き換えを確かめる。承認の無い内容があるか、管理先を読めなければ、知らせて進まずに止まる（`issue_gate`。#7595）。
     取り入れたか承認した頼みを、まだ実装の工程へ渡していなければ、承認の済んだ実行でも戻す（#7681）。"""
     outside.confirm_issue(job.number)
-    body = call_or_say(job, "Issue の本文を読み直せないので、今までどおり進む", lambda: outside.issue(job.number)["body"])
+    unsettled = (TrackerUnread, halt.Halted)  # 待っても読めないか、待つ間に止める求めがあれば、読まないまま進まない（#7855）
+    body = call_or_say(
+        job, "Issue の本文を読み直せないので、今までどおり進む", lambda: outside.issue(job.number)["body"], through=unsettled
+    )
     if body is None:
         return None
     before = job.data.get(START_WAITS)
@@ -385,10 +388,14 @@ def own_pull_merged(job: flow.Job, outside: Outside) -> bool:
     return bool(pr) and call_or_say(job, f"PR #{pr} の状態を読めない", lambda: outside.pull_merged(pr), otherwise=False)
 
 
-def call_or_say(job: flow.Job, failure: str, call: Callable[[], Any], otherwise: Any = None) -> Any:
-    """GitHub の操作 1 件の結果。失敗したら Issue の作業を止めず、`failure` と理由を知らせて `otherwise` を返す。"""
+def call_or_say(
+    job: flow.Job, failure: str, call: Callable[[], Any], otherwise: Any = None, through: tuple[type[Exception], ...] = ()
+) -> Any:
+    """GitHub の操作 1 件の結果。失敗したら Issue の作業を止めず、`failure` と理由を知らせて `otherwise` を返す。`through` の失敗だけは上げる。"""
     try:
         return call()
+    except through:
+        raise
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、Issue の作業は止めずに知らせる
         job.say(f"{failure}: {exc}")
         return otherwise
