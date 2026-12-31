@@ -375,7 +375,7 @@ def _release_lock(job: flow.Job, outside: Outside, marked: bool = True) -> None:
     except git.GitError as exc:
         job.say(f"ロックを外せない（期限で外れる）: {exc}")
     job.held = None
-    if marked:
+    if marked and not held.unmarked:
         call_or_say(job, "ラベルを外せない", lambda: outside.mark_running(job.number, held.lock.machine, False))
 
 

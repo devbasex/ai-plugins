@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from ndf.adapters import github, github_queue
+from ndf.adapters.github_pulls import pull_url
 from ndf.core import design_settings, issue_paths
 from ndf.domains.queue import decisions
-from ndf.domains.run import approved_design, design_gate, design_move
+from ndf.domains.run import approved_design, design_gate, design_move, flow
 
 
 class DesignOps:
@@ -61,6 +63,18 @@ class DesignOps:
         if design is None:
             raise RuntimeError(f"承認した設計の PR を読めない: {unread}")
         issues.put_in_body(number, approved_design.HEADING, decisions.approved_section(design))
+
+    def restore_design_rows(self: Any, main: str, number: int) -> None:
+        """確かめ待ちの Issue `number` の、マージの直後に本文へ書けなかった設計の承認の行を補う（`design_move.unwritten_rows`。#7801）。
+        サイクルの写しの本文で見分け、失われていそうなときだけ今の本文を読み直して書く。"""
+        issues, repo = self._issues(main), self._hub(main).repo
+        listed = next((r for r in self._open_rows(main, issues) if r["number"] == number), None)
+        row = next(iter(self._rows(main, [number])), None)
+        if listed is None or row is None or row["result"] != flow.PARTIAL or not row["pr"]:
+            return
+        pull = pull_url(repo, row["pr"])
+        if listed["body"] is not None and design_move.unwritten_rows(row, listed["body"], pull):
+            design_move.write_unwritten_rows(issues, number, row, pull, datetime.now(timezone.utc).date())
 
     def replace_design(self: Any, main: str, number: int) -> bool:
         """Issue の決まっていない設計の承認を、要求の承認に置き換える（#7077）。"""

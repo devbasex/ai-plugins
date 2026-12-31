@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import shutil
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime, timezone
 from functools import partial
 from typing import Any, Optional
 
@@ -21,6 +20,7 @@ from ndf.adapters.github_pulls import pull_url
 from ndf.adapters.secret_lines import redact
 from ndf.core import approval_route, json_pointer, places, pull_setting, uv_share
 from ndf.domains.run import (
+    after_merge,
     branches,
     children,
     ci_rerun,
@@ -438,7 +438,7 @@ def _settle_to_verify(job: Job, body: str, done: Mapping[str, str], left: list[s
     if done:
         job.outside.check_criteria(job.number, done)
     job.save(unmet=left, **{leftover.CODE: False, leftover.CONDITIONS: leftover.conditions_hash(body)})
-    _wait_on(job, left)
+    after_merge.wait_on(job, left)
     raise Settled(f"満たされない受け入れ条件が確かめだけなので、確かめ待ちにした: {' / '.join(left)}")
 
 
@@ -914,24 +914,30 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     条件の揃った周で流す（#6154）。書けなくても片付けは続ける（`ndf supervisor` は確かめ待ちとして残す）。
     コードの作業が残っても、決まっていない設計の承認があれば、その行だけを書いて条件待ちにする。作りの残りは受け入れ条件に残し、
     承認の後に流す（#6551）。設計の PR へのリンクの無い設計の承認の行は、この PR の URL で埋める。
-    設計の承認を求める PR なら、条件待ちにする前に、承認の後の残りを本文に書く（`design_only`。#7400）。"""
+    設計の承認を求める PR なら、条件待ちにする前に、承認の後の残りを本文に書く（`design_only`。#7400）。
+    Issue への書き込みは、接続できずに届かなければ工程の失敗にし、接続が戻った後に届いていないものだけを行う（`after_merge`。#7801）。"""
     done = criteria_marks.tested_criteria(material.answered_criteria(job.data))
     if done:  # PR の本文で確かめたと書いた受け入れ条件の行にチェックを付ける。付けられなくても片付けは続ける（#6457）
-        call_or_say(job, "確かめた受け入れ条件の行にチェックを付けられない", lambda: job.outside.check_criteria(job.number, done))
+        after_merge.deliver(job, "確かめた受け入れ条件の行にチェックを付ける", lambda: job.outside.check_criteria(job.number, done))
     after = job.data.get(design_only.KEY)
     if after:
-        failure_note = "設計の承認の後の残りを本文に書けない（承認の後は実装から流す）"
-        call_or_say(job, failure_note, lambda: job.outside.note_in_issue(job.number, design_only.HEADING, after))
+        # 書けなければ、承認の後は実装から流す
+        after_merge.deliver(
+            job, "設計の承認の後の残りを本文に書く", lambda: job.outside.note_in_issue(job.number, design_only.HEADING, after)
+        )
     if job.data.get("unmet"):
         job.say(f"満たしていない受け入れ条件が {len(job.data['unmet'])} 件あるので Issue を閉じない")
         unmet = start_conditions.with_design_pr(job.data["unmet"], pull_url(job.outside.repo, job.data["pr"]))
         if not leftover.code_left(job.data):
-            _wait_on(job, unmet)
+            after_merge.wait_on(job, unmet)
         else:
             _wait_on_design(job, start_conditions.design_approvals(unmet))
     else:
-        job.outside.close_issue(job.number, merged_outside.closing_note(job))
+        note = merged_outside.closing_note(job)
+        after_merge.deliver(job, "Issue を閉じる", lambda: job.outside.close_issue(job.number, note), required=True)
+    after_merge.unmark_running(job)
     clean_up(job)
+    job.data.pop(after_merge.DELIVERED, None)
 
 
 def clean_up(job: Job, own_tree: bool = True) -> None:
@@ -948,22 +954,15 @@ def clean_up(job: Job, own_tree: bool = True) -> None:
         git.attempt("push", job.data["remote"], "--delete", branch)  # GitHub がマージの後に消していれば失敗する
 
 
-def _wait_on(job: Job, unmet: list[str]) -> None:
-    """残りの確かめ `unmet` を本文の `## 着手の条件` に書き、条件待ちのラベルを付ける（#6154）。書けなければ知らせて続ける。
-    改善の測り直しの行には、今日から数えた日付を書く（リリースでまとめへ移すときに数え直す。#6713）。"""
-    today = datetime.now(timezone.utc).date()
-    unmet = [remeasure.dated(u, today) for u in unmet]
-    call_or_say(job, "満たしていない受け入れ条件を本文の着手の条件に書けない", lambda: job.outside.wait_on(job.number, unmet))
-
-
 def _wait_on_design(job: Job, designs: list[str]) -> None:
     """コードの作業が残る Issue の、設計の承認の行 `designs` のうち決まっていないものだけを着手の条件に書き、条件待ちにする（#6551）。
     承認の済んだ続きの回に AI が同じ行を残りに書いても、書き直して承認を取り消さない。本文を読めなければ、決まっていないとみなして書く。"""
     if not designs:
         return
-    body = call_or_say(job, "Issue の本文を読めないので、設計の承認は決まっていないとみなす", lambda: job.outside.issue(job.number)["body"])
+    failure = "Issue の本文を読めないので、設計の承認は決まっていないとみなす"
+    body = after_merge.read_or_say(job, failure, lambda: job.outside.issue(job.number)["body"])
     if leftover.design_waits(designs, body):
-        _wait_on(job, designs)
+        after_merge.wait_on(job, designs)
 
 
 ACTIONS: dict[str, Action] = {

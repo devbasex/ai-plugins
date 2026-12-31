@@ -294,6 +294,7 @@ class Held:
     remote: str
     lock: Lock
     name: Optional[str] = None  # 人が読む文に書く番号（`flow.Job.name`）。無ければ `#<番号>`
+    unmarked: bool = False  # 流しているラベルを、ロックより先に外し終えたか（`after_merge.unmark_running`）
 
     def lapsed(self) -> bool:
         """最後に延ばしてから上限の設定 `run.lock` の秒が過ぎ、別のマシンが取り直せるようになったか。"""
