@@ -2,6 +2,7 @@
 
 - 見分け（`lost_place`）: 名前を引けない・接続できない・途中で切れた失敗だけを、接続できない相手（`TRACKER`・`AI`）にする。
   認証の失敗・利用上限・相手が返した誤り（5xx も）は当たらない
+- 一時の失敗の見分け（`is_unreadable_for_now`）: 接続はできるのに、管理先が GitHub の上限か 5xx などで断った、待てば直る失敗（#7855）
 - 戻りの確かめ（`is_connected`）: AI を呼ばず、応答が返るかだけを見る。記録にも環境にも頼らないので、計画からも呼べる
 - 待ち（`wait_connected`）: 続けて決まった回数つながるまで待つ。短い間に切れたりつながったりする間は、続きを始めない。長さの上限は無い
 - 待っているマーカー（`noted`）: 記録の保存先の `outages/<Issue の番号>.json`。着手のロックを待つ間は、まだ記録が無いか前の回のままなので、
@@ -17,6 +18,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
+from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Optional
 
@@ -24,7 +26,7 @@ from ndf import process_start
 from ndf.adapters import git, http
 from ndf.adapters.git_parse import repo_of_url
 from ndf.adapters.github_limits import GitHubError
-from ndf.adapters.redmine import RedmineError
+from ndf.adapters.redmine import Kind, RedmineError
 from ndf.contracts import limits
 from ndf.core import tracker
 from ndf.core.json_files import read_json, write_json
@@ -38,6 +40,8 @@ KIND = stops.OUTAGE
 # 接続できない相手: Issue の管理先（GitHub・Redmine と、git のリモート）と、AI の API
 TRACKER, AI = "tracker", "ai"
 LABELS = {TRACKER: "Issue の管理先", AI: "AI の API"}
+# 待っているマーカーの `place`: 管理先に接続はできるが、上限か一時の失敗で読めない（#7855）
+UNREADABLE = "tracker_unreadable"
 GITHUB_API = "https://api.github.com"
 
 
@@ -58,6 +62,14 @@ def _tracker_lost(exc: BaseException) -> bool:
     if isinstance(exc, GitHubError):  # 証明書の誤りも応答の無い失敗になるが、待っても直らない
         return exc.unreached and "certificate" not in str(exc).lower()
     return isinstance(exc, (git.GitError, lock.LockError, RedmineError)) and http.connection_lost(str(exc))
+
+
+def is_unreadable_for_now(exc: BaseException) -> bool:
+    """管理先に接続はできたが、GitHub の上限か、5xx・応答の時間切れのように待てば直る失敗で断られたか（#7855）。
+    接続できない失敗（`lost_place`）・証明書の誤り・認証や権限の失敗は偽。"""
+    if isinstance(exc, GitHubError):
+        return exc.recoverable and not exc.unreached
+    return isinstance(exc, RedmineError) and (exc.kind in (Kind.server, Kind.timeout) or exc.status == HTTPStatus.TOO_MANY_REQUESTS)
 
 
 def is_connected(place: str, main: Path, env: Mapping[str, str] = os.environ) -> bool:
@@ -140,4 +152,6 @@ def waiting_marks(folder: Path) -> dict[int, dict[str, Any]]:
 
 
 def lost_text(place: str) -> str:
+    if place == UNREADABLE:
+        return f"{LABELS[TRACKER]}を上限か一時的な失敗で読めない。読めるようになるのを待っている"
     return f"{LABELS[place]}に接続できない。戻るのを待っている"

@@ -184,7 +184,8 @@ def forward(folder: Path, question: Mapping[str, Any], reshaped: Mapping[str, An
         **{k: reshaped[k] for k in (*reshaped_fields(), *REPLACED_BY) if k in reshaped},
         beginner_exit.PLAIN: reshaped.get(beginner_exit.PLAIN),
     }
-    record = {"question": fields, "language": language, "at": files.now()}
+    read = {k: reshaped[k] for k in (files.FIRST_READ,) if k in reshaped}
+    record = {"question": fields, "language": language, "at": files.now(), **read}
     return files.publish_record(files.question_file(folder, files.FORWARDED, question["id"]), record)
 
 

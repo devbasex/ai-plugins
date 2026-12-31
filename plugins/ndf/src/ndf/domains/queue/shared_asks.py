@@ -28,7 +28,7 @@ from ndf.domains.run import lock, ref_notes
 from ndf.domains.run.start_conditions import same_text
 
 REF = f"refs/{ref_notes.NAMESPACE}/asks"
-_TRIES = 3
+_WRITE_TRIES = 3
 
 
 class Claim(NamedTuple):
@@ -76,7 +76,7 @@ def claim_asks(repo: Path, keys: Collection[Key], now: Optional[datetime] = None
     until = now + timedelta(seconds=limits.seconds(lock.LIMIT))
     mine = Claim(_short_hash(f"{lock.machine()}\n{main}"), lock.machine(), until.isoformat())
     names = {key: _name_in_record(key) for key in keys}
-    for _ in range(_TRIES):
+    for _ in range(_WRITE_TRIES):
         note = ref_notes.fetch_notes(g, remote, REF).get("")
         before = {} if note is None else _claims_in(note.text)
         after = _with_mine(before, mine, names.values(), now)
@@ -86,7 +86,7 @@ def claim_asks(repo: Path, keys: Collection[Key], now: Optional[datetime] = None
             g, remote, REF, message, "" if note is None else note.sha
         ):
             return {key: after[n].machine for key, n in names.items() if after[n].owner != mine.owner}
-    raise ref_notes.NoteError(f"{REF} を {_TRIES} 回続けてほかの計画が先に書いた")
+    raise ref_notes.NoteError(f"{REF} を {_WRITE_TRIES} 回続けてほかの計画が先に書いた")
 
 
 class SharedAskOps:

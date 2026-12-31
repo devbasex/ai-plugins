@@ -253,12 +253,13 @@ AI の側でも人に聞くのは、次の値です。聞くときは、下の�
 | `core/setting_decisions.py`（新設） | 記録を読み、キーごとの状態と数を返す純粋な処理 | 1 |
 | `domains/settings/survey.py`（新設） | 定義・値・記録・事実から、見つけたことを返す純粋な処理。事実と設定の読み取りは外から渡す | 3 |
 | `domains/settings/decide.py`（新設） | 決定を確かめて記録する | 1・4 |
+| `domains/ask/setting_choice.py`（広げる） | 複数のキーか、会話で指定された値を選ぶ質問を受け、書く値を人の選択と照らす。使用済みの印は、質問とキーの組ごとに残す | 4・11 |
 | `domains/queue/setting_patrol.py`（新設。`upgrade_issue.py` を置き換える） | 間隔を見て調べを始め、「行うか」・まとめての質問・ふだんの質問・Issue のどれを出すかを選び、数を残す | 5・6・7・10 |
-| `ndf check` の規則 `settings-decisions`（新設） | どのキーもちょうど 1 つの質問に属し、人が決めるキーには、どの選択肢にも値の決め方があることを確かめる | 8 |
+| `ndf check` の規則 `settings-decisions`（新設） | どのキーもちょうど 1 つの質問に属し、人が決めるキーには、どの選択肢にも値の決め方があることを確かめる。配布する Skill と対応の項目に、人が決めるキーを `--choice` なしで書く `ndf settings set`・`unset` の案内があれば落とす | 8・11 |
 
 ## 入出力のコントラクト
 
-`ndf settings decisions`・`decide`・`setup` と、質問の形は、[design-detail.md](./design-detail.md) にあります。
+`ndf settings decisions`・`decide`・`setup`・`set`・`unset` と、質問の形、会話で人が値を指定したときの手順は、[design-detail.md](./design-detail.md) にあります。
 
 ## データ構造
 
@@ -408,6 +409,7 @@ sequenceDiagram
 - **方針の選択肢が粗い**: 3 つの方針に合わないリポジトリでは、文で答えて追加の質問に進むか、「今のままにする」を選んで後から値を書き換える
 - **前の NDF との混在**: チームの一部が前の NDF のままだと、バージョン 2 の記録を読めず、その PC の `ndf settings upgrades` と対応の見回りが止まる。記録は消えない。NDF を上げれば直る
 - **同じ計画を複数の PC で回すとき**: Issue は GitHub の題で見分けるので重ならない。質問は PC ごとの保存先にあるので、「行うか」の答えが記録に入る前なら、同じ質問が PC ごとに 1 件ずつ出うる
+- **会話での設定の変更**: `set` を絞った後は、人が決めるキーを AI に変えてもらうとき、選ぶ操作が 1 回増える。利用先のリポジトリが自分の手順書に `--choice` なしのコマンドを書いていれば、そこは断られ、断る文が質問の出し方を示す
 - **AI が書いた根拠の質**: スクリプトは、根拠が空でないことと前提の名前しか確かめられない。中身は PR で読む
 - **見つけられない食い違い**: GitHub に跡の残らない公開や、規則に無い食い違いは見つからない。規則は表に 1 行足せば増やせる
 
@@ -430,6 +432,7 @@ sequenceDiagram
 | 設定の決定 | 設定のキー 1 つについて、値・決めた者・根拠・日付・NDF のバージョン・前提を残した記録。既定のままと決めたことも含む | 追加（実装の PR） |
 | 設定の前提 | 設定の決定をしたときに判断に使った、リポジトリの事実かほかの設定の値。変わると、そのキーだけを見直す | 追加（実装の PR） |
 | 設定の質問 | 守りの方針か、リポジトリの運用について人に聞き、答えから、属する設定の値をまとめて決める質問 | 追加（実装の PR） |
+| 設定の選択の記録 | 対象を `phase` とブランチ戦略から、人が決めるキーと、変えるには人に聞く値に広げる | 意味の変更（実装の PR） |
 | 対応の記録 | 今の意味に、同じファイルが設定の決定も持つことを足す | 意味の変更（実装の PR） |
 
 ## テスト設計
@@ -445,6 +448,8 @@ sequenceDiagram
 | 開発の状況との食い違い | 規則ごとに、事実がある・無い・読めないの 3 通り。結果に根拠が載る | 読めない事実を「ある」か「無い」とみなす |
 | AI と人の分担 | AI の中では、守りのキー・人が決めた値・決めた者の分からない値・書いてあるコマンドの変更が、人の選択なしに断られる。AI の側のキーは根拠なしでは断られる | 決める者を見ない・前からある値を AI のものとみなす |
 | 外への公開と `backlog.auto_threshold` | 未設定から書くときも、AI の中では人の選択なしに断られ、Issue の AI が決めるキーに載らない | `decider` を外す・未設定なら通す |
+| 会話で人が値を指定したとき | 人が選んだ値は、対応表と違っても `set --choice` で書け、決定が残る。未回答・値かスコープの違い・同じキーへの 2 回目は断られる。複数のキーの質問は、キーごとに 1 回ずつ書ける。人の端末・同じ値の `--scope`・前のバージョンの値の移し替えは通る | 対応表と違う値を断る・AI の回答を受ける・質問ごとに 1 回しか書けない |
+| 案内と `--choice` | 配布する Skill と対応の項目に、人が決めるキーを `--choice` なしで書く案内を 1 つ置くと、検査が落ちる。`--status` の文に `--choice` が載る | 案内を 1 つ直し忘れる |
 | 質問のまとめと断り | 同じ質問に属するキーが 1 件に載る。「今のままにする」が根拠として残り、前提が変わるまで出ない | 断りを記録しない |
 | 「行うか」を 1 回だけ聞く | 40 個では聞かず、41 個で聞く。「行う」でまとめて出し、「行わない」で決める質問も Issue も 0 件になる。どちらの後も、バージョンが上がっても聞き直さない | 数を比べない・答えを記録しない |
 | 守りの方針から値を決める | 守りの質問 4 件の選択肢ごとに、20 個のキーの値が対応表のとおりになり、選択肢に見せた値と一致する | 対応表を読まない・見せた値と別の値を書く |
@@ -469,20 +474,20 @@ sequenceDiagram
 
 ## 設計の結果
 
-実装は、単独でマージできる 4 つの PR に、この順で分けます。3 つ目までは、利用先に質問も Issue も新しく出ません。
+実装は、単独でマージできる 4 つの PR に、この順で分けます。3 つ目までは、見回りからの質問も Issue も新しく出ません。`set` と `unset` を絞るのは、人の選択を受ける道と案内の直しがそろう 3 つ目です。先に絞ると、案内どおりの手順が止まるためです。
 
-1. 決定の記録・3 つの状態・`ndf settings decisions` と `decide`・注釈・質問とキーの対応・検査の規則
+1. 決定の記録・3 つの状態・`ndf settings decisions` と `decide`（`--choice` は 3 つ目から。それまで人が決めるキーは、人の端末からだけ記録できる）・注釈・質問とキーの対応・検査の規則
 2. 設定の調べ（見つけること・事実・前提）
-3. 方針と運用の質問・答えから値を決める処理・人の選択の受け取り・`ndf settings setup`
+3. 方針と運用の質問・答えから値を決める処理・会話で人が指定した値の質問・人の選択の受け取り（`--choice`）・`ndf settings setup`・`set` と `unset` を絞ることと `--choice` なしの案内の直し・案内の検査
 4. 見回り（「行うか」・まとめての質問・追加の質問・Issue・上限・数の知らせ）と、`upgrade_issue` の置き換え
 
 | 課題 | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #7718 | 実装する | — | `plugins/ndf/src/ndf/core/upgrades.py`, `plugins/ndf/src/ndf/core/settings.py`, `plugins/ndf/src/ndf/core/setting_decisions.py`（新設）, `plugins/ndf/src/ndf/domains/settings/`（`cli.py`・`upgrades.py`・`write.py` と、新設の `survey.py`・`decide.py`・`answers.py`）, `plugins/ndf/src/ndf/domains/ask/setting_choice.py`, `plugins/ndf/src/ndf/domains/project/`（`phase_facts.py`・`phase_setup.py`）, `plugins/ndf/src/ndf/domains/queue/`（`plan.py`・`status.py`・`shape.py`・`notices.py`、新設の `setting_patrol.py`、消す `upgrade_issue.py`）, `plugins/ndf/src/ndf/checks/upgrades.py`, `plugins/ndf/contracts/schemas/settings-upgrades.schema.json`, `plugins/ndf/contracts/schemas/ask.schema.json`, `plugins/ndf/contracts/schemas/ndf-settings/`, `plugins/ndf/contracts/data/`, `plugins/ndf/contracts/limits/`, 対応するテストと `docs/ndf/fragments/` |
+| #7718 | 実装する | — | `plugins/ndf/src/ndf/core/upgrades.py`, `plugins/ndf/src/ndf/core/settings.py`, `plugins/ndf/src/ndf/core/setting_decisions.py`（新設）, `plugins/ndf/src/ndf/domains/settings/`（`cli.py`・`upgrades.py`・`write.py` と、新設の `survey.py`・`decide.py`・`answers.py`）, `plugins/ndf/src/ndf/domains/ask/setting_choice.py`, `plugins/ndf/src/ndf/domains/project/`（`phase_facts.py`・`phase_setup.py`）, `plugins/ndf/src/ndf/domains/queue/`（`plan.py`・`status.py`・`shape.py`・`notices.py`・`cli.py`・`scope.py`、新設の `setting_patrol.py`、消す `upgrade_issue.py`）, `plugins/ndf/src/ndf/checks/upgrades.py`, `plugins/ndf/contracts/schemas/settings-upgrades.schema.json`, `plugins/ndf/contracts/schemas/ask.schema.json`, `plugins/ndf/contracts/schemas/ndf-settings/`, `plugins/ndf/contracts/data/`, `plugins/ndf/contracts/limits/`, `plugins/ndf/contracts/upgrades/items/`（`boundary-paths.json`・`verify-environments.json`・`queue-assignee.json`）, `plugins/ndf/skills/development-workflow/`（`organizer-commands.json`、`references/` の `project-analysis.md`・`settings-choice.md`）, `plugins/ndf/skills/local-env/SKILL.md`, 対応するテストと `docs/ndf/fragments/` |
 
 ## 人へ残す判断
 
-- 無し（「決めること」の 11 件は、承認の材料の推す案のとおりに書いた）
+- 無し（「決めること」の 11 件は、承認の材料の推す案のとおりに書いた。決定 11 は PR #7858 の承認の後に足したので、この PR で確かめてもらう）
 
 ## 未確認のまま残ること
 

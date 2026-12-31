@@ -16,7 +16,8 @@ from typing import Any, NamedTuple, Optional
 from urllib.parse import urlsplit
 
 from ndf.contracts import limits
-from ndf.domains.ask import approval_proof, evidence, files, materials, permit, shape, verify
+from ndf.domains.ask import approval_proof, evidence, files, first_read, materials, permit, shape, verify
+from ndf.domains.ask.first_read import Section
 from ndf.domains.ask.summary import (
     ASKS_FOR,
     BACKGROUND,
@@ -88,6 +89,8 @@ class OwnTexts(NamedTuple):
     facts: str
 
 
+# 見出しの中身を書く欄の名前。初見の確かめが、直す所をこの名前で返す
+_WRITTEN_IN = {_ADVICE: shape.RECOMMENDATION, _EFFECTS: "options", _FACTS: "findings"}
 # NDF が足す語（見出しなど）を、利用者の段階に合わせる関数
 Say = Callable[[str], str]
 
@@ -194,7 +197,7 @@ def _effect_lines(question: Mapping[str, Any], say: Say) -> list[str]:
 def _known_lines(question: Mapping[str, Any], say: Say) -> list[str]:
     """分かったこと・根拠の場所・資料。抜粋と全文は長いので、今の項目（`evidence`・`preparation`）で見せる。"""
     known = [] if _is_request(question) else [*question["findings"], *map(_evidence_named, question["evidence"])]
-    return [*known, *_material_lines(question, say)]
+    return [*known, *_material_lines(question, say), *_not_read_lines(question, say)]
 
 
 def led(said: str, shown: Sequence[Mapping[str, str]]) -> str:
@@ -251,6 +254,40 @@ def _is_unopened(material: Mapping[str, Any]) -> bool:
 
 def _unopened_lines(question: Mapping[str, Any], say: Say) -> list[str]:
     return [f"{say(_UNOPENED)}: {_material_text(m)}" for _, m in _materials(question) if _is_unopened(m)]
+
+
+def _not_read_lines(question: Mapping[str, Any], say: Say) -> list[str]:
+    """初めて読む人に通じるかを確かめずに出したことの 1 行。確かめて通じたものと、確かめないリクエスト（NDF が組んだものなど）では空。"""
+    text = first_read.not_read_text(question[files.FIRST_READ]) if files.FIRST_READ in question else None
+    return [] if text is None else [say(text)]
+
+
+def reading_sections(question: Mapping[str, Any]) -> list[Section]:
+    """初見の AI に読ませる、質問か検証リクエスト（残す形）の題と見出しごとの文。資料と根拠は題と場所だけで、中身と、出した理由・直した経緯・状態は入れない。"""
+    given = {k: v for k, v in question.items() if k != files.FIRST_READ}
+    is_request, part = _is_request(given), _asked_part(given)
+    title = Section("title", "検証リクエスト", part["title"]) if is_request else Section("question", "質問", given["question"])
+    rows = [
+        Section(_WRITTEN_IN[row["key"]] if row["key"] in _WRITTEN_IN else row["key"], row["name"], row["text"])
+        for row in _rows_with_key(given)
+    ]
+    steps = [Section("steps", "手順", verify.procedure_text(given))] if is_request else []
+    return [title, *rows, *steps]
+
+
+def _rows_with_key(question: Mapping[str, Any]) -> list[dict[str, str]]:
+    """見出しと中身の並び。前の形の質問では、書かれた欄と、選択肢・推奨・分かったことを並べる。"""
+    if is_headed(_asked_part(question)):
+        return headed(question)
+    four = zip((ASKS_FOR, TARGET, BACKGROUND, PURPOSE if _is_request(question) else HAPPENS_NEXT), _four(question, str), strict=True)
+    blocked = [(BLOCKED, "決めないと止まるもの", question[BLOCKED])] if BLOCKED in question else []
+    lines = {
+        _ADVICE: _advice_lines(question, str),
+        _EFFECTS: map(_option_text, question["options"]),
+        _FACTS: _known_lines(question, str),
+    }
+    known = [(key, _HEADINGS[key], "\n".join(texts)) for key, texts in lines.items()]
+    return [{"key": key, "name": name, "text": text} for key, name, text in (*((k, *row) for k, row in four), *blocked, *known) if text]
 
 
 def _chunks(body: str) -> list[tuple[str, bool]]:
@@ -342,10 +379,10 @@ def projected(question: Mapping[str, Any], say: Say = str) -> dict[str, Any]:
     is_new = is_headed(_asked_part(question))
     if is_new:
         out[BRIEF] = headed(question, say)
-    head, unopened = _head_lines(question, say), _unopened_lines(question, say)
+    head, unchecked = _head_lines(question, say), [*_unopened_lines(question, say), *_not_read_lines(question, say)]
     if not _is_request(question):
         shown = {
-            "findings": [*head, *question["findings"], *unopened],
+            "findings": [*head, *question["findings"], *unchecked],
             "evidence": _shown_evidence(question),
             **_links_with_materials(question),
             # 今のフロントは、この項目が無いと質問を読めない
@@ -355,7 +392,7 @@ def projected(question: Mapping[str, Any], say: Say = str) -> dict[str, Any]:
     request = question["request"]
     # 見出しがあれば、目的は「すぐ起きること」か「決めたいこと」の行に入っている
     purpose = head if _is_briefed(question) else [*head, request[PURPOSE]]
-    preparation = "\n".join([request["preparation"], *_preparation_lines(question, say), *unopened])
+    preparation = "\n".join([request["preparation"], *_preparation_lines(question, say), *unchecked])
     return {
         **out,
         "request": {**request, TARGET: verify.front_target(request[TARGET]), PURPOSE: "\n".join(purpose), "preparation": preparation},
@@ -384,7 +421,7 @@ def full_text(question: Mapping[str, Any], revised: Sequence[str] = ()) -> str:
         _bullet_section("直した経緯", [*revised]),
         _bullet_section("状態", _state_rows(question)),
     ]
-    return "\n\n".join([f"# {title}", _bulleted(head), *(part for part in (*body, *rest) if part)])
+    return "\n\n".join([f"# {title}", _bulleted([*head, *_not_read_lines(question, str)]), *(part for part in (*body, *rest) if part)])
 
 
 def _headed_parts(question: Mapping[str, Any]) -> tuple[list[str], list[str]]:

@@ -27,6 +27,7 @@ nd-factory のミッションのセッションでは、設計の承認と取り
 守りに関わる設定の値を選ぶ質問（`ndf-ask:setting`。`setting_choice`）も同じで、フロントが無くても残し、書き込むコマンドが回答と照らす（#7649）。
 質問の形が「選ぶだけ」の利用者では、選択肢が多い質問を断り、`list` は 1 つだけを返し、検証リクエストの理由は次の質問で選んでもらう（`choose`。#6701）。
 学ぶ問い（`ndf-ask:learn`。`learn`）は、ビギナーモードの利用者にだけ残す。待ちも知らせも出さず、`list --kind learn` でだけ返す（#6736）。
+`open`・`forward`・`revise` は、ほかの検査を通った文を、人へ出すか直しを残す前に初見の AI に 1 回読ませ、通じなければ直す所を返す（`first_read_gate`。学ぶ問いは除く。#7827）。
 回答は承認の代わりにならない。マージとリリースの承認は `ndf run <番号> --approve`・`--reject` で行う。
 """
 
@@ -48,6 +49,8 @@ from ndf.domains.ask import (
     brief,
     choose,
     files,
+    first_read,
+    first_read_gate,
     forwarding,
     intake,
     issue_ask,
@@ -68,6 +71,7 @@ from ndf.domains.ask import (
     window_kind,
     wording,
 )
+from ndf.domains.ask.summary import TARGET
 
 TOOL = cli.tool_of(__name__)
 # AI の中からの回答を断る質問の区分 → 断る理由（検証リクエストは `verify` が持つ）
@@ -80,6 +84,7 @@ _HUMAN_ONLY = {
     setting_choice.SOURCE: setting_choice.HUMAN_ONLY,
 }
 
+_NOT_ASKED = "質問を出していない"
 _ID_HELP = f"質問の ID か、その始めの {files.SHORT} 文字以上"
 _LANGUAGE_HELP = "人へ出す文の言語（利用者の言語。ja など）"
 
@@ -211,10 +216,10 @@ def _open_question(args: argparse.Namespace) -> int:
     if request:
         if (refused := verify.together_problem(given, _questions_here(False))) is not None:
             return result.emit(result.stopped(TOOL, "precondition", f"検証リクエストを出していない: {refused}"))
-        return _emit_asked(question, [*said.notices, *other_target.notices(question, Path.cwd())])
+        return _read_and_ask(question, [*said.notices, *other_target.notices(question, Path.cwd())], args.language)
     if setting_choice.is_choice(question):
         question = setting_choice.with_writes_shown(question)
-    return _emit_asked(question, said.notices)
+    return _read_and_ask(question, said.notices, args.language)
 
 
 def _questions_here(every: bool) -> list[dict[str, Any]]:
@@ -223,9 +228,39 @@ def _questions_here(every: bool) -> list[dict[str, Any]]:
     return [q for q in store.questions(places.prepare("ndf-ask", Path.cwd()), every) if q["repo"] == home]
 
 
+def _read_and_ask(question: dict[str, Any], notices: list[dict[str, str]], language: str) -> int:
+    """検査を通った質問か検証リクエストを初見の AI に読ませ、通じなければ直す所を返し、ほかは出す（#7827）。"""
+    main, target = places.main_dir(Path.cwd()), question[TARGET]
+    whole = {**verify.stored(question), "repo": str(main)} if verify.is_request(question) else question
+    place = target["place"] if "place" in target else (target[verify.OTHER] if verify.OTHER in target else target)["ref"]
+    key = first_read.open_key(main, window.asking_session(os.environ), whole["source"], str(place))
+    request = first_read_gate.request_of(places.prepare("ndf-ask", Path.cwd()), main, key, whole, language)
+    outcome = first_read_gate.read(request)
+    if outcome.result == first_read.REFUSED:
+        return _report_unread(outcome)
+    asked = window.of(os.environ).ask({**question, files.FIRST_READ: outcome.kept()})
+    first_read.forget_request(request)
+    return _emit_read(asked.item, asked.summary, notices, outcome, following=asked.next, **asked.metrics)
+
+
 def _emit_asked(question: dict[str, Any], notices: list[dict[str, str]]) -> int:
     asked = window.of(os.environ).ask(question)
     return _emit_noticed(asked.item, asked.summary, notices, following=asked.next, **asked.metrics)
+
+
+def _emit_read(question: dict[str, Any], summary: str, notices: list[dict[str, str]], outcome: first_read.Outcome, **rest: Any) -> int:
+    """人へ出したか直した質問と、初見の確かめの結果。確かめていなければ、要約にも書く。"""
+    return _emit_noticed(question, f"{summary}{outcome.not_read_note()}", notices, first_read=outcome.counts(), **rest)
+
+
+def _report_unread(outcome: first_read.Outcome, undone: str = _NOT_ASKED) -> int:
+    """初見の AI が読んで通じなかったので断る。"""
+    counts = outcome.counts()
+    found = f"初めて読む人に通じない所が {len(outcome.items)} 件ある（{counts['refused']} 回目。{counts['limit']} 回断られた後は、確かめずに通す）"
+    metrics = {"ask_version": shape.shape_version(), "first_read": counts}
+    return result.emit(
+        result.stopped(TOOL, "invalid", f"{undone}。{found}", items=materials.redacted(list(outcome.items)), metrics=metrics)
+    )
 
 
 def _emit_noticed(question: dict[str, Any], summary: str, notices: list[dict[str, str]], **rest: Any) -> int:
@@ -250,7 +285,7 @@ def _open_learn(given: dict[str, Any], language: str) -> int:
     return _emit_asked(given, said.notices)
 
 
-def _report_bad(found: list[dict[str, str]], undone: str = "質問を出していない") -> int:
+def _report_bad(found: list[dict[str, str]], undone: str = _NOT_ASKED) -> int:
     bad = materials.redacted(found)
     missing = [row["name"] for row in bad if row["kind"] == shape.MISSING]
     lacks = f"欠けている必須の項目: {'・'.join(missing)}。" if missing else ""
@@ -315,10 +350,25 @@ def _forward(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -
         return _report_bad(found.problems)
     if found.refused is not None:
         return result.emit(result.stopped(TOOL, "invalid", f"人へ出していない: {found.refused}"))
-    applied = forwarding.send_forward(folder, question, found.question, args.language, Path.cwd())
+    request, outcome = _read_revised(folder, question, {**question, **found.question}, args.language)
+    if outcome.result == first_read.REFUSED:
+        return _report_unread(outcome, "人へ出していない")
+    ready = {**found.question, files.FIRST_READ: outcome.kept()}
+    applied = forwarding.send_forward(folder, question, ready, args.language, Path.cwd())
     now = store.question_of(folder, args.id)
-    how = "を人へ出した。フロントの一覧に並ぶ" if applied else "は先に人へ出している。何も変えていない"
-    return _emit_noticed(now, f"質問 {args.id} {how}", found.notices if applied else [], applied=applied)
+    if not applied:
+        return _emit_question(now, f"質問 {args.id} は先に人へ出している。何も変えていない", applied=False)
+    first_read.forget_request(request)
+    return _emit_read(now, f"質問 {args.id} を人へ出した。フロントの一覧に並ぶ", found.notices, outcome, applied=True)
+
+
+def _read_revised(
+    folder: Path, question: dict[str, Any], whole: dict[str, Any], language: str
+) -> tuple[first_read.Request, first_read.Outcome]:
+    """残してある質問 `question` を直した後の全体 `whole` を、初見の AI に読ませる。確かめたリクエストと結果を返す。"""
+    key = first_read.kept_question_key(question["id"])
+    request = first_read_gate.request_of(folder, places.main_dir(Path.cwd()), key, whole, language)
+    return request, first_read_gate.read(request)
 
 
 def _revise(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
@@ -336,14 +386,18 @@ def _revise(folder: Path, args: argparse.Namespace, question: dict[str, Any]) ->
     fields, bad, notices = revise.checked(question, given, why, Path.cwd())
     if bad:
         return _report_bad(bad, undone)
-    if not revise.append(folder, question, fields, why, os.environ):
+    request, outcome = _read_revised(folder, question, revise.with_fields(question, fields), args.language)
+    if outcome.result == first_read.REFUSED:
+        return _report_unread(outcome, undone)
+    if not revise.append(folder, question, fields, why, outcome.kept(), os.environ):
         return result.emit(
             result.stopped(TOOL, "precondition", f"{undone}: ほかの直しが先に入った。`ndf ask show {args.id}` で読み直してからやり直す")
         )
     now, number = store.present_question(folder, args.id), question[files.REVISION] + 1
     if now[files.REVISION] < number:
         return result.emit(result.stopped(TOOL, "precondition", f"{undone}: 直す間に回答か取り下げがあった", items=[_shown_item(now)]))
-    return _emit_noticed(now, f"質問 {args.id} を直した（直し {number} 回目。{'・'.join(fields)}）", notices, applied=True)
+    first_read.forget_request(request)
+    return _emit_read(now, f"質問 {args.id} を直した（直し {number} 回目。{'・'.join(fields)}）", notices, outcome, applied=True)
 
 
 def _settle(folder: Path, ident: str, state: str, value: dict[str, Any]) -> int:

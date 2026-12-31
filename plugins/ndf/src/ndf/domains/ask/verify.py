@@ -16,7 +16,7 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.core import tracker
-from ndf.domains.ask.files import VERIFICATION, request_name
+from ndf.domains.ask.files import FIRST_READ, VERIFICATION, request_name
 from ndf.domains.ask.summary import PURPOSE, SUBJECT, is_headed
 
 KIND, SOURCE = VERIFICATION, "ndf-ask:verification"
@@ -29,9 +29,13 @@ TEST_ID = "acceptance_test_id"
 FOR, OTHER = "for", "other"
 # 回答の、必要な環境の代わりに別の環境で確かめたことの項目（#7247）
 SUBSTITUTION = "substitution"
+# 回答の選択肢。人も初見の AI も読み、書く側は直せないので、NDF の中の呼び名を使わない（#7827）
 OPTIONS = (
-    {"label": AS_EXPECTED, "changes": "着手の条件の行にチェックを付け、回答した人と日時を書く。残りの条件が無ければ Issue を閉じる"},
-    {"label": DIFFERENT, "changes": "違った手順の番号と起きたことを添える。不具合として起票し、元の Issue へつなぐ"},
+    {
+        "label": AS_EXPECTED,
+        "changes": "確かめが済んだことを、回答した人と日時と一緒に Issue に記録する。ほかに残る確かめが無ければ Issue を閉じる",
+    },
+    {"label": DIFFERENT, "changes": "違った手順の番号と起きたことを添える。不具合として新しい Issue を作り、元の Issue へつなぐ"},
     {"label": CANNOT, "changes": "理由を添える（「後で」も選べる）。理由を Issue に残し、AI が手順を直せるなら直して出し直す"},
 )
 # 推す回答を持たないので、「推す回答と理由」の見出しに出す文（#7795）
@@ -45,9 +49,10 @@ def is_request(given: Any) -> bool:
 
 
 def stored(given: Mapping[str, Any]) -> dict[str, Any]:
-    """出す検証リクエストを、残す形（`ask.schema.json` の `verification` の、ID と状態の前まで）にする。"""
-    request = {k: v for k, v in given.items() if k != "kind"}
-    return {"kind": KIND, "source": SOURCE, "question": request_name(given["title"]), "request": request, "options": list(OPTIONS)}
+    """出す検証リクエストを、残す形（`ask.schema.json` の `verification` の、ID と状態の前まで）にする。初見の確かめの結果はリクエストの外に置く。"""
+    request = {k: v for k, v in given.items() if k not in ("kind", FIRST_READ)}
+    read = {FIRST_READ: given[FIRST_READ]} if FIRST_READ in given else {}
+    return {**read, "kind": KIND, "source": SOURCE, "question": request_name(given["title"]), "request": request, "options": list(OPTIONS)}
 
 
 def split_ref(ref: str) -> tuple[str, int]:

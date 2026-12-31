@@ -17,6 +17,9 @@ AI への指示に載せるコメントは、`comments` が `issue_comment_admis
 実装の工程が AI へ渡した基準の内容の証跡（承認と取り入れ）は、記録の `BUILT` に残す。その後の工程の始まりかマージの直前に、残していない証跡が
 分かれば、変更の承認の後でも、その差分を理由に持って実装の工程へ戻る（`refuse_unbuilt`。#7681）。
 
+GitHub の上限か一時的な失敗で読めない間は、承認の止まりにせず、待って読み直す（`_wait_readable`。#7855）。待っても読めなければ、承認を求めない
+止まり（`TrackerUnread`。種類 `outage`）にする。
+
 止まりは種類 `issue_approval` と止まった工程を残し、承認の後にもう一度実行すると、その工程から続く。
 """
 
@@ -27,11 +30,12 @@ import os
 from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, Optional, TypeVar
 
 from ndf.adapters import http
 from ndf.adapters.git import Git
 from ndf.adapters.github_pulls import pull_url
+from ndf.contracts import limits
 from ndf.core import settings
 from ndf.domains.ask import issue_ask, window
 from ndf.domains.run import (
@@ -45,6 +49,7 @@ from ndf.domains.run import (
     issue_guard,
     issue_pull_note,
     issue_trail,
+    keeping,
     outage,
     queue_slot,
     record,
@@ -55,10 +60,14 @@ from ndf.domains.run.ai import Failed
 from ndf.domains.run.flow import DONE, ISSUE_CHECKS, Job
 from ndf.domains.run.issue_authorship import Baseline, Taken
 from ndf.domains.run.issue_comments import Handed
-from ndf.domains.run.outside import NotAdmitted
+from ndf.domains.run.outside import NotAdmitted, TrackerUnread
 from ndf.domains.run.spend import Spend
 from ndf.domains.run.trackers import FAILURES
 
+_T = TypeVar("_T")
+
+# 管理先を読めるようになるのを待つ長さと間隔の、上限の設定の名前
+WAIT = "run.tracker-read"
 FEATURE = f"{settings.FEATURES}.issue_approval"
 # 記録の項目: 守りの効き始め。`since` は、守りを入れた時に既に開発中だった実行を初めて扱った時刻で、始めから守る実行なら None
 MARK, SINCE = "issue_approval", "since"
@@ -106,23 +115,49 @@ class Gate:
 
     def admit(self) -> dict[str, Any]:
         """流してよい基準の内容。流せなければ `NotAdmitted`。接続の切れと、利用上限のように待てば直る AI の失敗は、その失敗のまま上げる。
-        取り入れて渡したコメントを書いた人も照らし、本人の回答を待つものがあれば `NotAdmitted`。"""
+        取り入れて渡したコメントを書いた人も照らし、本人の回答を待つものがあれば `NotAdmitted`。
+        上限か一時的な失敗で読めない間は待ち、待っても読めなければ `TrackerUnread`。"""
+        desk = issue_admission.Desk(self._job.outside.tracker(), self._job.main, self._tell, since=self._job.data[MARK][SINCE])
+        got = self._wait_readable(lambda: self._try_admit(desk))
+        self._is_named = False
+        base = self._accept(got.base, got.why)
+        self._wait_readable(lambda: self._review_comments(desk, base))
+        self._admitted = base
+        return _title_and_body(base)
+
+    def _try_admit(self, desk: issue_admission.Desk) -> issue_admission.Admission:
+        """確かめと承認の進め方を 1 回通し、覚えと使用量を記録に残す。承認の止まりにしない失敗は、その失敗のまま上げる。"""
         job = self._job
         before = job.data[ISSUE_CHECKS] if ISSUE_CHECKS in job.data else {}
         kept = copy.deepcopy(before)
-        desk = issue_admission.Desk(job.outside.tracker(), job.main, self._tell, since=job.data[MARK][SINCE])
         got = issue_admission.admit(desk, job.number, kept, self._is_named)
-        self._is_named = False
         if kept != before:
             job.save(**{ISSUE_CHECKS: kept})
         for spent, account in got.calls:
             job.charge(spent, account)
         if got.cause is not None and _is_known_failure(got.cause):
             raise got.cause
-        base = self._accept(got.base, got.why)
-        self._review_comments(desk, base)
-        self._admitted = base
-        return _title_and_body(base)
+        return got
+
+    def _wait_readable(self, read: Callable[[], _T]) -> _T:
+        """`read` の結果。管理先が上限か一時的な失敗で読めない間は、`run.tracker-read` の秒まで待って読み直す（#7855）。
+        超えたら、承認を求めない止まり（`TrackerUnread`）にする。"""
+        job, left = self._job, limits.seconds(WAIT)
+        while True:
+            try:
+                return read()
+            except FAILURES as exc:
+                if not outage.is_unreadable_for_now(exc):
+                    raise
+                if left <= 0:
+                    why = f"Issue の管理先を {limits.seconds(WAIT) / 60:.0f} 分待っても読めないので止まった（内容の承認は不要）: {exc}"
+                    raise TrackerUnread(why, note=stops.outage_note(outage.TRACKER)) from exc
+                hint = getattr(exc, "retry_after", None)  # GitHub が示した待ちの秒。Redmine の失敗は持たない
+                interval = limits.value(WAIT, "interval")
+                rest = min(left, interval if hint is None else max(hint, interval))
+                job.say(f"{outage.lost_text(outage.UNREADABLE)}（{rest:.0f} 秒後に読み直す）: {exc}")
+            keeping.rest_unreadable(job, rest)
+            left -= rest
 
     def _review_comments(self, desk: issue_admission.Desk, base: Baseline) -> None:
         """取り入れて渡したコメントを、本人の決定と今のメンバーの一覧に照らす（#7683）。"""
@@ -145,11 +180,15 @@ class Gate:
         return _title_and_body(self._look())
 
     def _look(self) -> Baseline:
+        seen = self._wait_readable(self._try_look)
+        return self._accept(seen.base, seen.why)
+
+    def _try_look(self) -> issue_approval.Verdict:
         job = self._job
         seen = issue_approval.look_at(job.outside.tracker(), job.number, datetime.now(UTC), job.data[MARK][SINCE])
         if seen.cause is not None and _is_known_failure(seen.cause):
             raise seen.cause
-        return self._accept(seen.base, seen.why)
+        return seen
 
     def _accept(self, base: Optional[Baseline], why: str) -> Baseline:
         if base is None:
@@ -303,8 +342,8 @@ def _past_build(job: Job) -> bool:
 
 
 def _is_known_failure(cause: Exception) -> bool:
-    """`flow` が待って続けるか、止まりの種類を持つ失敗か。AI の使用量は `admit` が記録へ足したので、二重に数えないよう空にする。"""
+    """待って続ける（`flow` か `_wait_readable`）か、止まりの種類を持つ失敗か。AI の使用量は `admit` が記録へ足したので、二重に数えないよう空にする。"""
     if isinstance(cause, Failed):
         cause.spent = Spend()
         return cause.outage is not None or cause.note is not None
-    return outage.lost_place(cause) is not None
+    return outage.lost_place(cause) is not None or outage.is_unreadable_for_now(cause)

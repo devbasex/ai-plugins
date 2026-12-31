@@ -38,6 +38,7 @@ from ndf.core import store_relocate
 from ndf.domains.hooks import phase_watch, training_watch
 from ndf.domains.hooks.guards import login
 from ndf.domains.project import phase_start
+from ndf.domains.queue import first_read_call
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 # 形の誤った結果 JSON をわざと作るテストのマーカー
@@ -65,6 +66,13 @@ def _run_by_a_person(monkeypatch):
     """AI の会話の中からテストを流しても、人の端末から打ったのと同じ結果にする（AI の中の振る舞いは、マーカーを置くテストが確かめる）。"""
     for marker in ("CLAUDECODE", "CODEX_THREAD_ID"):
         monkeypatch.delenv(marker, raising=False)
+
+
+@pytest.fixture(autouse=True)
+def first_read_answers(monkeypatch) -> None:
+    """初見の確かめ（#7827）は、AI を起動せずに通じたことにする（リクエストを出すテストから本物の AI を呼ばない）。
+    確かめそのものを見るテストのファイルは、同じ名前の fixture で置き換える。"""
+    monkeypatch.setattr(first_read_call, "check_first_read", lambda request: first_read_call.Outcome(first_read_call.UNDERSTOOD, 0))
 
 
 @pytest.fixture(autouse=True)

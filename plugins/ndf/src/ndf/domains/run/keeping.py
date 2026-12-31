@@ -3,6 +3,7 @@
 - 工程の境目（`keep_lock`）: ロックを延ばす。取り直されていれば止まり、管理先に接続できなければ戻るまで待つ（#5926・#7457・#7640）
 - 工程の中（`record_progress`・`recheck_lock`）: 動きがあれば待たずに延ばし、外へ書く前に期限を確かめる（#6211・#7019）
 - 接続の切れ（`wait_back`）: 相手への接続が戻るまで待つ（#7640）
+- 上限と一時の失敗（`rest_unreadable`）: 管理先を読み直すまで、ロックを延ばしながら待つ（#7855）
 """
 
 from __future__ import annotations
@@ -13,6 +14,7 @@ from pathlib import Path
 from typing import Optional, Protocol
 
 from ndf.adapters.git import GitError
+from ndf.contracts import limits
 from ndf.domains.run import halt, lock, outage, pulse, record
 from ndf.domains.run.ai import Failed
 
@@ -84,6 +86,19 @@ def wait_back(job: LockedJob, place: str, reason: str) -> None:
     with outage.noted(job.folder, job.number, place), pulse.watch_step(lambda: _extend_held(job, None)):
         outage.wait_connected(lambda: outage.is_connected(place, job.main), rest)
     job.say(f"{outage.LABELS[place]}への接続が戻ったので続ける")
+
+
+def rest_unreadable(job: LockedJob, seconds: float) -> None:
+    """管理先が上限か一時の失敗で読めない間、`seconds` 秒待つ（#7855）。止める求めがあれば `halt.Halted`。
+
+    着手の前でも工程の中でも呼べるよう、待っているマーカーを置き、自分で見張りを置いてロックを延ばす。"""
+    step = limits.value(outage.LIMIT, "interval")
+    with outage.noted(job.folder, job.number, outage.UNREADABLE), pulse.watch_step(lambda: record_progress(job)):
+        left = seconds
+        while left > 0:
+            rest_or_halt(job, min(left, step))
+            left -= step
+            pulse.seen(left)
 
 
 def _nap(job: LockedJob, seconds: float) -> None:
