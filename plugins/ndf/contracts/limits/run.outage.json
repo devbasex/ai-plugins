@@ -5,6 +5,7 @@
   "count": 3,
   "read_by": [
     "ndf.domains.queue.connections",
+    "ndf.domains.run.keeping",
     "ndf.domains.run.outage"
   ]
 }

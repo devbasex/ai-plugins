@@ -1,0 +1,8 @@
+{
+  "summary": "ndf run が、GitHub の上限か管理先の一時的な失敗（5xx など）で Issue の題と本文を読めないときに、読めるようになるのを待つ長さの上限の秒と、待ちの秒が示されないときに読み直すまでの間隔の秒（#7855）。GitHub の一次の上限は 1 時間で戻るので、それより長くする",
+  "seconds": 3900,
+  "interval": 60,
+  "read_by": [
+    "ndf.domains.run.issue_gate"
+  ]
+}
