@@ -9,6 +9,7 @@ push がリモートのコミットで拒まれたら（`push`）、今の作業
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
 
 from ndf.adapters.git import Git, GitError
@@ -43,6 +44,20 @@ def start_point(job: flow.Job, git: Git, branch: str) -> str:
     job.save(prior=tip)
     job.say(f"リモートの {branch} に前の作業（{tip}）があるので、そこから続ける")
     return tip
+
+
+def advance_kept(job: flow.Job, git: Git, branch: str, tree: Path) -> None:
+    """残っていた作業場所 `tree` の先頭がマージ済みなら、新しく作るときと同じ起点（`start_point`）へ進める。未コミットの変更は保つ。
+
+    前の PR がマージされた後も、Issue が開いている間は作業場所を片付けないので、古い先頭から続けないようにする（#7857）。
+    未コミットの変更が起点と重なるなら git が断るので、先頭も変更もそのまま残す。"""
+    work = Git(tree)
+    head = work.rev_parse("HEAD")
+    if not (git.is_ancestor(head, f"{job.data['remote']}/{job.data['base']}") or _merged_at(job, branch, head)):
+        return
+    moved = work.attempt("reset", "--keep", start_point(job, git, branch))
+    if moved.returncode != 0:
+        job.say(f"作業場所 {tree} に起点と重なる未コミットの変更があるので、前の先頭のまま続ける: {moved.stderr.strip()}")
 
 
 def _merged_at(job: flow.Job, branch: str, tip: str) -> bool:

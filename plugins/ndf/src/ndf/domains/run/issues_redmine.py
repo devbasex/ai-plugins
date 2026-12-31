@@ -427,9 +427,17 @@ class RedmineIssues(ReusedFiling):
         return {**found, **{ref: {CLOSED: closed[ref[1]], STARTED: closed[ref[1]]} for ref in own if ref[1] in closed}}
 
     def issue_facts(self, numbers: Sequence[int]) -> list[dict[str, Any]]:
-        """チケットごとの題と閉じているか。blocked by は対応先が無いので空。"""
-        found = [read.ticket(self.ctx, n) for n in numbers]
-        return [fact_row(int(t.number), t.subject, bool(t.is_closed)) for t in found]
+        """チケットごとの題と閉じているか。blocked by は対応先が無いので空。無い番号は入らない。"""
+        facts = []
+        for number in numbers:
+            try:
+                found = read.ticket(self.ctx, number)
+            except redmine.RedmineError as exc:
+                if exc.kind != redmine.Kind.not_found:
+                    raise
+                continue  # 消えたチケットか、チケットでない番号のブランチ。1 件のために残りを読めなくしない（#7857）
+            facts.append(fact_row(int(found.number), found.subject, bool(found.is_closed)))
+        return facts
 
     def updated_at(self, number: int) -> str:
         """チケットが最後に変わった時刻。"""
