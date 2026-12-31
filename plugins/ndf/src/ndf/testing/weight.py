@@ -163,6 +163,17 @@ def runner_position(words: Sequence[str], runner: str) -> int | None:
     return None
 
 
+def _in_container(words: Sequence[str]) -> bool:
+    """コンテナの実行系で起動するコマンドか。先頭の語（環境変数の代入と、ラッパーとその選択肢・数の値を除く）で見る。"""
+    for word in words:
+        name = _basename(word)
+        if name in CONTAINER_LAUNCHERS:
+            return True
+        if not (name in WRAPPERS or "=" in word or word.startswith("-") or word[:1].isdigit()):
+            return False
+    return False
+
+
 def _has_parallel(args: Sequence[str]) -> bool:
     for arg in args:
         if arg in PARALLEL_FLAGS or any(arg.startswith(flag + "=") for flag in PARALLEL_FLAGS if flag.startswith("--")):
@@ -232,8 +243,9 @@ def classify(
     suite_list = [s for s in suites if is_test_suite(s)]
     if isinstance(command, str) and any(_matches_declared(command, s) for s in suite_list):
         return WHOLE
-    for directory, words in _expanded_commands(command, scripts):
-        kind = _classify_words(words, suite_list, scoped, _folders_from(directory, folders))
+    for directory, in_container, words in _expanded_commands(command, scripts):
+        check = _folders_from(directory, folders)
+        kind = _classify_words(words, suite_list, scoped, _folders_in_container(check) if in_container else check)
         if kind:
             return kind
     return None
@@ -244,20 +256,34 @@ def _folders_from(directory: str, folders: FolderCheck | None) -> FolderCheck:
     return lambda path: folders is not None and folders(str(PurePosixPath(directory, path)))
 
 
+def _folders_in_container(folders: FolderCheck) -> FolderCheck:
+    """コンテナの中のフォルダーは打つ場所から確かめられないので、ファイル名の形でない語（`tests` など）もフォルダーと読む関数（#7804）。"""
+    return lambda path: folders(path) or not _is_file_name(path)
+
+
+def _is_file_name(path: str) -> bool:
+    return _FILE_NAME.fullmatch(PurePosixPath(path).name) is not None
+
+
 def _simple_commands(command: str | Sequence[str]) -> list[list[str]]:
     """文字列は単純コマンドへ分け、語の並びはそのまま 1 つの単純コマンドとして返す。"""
     return split_commands(command) if isinstance(command, str) else [list(command)]
 
 
-def _expanded_commands(command: str | Sequence[str], scripts: ScriptReader | None) -> Iterator[tuple[str, list[str]]]:
-    """単純コマンドを、打つディレクトリと組にして順に返す。`composer <名前>` の後ろには、`scripts` の中身の単純コマンドを続ける。"""
+def _expanded_commands(command: str | Sequence[str], scripts: ScriptReader | None) -> Iterator[tuple[str, bool, list[str]]]:
+    """単純コマンドを、打つディレクトリ・コンテナの中で動くかと組にして順に返す。
+
+    `composer <名前>` の後ろには、`scripts` の中身の単純コマンドを続ける。`composer` をコンテナで起動すれば、中身もコンテナの中で動く。
+    """
     directory = "."
     for words in _simple_commands(command):
-        yield directory, words
+        in_container = _in_container(words)
+        yield directory, in_container, words
         if len(words) == 2 and words[0] == "cd":
             directory = str(PurePosixPath(directory, words[1]))
         if scripts is not None:
-            yield from _composer_commands(words, directory, scripts, frozenset())
+            for script_directory, line in _composer_commands(words, directory, scripts, frozenset()):
+                yield script_directory, in_container or _in_container(line), line
 
 
 def _composer_commands(
@@ -313,7 +339,7 @@ def is_lint(command: str | Sequence[str], suites: Iterable[Mapping[str, object]]
     suite_list = list(suites)
     if isinstance(command, str) and any(_matches_declared(command, s) for s in suite_list):
         return True
-    return any(_runs_lint(words, s) for _, words in _expanded_commands(command, scripts) for s in suite_list)
+    return any(_runs_lint(words, s) for _, _, words in _expanded_commands(command, scripts) for s in suite_list)
 
 
 def _runs_lint(words: Sequence[str], suite: Mapping[str, object]) -> bool:
@@ -394,10 +420,10 @@ def _names_many(args: Sequence[str], runner: object, folders: FolderCheck) -> bo
 
 
 def _is_folder(path: str, folders: FolderCheck) -> bool:
-    """何本ものファイルを指す語か。コンテナの中のパスなど確かめられないものは、拡張子の無いパスをフォルダーと読む（重い側へ倒す）。"""
+    """何本ものファイルを指す語か。確かめられないものは、拡張子の無いパスをフォルダーと読む（重い側へ倒す）。"""
     if _GLOB.search(path) or path.endswith("/") or folders(path):
         return True
-    return _looks_like_path(path) and not _FILE_NAME.fullmatch(PurePosixPath(path).name)
+    return _looks_like_path(path) and not _is_file_name(path)
 
 
 def _classify_runner(words: list[str], suite: Mapping[str, object], scoped: bool, folders: FolderCheck) -> str | None:
