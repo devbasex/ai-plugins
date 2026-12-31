@@ -14,6 +14,7 @@ import pytest
 from ndf import contracts
 from ndf.core import approval_route
 from ndf.domains.ask import brief, choose, files, permit, play, window
+from ndf.domains.ask.summary import SUBJECT
 from ndf.domains.queue import asked_issue, decisions, release_end, settle_release, stocktake_asks
 from ndf.domains.run import flow, gate, gate_brief, record
 from ndf.domains.run import release as run_release
@@ -115,7 +116,6 @@ BUILDERS: dict[str, tuple[Callable[[Path, pytest.MonkeyPatch], Rows], str]] = {
     "設計の承認": (lambda repo, patch: _decision(f"decide: 設計の承認: {PULL}", DESIGN, ""), f"登録の設計（バージョン {HEAD[:12]}） {PULL}"),
     "要求の承認": (lambda repo, patch: _decision("decide: 要求の承認"), f"『登録の画面』（バージョン {UPDATED} に更新）"),
     "決めること": (lambda repo, patch: _decision("decide: 色を選ぶ"), "毎回ファイルを書いている"),
-    "棚卸し": (lambda repo, patch: brief.rows(_stocktake()), "目的が無くなった"),
     "マージの承認": (lambda repo, patch: _merge(repo)["brief"], f"登録を足す（バージョン {HEAD[:12]}）"),
     "検証環境への PR": (
         lambda repo, patch: gate._waiting_on_github(_job(repo), "PR のマージ", 80, HEAD, HUMAN).approval["brief"], "PR #80"
@@ -167,6 +167,18 @@ def test_利用者への影響は_後から届いたときだけリリースの�
     assert gate_brief.KEY not in release_end.with_told("minor", old, told)
 
 
+HEADINGS = [*SUBJECT.values(), "推す回答と理由", "選ぶとどうなるか", "分かったこと・資料"]
+
+
+def test_棚卸しの質問は_6_つの見出しの順で見える() -> None:
+    rows = brief.headed(_stocktake())
+    assert [row["name"] for row in rows] == [*NAMES[:2], *HEADINGS]
+    text = {row["key"]: row["text"] for row in rows}
+    assert "#7『登録の画面』" in text["premise"] and "目的が無くなった" in text["problem"]
+    assert "閉じてよいか" in text["to_decide"] and "次の棚卸しが Issue を閉じる" in text["effects"]
+    assert all(text.values())
+
+
 class _Unreadable:
     """どの読み取りも失敗する Issue の管理先。"""
 
@@ -188,9 +200,10 @@ def test_実物を読めなくても_読めなかったと書いた質問と承�
     monkeypatch.setattr(job.outside, "issue", _Unreadable().issue)
     merge = gate._merge_waiting(job, "本番へのマージ", HEAD, [], ROUTE).approval
     released = settle_release.release_brief(_release_ask(since=None, lines=None, pulls=[]), None)
-    for rows in (*(brief.rows(q) for q in (*decided, asked)), merge["brief"], released):
+    for rows in (*(brief.rows(q) for q in decided), merge["brief"], released):
         assert [row["name"] for row in rows] == NAMES
         assert "読めなかった" in rows[1]["text"]
+    assert all("読めなかった" in row["text"] for row in brief.headed(asked)[1:3])  # 対象と前提
     assert all("HTTP 502" in brief.rows(q)[2]["text"] for q in decided)
 
 
@@ -198,7 +211,7 @@ def test_読めない_Issue_の棚卸しも_言い方や言語の検査で断ら
     row = {"issue": 7, "action": "やらない", "reason": "先ほどの話のとおり obsolete", "depth": "diff"}
     assert stocktake_asks.keep_stocktake_question(str(repo), row, LINK)
     (kept,) = stocktake_asks._stocktake_asked(str(repo))
-    assert [line.split(":")[0] for line in brief.projected(kept)["findings"][:4]] == NAMES
+    assert [line.split(":")[0] for line in brief.projected(kept)["findings"][:3]] == HEADINGS[:3]
 
 
 def test_端末でも_質問と承認の文は_4_項目から始まる(repo: Path) -> None:

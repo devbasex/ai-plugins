@@ -168,9 +168,9 @@ def test_人へ出した質問だけがフロントに出て_選択肢と材料�
     (shown,) = _ask(capsys, "list")["items"]
     assert shown["question"] == "#123「古い画面を消す」は目的が無くなったので閉じてよいか"
     assert [o["label"] for o in shown["options"]] == [stocktake_asks.APPROVE, stocktake_asks.REJECT]
-    # 材料は実物から取る。始めの 5 行（4 項目と ID）は NDF が足し、対象の Issue は受け付けの質問のものを確かめて出す
+    # 材料は実物から取る。始めの 7 行（3 つの欄・頼んでいること・対象・すぐ起きること・ID）は NDF が足し、対象の Issue は受け付けの質問のものを確かめて出す
     assert shown["target"]["place"] == LINK and shown["target"]["opened"] == "confirmed"
-    assert shown["findings"][5:] == _reshaped(asked)["findings"] and shown["evidence"][0]["excerpt"] == "# 設計"
+    assert shown["findings"][7:] == _reshaped(asked)["findings"] and shown["evidence"][0]["excerpt"] == "# 設計"
     assert (shown["intake"]["state"], shown["intake"]["language"]) == (files.SENT_ON, "ja")
     assert _listed(capsys, "--intake") == []
     monkeypatch.delenv("CLAUDECODE")  # フロントの人が、選択肢でない記述欄の文だけで回答する
@@ -186,10 +186,10 @@ def test_オーガナイザーが回答した_取り下げた質問はフロン�
     if settle == "answer":
         got = _ask(capsys, "answer", asked["id"], "--option", stocktake_asks.REJECT)
         assert got["items"][0]["answer"]["by"] == intake.ORGANIZER
-        expected = f"- {intake.ORGANIZER}が回答した: #123 をやらないにするか → {stocktake_asks.REJECT}"
+        expected = f"- {intake.ORGANIZER}が回答した: {asked['question']} → {stocktake_asks.REJECT}"
     else:
         _ask(capsys, "retract", asked["id"], "--reason", "#123 はもう閉じた")
-        expected = f"- {intake.ORGANIZER}が取り下げた: #123 をやらないにするか（理由: #123 はもう閉じた"
+        expected = f"- {intake.ORGANIZER}が取り下げた: {asked['question']}（理由: #123 はもう閉じた"
     assert _listed(capsys, "--all") == [asked["id"]] and _listed(capsys) == []
     world = World("本文\n")
     observe.note_intake(world, str(main))  # type: ignore[arg-type]

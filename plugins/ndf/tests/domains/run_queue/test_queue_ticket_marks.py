@@ -158,7 +158,7 @@ def test_棚卸しの質問は管理先の書き方で書き_承認した番号�
     assert stocktake_asks.keep_stocktake_question(str(tmp_path), row, "https://example.com/issues/12")
     folder = places.prepare("ndf-ask", tmp_path)
     (asked,) = store.questions(folder, True)
-    assert asked["question"] == f"{mark}12 をやらないにするか" and asked["blocked"].startswith(f"{mark}12 の")
+    assert f"、{mark}12（" in asked["question"] and f" {mark}12（" in asked["premise"]
     store.settle(folder, asked["id"], store.ANSWERED, {"option": stocktake_asks.APPROVE, "note": None, "by": "オーナー"})
     assert stocktake_asks.take_approved(str(tmp_path)) == [12]
 

@@ -124,9 +124,17 @@ def revision_records(folder: Path, ident: str) -> list[dict[str, Any]]:
     return found
 
 
+def request_name(title: str) -> str:
+    """検証リクエストの題 `title` から作る、質問の 1 文。"""
+    return f"検証リクエスト: {title}"
+
+
 def with_revision(row: Mapping[str, Any], record: Mapping[str, Any]) -> dict[str, Any]:
-    """質問 `row` に直し 1 回を重ねた質問。検証リクエストでは、リクエスト（`request`）の項目を直す。"""
-    fields = {"request": {**row["request"], **record["fields"]}} if row.get("kind") == VERIFICATION else record["fields"]
+    """質問 `row` に直し 1 回を重ねた質問。検証リクエストでは、リクエスト（`request`）の項目と、題から作る質問の文を直す。"""
+    fields = record["fields"]
+    if row.get("kind") == VERIFICATION:
+        request = {**row["request"], **fields}
+        fields = {"request": request, "question": request_name(request["title"])}
     return {**row, **fields, PLAIN: record[PLAIN]}
 
 

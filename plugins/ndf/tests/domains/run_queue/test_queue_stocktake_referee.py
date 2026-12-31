@@ -85,10 +85,10 @@ def test_人に上がるのは_やらないと_レフェリーが決められな
     _judge(world, main, entry, stocktake=[{"issue": 123, "choice": None, "reason": "業務の優先度が必要"}])
     (asked,) = _questions(main)
     approve = next(o for o in asked["options"] if o["label"] == stocktake_asks.APPROVE)
-    assert asked["question"] == "#123 を後ろ倒しにするか" and "次のマイルストーンへ移す" in approve["changes"]
+    assert "#123" in asked["question"] and "後ろ倒し" in asked["question"] and "次のマイルストーンへ移す" in approve["changes"]
     _pending(entry, "前倒し")
     _judge(world, main, entry, stocktake=[{"issue": 123, "choice": "やらない", "reason": "目的が無くなった"}])
-    closing = next(q for q in _questions(main) if q["question"] == "#123 をやらないにするか")
+    closing = next(q for q in _questions(main) if q["happens_next"] == stocktake_asks.AFTER["やらない"])
     assert any("次の棚卸しが Issue を閉じる" in o["changes"] for o in closing["options"])
     assert stocktake_run.take_referee_approved(tmp_path / "run") == []
 
