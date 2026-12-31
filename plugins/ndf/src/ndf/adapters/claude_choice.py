@@ -7,27 +7,20 @@
 
 from __future__ import annotations
 
-import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable, Optional, Protocol
+from typing import Any, Optional, Protocol
 
 from ndf import identity
 from ndf.adapters import claude
 
 
 class LaunchChooser(Protocol):
-    """起動の値を選ぶ処理（`ndf.adapters.model_choice` が満たす）。値（Choice）は `model`・`effort`・`assign_id`・
-    `repo`・`cli_args()`・`env_changes()`・`row_fields()` を持つ。"""
+    """起動の値を選ぶ処理（`ndf.adapters.model_choice` が満たす）。値（Choice）は `model`・`effort`・
+    `cli_args()`・`env_changes()`・`row_fields()` を持つ。"""
 
     def launch_choice(self, layer: str, name: str, runtime: str = "claude", *, cwd: Path, **request: Any) -> Any: ...
-
-    def stage_of(self, layer: str, name: str) -> Optional[str]: ...
-
-    def base_fallback(self, choice: Any, reason: str) -> Optional[Any]: ...
-
-    def observed(self, choice: Any, model: str) -> None: ...
 
 
 # 差し込まれた値を選ぶ処理。None なら値を選ばない
@@ -45,35 +38,16 @@ def pick_values(layer: str, name: str, *, cwd: Path, **request: Any) -> Optional
     return None if launch_chooser is None else launch_chooser.launch_choice(layer, name, cwd=cwd, **request)
 
 
-def _monotonic() -> float:
-    """期限を測る単調時計の秒。テストが差し替える。"""
-    return time.monotonic()
-
-
-def deadline_after(timeout: float) -> float:
-    """今から `timeout` 秒後の期限（単調時計）。"""
-    return _monotonic() + timeout
-
-
-def left_until(deadline: float) -> float:
-    """期限までの残りの秒（過ぎていれば 0 以下）。"""
-    return deadline - _monotonic()
-
-
 @dataclass
 class ChoiceRun:
     """選んだ値で `claude -p` を起動するリクエスト 1 件。`choice` は選んだ値（差し込みが無ければ None で、値を付けない）。
 
-    `request_id` はリクエストごとの一意な値、`request_try` はそのリクエストの中の何番目の起動か（最初が 1）。`charge_to` は費用を
-    手戻りとして負う割り付け ID。`switched` は基準の組へ切り替えたか（リクエストの中で 1 回だけ）。
+    `request_id` はリクエストごとの一意な値、`request_try` はそのリクエストの中の何番目の起動か（最初が 1）。
     """
 
     choice: Optional[Any]
     request_id: str = field(default_factory=lambda: uuid.uuid4().hex)
     request_try: int = 1
-    charge_to: Optional[str] = None
-    switched: bool = False
-    _seen: bool = False
 
     @property
     def model(self) -> Optional[str]:
@@ -83,18 +57,9 @@ class ChoiceRun:
     def effort(self) -> Optional[str]:
         return None if self.choice is None else self.choice.effort
 
-    @property
-    def assign_id(self) -> Optional[str]:
-        return None if self.choice is None else self.choice.assign_id
-
     def cli_args(self) -> list[str]:
         """選んだ値の引数（`--model`・`--effort`）。値を選ばなかった起動は足さない。"""
         return [] if self.choice is None else list(self.choice.cli_args())
-
-    @property
-    def repo(self) -> Optional[str]:
-        """値を選ぶときに解決したリポジトリの識別子。解決していなければ None。"""
-        return None if self.choice is None else self.choice.repo
 
     def env_changes(self) -> dict[str, Optional[str]]:
         """子の環境の変更（None の名前は外す）。"""
@@ -107,54 +72,9 @@ class ChoiceRun:
     def meta(self, name: str) -> dict[str, Any]:
         """使用量ログの行の工程の欄（`claude.launch_meta`。`name` は工程の名前）と、選んだ値の欄（値の無い欄は省く）。"""
         values = {} if self.choice is None else self.choice.row_fields()
-        fields = {**values, **dict(request_id=self.request_id, request_try=self.request_try, charge_to=self.charge_to)}
-        return {**claude.launch_meta(name, self.repo), **{k: v for k, v in fields.items() if v is not None}}
+        return {**claude.launch_meta(name), **values, "request_id": self.request_id, "request_try": self.request_try}
 
     def next_try(self, log: claude.LaunchLog) -> None:
         """同じ会話を再開する前に、リクエストの中の番号（`request_try`）を 1 つ進め、行の書き手の欄にも反映する。"""
         self.request_try += 1
         log.meta["request_try"] = self.request_try
-
-    def seen(self, reply: claude.ClaudeReply) -> None:
-        """実際のモデルを返した最初の起動で、割り付けの単位の `observed` の行を足す（足すかは差し込まれた処理が決める）。"""
-        found = claude.main_model(reply.model_usage) if not self._seen and reply.model_usage is not None else None
-        if found is not None and launch_chooser is not None and self.choice is not None:
-            self._seen = True
-            launch_chooser.observed(self.choice, found[0])
-
-    def fall_back(self, reply: claude.ClaudeReply, ready: Optional[Callable[[], bool]] = None) -> bool:
-        """`reply` がモデルを理由にした拒否で、基準の組へ切り替えられたら真。値を替え、`request_try` を 1 増やす。2 回目は切り替えない。
-
-        `ready` は切り替える前に呼ぶ（期限の確かめ）。偽を返せば切り替えず、記録も書かない。その後の
-        `base_fallback` が基準の組の値を返し、切り替えたことを持つ `launch_error` の行を書く。行は基準の組を起動する前に書かれる
-        （基準の組の値を受け取るのと記録が同じ呼び出しのため）。
-        """
-        if reply.failure is not claude.Failure.MODEL_REFUSED or self.switched or launch_chooser is None or self.choice is None:
-            return False
-        if not self.choice.switchable:  # 切り替える対象でない拒否は、期限を確かめず、拒否のまま返す
-            return False
-        if ready is not None and not ready():
-            return False
-        back = launch_chooser.base_fallback(self.choice, str(claude.Failure.MODEL_REFUSED))  # CLI の出力の本文は記録に残さない
-        if back is None:
-            return False
-        self.choice, self.request_try, self.switched = back, self.request_try + 1, True
-        return True
-
-    def fall_back_until(self, reply: claude.ClaudeReply, deadline: float) -> Optional[float]:
-        """`fall_back` を期限 `deadline`（`deadline_after`）の中で行い、基準の組で起動し直せる残りの秒を返す。
-
-        残りが無ければ切り替えず記録も書かずに 0 を返す。切り替えたら、記録を書いた後（錠の待ちを含む）に測り直した残りの秒を返す（0 以下なら
-        呼び手が起動し直さない）。切り替えなければ None。割り付けの無い起動と基準の組の拒否は、期限が切れていても None。
-        起動し直しには `LaunchOptions.left` で `deadline` の残りを渡す。
-        """
-        expired = False
-
-        def ready() -> bool:
-            nonlocal expired
-            expired = left_until(deadline) <= 0
-            return not expired
-
-        if not self.fall_back(reply, ready=ready):
-            return 0.0 if expired else None
-        return left_until(deadline)

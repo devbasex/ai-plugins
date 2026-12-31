@@ -12,7 +12,7 @@
     {"id": "usage_limit", "meaning": "利用上限に当たった", "work_cause": "usage_limit"},
     {"id": "credit_low", "meaning": "API キーの残高が尽きた（#5935。ndf run はそのキーを付与の有効期限まで外し、別の起動先で実行し直す）", "work_cause": "usage_limit"},
     {"id": "refused", "meaning": "学習に使わない設定と確かめられていないか、claude が下限より古いので起動しなかった", "work_cause": "refused"},
-    {"id": "model_refused", "meaning": "モデルか effort の指定を理由に、実行を始める前に断られた（#2944。基準の組へ切り替えられなければ止まる。理由と直す場所を示す）", "work_cause": "precondition"},
+    {"id": "model_refused", "meaning": "モデルか effort の指定を理由に、実行を始める前に断られた（#2944。理由と直す場所を示して止まる）", "work_cause": "precondition"},
     {"id": "no_slot", "meaning": "重い起動のスロットが待ちの上限までに空かなかった", "work_cause": "infra_wait"}
   ]
 }

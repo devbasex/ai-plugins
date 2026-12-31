@@ -138,9 +138,6 @@
         "--sources": {
           "type": "string"
         },
-        "--unit": {
-          "type": "string"
-        },
         "--mode": {
           "type": "string"
         },

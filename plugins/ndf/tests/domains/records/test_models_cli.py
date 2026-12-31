@@ -26,12 +26,12 @@ def repo(tmp_path: Path, monkeypatch) -> Path:
 
 
 def test_pick_returns_the_values_and_sources_as_a_result(repo, capsys, last_result):
-    assert cli.main(["models", "pick", "--layer", "worker", "--name", "design", "--unit", "r:design"]) == 0
+    assert cli.main(["models", "pick", "--layer", "worker", "--name", "design"]) == 0
     report = last_result(capsys.readouterr().out)
     assert report["status"] == "ok"
     (item,) = report["items"]
     assert item["args"] == ["--model", "opus", "--effort", "high"] and item["stage"] == "design"
-    assert (item["model_source"], item["unit"], item["raised"]) == ("base", "r:design", False)
+    assert (item["model_source"], item["raised"]) == ("base", False)
 
 
 def test_pick_as_args_prints_one_argument_per_line(repo, capsys):

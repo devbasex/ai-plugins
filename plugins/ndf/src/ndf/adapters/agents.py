@@ -496,7 +496,7 @@ def _start_gated(spec: Launch, account: AccountedRun, env: dict[str, str], outs:
         finally:
             claude_gate.close_fds((r, sw))
         try:
-            why = claude_gate.open_gate(account, proc, w, sr, None)
+            why = claude_gate.open_gate(account, proc, w, sr)
         except BaseException:
             process_group.stop_group(proc)
             raise

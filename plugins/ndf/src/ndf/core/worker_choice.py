@@ -1,8 +1,7 @@
 """worker の起動のモデルと effort（`core/worker.py` の部品。#2944）。
 
 - 値は会話の最初に、差し込まれた値を選ぶ処理（`claude_choice.pick_values`）で選ぶ。差し込みが無ければ値を選ばずに起動する
-- 単位は `--unit` か `NDF_UNIT_ID`、引き上げの理由は `NDF_RETRY_CAUSE`、費用を負う割り付け ID は手戻りの作業
-  （`CHECK_FIXES`）だけが `NDF_CHARGE_TO` から受ける。ほかは子の環境から外す。空の値は無いとみなす
+- 引き上げの理由は `NDF_RETRY_CAUSE` から受ける。空の値は無いとみなす
 - 子の環境の `CLAUDE_CODE_EFFORT_LEVEL` は会話の最初の起動の扱いに固定する（引き継いだなら最初の値、ほかは外す）。中断の間に
   利用者が変数を変えても、再開は最初の起動と同じ値で動く（設計書の「同じ会話を続ける起動」）
 - 子ごとの終わり方（`outcome`）は結果ファイルの status、無ければ `no_result`、起動の失敗と読めない結果ファイルは `unknown`
@@ -20,9 +19,6 @@ from ndf.adapters import claude, claude_choice
 from ndf.contracts import worker_paths
 from ndf.contracts.exit_codes import STATUSES
 
-# テストと CI の失敗を直す作業。費用を実装の割り付けに手戻りとして負わせる（#2944）
-CHECK_FIXES = frozenset({"fix", "ci-fix", "lint-fix"})
-
 
 def _nonempty(name: str, environ: Mapping[str, str]) -> Optional[str]:
     """環境変数の値。無いか空なら None。"""
@@ -30,14 +26,9 @@ def _nonempty(name: str, environ: Mapping[str, str]) -> Optional[str]:
     return None if value is None or value == "" else value
 
 
-def choice_inputs(
-    kind: str, unit: Optional[str], mode: Optional[str], environ: Optional[Mapping[str, str]] = None
-) -> dict[str, Optional[str]]:
-    """値を選ぶ手がかり（`Handoff` の `unit`・`mode`・`retry`・`charge_to`）。引数の単位が環境変数より先に効く。"""
-    env = os.environ if environ is None else environ
-    charge = _nonempty(identity.env_name("charge-to"), env) if kind in CHECK_FIXES else None
-    held, retry = _nonempty(identity.env_name("unit-id"), env), _nonempty(identity.env_name("retry-cause"), env)
-    return {"unit": held if unit is None or unit == "" else unit, "mode": mode, "retry": retry, "charge_to": charge}
+def choice_inputs(mode: Optional[str], environ: Optional[Mapping[str, str]] = None) -> dict[str, Optional[str]]:
+    """値を選ぶ手がかり（`Handoff` の `mode`・`retry`）。"""
+    return {"mode": mode, "retry": _nonempty(identity.env_name("retry-cause"), os.environ if environ is None else environ)}
 
 
 class Request(Protocol):
@@ -45,16 +36,13 @@ class Request(Protocol):
 
     kind: str
     cwd: Path
-    unit: Optional[str]
     mode: Optional[str]
     retry: Optional[str]
-    charge_to: Optional[str]
 
 
 def choose_values(h: Request) -> claude_choice.ChoiceRun:
     """会話の最初に値を選ぶ。値と設定の誤りは選ぶ処理の `InternalError`（precondition）をそのまま送る（起動しない）。"""
-    request = {"unit": h.unit, "mode": h.mode, "retry": h.retry, "charge_to": h.charge_to}
-    return claude_choice.ChoiceRun(claude_choice.pick_values("worker", h.kind, cwd=h.cwd, **request), charge_to=h.charge_to)
+    return claude_choice.ChoiceRun(claude_choice.pick_values("worker", h.kind, cwd=h.cwd, mode=h.mode, retry=h.retry))
 
 
 def conversation_env(kind: str, wd: worker_paths.WorkDir, run: claude_choice.ChoiceRun) -> dict[str, Optional[str]]:
@@ -62,13 +50,12 @@ def conversation_env(kind: str, wd: worker_paths.WorkDir, run: claude_choice.Cho
 
     作業種別（`identity.WORKER_KIND_ENV`）は hook の guard が worker の中かを見分ける（#3112）。開いた結果の保存先の識別子とパス
     （`identity.WORKER_RESULT_DIR_ENV`）は、`ndf contracts emit --out` が同名の別の実ディレクトリへの差し替えを子の側で拒むために渡す。
-    effort の変数は値を選んだ起動だけ最初の扱いに固定し、`NDF_CHARGE_TO` は `run.charge_to` が無ければ外す。
+    effort の変数は値を選んだ起動だけ最初の扱いに固定する。
     """
     dev, ino = worker_paths.dir_id(wd)
     env: dict[str, Optional[str]] = {
         identity.WORKER_KIND_ENV: kind,
         identity.WORKER_RESULT_DIR_ENV: f"{dev}:{ino}:{wd.path}",
-        identity.env_name("charge-to"): run.charge_to,
     }
     return {**env, **run.conversation_env()}
 
@@ -100,7 +87,7 @@ def end_of(reply: claude.ClaudeReply, report: Callable[[], Any]) -> str:
 
 
 def launch_metrics(last: Mapping[str, Any], run: claude_choice.ChoiceRun, reply: claude.ClaudeReply) -> dict[str, Any]:
-    """結果の `metrics.launch`: 今の値と出所・割り付け ID と、分かれば最後に実際のモデルを返した子のモデル。"""
+    """結果の `metrics.launch`: 今の値と出所と、分かれば最後に実際のモデルを返した子のモデル。"""
     if run.choice is None:
         return {}
     found = claude.main_model(reply.model_usage) if reply.model_usage is not None else None
