@@ -10,10 +10,11 @@ from typing import Any, Optional
 
 import ndf
 import pytest
+from ask_forms import assert_headed
 from ndf import contracts
 from ndf.adapters.git import Git
 from ndf.core import places
-from ndf.domains.ask import files, issue_ask, shape, store
+from ndf.domains.ask import brief, files, issue_ask, shape, store
 from ndf.domains.run import (
     destination,
     issue_admission,
@@ -125,6 +126,13 @@ def test_取り入れた文のある_Issue_が守りのファイルを変える�
     world.run()  # もう一度実行しても、質問は 1 件のまま
     assert (world.outside.hub.sent, world.board.closed) == (0, False)
     merged_by_hand.append(1)
+    (held,) = world.questions()
+    assert_headed(
+        brief.headed(held),
+        "承認を待たずに取り入れて作った",
+        "変更はマージされない",
+        "守りのファイルの差分を、書かれた内容のままマージしてよいか",
+    )
     asked = _answer(world, issue_ask.APPROVE)
     assert CI_FILE in str(asked["findings"]) and "on: push" in str(asked["evidence"]) and "octo-member" in str(asked["findings"])
     last = world.run()

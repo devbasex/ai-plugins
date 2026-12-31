@@ -757,10 +757,10 @@ def _held_on_github(run: Run, pull: github.Pull, version: Optional[str], route: 
     note = on_github.wait_note(wait, run.hub.repo, pull.number, pull.head_sha, bots=bots)
     if version is None:
         what = f"{run.target} を {pull.base_ref} へ戻す PR のマージ"
-        waiting = {"what": what, "pr": note["url"], "head": pull.head_sha, on_github.KEY: note, approval_route.KEY: route}
+        into = f"{pull.base_ref} へマージされ、リリースの残りの工程が続く"
+        waiting = {"what": what, "pr": note["url"], "head": pull.head_sha, "into": into, on_github.KEY: note, approval_route.KEY: route}
         target = gate_brief.pull_target(note["url"], pull.title, pull.head_sha)
-        background = f"バージョンを出した後に、{run.target} だけにある変更を {pull.base_ref} へ戻す"
-        return ApprovalWaiting(gate_brief.briefed(waiting, target, background, f"{pull.base_ref} へマージされ、リリースの残りの工程が続く"))
+        return ApprovalWaiting(gate_brief.return_briefed(waiting, target, run.target, pull.base_ref))
     records = report.issue_records(places.resolve("ndf-run", run.git.workdir()))
     return ApprovalWaiting({**_pull_material(run, version, pull, records), on_github.KEY: note, approval_route.KEY: route})
 

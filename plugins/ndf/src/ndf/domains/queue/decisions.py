@@ -30,7 +30,7 @@ from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
 from ndf.core import design_settings, issue_body, issue_paths, issue_sections, places, tracker
-from ndf.domains.ask import approval_proof, brief, files, intake, store, window
+from ndf.domains.ask import approval_proof, brief, files, intake, store, summary, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import ask_again, ask_overlap, start_waits, verifications
 from ndf.domains.run import (
@@ -169,20 +169,23 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
     pull = design_url(condition, link)
     links = [window.make_link("issue", link, f"Issue {name}")]
     if pull is not None:
-        question, blocked, options = f"{named}の設計を承認するか", f"承認するまで {name} は作り始めない", OPTIONS
+        deciding, problem, options = "設計を承認するか", f"承認するまで {name} は作り始めない", OPTIONS
+        question = f"{named}の{deciding}"
         ahead = _has_material(facts.body)
         points = _design_points(facts.design, facts.unread)
         points += requirement_gate.question_points(facts.body, design_ahead.HEADING) if ahead else []
         links += _design_links(pull, facts.design, ahead)
     elif requirement_gate.is_requirement(condition):
-        question, blocked, options = f"{named}の要求を承認するか", f"承認するまで {name} は作り始めない", REQUIREMENT_OPTIONS
+        deciding, problem, options = "要求を承認するか", f"承認するまで {name} は作り始めない", REQUIREMENT_OPTIONS
+        question = f"{named}の{deciding}"
         points = requirement_gate.question_points(facts.body)
         material = criteria_marks.requirement_design(facts.body)
         links += [] if material is None else [window.make_link("pr", design_gate.link_of(material, link), "材料の設計の PR")]
         links += [window.make_link(_link_kind(u), u, u) for u in dict.fromkeys(_URL.findall("\n".join(points)))]
     else:
-        question = f"{named}について決める: {' '.join(_URL.sub('', what).split())}"
-        blocked, options = f"決まるまで {name} は作業を始めない", OTHER_OPTIONS
+        deciding = " ".join(_URL.sub("", what).split()) or what
+        question = f"{named}について決める: {deciding}"
+        problem, options = f"決まるまで {name} は作業を始めない", OTHER_OPTIONS
         points = points_of(facts.body) or [f"{name} の本文に要点として読める文が無い"]
         links += [window.make_link(_link_kind(u), u, u.rsplit("/", 1)[-1] or u) for u in dict.fromkeys(_URL.findall(what))]
     decided = {"issue": number, CONDITION: condition, **_basis(condition, facts), **_settings(facts)}
@@ -192,7 +195,9 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
     return {
         "source": SOURCE,
         "question": question,
-        "blocked": blocked,
+        summary.PREMISE: _premise(name, facts),
+        summary.PROBLEM: problem,
+        summary.TO_DECIDE: f"{deciding}。決まると、{name} の作業が始まる",
         "findings": points,
         "evidence": [
             brief.issue_evidence(link, "決めることを書いた Issue", condition),
@@ -204,7 +209,6 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
         "links": links,
         brief.ASKS_FOR: "approval" if is_gate(condition) else "choice",
         **_target(name, link, pull, facts),
-        brief.BACKGROUND: _background(name, facts),
         brief.HAPPENS_NEXT: options[0]["changes"],
         DECIDE: decided,
     }
@@ -237,8 +241,8 @@ def _target(name: str, link: str, pull: Optional[str], facts: Facts) -> dict[str
     return {brief.TARGET: target, **({brief.MATERIALS: materials} if materials else {})}
 
 
-def _background(name: str, facts: Facts) -> str:
-    """質問の背景: Issue の題と、本文の要点の先頭。読めなかった・要点が無いなら、そう書く。"""
+def _premise(name: str, facts: Facts) -> str:
+    """質問の前提: Issue の題と、本文の要点の先頭。読めなかった・要点が無いなら、そう書く。"""
     told = brief.issue_named(name, facts.title)
     if points := points_of(facts.body):
         return f"{told}の話。{points[0]}"

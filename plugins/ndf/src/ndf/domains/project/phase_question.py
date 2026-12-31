@@ -12,7 +12,7 @@ from ndf import contracts
 from ndf.core import approval_route
 from ndf.core.settings import choices_of
 from ndf.domains.ask import setting_choice, shape
-from ndf.domains.ask.summary import BACKGROUND, HAPPENS_NEXT, TARGET
+from ndf.domains.ask.summary import HAPPENS_NEXT, PREMISE, PROBLEM, TARGET, TO_DECIDE
 from ndf.domains.project import check
 from ndf.domains.project import phase_facts as pf
 from ndf.domains.project.phase_facts import Fact, Facts
@@ -35,9 +35,10 @@ def phase_draft(project: Mapping[str, Any], facts: Facts, judged: Judged) -> dic
         "source": setting_choice.SOURCE,
         "asks_for": "choice",
         TARGET: {"kind": "inline", "place": _choices_place(), "title": "リポジトリの段階（project.phase）で選べる値"},
-        BACKGROUND: f"NDF は、本番へ入れる前に人の承認が必要かを、リポジトリの段階で決める。{current}。使う人の広さで選ぶ",
+        PREMISE: f"NDF は、本番へ入れる前に人の承認が必要かを、リポジトリの段階で決める。{current}。使う人の広さで選ぶ",
         "question": "このリポジトリの段階を、どれにするか",
-        "blocked": "止まる作業は無い。回答が来るまでは今の設定のまま進める",
+        PROBLEM: "止まる作業は無い。回答が来るまでは今の設定のまま進める",
+        TO_DECIDE: "このリポジトリの段階を、どれにするか。決まると、本番へ入れる前に人の承認を待つかを、段階に合わせられる",
         HAPPENS_NEXT: f"選んだ値だけを設定のファイル（project.json）の phase に書き、Pull Request で入れる。「{KEEP}」なら何も書かない",
         "findings": [f"調べた結果: {judged.reason}", *_fact_lines(facts), _UNSEEN],
         "options": [*options, {"label": KEEP, "changes": f"設定を変えない。{now}"}],

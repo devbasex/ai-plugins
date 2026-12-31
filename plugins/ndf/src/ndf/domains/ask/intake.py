@@ -26,7 +26,7 @@ from ndf.contracts import limits
 from ndf.domains.ask import approval_proof, beginner_exit, files, issue_ask, kids, shape, store, window_kind
 from ndf.domains.ask.beginner_stage import MOST_OPTIONS
 from ndf.domains.ask.files import HELD, in_intake
-from ndf.domains.ask.summary import ASKS_FOR, MATERIALS, REPLACED, TARGET, is_headed
+from ndf.domains.ask.summary import ASKS_FOR, BACKGROUND, BLOCKED, MATERIALS, PREMISE, PROBLEM, REPLACED, SUBJECT, TARGET, is_headed
 
 LIMIT = "ask.intake"
 # オーガナイザーが回答したときの回答した人
@@ -130,7 +130,17 @@ def completed(question: Mapping[str, Any], reshaped: Any) -> Any:
         held[TARGET] = as_given(held[TARGET])
     if MATERIALS in held:
         held[MATERIALS] = [as_given(m) for m in held[MATERIALS]]
-    return {**held, **reshaped}
+    return {**held, **_in_form_of(question, reshaped)}
+
+
+def _in_form_of(question: Mapping[str, Any], reshaped: Mapping[str, Any]) -> dict[str, Any]:
+    """受け付けの質問が依頼の 6 見出しの形なら、前の形で書いた `reshaped` もその形にする。前の形の欄の文は置き換えた先の欄へ移し、
+    書かれていない欄は受け付けの質問から補う。移さないと、書き直した文が見出しに出ずに消えるためである。"""
+    if not is_headed(question):
+        return dict(reshaped)
+    moved = {new: reshaped[old] for old, new in ((BACKGROUND, PREMISE), (BLOCKED, PROBLEM)) if old in reshaped}
+    rest = {k: v for k, v in reshaped.items() if k not in REPLACED}
+    return {**{name: question[name] for name in SUBJECT}, **moved, **rest}
 
 
 def as_given(material: Mapping[str, Any]) -> dict[str, Any]:
@@ -179,7 +189,7 @@ def forward(folder: Path, question: Mapping[str, Any], reshaped: Mapping[str, An
 
 def reuse_forwarded(folder: Path, question: Mapping[str, Any], sent: Mapping[str, Any]) -> bool:
     """人へ出した質問 `sent` の資料を、受け付けの質問 `question` に付けて人へ出す（#7658）。"""
-    return forward(folder, question, sent, sent["intake"]["language"])
+    return forward(folder, question, _in_form_of(question, sent), sent["intake"]["language"])
 
 
 def settled_by_organizer(question: Mapping[str, Any]) -> bool:

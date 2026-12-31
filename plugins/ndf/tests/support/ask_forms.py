@@ -7,7 +7,9 @@ from typing import Any
 import httpx
 import pytest
 from githubkit import GitHub as Client
+from ndf import contracts
 from ndf.adapters import github
+from ndf.domains.ask.summary import SUBJECT
 
 URL_TARGET = {"kind": "url", "place": "https://docs.example.com/plan", "title": "移行の計画", "version": "2026-12-29"}
 # 依頼の 4 項目。対象は通信しない URL にする
@@ -19,6 +21,18 @@ FOUR: dict[str, Any] = {
 }
 # 通信も push もしない根拠
 OUTPUT = {"kind": "output", "ref": "a.py", "command": "cat a.py"}
+
+# 依頼の 6 見出しの形の並び（`brief` の `name`）
+HEADED_NAMES = ["頼んでいること", "対象", *SUBJECT.values(), "推す回答と理由", "選ぶとどうなるか", "分かったこと・資料"]
+
+
+def assert_headed(rows: list[dict[str, str]], premise: str, problem: str, to_decide: str) -> None:
+    """自分で組む質問か承認の行の見出しと順がそろい、始めの 3 つの欄に、渡した中身がそれぞれ入っている。"""
+    assert [row["name"] for row in rows] == HEADED_NAMES
+    assert contracts.schema_errors(rows, "schemas/approval-material.schema.json#/$defs/brief") == []
+    texts = {row["key"]: row["text"] for row in rows}
+    wanted = {"premise": premise, "problem": problem, "to_decide": to_decide}
+    assert all(wanted.values()) and {k: v for k, v in wanted.items() if v not in texts[k]} == {}, texts
 
 
 def serve_github(monkeypatch: pytest.MonkeyPatch, answers: dict[str, Any]) -> None:

@@ -135,8 +135,11 @@ def test_ndf_supervisor_が組む質問は言い方で止めず_forward_で人�
     in_question = {(row["kind"], row["found"]) for row in got["items"] if row["name"] == "question"}
     assert in_question == {("history", "前回の件"), ("vague", "この案"), ("number", "#9")}
     assert all(row["rewrite"] for row in got["items"])
-    fixed = _forward(capsys, decided, {**same, "question": "「移行の計画」の案で進めるか"})
+    assert "to_decide" in {row["name"] for row in got["items"]}  # 行の文は決めたいことにも入るので、両方を直す
+    fixed = _forward(capsys, decided, {**same, "question": "「移行の計画」の案で進めるか", "to_decide": "「移行の計画」の案を採るか"})
     assert fixed["status"] == "ok" and _listed(capsys) == [decided["id"]]
+    (shown,) = fixed["items"]  # 前の形の欄で直した文は、置き換えた先の見出しに出る
+    assert (shown["premise"], shown["problem"]) == (same["background"], same["blocked"])
 
 
 def test_forward_で渡さなかった項目も_受け付けの質問の文のまま検査する(

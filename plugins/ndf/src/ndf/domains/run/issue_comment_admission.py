@@ -32,7 +32,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core.issue_body import is_own_notice
-from ndf.domains.ask import brief, files, intake, issue_ask, shape, window
+from ndf.domains.ask import brief, files, intake, issue_ask, shape, summary, window
 from ndf.domains.run import ai, issue_admission, issue_check, issue_comments, issue_members, issue_trail
 from ndf.domains.run.issue_admission import FINDINGS, Desk, as_literal
 from ndf.domains.run.issue_check import Conclusion, Finding, Subject
@@ -353,7 +353,9 @@ def _comments_question(desk: Desk, case: _Case, held: list[tuple[_Row, Finding]]
     return {
         "source": issue_ask.SOURCE,
         "question": f"{brief.issue_named(name, title)}に、確かめてほしいコメントが {len(held)} 件あります。開発に使ってよいですか（{'回答するまで開発を止めています' if stops else '開発は続いています'}）",
-        "blocked": f"回答するまで、載せたコメントは開発に使わない。{'開発も止まったままになる' if stops else '開発は止まらない'}",
+        summary.PREMISE: "本人のほかの人が書いたコメントは、頼みがあなたの権限とマシンで動くので、あなたが決めたものだけを開発に使う",
+        summary.PROBLEM: f"回答するまで、載せたコメントは開発に使わない。{'開発も止まったままになる' if stops else '開発は止まらない'}",
+        summary.TO_DECIDE: "載せたコメントの内容で、開発を進めてよいか。決まると、渡すと決めたコメントを開発の材料に使える",
         "findings": [*findings, *silent],
         "evidence": evidence,
         "options": [
@@ -367,7 +369,6 @@ def _comments_question(desk: Desk, case: _Case, held: list[tuple[_Row, Finding]]
         },
         brief.ASKS_FOR: "approval",
         brief.TARGET: brief.issue_target(name, title, link, None),
-        brief.BACKGROUND: "本人のほかの人が書いたコメントは、頼みがあなたの権限とマシンで動くので、あなたが決めたものだけを開発に使う",
         brief.HAPPENS_NEXT: (
             "Issue に証跡のコメントが残る。渡すなら止まった所から続き、渡さないものがあれば、それを外して実装の工程から作り直す"
             if stops

@@ -10,11 +10,12 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
+from ask_forms import assert_headed
 from ndf import contracts
 from ndf.adapters.github import GitHubError
 from ndf.contracts import limits
 from ndf.core import places
-from ndf.domains.ask import files, issue_ask, shape, store
+from ndf.domains.ask import brief, files, issue_ask, shape, store
 from ndf.domains.queue import issue_notes
 from ndf.domains.run import (
     ai,
@@ -221,6 +222,9 @@ def test_質問は_1_件にまとまり_頼みの無いものと他人の明ら�
     got = talk.step()
     asked = talk.question()
     assert contracts.schema_errors(asked, shape.SCHEMA) == [] and "2 件" in asked["question"]
+    assert_headed(
+        brief.headed(asked), "ほかの人が書いたコメント", "載せたコメントは開発に使わない", "載せたコメントの内容で、開発を進めてよいか"
+    )
     shown = [e["excerpt"] for e in asked["evidence"]]
     assert shown == ["日付は請求日にする", "見られる人を広げる"]
     text = "\n".join(asked["findings"])

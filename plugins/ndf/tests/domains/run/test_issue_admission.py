@@ -11,10 +11,11 @@ from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
+from ask_forms import assert_headed
 from ndf import contracts
 from ndf.adapters.github import GitHubError
 from ndf.core import places
-from ndf.domains.ask import cli, files, intake, issue_ask, reflect, shape, store
+from ndf.domains.ask import brief, cli, files, intake, issue_ask, reflect, shape, store
 from ndf.domains.run import ai, issue_admission, issue_approval, issue_members, issue_trail
 from ndf.domains.run.issue_admission import Admission, Desk
 from ndf.domains.run.issue_approval import State
@@ -226,6 +227,12 @@ def test_承認の質問に_作成した人と頼みと見立てと根拠と気�
     assert "気になる点: external_link" in text and "外へのリンク: 1 件" in text
     assert BODY in asked["evidence"][0]["excerpt"]
     assert contracts.schema_errors(asked, shape.SCHEMA) == []
+    assert_headed(
+        brief.headed(asked),
+        "本人のほかの人が書いた Issue",
+        "作業は始まらないか、止まったまま",
+        "書かれた題と本文の内容で、開発を進めてよいか",
+    )
     assert "reversible" not in asked  # 付けると、本人の回答の証拠が要る質問でなくなる
 
 
@@ -271,7 +278,7 @@ def test_オーガナイザーは_人へ出せるが_承認の中身と調べた
     world.admit()
     (asked,) = world.questions()
     same = {name: asked[name] for name in ("source", "question", "options", "recommendation", "findings", "asks_for", "target")}
-    assert intake.forward_problem(asked, same | {"background": "言い直した背景"}) is None
+    assert intake.forward_problem(asked, same | {"premise": "言い直した前提"}) is None
     changes: list[dict[str, Any]] = [
         {"question": "別の Issue を流してよいですか"},
         {"findings": ["安全な頼みである"]},

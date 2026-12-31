@@ -80,7 +80,9 @@ def open_permit_question(folder: Path, op: Operation, repo: Path, session: Optio
     question = dict(
         source=SOURCE,
         question=f"許す人への質問: 次の操作（{kinds}）を 1 回だけ通してよいか: {shown}",
-        blocked="この操作だけが止まっている。ほかの作業は続けられる",
+        premise="AI が外へ出る操作をしようとしたので、利用者の段階の守りが止めた。守りは、元に戻せないことが許しなしに起きるのを防ぐ",
+        problem="この操作だけが止まっている。ほかの作業は続けられる",
+        to_decide="止めた操作を 1 回だけ通してよいか。許すと、AI がこの操作を 1 回だけ行える",
         findings=[f"利用者の段階の守りが、外へ出る操作（{kinds}）を既定で止めた", "許しは、同じ操作の 1 回にだけ効く"],
         evidence=[dict(shown_as, redacted=secret_lines.MASK in op.text)],
         options=[
@@ -90,7 +92,6 @@ def open_permit_question(folder: Path, op: Operation, repo: Path, session: Optio
         recommendation={"option": REFUSE, "reason": note},
         asks_for="approval",
         target=dict(kind="inline", place=shown, title=f"止めた操作（{kinds}）"),
-        background="AI が外へ出る操作をしようとしたので、利用者の段階の守りが止めた。守りは、元に戻せないことが許しなしに起きるのを防ぐ",
         happens_next="許すと、AI がこの操作を 1 回だけ行える",
         operation={"kinds": list(op.kinds), "digest": op.digest},
     )

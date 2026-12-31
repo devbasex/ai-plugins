@@ -111,6 +111,7 @@ def test_行の文だけが書き直された同じ承認は_1_件にまとま�
     (now,) = _questions(main)
     assert now["id"] != first["id"] and now["decide"]["condition"] == AGAIN
     assert now["findings"] == first["findings"] and now["recommendation"] == first["recommendation"]
+    assert now["premise"] == first["premise"] == ANSWER["background"]
     assert intake.shown(now)  # もう一度捌かせずに、フロントへ出る
     assert store.present_question(decisions._folder(str(main)), first["id"])["state"] == files.RETRACTED
 
@@ -129,6 +130,7 @@ def test_本文も変わった承認は_資料を付け替えずに_前の資料
     assert _draft(main, world)["status"] == "ok"
     (prompt,) = asked_ai["prompts"]
     assert "Issue の題か本文が変わった" in prompt and ANSWER["recommendation"]["reason"] in prompt
+    assert ANSWER["background"] in prompt.split("変わったもの", 1)[1]
 
 
 def test_設計の_PR_の先頭のコミットが変わると_本文が同じでも資料を付け替えない() -> None:
@@ -185,6 +187,8 @@ def test_資料を_1_回で書かせて人へ出し_区分と対象は質問の�
     assert got["status"] == "ok" and intake.shown(now) and len(asked_ai["prompts"]) == 1
     assert (now["source"], now["target"]["place"]) == (before["source"], before["target"]["place"])
     assert now["recommendation"] == ANSWER["recommendation"]
+    # AI の書いた背景は前提に出て、ほかの 2 つの欄は質問の文のまま
+    assert (now["premise"], now["problem"], now["to_decide"]) == (ANSWER["background"], before["problem"], before["to_decide"])
     assert "要求の承認である" in asked_ai["prompts"][0] and "設計の承認である" not in asked_ai["prompts"][0]
 
 

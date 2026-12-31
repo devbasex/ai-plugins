@@ -4,7 +4,7 @@
 持たないものは、前の形の 4 項目（頼んでいること・対象・背景・すぐ起きること）で見せる。
 
 質問と検証リクエストを人へ見せるときに、足した項目を今のフロントが読む項目へ写し（`projected`）、全文の Markdown を
-組む（`full_text`）。写した形は保存しない。`ndf ask` に残さない承認の行などには、見出しと中身の並び（`rows`）を付ける。4 項目の無い前の形の質問には、ID の行だけを足す。
+組む（`full_text`）。写した形は保存しない。`ndf ask` に残さない承認の行などには、見出しと中身の並び（`own_rows`）を付ける。4 項目の無い前の形の質問には、ID の行だけを足す。
 資料は、出す前に確かめた結果（`materials` の `opened`）に合わせて見せる。確かめていないものには、必ずそう書く。
 """
 
@@ -48,6 +48,8 @@ _HEADINGS = {
     _FACTS: "分かったこと・資料",
 }
 _AT_ONCE, _NO_MATERIAL = "すぐ起きること", "資料は無い"
+# 推奨の項目を持たない、承認の行とバージョンを出すかの質問の「推す回答と理由」の文
+_NO_OWN_ADVICE = "推す回答は無い。検査の結果と、確かめていないことを読んで決める"
 _MATERIAL, _UNOPENED = "資料", "開けるかを確かめていない資料"
 _NO_EXCERPT = "（GitHub から抜粋を取れなかった。リンクを開いて読む）"
 _STATES = {files.WAITING: "回答を待っている", files.ANSWERED: "回答済み", files.RETRACTED: "取り下げ済み"}
@@ -74,6 +76,16 @@ _PLACES = (
 
 def _url_kinds(url: str) -> _Place:
     return next(place for place in _PLACES if place.form.search(url))
+
+
+class OwnTexts(NamedTuple):
+    """`ndf run` と `ndf supervisor` が自分で組む行の、依頼の 6 見出しの中身（推す回答を除く）。名前は `headed` の `key` と同じ。"""
+
+    premise: str
+    problem: str
+    to_decide: str
+    effects: str
+    facts: str
 
 
 # NDF が足す語（見出しなど）を、利用者の段階に合わせる関数
@@ -142,6 +154,21 @@ def headed(question: Mapping[str, Any], say: Say = str) -> list[dict[str, str]]:
         _EFFECTS: "\n".join(_effect_lines(question, say)),
         _FACTS: "\n".join(_known_lines(question, say)) or say(_NO_MATERIAL),
     }
+    return _in_order(texts, say)
+
+
+def own_rows(asks_for: str, target: Mapping[str, Any], texts: OwnTexts) -> list[dict[str, str]]:
+    """推奨と選択肢の項目を持たない、`ndf run` の承認の行とバージョンを出すかの質問の中身。`headed` と同じ見出しと順の 8 件。"""
+    lines = {ASKS_FOR: str(asks_label({ASKS_FOR: asks_for})), TARGET: _material_text(target), _ADVICE: _NO_OWN_ADVICE}
+    return _in_order({**lines, **texts._asdict()}, str)
+
+
+def sentences(*parts: str) -> str:
+    """文の並びを「。」でつないだ文。AI の書いた文の終わりの「。」とは重ねない。"""
+    return "。".join(part.strip().removesuffix("。") for part in parts)
+
+
+def _in_order(texts: Mapping[str, str], say: Say) -> list[dict[str, str]]:
     return [{"key": key, "name": say(name), "text": texts[key]} for key, name in (_LINES | _HEADINGS).items()]
 
 
@@ -171,7 +198,7 @@ def _known_lines(question: Mapping[str, Any], say: Say) -> list[str]:
 
 
 def led(said: str, shown: Sequence[Mapping[str, str]]) -> str:
-    """文 `said` の先頭に、4 項目 `shown`（`rows` の形）を 1 行ずつ置いた文。"""
+    """文 `said` の先頭に、見出しと中身の並び `shown`（`rows` か `headed` の形）を 1 行ずつ置いた文。"""
     return "\n".join([*(f"{row['name']}: {row['text']}" for row in shown), said])
 
 

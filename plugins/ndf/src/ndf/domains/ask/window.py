@@ -365,7 +365,7 @@ class Cli(Window):
             {"label": out.text(APPROVE), "description": out.text(f"{gate.rerun} --approve で続ける")},
             {"label": out.text(REJECT), "description": out.text(f"{gate.rerun} --reject <理由> で続ける")},
         ]
-        # 前の形の記録の材料は 4 項目（`brief`）を持たない
+        # 前の形の記録の材料は見出しと中身の並び（`brief`）を持たない
         lead = gate.approval["brief"] if "brief" in gate.approval else []
         asking = out.text(brief.led(f"{what}を承認するか（材料は approval）", lead))
         row = {"question": asking, "header": out.text("承認"), "multiSelect": False, "options": options}

@@ -153,18 +153,30 @@ def criteria_in(told: Optional[Mapping[str, Any]]) -> list[Item]:
     return [] if found is None else found
 
 
+def behavior_change(data: Mapping[str, Any]) -> Item:
+    """変更前と変更後の動作。`data` は `ndf run` の記録。"""
+    return _told_item(_told(data.get("approval_material")).behavior)
+
+
+def checked_items(data: Mapping[str, Any], risks: Sequence[str]) -> tuple[Item, Item]:
+    """受け入れ条件ごとの可否と、確かめていないこと。`risks` は NDF が見つけた未検証の危険。"""
+    told = _told(data.get("approval_material"))
+    return _criteria(told.criteria), _unverified(told.unverified, risks)
+
+
 def merge_items(job: flow.Job, head: str, risks: Sequence[str]) -> dict[str, Item]:
     """本番へのマージの承認の材料。`risks` は NDF が見つけた未検証の危険。"""
     told = _told(job.data.get("approval_material"))
     skipped = need_review.why_not(job.data)
     absent = f"差分のレビューをしていない（モード {job.data.get('mode')}{'' if skipped is None else f'。{skipped}'}）"
     review = _review_item(reviews.code_reviewed(job.data), _must(job, "review"), absent, need_review.why(job.data))
+    criteria, unverified = checked_items(job.data, risks)
     return dict(
         design=_design(job),
-        behavior_change=_told_item(told.behavior),
+        behavior_change=behavior_change(job.data),
         impact=_impact(told.impact),
-        verification=dict(criteria=_criteria(told.criteria), ci=_ci(job, head), review=review, test_commit=_test_commit(job)),
-        unverified=_unverified(told.unverified, risks),
+        verification=dict(criteria=criteria, ci=_ci(job, head), review=review, test_commit=_test_commit(job)),
+        unverified=unverified,
         rollback=_told_item(told.rollback),
         change_size=_change_size(job, head),
     )

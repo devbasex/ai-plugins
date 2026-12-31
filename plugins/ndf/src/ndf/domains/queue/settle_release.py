@@ -92,7 +92,7 @@ def _release_question(level: str, version: str, scope: Mapping[str, Any]) -> str
 
 
 def release_brief(ask: Mapping[str, Any], version: Optional[str]) -> list[dict[str, str]]:
-    """バージョンを出すかの質問 `ask`（計画の `release_ask`）の先頭に見せる 4 項目。`version` は出すバージョン（読めなければ None）。"""
+    """バージョンを出すかの質問 `ask`（計画の `release_ask`）の先頭に見せる、依頼の 6 見出しの中身。`version` は出すバージョン（読めなければ None）。"""
     if ask["since"] is None:
         pulls, changed = "含む PR を読めなかった", "前のバージョンからの変更を読めなかった"
     else:
@@ -100,13 +100,15 @@ def release_brief(ask: Mapping[str, Any], version: Optional[str]) -> list[dict[s
         changed = f"前のバージョン {ask['since']} から {ask['lines']} 行・PR {len(ask['pulls'])} 件が変わった"
     title = f"バージョン {version or '（読めなかった）'}（{ask['level']}）"
     impact = gate_brief.impact_text(material.release_items(ask)["user_impact"])
-    given = {
-        brief.ASKS_FOR: "choice",
-        brief.TARGET: {"title": title, "place": pulls},
-        brief.BACKGROUND: f"{changed}。{impact}",
-        brief.HAPPENS_NEXT: "出すと回答すると、版上げの PR を作り始める",
-    }
-    return brief.rows(given)
+    start = "版上げの PR を作り始める"
+    texts = brief.OwnTexts(
+        premise=f"{changed}。この変更を利用者へ出す話",
+        problem="出すまで、含む変更が利用者へ届かない",
+        to_decide=f"{title}を出すか。出すと回答すると、{start}",
+        effects=f"出す: {start}\nまだ出さない: 版上げを始めず、含む変更は利用者へ届かないまま残る",
+        facts=f"{pulls}\n{impact}",
+    )
+    return brief.own_rows("choice", {"title": title, "place": pulls}, texts)
 
 
 def _met(world: World, main: str, entry: Mapping[str, Any], until: Optional[int], errors: list[str]) -> bool:

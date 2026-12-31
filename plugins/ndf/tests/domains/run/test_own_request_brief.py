@@ -1,6 +1,6 @@
-"""`ndf supervisor` と `ndf run` が自分で組む質問と承認の行の、依頼の 4 項目（#7577）。
+"""`ndf supervisor` と `ndf run` が自分で組む質問と承認の行の、依頼の 6 見出し（#7577・#7795）。
 
-組む関数を `BUILDERS` に並べ、1 本のテストで 4 項目の見出しと順番を縛る。自分で質問か承認の行を組む関数を足したら、ここにも足す。
+組む関数を `BUILDERS` に並べ、1 本のテストで見出しと順番と、始めの 3 つの欄の中身を縛る。自分で質問か承認の行を組む関数を足したら、ここにも足す。
 """
 
 from __future__ import annotations
@@ -11,9 +11,10 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from ask_forms import HEADED_NAMES, assert_headed
 from ndf import contracts
 from ndf.core import approval_route
-from ndf.domains.ask import brief, choose, files, permit, play, window
+from ndf.domains.ask import brief, choose, files, permit, play, summary, window
 from ndf.domains.queue import asked_issue, decisions, release_end, settle_release, stocktake_asks
 from ndf.domains.run import flow, gate, gate_brief, record
 from ndf.domains.run import release as run_release
@@ -33,11 +34,28 @@ FORM = flow.load("game")["steps"]
 ROUTE = approval_route.issue_route({}, "main")
 HUMAN = {**ROUTE, "waits_for": approval_route.MERGE}
 Rows = list[dict[str, str]]
+# AI が書いた承認の材料。受け入れ条件は 2 件のうち 1 件を満たし、確かめていないことが 1 件ある
+TOLD: dict[str, Any] = {
+    "approval_material": {
+        "behavior": {"before": "手で書く。", "after": "画面で足せる"},
+        "impact": None,
+        "criteria": [{"criterion": "足せる", "met": True, "test": "test_a"}, {"criterion": "消せる", "met": False, "test": "無い"}],
+        "unverified": [{"what": "古い端末", "impact": "崩れる"}],
+        "rollback": None,
+    }
+}
+# 判断の AI が後から届ける、利用者への影響
+IMPACT = {
+    "level": "minor",
+    "release_material": {
+        "user_impact": {"features": ["検索できる"], "fixes": [], "compatibility": "変わらない"}, "level_reason": None, "rollback": None
+    },
+}  # fmt: skip
 
 
 def _decision(condition: str, *design: Any) -> Rows:
     facts = decisions.Facts("登録の画面", BODY, None, *(design or (None, "")), UPDATED)
-    return brief.rows(decisions.decision_question("/none", 7, LINK, condition, facts))
+    return brief.headed(decisions.decision_question("/none", 7, LINK, condition, facts))
 
 
 def _job(repo: Path) -> flow.Job:
@@ -47,8 +65,16 @@ def _job(repo: Path) -> flow.Job:
     return job
 
 
-def _merge(repo: Path) -> dict[str, Any]:
-    return gate._merge_waiting(_job(repo), "本番へのマージ", HEAD, [], ROUTE).approval
+def _merge(repo: Path, **told: Any) -> dict[str, Any]:
+    job = _job(repo)
+    job.data.update(told)
+    return gate._merge_waiting(job, "本番へのマージ", HEAD, [], ROUTE).approval
+
+
+def _staging(repo: Path, **told: Any) -> dict[str, Any]:
+    job = _job(repo)
+    job.data.update(told)
+    return gate._waiting_on_github(job, "PR のマージ", 80, HEAD, HUMAN).approval
 
 
 def _run(monkeypatch: pytest.MonkeyPatch, tip: str = HEAD) -> Any:
@@ -110,61 +136,147 @@ def _stocktake() -> dict[str, Any]:
     return stocktake_asks.stocktake_question(row, LINK, "#7", asked_issue.AskedIssue("登録の画面", UPDATED))
 
 
-# 自分で質問か承認の行を組む関数 → 4 項目の並びと、対象か背景に出る実物
-BUILDERS: dict[str, tuple[Callable[[Path, pytest.MonkeyPatch], Rows], str]] = {
-    "設計の承認": (lambda repo, patch: _decision(f"decide: 設計の承認: {PULL}", DESIGN, ""), f"登録の設計（バージョン {HEAD[:12]}） {PULL}"),
-    "要求の承認": (lambda repo, patch: _decision("decide: 要求の承認"), f"『登録の画面』（バージョン {UPDATED} に更新）"),
-    "決めること": (lambda repo, patch: _decision("decide: 色を選ぶ"), "毎回ファイルを書いている"),
-    "棚卸し": (lambda repo, patch: brief.rows(_stocktake()), "目的が無くなった"),
-    "マージの承認": (lambda repo, patch: _merge(repo)["brief"], f"登録を足す（バージョン {HEAD[:12]}）"),
-    "検証環境への PR": (
-        lambda repo, patch: gate._waiting_on_github(_job(repo), "PR のマージ", 80, HEAD, HUMAN).approval["brief"], "PR #80"
+# 自分で質問か承認の行を組む関数 → 見出しと中身の並びと、どこかに出る実物と、始めの 3 つの欄に入る中身。
+# Issue・コメント・守りのファイルの承認とフェーズの質問は、組むのに要る世界を持つそれぞれのテストが同じ検査で見る
+BUILDERS: dict[str, tuple[Callable[[Path, pytest.MonkeyPatch], Rows], str, tuple[str, str, str]]] = {
+    "設計の承認": (
+        lambda repo, patch: _decision(f"decide: 設計の承認: {PULL}", DESIGN, ""),
+        f"登録の設計（バージョン {HEAD[:12]}） {PULL}",
+        ("『登録の画面』の話。毎回ファイルを書いている", "承認するまで #7 は作り始めない", "設計を承認するか。決まると、#7 の作業が始まる"),
     ),
-    "リリースの承認": (lambda repo, patch: _release(patch)["brief"], "PR 2 件"),
-    "PR を作らないリリースの承認": (lambda repo, patch: _pinned(repo, patch)["brief"], f"https://github.com/o/r/commit/{HEAD}"),
-    "本番ブランチを戻す PR": (lambda repo, patch: _return_pull(patch)["brief"], "版上げ（バージョン"),
-    "バージョンを出すか": (lambda repo, patch: settle_release.release_brief(_release_ask(), "1.2.0"), "#5『検索』"),
-    "守りの質問": (lambda repo, patch: brief.rows(_guard(repo)), "git push"),
-    "遊んで確かめる質問": (lambda repo, patch: brief.rows(_played(repo, "ask")), "ボールの ゲーム"),
-    "どこが違うかの質問": (lambda repo, patch: brief.rows(_played(repo, "where")), "ボールの ゲーム"),
-    "理由を選ぶ質問": (lambda repo, patch: brief.rows(_reason()), "検索を足す"),
-    "チケットの抽出条件": (lambda repo, patch: brief.rows(_filter_question()), "issues.redmine.filter"),
+    "要求の承認": (
+        lambda repo, patch: _decision("decide: 要求の承認"),
+        f"『登録の画面』（バージョン {UPDATED} に更新）",
+        ("『登録の画面』の話", "承認するまで #7 は作り始めない", "要求を承認するか。決まると、#7 の作業が始まる"),
+    ),
+    "決めること": (
+        lambda repo, patch: _decision("decide: 色を選ぶ"),
+        "毎回ファイルを書いている",
+        ("『登録の画面』の話", "決まるまで #7 は作業を始めない", "色を選ぶ。決まると、#7 の作業が始まる"),
+    ),
+    "マージの承認": (
+        lambda repo, patch: _merge(repo, **TOLD)["brief"],
+        f"登録を足す（バージョン {HEAD[:12]}）",
+        ("の変更を入れる話", "手で書く。承認するまで、この変更は届かない", "PR をマージするか。マージすると、次の動作になる: 画面で足せる"),
+    ),
+    "検証環境への PR": (
+        lambda repo, patch: _staging(repo, **TOLD)["brief"],
+        "PR #80",
+        ("検証環境で確かめるために入れる話", "手で書く。承認するまで、この変更は届かない", "検証環境のブランチへの PR をマージするか。マージすると、次の動作になる: 画面で足せる"),
+    ),
+    "リリースの承認": (
+        lambda repo, patch: _release(patch)["brief"],
+        "https://github.com/o/r/pull/5",
+        ("PR 2 件をまとめて利用者へ出す話", "含む変更が利用者へ届かない", "バージョン 1.2.0 を出すか。出すと起きる利用者への影響"),
+    ),
+    "PR を作らないリリースの承認": (
+        lambda repo, patch: _pinned(repo, patch)["brief"],
+        f"https://github.com/o/r/commit/{HEAD}",
+        ("PR 2 件をまとめて利用者へ出す話", "含む変更が利用者へ届かない", "バージョン 1.2.0 を出すか"),
+    ),
+    "本番ブランチを戻す PR": (
+        lambda repo, patch: _return_pull(patch)["brief"],
+        "版上げ（バージョン",
+        ("main だけにある変更を develop へ戻す話", "リリースの残りの工程が進まない", "develop へ戻す PR をマージするか"),
+    ),
+    "バージョンを出すか": (
+        lambda repo, patch: settle_release.release_brief(_release_ask(), "1.2.0"),
+        "#5『検索』",
+        ("v1.1.0 から 30 行・PR 1 件が変わった", "含む変更が利用者へ届かない", "バージョン 1.2.0（minor）を出すか。出すと回答すると、版上げの PR を作り始める"),
+    ),
+    "守りの質問": (
+        lambda repo, patch: brief.headed(_guard(repo)),
+        "git push",
+        ("外へ出る操作をしようとした", "この操作だけが止まっている", "1 回だけ通してよいか"),
+    ),
+    "遊んで確かめる質問": (
+        lambda repo, patch: brief.headed(_played(repo, "ask")),
+        "ボールの ゲーム",
+        ("あそべる ところまで できたよ", "こたえが 来るまで", "思ったとおりに できたかを きめてね"),
+    ),
+    "どこが違うかの質問": (
+        lambda repo, patch: brief.headed(_played(repo, "where")),
+        "ボールの ゲーム",
+        ("思ったのと ちがった", "こたえが 来たら", "どこを なおすかを きめてね"),
+    ),
+    "理由を選ぶ質問": (
+        lambda repo, patch: brief.headed(_reason()),
+        "検索を足す",
+        ("「期待と違う」と回答した", "確かめた結果が記録されない", "どれが一番近いか"),
+    ),
+    "チケットの抽出条件": (
+        lambda repo, patch: brief.headed({**_filter_question(), "evidence": []}),
+        "issues.redmine.filter",
+        ("Redmine のチケットで管理している", "決まるまで、", "このリポジトリの対象にするか"),
+    ),
 }  # fmt: skip
 
 
 @pytest.mark.parametrize("name", BUILDERS)
-def test_自分で組む質問と承認の行は_どれも同じ見出しと順番の_4_項目を持つ(repo: Path, monkeypatch: pytest.MonkeyPatch, name: str) -> None:
-    build, seen = BUILDERS[name]
+def test_自分で組む質問と承認の行は_どれも同じ見出しと順で_始めの_3_つの欄に中身を持つ(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    build, seen, subject = BUILDERS[name]
     rows = build(repo, monkeypatch)
-    assert [row["name"] for row in rows] == NAMES
-    assert contracts.schema_errors(rows, "schemas/approval-material.schema.json#/$defs/brief") == []
+    assert_headed(rows, *subject)
     assert any(seen in row["text"] for row in rows), rows
 
 
-def test_承認の行は_先頭に対象の題_into_にすぐ起きることを持つ(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_棚卸しの質問は_題を直せるようになるまで前の形の_4_項目のまま() -> None:
+    assert [row["name"] for row in brief.rows(_stocktake())] == NAMES
+
+
+def _texts(approval: dict[str, Any]) -> dict[str, str]:
+    return {row["key"]: row["text"] for row in approval["brief"]}
+
+
+def test_承認の行は_先頭に対象の題を持ち_承認と却下で起きることを書く(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     merge, release = _merge(repo), _release(monkeypatch)
     assert (merge["what"], release["what"]) == ("『登録を足す』: 本番へのマージ", "『バージョン 1.2.0』: 本番へのリリース")
-    assert [a["into"] for a in (merge, release)] == [a["brief"][3]["text"] for a in (merge, release)]
-    assert "変更前の動作は読めなかった" in merge["brief"][2]["text"]
+    assert _texts(merge)["effects"].splitlines() == [
+        "承認する: main へマージし、本番へ反映され得る",
+        "却下する: 理由を渡し、実装の工程からやり直す",
+    ]
+    assert release["into"].removeprefix("承認すると ") in _texts(release)["effects"]
 
 
-def test_即時修正の背景は_同じ番号のチケットを読まずに_PR_の題を書く(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_マージの承認は_満たした数と確かめていない数と_PR_を書く(repo: Path) -> None:
+    facts = _texts(_staging(repo, **TOLD))["facts"].splitlines()
+    assert facts == ["受け入れ条件: 2 件のうち 1 件を満たした", "確かめていないこと: 1 件", "PR: https://github.com/o/r/pull/80"]
+
+
+def test_AI_が材料を書かなかったマージの承認は_読めなかったと書いて出る(repo: Path) -> None:
+    texts = _texts(_merge(repo))
+    assert f"変更前の動作は読めなかった（{NOT_TOLD}）" in texts["problem"]
+    assert f"マージした後の動作は読めなかった（{NOT_TOLD}）" in texts["to_decide"]
+    assert f"受け入れ条件は読めなかった（{NOT_TOLD}）" in texts["facts"]
+
+
+def test_即時修正の前提は_同じ番号のチケットを読まずに_PR_の題を書く(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     job = _job(repo)
     job.data[record.QUICK_FIX] = {}
     monkeypatch.setattr(job.outside, "issue", lambda number: {"title": "無関係のチケット", "body": ""})
-    assert "#7『登録を足す』" in gate._merge_waiting(job, "本番へのマージ", HEAD, [], ROUTE).approval["brief"][2]["text"]
+    assert "#7『登録を足す』" in _texts(gate._merge_waiting(job, "本番へのマージ", HEAD, [], ROUTE).approval)["premise"]
 
 
-def test_利用者への影響は_後から届いたときだけリリースの背景に出る(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_利用者への影響は_後から届いたときだけリリースの承認に出る(monkeypatch: pytest.MonkeyPatch) -> None:
     release = _release(monkeypatch)
-    assert f"利用者への影響は読めなかった（{NOT_TOLD}）" in release["brief"][2]["text"]
-    impact = {"features": ["検索できる"], "fixes": [], "compatibility": "変わらない"}
-    told = {"level": "minor", "release_material": {"user_impact": impact, "level_reason": None, "rollback": None}}
-    got = release_end.with_told("minor", release, told)
-    assert "新機能: 検索できる。修正: 無し。互換性: 変わらない" in got["brief"][2]["text"]
+    assert f"利用者への影響は読めなかった（{NOT_TOLD}）" in _texts(release)["to_decide"]
+    got = release_end.with_told("minor", release, IMPACT)
+    for key in ("to_decide", "facts"):
+        assert "新機能: 検索できる。修正: 無し。互換性: 変わらない" in _texts(got)[key]
     assert {k: got[k] for k in ("what", "into")} == {k: release[k] for k in ("what", "into")}
     old = {k: v for k, v in release.items() if k != gate_brief.KEY}  # 前の形の記録
-    assert gate_brief.KEY not in release_end.with_told("minor", old, told)
+    assert gate_brief.KEY not in release_end.with_told("minor", old, IMPACT)
+
+
+def test_前の形の_4_件の承認の記録を_読んで聞ける(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    four = [{"name": name, "text": f"{name}の文"} for name in NAMES]
+    old = {**_release(monkeypatch), "brief": four}
+    assert contracts.schema_errors(four, "schemas/approval-material.schema.json#/$defs/brief") == []
+    asked = window.of({}, repo).ask(window.Gate(7, old, "ndf run 7")).metrics["ask_user_question"]
+    assert asked["questions"][0]["question"].splitlines()[:4] == [f"{name}: {name}の文" for name in NAMES]
+    assert [row["name"] for row in release_end.with_told("minor", old, IMPACT)["brief"]] == HEADED_NAMES
 
 
 class _Unreadable:
@@ -188,10 +300,11 @@ def test_実物を読めなくても_読めなかったと書いた質問と承�
     monkeypatch.setattr(job.outside, "issue", _Unreadable().issue)
     merge = gate._merge_waiting(job, "本番へのマージ", HEAD, [], ROUTE).approval
     released = settle_release.release_brief(_release_ask(since=None, lines=None, pulls=[]), None)
-    for rows in (*(brief.rows(q) for q in (*decided, asked)), merge["brief"], released):
-        assert [row["name"] for row in rows] == NAMES
-        assert "読めなかった" in rows[1]["text"]
-    assert all("HTTP 502" in brief.rows(q)[2]["text"] for q in decided)
+    for rows in (*map(brief.headed, decided), merge["brief"], released):
+        assert [row["name"] for row in rows] == HEADED_NAMES
+        assert "読めなかった" in rows[1]["text"] and "読めなかった" in rows[2]["text"]
+    assert "読めなかった" in brief.rows(asked)[1]["text"]
+    assert all("HTTP 502" in brief.headed(q)[2]["text"] for q in decided)
 
 
 def test_読めない_Issue_の棚卸しも_言い方や言語の検査で断られずに残る(repo: Path) -> None:
@@ -201,16 +314,17 @@ def test_読めない_Issue_の棚卸しも_言い方や言語の検査で断ら
     assert [line.split(":")[0] for line in brief.projected(kept)["findings"][:4]] == NAMES
 
 
-def test_端末でも_質問と承認の文は_4_項目から始まる(repo: Path) -> None:
+def test_端末でも_質問と承認の文は_見出しの行から始まる(repo: Path) -> None:
     asking = {**_filter_question(), "evidence": []}  # 根拠の抜粋は、問う前に呼び出し元が実物から取る
     question = window.of({}, repo).ask(asking).metrics["ask_user_question"]
     asked = window.of({}, repo).ask(window.Gate(7, _merge(repo), "ndf run 7")).metrics["ask_user_question"]
-    for given in (question, asked):
-        assert [line.split(":")[0] for line in given["questions"][0]["question"].splitlines()[:4]] == NAMES
+    names = [[line.split(":")[0] for line in given["questions"][0]["question"].splitlines()] for given in (question, asked)]
+    assert names[0][:3] == HEADED_NAMES[2:5]
+    assert [name for name in names[1] if name in HEADED_NAMES] == HEADED_NAMES
 
 
 def test_学ぶ問いには_4_項目を付けない() -> None:
     learn = contracts.load_schema("schemas/ask.schema.json")["$defs"]["learn"]["properties"]
-    assert not {brief.TARGET, brief.BACKGROUND, brief.HAPPENS_NEXT, brief.ASKS_FOR} & set(learn)
+    assert not {brief.TARGET, summary.PREMISE, brief.HAPPENS_NEXT, brief.ASKS_FOR} & set(learn)
     shown = brief.projected({"id": "0" * 32, "source": files.LEARN, "question": "何をした？"})
     assert "findings" not in shown

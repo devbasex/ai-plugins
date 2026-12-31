@@ -279,7 +279,9 @@ def _filter_question(ctx: TicketsContext, found: Found, evidence: str) -> Json:
     return dict(
         source=SOURCE,
         question="Redmine のどのチケットを、このリポジトリの対象にするか",
-        blocked=f"決まるまで、{now}",
+        premise="このリポジトリの Issue は Redmine のチケットで管理している。どのチケットをこのリポジトリの仕事として扱うかを決める条件の話",
+        problem=f"決まるまで、{now}",
+        to_decide="どの条件に当たるチケットを、このリポジトリの対象にするか。決まると、当たるチケットだけを計画と棚卸しで扱える",
         findings=findings,
         evidence=[dict(kind="output", ref=evidence, command=COMMAND, note="候補ごとの割合・件数・例")],
         options=[*options, {"label": LATER, "changes": f"設定を変えない。{now}"}],
@@ -287,7 +289,6 @@ def _filter_question(ctx: TicketsContext, found: Found, evidence: str) -> Json:
         reversible=f"いつでも変えられる。`{COMMAND} --write --pick <候補の名前>` で選び直す",
         asks_for="choice",
         target=dict(kind="inline", place=places.file_relpath("project"), title=f"対象のチケットの抽出条件（{FILTER_KEY}）"),
-        background="このリポジトリの Issue は Redmine のチケットで管理している。どのチケットをこのリポジトリの仕事として扱うかを決める条件の話",
         happens_next=f"選んだ候補の条件を設定に書き、当たるチケットだけを計画と棚卸しの対象にする。「{LATER}」なら設定を変えない",
     )
 
