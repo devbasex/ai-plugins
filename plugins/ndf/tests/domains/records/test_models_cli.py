@@ -10,15 +10,15 @@ from ndf import cli, identity
 from ndf.adapters import model_choice
 from ndf.contracts import causes
 
-from model_tables import overlaid
+from model_tables import based
 
 
 @pytest.fixture
 def repo(tmp_path: Path, monkeypatch) -> Path:
     root = tmp_path / "repo"
     (root / ".git").mkdir(parents=True)
-    arms = {"design": {"arms": {"claude": [{"model": "opus", "effort": "high"}]}}}
-    monkeypatch.setattr(model_choice, "table", lambda: overlaid({"stages": arms}))
+    bases = based({"design": {"claude": {"model": "opus", "effort": "high"}}})
+    monkeypatch.setattr(model_choice, "bases", lambda: bases)
     monkeypatch.chdir(root)
     for key in ("launch-model", "launch-effort", "launch-codex-model", "launch-codex-effort", "claude-effort-level"):
         monkeypatch.delenv(identity.env_name(key), raising=False)

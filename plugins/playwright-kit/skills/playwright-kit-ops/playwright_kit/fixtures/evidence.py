@@ -136,7 +136,7 @@ class PwkEvidence:
     console_errors: list[str] = field(default_factory=list)
     page_errors: list[str] = field(default_factory=list)
     axe_violations: list[dict[str, Any]] = field(default_factory=list)
-    web_vitals_metrics: dict[str, float] = field(default_factory=dict)
+    web_vitals_metrics: dict[str, float | None] = field(default_factory=dict)
     web_vitals_passed: bool = True
     # PHP / SSR ページ本文エラー (body_check) 違反 (v0.4.0)。1 件 = 1 dict
     # ({url, category, pattern, snippet})。

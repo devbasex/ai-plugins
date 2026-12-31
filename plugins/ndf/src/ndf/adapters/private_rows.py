@@ -1,6 +1,6 @@
 """所有者だけが読める追記だけの記録（JSONL）の読み書きと、JSON の値のハッシュ。
 
-モデルと effort の実験の記録（`model_choice`）と、GitHub への書き込みの記録（`domains/tickets/write`）が使う。
+GitHub への書き込みの記録（`domains/tickets/write`）や判定の記録（`domains/queue/judge_compare`）などが使う。
 """
 
 from __future__ import annotations
@@ -45,25 +45,13 @@ def rows_from(path: Path, offset: int) -> tuple[list[dict[str, Any]], int]:
     規則は `whole_rows` と同じ。読めないか所有者だけの形でなければ空で、位置は `offset` のまま。
     """
     try:
-        return rows_after(path, offset)
+        with open(path, "rb") as f:
+            if not private_to_me(f.fileno()):
+                return [], offset
+            f.seek(offset)
+            data = f.read()
     except OSError:
         return [], offset
-
-
-def rows_after(path: Path, offset: int) -> tuple[list[dict[str, Any]], int]:
-    """`rows_from` と同じ読み方で、無いファイルだけを空にする。読めないか所有者だけの形でなければ `OSError`。
-
-    無いファイル（まだ書いていない月など）と、権限などで読めないファイルを呼び手が分けるためである。
-    """
-    try:
-        fd = os.open(path, os.O_RDONLY)
-    except FileNotFoundError:
-        return [], offset
-    with os.fdopen(fd, "rb") as f:
-        if not private_to_me(f.fileno()):
-            raise PermissionError(f"{path} が所有者だけの読み書きでない。所有者を自分にし、`chmod 600` にしてから打ち直す")
-        f.seek(offset)
-        data = f.read()
     whole = data[: data.rfind(b"\n") + 1]  # 改行で終わらない末尾は書きかけ
     rows = (_parsed_row(line) for line in whole.split(b"\n")[:-1])
     return [row for row in rows if row is not None], offset + len(whole)

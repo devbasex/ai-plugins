@@ -49,11 +49,6 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `instructions` | `ndf` repo:.ndf | `instructions.json` | ndf_settings | 追跡 | 人と解析（M7） | kept | 内部（予告なく変えてよい） |
 | `issue-items` | `ndf` repo:.ndf | `issue-items.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `issue-request` | `issue-request` env:.（NDF_ISSUE_REQUEST_FILE で差し替え） | `.` | exchange | — | 起票（M7） | kept | 公開 |
-| `launch-experiments` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `launch-experiments-<YYYY-MM>.jsonl` | record | — | モデルと effort の実験の記録（#2944。追記だけ・所有者だけが読める。<YYYY-MM> は行の日時の UTC の月）。選択の計算に使う期間（window_days）に約 30 日を足した期間より古い月は、起動の値を選ぶ処理の月の掃除が消す | kept | 内部（予告なく変えてよい） |
-| `launch-experiments-lock` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `launch-experiments.lock` | exchange | — | 実験の記録の追記の排他（#2944。全部の月で 1 つ） | kept | 内部（予告なく変えてよい） |
-| `launch-pruned` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `launch-pruned` | record | — | 月の掃除を終えた月（YYYY-MM。#2944） | replaced | 内部（予告なく変えてよい） |
-| `launch-weights` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `launch-weights.json` | measured | — | 月の掃除（#2944）。期間を過ぎた項目を消すだけで、新しい項目を書く計算は #7904 で消した | replaced | 内部（予告なく変えてよい） |
-| `launch-weights-lock` | `usage-log` state:usage（NDF_USAGE_DIR で差し替え） | `launch-weights.json.lock` | exchange | — | 出現率のファイルの書き換えの排他（#2944。月の掃除） | kept | 内部（予告なく変えてよい） |
 | `local-env` | `ndf` repo:.ndf | `local-env.json` | ndf_settings | 追跡 | 人と AI（Skill local-env。ローカル検証環境の環境定義。nd-factory の nd ランタイムも読む） | kept | 内部（予告なく変えてよい） |
 | `local-env-compose` | `ndf-var` main:.ndf/var | `local-env-compose.json` | record | — | ndf local-env up（環境定義から作った compose の定義） | replaced | 内部（予告なく変えてよい） |
 | `local-env-state` | `ndf-var` main:.ndf/var | `local-env-state.json` | record | — | ndf local-env（ポート・本人が止めたか・写したファイルの一覧） | replaced | 内部（予告なく変えてよい） |

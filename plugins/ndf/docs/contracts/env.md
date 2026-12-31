@@ -39,7 +39,7 @@ NDF が読む環境変数と、NDF が子のプロセスへ渡す環境変数で
 | `AWS_SESSION_TOKEN` | user | string | 秘密 | AWS の一時的な資格情報のセッショントークン。保存した従量の接続の設定は持てず、保存した設定の子へ親の値を渡さない。保存した設定の確かめで AWS の CLI を打つときも渡さない | 内部（予告なく変えてよい） |
 | `AWS_SHARED_CREDENTIALS_FILE` | user | path | — | AWS の資格情報のファイルのパス。従量の接続の子へ切り替える前に、期待値と実効値を比べる | 内部（予告なく変えてよい） |
 | `CLAUDECODE` | runtime | flag | — | Claude Code の中で動いているマーカー（ホストの推定）。中継が起動するセッションへ渡さない（残ると claude が入れ子の起動を断る） | 内部（予告なく変えてよい） |
-| `CLAUDE_CODE_EFFORT_LEVEL` | user | string | — | Claude Code が読む effort の指定で、子の中で --effort より優先する。NDF は値を検証しない（#2944）。あれば NDF の起動は選択肢の effort を足さずに子へ引き継ぎ、実験に数えない。NDF_LAUNCH_EFFORT か起動の引数で effort を指定した起動では子の環境から外す | 内部（予告なく変えてよい） |
+| `CLAUDE_CODE_EFFORT_LEVEL` | user | string | — | Claude Code が読む effort の指定で、子の中で --effort より優先する。NDF は値を検証しない（#2944）。あれば NDF の起動は基準の組の effort を足さずに子へ引き継ぐ。NDF_LAUNCH_EFFORT か起動の引数で effort を指定した起動では子の環境から外す | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION` | ndf | string | — | 中継が起動する claude へ false を渡し、入力欄のサジェストを止める（人の入力と取り違えない） | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_OAUTH_SCOPES` | user | string | — | Claude Code の OAuth のスコープ。登録済みアカウントと従量の接続の子へ渡さない | 内部（予告なく変えてよい） |
 | `CLAUDE_CODE_OAUTH_TOKEN` | user | string | 秘密 | Claude Code の OAuth のトークン（ログインより上の認証の源）。登録済みアカウントと従量の接続の子へ渡さない | 内部（予告なく変えてよい） |

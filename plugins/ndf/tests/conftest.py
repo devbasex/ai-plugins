@@ -225,12 +225,11 @@ def _no_launch_chooser(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture
 def launch_chooser(monkeypatch: pytest.MonkeyPatch):
-    """起動の値を選ぶ処理（`model_choice`）をエントリポイントと同じく差し込む。リポジトリのキーは git を起動せず、作業場所の実体にする。"""
-    from ndf.adapters import claude_choice, model_choice, model_chooser
+    """起動の値を選ぶ処理（`model_choice`）をエントリポイントと同じく差し込む。"""
+    from ndf.adapters import claude_choice, model_choice
 
-    monkeypatch.setattr(model_choice.repo_ident, "repo_key", lambda root: os.path.realpath(root))
-    monkeypatch.setattr(claude_choice, "launch_chooser", model_chooser)
-    return model_chooser
+    monkeypatch.setattr(claude_choice, "launch_chooser", model_choice)
+    return model_choice
 
 
 @pytest.fixture(autouse=True)
@@ -244,7 +243,7 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     # 中継の会話に渡された運用上限（relay.context_limit の起動時の指定）も読まず、既定の値で確かめる
     monkeypatch.delenv("NDF_CONTEXT_LIMIT", raising=False)
     monkeypatch.delenv("NDF_RELAY_NAME", raising=False)  # 中継の会話から流しても、その会話の名前を引き継がない
-    # 起動の値を選ぶ処理の月の掃除（#2944）が、テストを流す人の使用量ログの保存先の実験の記録を消さない
+    # テストを流す人の使用量ログの保存先を読み書きしない
     monkeypatch.delenv("NDF_USAGE_DIR", raising=False)
     monkeypatch.delenv(OK_TOOLS_OUT_ENV, raising=False)
     # フロントの会話から流しても、人との窓口をフロント（screen）と読まない（窓口はテストが決める。#6518）
