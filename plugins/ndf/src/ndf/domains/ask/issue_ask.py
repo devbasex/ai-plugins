@@ -13,7 +13,7 @@ import unicodedata
 from collections.abc import Mapping
 from typing import Any, Optional
 
-from ndf.domains.ask.summary import BACKGROUND, HAPPENS_NEXT, MATERIALS, TARGET
+from ndf.domains.ask.summary import BACKGROUND, BLOCKED, HAPPENS_NEXT, MATERIALS, SUBJECT, TARGET
 
 SOURCE = "ndf-supervisor:issue-approval"
 APPROVE, REJECT = "承認する", "却下する"
@@ -29,7 +29,7 @@ COMMENTS, ROWS = "issue_comments", "comment_rows"
 # 守りのファイルの変更の質問が、上の項目の代わりに持つ項目（`ask.schema.json` の `issue_guard`）
 GUARD = "issue_guard"
 # オーガナイザーが直せる項目。分かったこと・対象は、下の `forward_refusal` が中身も見る。ほかの項目は、同じ値でだけ受ける
-_MAY_CHANGE = frozenset((BACKGROUND, HAPPENS_NEXT, MATERIALS, TARGET, "blocked", "changes_if", "findings"))
+_MAY_CHANGE = frozenset((*SUBJECT, BACKGROUND, HAPPENS_NEXT, MATERIALS, TARGET, BLOCKED, "changes_if", "findings"))
 _NUMBERS = re.compile(r"\d+番?(?:(?:\s*[,、・と]\s*|\s+)\d+番?)*", re.ASCII)
 
 

@@ -15,7 +15,7 @@ from typing import Any, NamedTuple
 from ndf.contracts import limits
 from ndf.domains.ask import approval_proof, beginner_exit, brief, files, materials, other_target, shape, verify, window_kind
 from ndf.domains.ask.evidence import MAX_CHARS
-from ndf.domains.ask.summary import BACKGROUND, HAPPENS_NEXT, MATERIALS, TARGET, is_approval
+from ndf.domains.ask.summary import BACKGROUND, BLOCKED, HAPPENS_NEXT, MATERIALS, SUBJECT, TARGET, is_approval, is_headed
 
 LIMIT = "ask.shown"
 UNLISTED, OVERFLOW = "unlisted", "overflow"  # 誤りの種類
@@ -140,7 +140,7 @@ def _unlisted(given: Mapping[str, Any], cwd: Path) -> list[dict[str, str]]:
 
 def _approval_texts(given: Mapping[str, Any]) -> Iterator[tuple[str, str]]:
     """何を承認するかを書く文と、その項目の場所。"""
-    names = ("question", BACKGROUND, HAPPENS_NEXT, "blocked")
+    names = ("question", *(SUBJECT if is_headed(given) else (BACKGROUND, BLOCKED)), HAPPENS_NEXT)
     yield from ((name, given[name]) for name in names if name in given)
     yield from ((f"findings/{i}", text) for i, text in enumerate(given["findings"]))
     yield from ((f"options/{i}/changes", option["changes"]) for i, option in enumerate(given["options"]))

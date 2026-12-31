@@ -366,6 +366,46 @@
         }
       }
     },
+    "brief": {
+      "description": "依頼の 6 見出しの形の中身: 頼んでいること・対象の 2 行と 6 つの見出し。見せる順に並び、いつも 8 件。`ndf ask` の結果と承認の行が持ち、保存はしない",
+      "type": "array",
+      "minItems": 8,
+      "maxItems": 8,
+      "items": {
+        "type": "object",
+        "required": [
+          "key",
+          "name",
+          "text"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "key": {
+            "enum": [
+              "asks_for",
+              "target",
+              "premise",
+              "problem",
+              "to_decide",
+              "advice",
+              "effects",
+              "facts"
+            ],
+            "description": "項目を見分ける名前"
+          },
+          "name": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "見出し"
+          },
+          "text": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "中身。切らない。実物を読めなかった項目は、読めなかったと書く"
+          }
+        }
+      }
+    },
     "input": {
       "type": "object",
       "description": "ndf ask open と ndf ask forward に渡す質問。forward では asks_for と target を省くと、受け付けの質問のものを使う",
@@ -374,10 +414,8 @@
         "source",
         "asks_for",
         "target",
-        "background",
         "happens_next",
         "question",
-        "blocked",
         "findings",
         "options",
         "recommendation"
@@ -470,6 +508,21 @@
           "$ref": "#/$defs/material",
           "description": "承認か選択の対象。kind（github・inline・url）・place・title を持つ 1 件で書く。例: {\"kind\": \"github\", \"place\": \"docs/plan.md\", \"title\": \"移行の計画\"}"
         },
+        "premise": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何の話か。初めて読む人が、ほかを読まずに分かる説明を書く。内部の言葉は言い換えるか説明する"
+        },
+        "problem": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "今、何が困っているか。放っておくとどうなるかも書く"
+        },
+        "to_decide": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "この回答で何を決め、何ができるようになるか"
+        },
         "background": {
           "type": "string",
           "pattern": "\\S",
@@ -487,6 +540,57 @@
             "$ref": "#/$defs/material"
           },
           "description": "読む資料の並び。任意。開けるかを出す前に確かめ、確かめられない URL はそう書いて見せる"
+        }
+      },
+      "if": {
+        "anyOf": [
+          {
+            "required": [
+              "premise"
+            ]
+          },
+          {
+            "required": [
+              "problem"
+            ]
+          },
+          {
+            "required": [
+              "to_decide"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "required": [
+          "premise",
+          "problem",
+          "to_decide"
+        ],
+        "properties": {
+          "premise": {
+            "description": "何の話か。初めて読む人が、ほかを読まずに分かる説明を書く。内部の言葉は言い換えるか説明する"
+          },
+          "problem": {
+            "description": "今、何が困っているか。放っておくとどうなるかも書く"
+          },
+          "to_decide": {
+            "description": "この回答で何を決め、何ができるようになるか"
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "background",
+          "blocked"
+        ],
+        "properties": {
+          "background": {
+            "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く。質問の先頭に見せる"
+          },
+          "blocked": {
+            "description": "決めないと何が止まっているか"
+          }
         }
       }
     },
@@ -589,6 +693,10 @@
         "recommendation"
       ],
       "properties": {
+        "brief": {
+          "$ref": "#/$defs/brief",
+          "description": "3 つの欄（premise・problem・to_decide）を持つときの、見せる順の見出しと中身。出すときに組む。前の形には無い"
+        },
         "source": {
           "type": "string",
           "pattern": "^(ndf-ask:(redline:[A-Z][0-9]+|[a-z][a-z0-9-]*)|ndf-supervisor:issue-approval)$",
@@ -673,6 +781,21 @@
           "$ref": "#/$defs/kept_material",
           "description": "承認か選択の対象"
         },
+        "premise": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何の話か。初めて読む人が、ほかを読まずに分かる説明を書く。内部の言葉は言い換えるか説明する"
+        },
+        "problem": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "今、何が困っているか。放っておくとどうなるかも書く"
+        },
+        "to_decide": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "この回答で何を決め、何ができるようになるか"
+        },
         "background": {
           "type": "string",
           "pattern": "\\S",
@@ -709,7 +832,6 @@
         "id",
         "source",
         "question",
-        "blocked",
         "findings",
         "evidence",
         "options",
@@ -723,6 +845,10 @@
         "delivered_at"
       ],
       "properties": {
+        "brief": {
+          "$ref": "#/$defs/brief",
+          "description": "3 つの欄（premise・problem・to_decide）を持つときの、見せる順の見出しと中身。出すときに組む。前の形には無い"
+        },
         "setting": {
           "$ref": "#/$defs/setting_choice"
         },
@@ -823,6 +949,21 @@
         "target": {
           "$ref": "#/$defs/kept_material",
           "description": "承認か選択の対象"
+        },
+        "premise": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何の話か。初めて読む人が、ほかを読まずに分かる説明を書く。内部の言葉は言い換えるか説明する"
+        },
+        "problem": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "今、何が困っているか。放っておくとどうなるかも書く"
+        },
+        "to_decide": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "この回答で何を決め、何ができるようになるか"
         },
         "background": {
           "type": "string",
@@ -1221,7 +1362,21 @@
             }
           }
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "blocked"
+          ]
+        },
+        {
+          "required": [
+            "premise",
+            "problem",
+            "to_decide"
+          ]
+        }
+      ]
     },
     "step": {
       "type": "object",
@@ -1344,8 +1499,6 @@
         "kind",
         "title",
         "target",
-        "background",
-        "purpose",
         "why_you",
         "cost",
         "preparation",
@@ -1398,6 +1551,21 @@
           "pattern": "\\S",
           "description": "戻し方（途中でやめるときと、終わった後に元へ戻す方法。無ければ「不要」）"
         },
+        "premise": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何の話か。初めて読む人が、ほかを読まずに分かる説明を書く。内部の言葉は言い換えるか説明する"
+        },
+        "problem": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "今、何が困っているか。放っておくとどうなるかも書く"
+        },
+        "to_decide": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "この回答で何を決め、何ができるようになるか"
+        },
         "background": {
           "type": "string",
           "pattern": "\\S",
@@ -1431,6 +1599,57 @@
           },
           "description": "運用の Issue（ラベル ndf: operation）の作業を頼むとき: このリクエストで済む、本文の `## 手順` の番号（1 から）。回答が「期待どおり」なら、その手順に済みと結果を付ける。「期待と違う」でも不具合を起票しない。同じ Issue のリクエストが回答を待っている間は、もう 1 件を出せない（#7175）"
         }
+      },
+      "if": {
+        "anyOf": [
+          {
+            "required": [
+              "premise"
+            ]
+          },
+          {
+            "required": [
+              "problem"
+            ]
+          },
+          {
+            "required": [
+              "to_decide"
+            ]
+          }
+        ]
+      },
+      "then": {
+        "required": [
+          "premise",
+          "problem",
+          "to_decide"
+        ],
+        "properties": {
+          "premise": {
+            "description": "何の話か。初めて読む人が、ほかを読まずに分かる説明を書く。内部の言葉は言い換えるか説明する"
+          },
+          "problem": {
+            "description": "今、何が困っているか。放っておくとどうなるかも書く"
+          },
+          "to_decide": {
+            "description": "この回答で何を決め、何ができるようになるか"
+          }
+        }
+      },
+      "else": {
+        "required": [
+          "background",
+          "purpose"
+        ],
+        "properties": {
+          "background": {
+            "description": "何の話か。初めて読む人向けに、用語の説明も含めて書く。質問の先頭に見せる"
+          },
+          "purpose": {
+            "description": "目的。済むと何が進むか（1〜2 文）"
+          }
+        }
       }
     },
     "request": {
@@ -1440,7 +1659,6 @@
       "required": [
         "title",
         "target",
-        "purpose",
         "why_you",
         "cost",
         "preparation",
@@ -1489,6 +1707,21 @@
           "pattern": "\\S",
           "description": "戻し方（途中でやめるときと、終わった後に元へ戻す方法。無ければ「不要」）"
         },
+        "premise": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "何の話か。初めて読む人が、ほかを読まずに分かる説明を書く。内部の言葉は言い換えるか説明する"
+        },
+        "problem": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "今、何が困っているか。放っておくとどうなるかも書く"
+        },
+        "to_decide": {
+          "type": "string",
+          "pattern": "\\S",
+          "description": "この回答で何を決め、何ができるようになるか"
+        },
         "background": {
           "type": "string",
           "pattern": "\\S",
@@ -1522,7 +1755,21 @@
           },
           "description": "運用の Issue（ラベル ndf: operation）の作業を頼むとき: このリクエストで済む、本文の `## 手順` の番号（1 から）。回答が「期待どおり」なら、その手順に済みと結果を付ける。「期待と違う」でも不具合を起票しない。同じ Issue のリクエストが回答を待っている間は、もう 1 件を出せない（#7175）"
         }
-      }
+      },
+      "anyOf": [
+        {
+          "required": [
+            "purpose"
+          ]
+        },
+        {
+          "required": [
+            "premise",
+            "problem",
+            "to_decide"
+          ]
+        }
+      ]
     },
     "verification": {
       "type": "object",
@@ -1546,6 +1793,10 @@
         "issue"
       ],
       "properties": {
+        "brief": {
+          "$ref": "#/$defs/brief",
+          "description": "3 つの欄（premise・problem・to_decide）を持つときの、見せる順の見出しと中身。出すときに組む。前の形には無い"
+        },
         "version": {
           "const": 1,
           "description": "この形のバージョン"

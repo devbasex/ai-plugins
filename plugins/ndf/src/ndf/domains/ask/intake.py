@@ -26,7 +26,7 @@ from ndf.contracts import limits
 from ndf.domains.ask import approval_proof, beginner_exit, files, issue_ask, kids, shape, store, window_kind
 from ndf.domains.ask.beginner_stage import MOST_OPTIONS
 from ndf.domains.ask.files import HELD, in_intake
-from ndf.domains.ask.summary import ASKS_FOR, MATERIALS, TARGET
+from ndf.domains.ask.summary import ASKS_FOR, MATERIALS, REPLACED, TARGET, is_headed
 
 LIMIT = "ask.intake"
 # オーガナイザーが回答したときの回答した人
@@ -113,10 +113,12 @@ def organizer_refusal(question: Mapping[str, Any], env: Mapping[str, str]) -> Op
 
 
 def with_kept(question: Mapping[str, Any], reshaped: Any) -> Any:
-    """受け付けの質問 `question` に、直した項目 `reshaped` を重ねた、人へ出る中身。`reshaped` の形が違えばそのまま返す。"""
+    """受け付けの質問 `question` に、直した項目 `reshaped` を重ねた、人へ出る中身。`reshaped` の形が違えばそのまま返す。
+    `reshaped` が依頼の 6 見出しの形なら、置き換えた前の形の欄は人へ見せないので重ねない。"""
     if not isinstance(reshaped, Mapping):
         return reshaped
-    return {k: question[k] for k in reshaped_fields() if k in question} | dict(reshaped)
+    hidden = REPLACED if is_headed(reshaped) else frozenset()
+    return {k: question[k] for k in reshaped_fields() if k in question and k not in hidden} | dict(reshaped)
 
 
 def completed(question: Mapping[str, Any], reshaped: Any) -> Any:
