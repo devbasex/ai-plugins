@@ -40,12 +40,14 @@ JUDGE, RUN, RELEASE, USAGE, DOC_PATROL, STOPPING_BUG = "judge", "run", "release"
 REFEREE, HEALTH = "referee", "health"
 # 人だけが回答する承認の資料を書かせた 1 回（`ask_draft`。#7658）
 ASK_DRAFT = "ask_draft"
+# 人へのリクエストが初めて読む人に通じるかを AI に読ませた 1 回（`first_read_call`。#7825）
+ASK_FIRST_READ = "ask_first_read"
 # 計画に入れる前に、ほかの人が書いた Issue を AI に確かめさせた 1 回（`admission_world`。#7597）
 ISSUE_CHECK = "issue_check"
 # 依存の巡回が、新しいバージョンへ上げるかを AI に判断させた 1 回の確認（`dependency_patrol`。#7778）
 DEPENDENCY = "dependency"
 # 起動の行が無く、終わりの行で回数を数える処理
-END_ONLY = (JUDGE, REFEREE, USAGE, DOC_PATROL, HEALTH, STOPPING_BUG, ASK_DRAFT, ISSUE_CHECK, DEPENDENCY)
+END_ONLY = (JUDGE, REFEREE, USAGE, DOC_PATROL, HEALTH, STOPPING_BUG, ASK_DRAFT, ASK_FIRST_READ, ISSUE_CHECK, DEPENDENCY)
 LAUNCH, END = "launch", "end"
 # 周の間に読んだ終わりを、履歴へ書くまで置くリポジトリの項目（計画の記録には残さない）
 ENDED = "history_ended"

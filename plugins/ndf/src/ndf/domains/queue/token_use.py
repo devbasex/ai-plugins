@@ -38,6 +38,8 @@ NAMES = {
     history.HEALTH: "健全さの見張り",
     history.DEPENDENCY: "依存の巡回",
 }
+# 使った先 → 人が読む名前（使った記録があるときだけ並べる先）
+_NAMES_IF_USED = {history.ASK_FIRST_READ: "初見の確かめ"}
 # 計画の履歴の処理の種類のうち、使った先と名前の違うもの
 _KINDS = {verify_run.TOOL: VERIFY, history.USAGE: VERIFY, history.DOC_PATROL: DOCS, history.ASK_DRAFT: token_talks.BUTLER}
 # 本筋の工程: コードかテストか文書を書く AI と、工程に分けて残していない分
@@ -82,7 +84,8 @@ def is_main(source: str) -> bool:
 
 
 def source_name(source: str) -> str:
-    return NAMES[source] if source in NAMES else f"ndf run の工程 {source.removeprefix(RUN_HEAD)}"
+    names = {**NAMES, **_NAMES_IF_USED}
+    return names[source] if source in names else f"ndf run の工程 {source.removeprefix(RUN_HEAD)}"
 
 
 def talk_folder(main: Path) -> Path:

@@ -1,0 +1,7 @@
+{
+  "term": "初見の AI",
+  "context": "ndf-workflow",
+  "meaning": "会話の経緯も道具も渡されず、人へのリクエストの文だけを読む AI。初めて読む人の代わりに、文から分かったことと、説明が無く分からない言葉を回答する。Issue の文が安全かを見る「確かめの AI」とは別である",
+  "source": "plugins/ndf/src/ndf/domains/ask/first_read.py",
+  "code": "first_read"
+}

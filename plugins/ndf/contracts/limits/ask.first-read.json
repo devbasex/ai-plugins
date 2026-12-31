@@ -1,0 +1,11 @@
+{
+  "summary": "人へのリクエストが初めて読む人に通じるかを、小型の AI に読ませる確かめ（#7825）。model は読ませるモデル、per_call は AI の 1 回の呼び出しを待つ上限の秒（実測は 11〜19 秒）、attempts は続けて断る回数の上限（次は AI を呼ばずに出す）、seconds は最後に断ってから回数を覚えておく秒。attempts は仮の値で、断られた回数を見て決め直す",
+  "model": "haiku",
+  "per_call": 60,
+  "attempts": 2,
+  "seconds": 3600,
+  "read_by": [
+    "ndf.domains.ask.first_read",
+    "ndf.domains.queue.first_read_call"
+  ]
+}

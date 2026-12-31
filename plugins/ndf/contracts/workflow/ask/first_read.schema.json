@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/ask/first_read.schema.json",
+  "title": "初見の AI の回答",
+  "description": "道具も会話の経緯も持たない AI が、人へのリクエストの文だけを読んで返す読み取り（#7825）。リクエストを断るかは、この回答からスクリプトが決める",
+  "$defs": {
+    "reading": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["answer", "understood", "missing"],
+      "properties": {
+        "answer": {"type": "string", "description": "自分の言葉の回答"},
+        "understood": {"type": "boolean", "description": "文に書いてあることで回答できたか"},
+        "missing": {"type": "string", "description": "回答できないとき、何を書き足せば回答できるか。回答できたら空"}
+      }
+    }
+  },
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["topic", "problem", "to_decide", "effects", "unexplained"],
+  "properties": {
+    "topic": {"$ref": "#/$defs/reading", "description": "何の話か"},
+    "problem": {"$ref": "#/$defs/reading", "description": "今、何が困っているか"},
+    "to_decide": {"$ref": "#/$defs/reading", "description": "何を決めるのか"},
+    "effects": {"$ref": "#/$defs/reading", "description": "選ぶと何が変わるか"},
+    "unexplained": {
+      "type": "array",
+      "description": "専門の言葉・仲間うちの呼び名・略語と、その読み方",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["word", "reading"],
+        "properties": {
+          "word": {"type": "string", "minLength": 1, "description": "文にあるとおりの言葉"},
+          "reading": {"type": "string", "enum": ["説明がある", "ふつうの言葉の組み合わせで分かる", "説明が無く分からない"]}
+        }
+      }
+    }
+  }
+}

@@ -317,14 +317,14 @@ def _require_answer(reply: claude.ClaudeReply, schema_name: str, spent: Spend, u
 
 
 def call_without_tools(
-    system: str, prompt: str, seconds: float, schema_name: str, account: Optional[str] = None
+    system: str, prompt: str, seconds: float, schema_name: str, account: Optional[str] = None, model: Optional[str] = None
 ) -> tuple[dict[str, Any], Spend, Optional[str]]:
     """信用できない文を読ませる AI を 1 回呼び、回答・使用量・起動したアカウントを返す（#7643）。
 
     Tool・設定・MCP・Skill・プロジェクトの指示を渡さず、空の一時ディレクトリで起動し、会話を残さない。環境変数は AI の認証と起動に
-    必要な名前だけを渡す。文に騙されても、できるのは決まった形の回答を返すことだけである。"""
+    必要な名前だけを渡す。文に騙されても、できるのは決まった形の回答を返すことだけである。`model` を省けば `claude` の既定のモデルで呼ぶ。"""
     schema = dict(contracts.load_schema(schema_name))
-    call = claude.ClaudeCall(system=system, permission=claude.Permission.JUDGE, json_schema=schema)
+    call = claude.ClaudeCall(system=system, permission=claude.Permission.JUDGE, json_schema=schema, model=model)
     with tempfile.TemporaryDirectory(prefix="ndf-check-") as empty:
         got = _call_usable(call, prompt, Path(empty), seconds, Launch(account, "", is_bare=True))
     _require_answer(got.reply, schema_name, got.spent, got.account)
