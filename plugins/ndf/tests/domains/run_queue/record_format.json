@@ -67,6 +67,7 @@
     "計画のリポジトリ/blocked": "list",
     "計画のリポジトリ/ci_time": "NoneType",
     "計画のリポジトリ/ci_waiting": "list",
+    "計画のリポジトリ/comparisons": "dict",
     "計画のリポジトリ/continues": "list",
     "計画のリポジトリ/cut": "list",
     "計画のリポジトリ/debts": "list",

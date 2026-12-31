@@ -276,6 +276,13 @@ def compare_summary(folder: Path, main: Path) -> Optional[dict[str, Any]]:
     return judge_compare_decide.compare_metrics(rows, grades, _compare_target(main))
 
 
+def count_more(main: str, kept: Optional[Mapping[str, Any]]) -> dict[str, Any]:
+    """リポジトリ `main` の比べた数。前に数えた値 `kept` の読んだ位置 `offset` から後の記録だけを読んで足す（#7865）。"""
+    path = queue_window.folder_of(identity.load().state_dir) / FOLDER / ROWS
+    rows, offset = private_rows.rows_from(path, 0 if kept is None else kept["offset"])
+    return {**judge_compare_decide.add_counts(kept, [r for r in rows if r["repo"] == main]), "offset": offset}
+
+
 def export_blind(folder: Path, main: Path) -> dict[str, Any]:
     """決めた中身が形の間で違う判断の、材料と回答を、形の名前を記号に替えて書き出す。記号と形の対応は `labels.jsonl` だけに残す。
 

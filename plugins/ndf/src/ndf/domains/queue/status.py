@@ -50,6 +50,7 @@ from ndf.domains.queue import (
     admission_rows,
     arrival,
     authors,
+    comparisons,
     concurrency,
     connections,
     debt_first,
@@ -881,6 +882,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "wishes": state["wishes"],
         "judgments": state["judgments"],
         "talks": talks.judge_rows(state["repos"].values()),  # 判断の会話の対応（#6564・#6565）
+        comparisons.KEY: [row for main, entry in entries.items() for row in comparisons.comparison_rows(main, entry, env)],  # #7865
         "usage": usage,
         NEWER_VERSION: state.get(NEWER_VERSION),
         "window": _window(folder),

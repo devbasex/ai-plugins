@@ -90,7 +90,8 @@ class Fake:
         self.unstoppable: set[int] = set()  # 止める求めを書いても止まりを確かめられない Issue
         self.frozen: set[int] = set()  # 止めると工程の境目に来ずにプロセスごと終わる（記録が lost と読める）Issue（#6424）
         self.found_outside = lambda main, numbers: {}  # ワーカーが見つけた範囲外の Issue（`test_queue_out_of_scope`。#7568）
-        self.ab_stops, self.filter_fault = (lambda main: []), (lambda main: None)  # A/B テスト（#6567）と抽出条件（#7178）
+        self.run_rows, self.filter_fault = (lambda main: []), (lambda main: None)  # A/B テスト（#6567）と抽出条件（#7178）
+        self.judge_counts = lambda main, kept: {}  # 判断の比べ方で比べた数（#7865）
         self.main_behind: Optional[dict[str, Any]] = None  # 早送りを見送ったメインディレクトリの遅れ（#7394）
         self.moved: Optional[str] = None  # 承認の材料より進んだ PR の先頭（#6590）
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う

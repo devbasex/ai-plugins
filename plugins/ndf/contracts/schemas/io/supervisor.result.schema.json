@@ -86,6 +86,35 @@
         "verify_waiting": {"type": "integer", "description": "--status: 待つステップで止めている ndf verify の数（running に数えない）"},
         "verify_slots": {"type": "integer", "description": "--status: 廃止の予定。確かめのスロット（verify.slots）はやめたので、いつも 0。状態の形のバージョン 1 を保つために残す"},
         "intake": {"type": "integer", "description": "--status: オーガナイザーの受け付けで、捌くのを待つ質問の数（フロントに出ていない。ndf ask list --intake で読む。#6518）"},
+        "comparisons": {
+          "type": "array",
+          "description": "--status: 動いている A/B テストの状況を 1 件ずつ（設定が compare か ab で、目標に届いていない間だけ。無ければ空。計画の周が数えた値で、形ごとの成績の差は載せない。#7865）",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["target", "repo", "goal", "done", "arms"],
+            "properties": {
+              "target": {"type": "string", "enum": ["judge", "run"], "description": "judge は計画の判断（設定 queue.judge_talk の compare）、run は ndf run の AI（設定 run.talk の ab）"},
+              "repo": {"type": "string", "description": "リポジトリのメインディレクトリ（repos の repo と同じ）"},
+              "goal": {"type": ["integer", "null"], "description": "比べる数（judge は設定 queue.judge_compare_count）。目標を持たない run は null"},
+              "done": {"type": "integer", "description": "比べた数。judge はすべての形の記録がそろった判断、run は群を割り当てた Issue（流している途中を含む）の数"},
+              "arms": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["arm", "count", "failed", "stopped"],
+                  "properties": {
+                    "arm": {"type": "string", "description": "比べる形"},
+                    "count": {"type": "integer", "description": "その形で比べた判断か Issue の数"},
+                    "failed": {"type": "integer", "description": "count のうち、judge は AI の呼び出しが失敗した判断、run は止まったままの Issue の数"},
+                    "stopped": {"type": "boolean", "description": "途中でやめた群か（judge は途中でやめないので、いつも偽）"}
+                  }
+                }
+              }
+            }
+          }
+        },
         "acceptance_tests": {
           "type": "array",
           "description": "--status: 受け入れテスト（作りが済んだ Issue と確認の Issue に残る human: の行）を 1 件ずつ。「期待と違う」で起票した不具合が開いている行と、行の ID を付けた検証リクエストが回答を待っている行は入らない（#7246・#7247）",
