@@ -13,6 +13,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
+# 会話の子が起動した・続きから始まったときの hook のイベント
+SESSION_START = "SessionStart"
+
 # このファイルから 4 つ上がプラグインの根（src/ndf/domains/hooks/tables.py）
 PLUGIN_ROOT = Path(__file__).resolve().parents[4]
 CONTRACTS = PLUGIN_ROOT / "contracts"

@@ -12,6 +12,7 @@ import signal
 
 import pytest
 from ndf.domains.relay import again, wrapper_again
+from ndf.domains.relay.tmux import Tmux
 from relay_tmux_world import RelayWorld, wait_for
 
 pytestmark = pytest.mark.skipif(shutil.which("tmux") is None, reason="tmux が無い")
@@ -62,3 +63,14 @@ def test_next_block_switches_to_a_new_conversation(world):
     assert second["session_id"] != first["session_id"]
     assert world.sections("t1", 2) == [(first["session_id"], False), (second["session_id"], False)]
     wait_for(lambda: NEXT in world.prompts(second))
+
+
+def test_issue_7810_text_and_keys_reach_the_named_session_and_its_screen_is_readable(tmp_path):
+    seat = Tmux(os.environ, 30.0, socket=f"ndf-7810-{os.getpid()}")
+    try:
+        assert seat.start("t1", tmp_path, ["cat"], os.environ).ok
+        for done in (seat.send("t1", HELLO), seat.press("t1", "Escape"), seat.screen("t1")):
+            assert done.ok, done.detail
+        assert not seat.send("t", HELLO).ok  # 名前は前方一致で当てない
+    finally:
+        seat._run(["kill-server"])

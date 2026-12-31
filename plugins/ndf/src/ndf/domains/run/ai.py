@@ -100,6 +100,10 @@ class TimedOut(Failed):
     """AI の 1 回の呼び出しが、上限の秒を超えた（`ndf verify` が次の回の組み方を決める。#7188）。"""
 
 
+class Unreceived(Failed):
+    """セクレタリーに指示を渡せないまま失敗した（判断の比べ方は、比べた判断に数えない。#7810）。"""
+
+
 class Launch(NamedTuple):
     """AI の起動の選び方。`account` は明示したアカウントの名前（None なら登録簿から選ぶ）、`tools` は読み込む Tool、`readable` は閉じ込める作業場所、`env` は AI の環境へ重ねる値。
 
@@ -249,7 +253,8 @@ def call_secretary(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: flo
     try:
         asked = secretary.Secretary(seat, places.main_dir(cwd), launch.talk).ask(call, prompt, cwd, seconds, launch.schema)
     except secretary.Unanswered as exc:
-        raise Failed(exc.reason, transient=exc.transient) from exc
+        kind = Failed if exc.received else Unreceived
+        raise kind(exc.reason, transient=exc.transient) from exc
     if asked.answer is None:
         fresh = call_fresh(call, prompt, cwd, seconds, launch)
         return fresh._replace(form=talk_form_decide.FRESH, fallback=asked.fallback)

@@ -47,7 +47,7 @@ from ndf.domains.queue import account_usage, judge_compare_decide, judge_materia
 from ndf.domains.queue.judge_compare_decide import FORMS, OTHERS, RULES
 from ndf.domains.relay import queue_window
 from ndf.domains.run import secretary, talk_form_decide, talks
-from ndf.domains.run.ai import Called, Failed, Talked
+from ndf.domains.run.ai import Called, Failed, Talked, Unreceived
 from ndf.domains.run.outside import Outside
 from ndf.domains.run.spend import USD, Spend, new_read
 from ndf.domains.run.talk_form_decide import FRESH, RESUME, SECRETARY
@@ -189,6 +189,7 @@ def _keep_call(main: Path, judgment: str, arm: str, seconds: float, got: Called 
         USD: round(spent.usd, 4),
         # 回答の一部が理由に入ることがあるので、消さない記録には理由の頭だけを残す
         "error": None if failed is None else f"{type(failed).__name__}: {str(failed).split(':')[0]}",
+        judge_compare_decide.UNRECEIVED: isinstance(got, Unreceived),
         **_talk_fields(main, arm, talk),
     }
     _keep_row(store / ROWS, row)
@@ -214,7 +215,9 @@ def solve_others(main: Path, judgment: str) -> dict[str, Any]:
             prior = _last_talk(_repo_rows(store, str(main)))
             repo = Git(main).remote_repo()
             _solve_all(main, judgment, lambda arm: _solve(main, repo, told["account"], arm, told["prompt"], prior))
-            found = {*judge_compare_decide.compared(_repo_rows(store, str(main))), judgment}  # fresh の記録がまだでも、この判断を数える
+            rows = _repo_rows(store, str(main))
+            # fresh の記録がまだでも、この判断を数える
+            found = {*judge_compare_decide.compared(rows), judgment} - judge_compare_decide.unreceived(rows)
             if len(found) >= _compare_target(main):  # 次からは比べないので、常駐の会話を残さない
                 secretary.close_talk(places.resolve("ndf-run", main), main, talk_form_decide.judge_key(repo))
     except Timeout:

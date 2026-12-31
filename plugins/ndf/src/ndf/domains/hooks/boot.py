@@ -40,7 +40,7 @@ def run_boot(argv: List[str], stdin: Optional[TextIO] = None, stdout: Optional[T
             record["error"] = "input_shape" if payload is None else "unknown_event"
             return 0
         record["tool"] = payload.get("tool_name")
-        if event == "SessionStart":
+        if event == tables.SESSION_START:
             out.write(_session_start(runtime, event))
     except Exception as exc:  # noqa: BLE001 利用者の入力: 環境が無いエントリポイントのどの失敗も通す（IH4）
         record["error"] = type(exc).__name__
