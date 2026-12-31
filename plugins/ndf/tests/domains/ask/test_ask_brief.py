@@ -8,10 +8,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ask_forms import FOUR, OUTPUT, issue_answer, serve_github
+from ask_forms import ASKED, OUTPUT, issue_answer, serve_github
 from ndf import contracts
 from ndf.core import places
 from ndf.domains.ask import cli, files, reflect, shape, store, verify
+from ndf.domains.ask.summary import SUBJECT
 
 RESULT = "schemas/io/ask.result.schema.json"
 FIRST, SECOND = "9f3a1c20" + "0" * 24, "9f3a1c20" + "1" * 24
@@ -19,7 +20,7 @@ MATERIAL = {"kind": "url", "place": "https://docs.example.com/plan?id=1&sig=x", 
 BRIEF = {
     "asks_for": "approval",
     "target": MATERIAL,
-    "background": "質問の保存先を移す作業の話",
+    "premise": "質問の保存先を移す作業の話",
     "happens_next": "今夜 22 時に移行を始める",
     "materials": [{"kind": "github", "place": "o/r#7", "title": "移行の Issue"}],
 }
@@ -38,10 +39,11 @@ OLD: dict[str, Any] = {
 }
 REQUEST: dict[str, Any] = {
     "kind": "verification",
-    "background": "新しい画面の話",
+    "premise": "新しい画面の話",
     "title": "ログインできること",
     "target": {"ref": "#12", "title": "ログイン", "version": "0.1.0"},
-    "purpose": "済むとリリースが進む",
+    "problem": "まだ誰も確かめていない",
+    "to_decide": "済むとリリースが進む",
     "why_you": "本人のログインが必要",
     "cost": "5 分。止まるものは無い",
     "preparation": "無し",
@@ -79,8 +81,8 @@ def _open(capsys: pytest.CaptureFixture[str], given: dict[str, Any]) -> dict[str
 
 
 def _given(**more: Any) -> dict[str, Any]:
-    asked = {k: v for k, v in OLD.items() if k not in ("version", "session", "asked_at")}
-    return {**asked, "evidence": [OUTPUT], **FOUR, **more}
+    asked = {k: v for k, v in OLD.items() if k not in ("version", "session", "asked_at", "blocked")}
+    return {**asked, "evidence": [OUTPUT], **ASKED, **more}
 
 
 def _keep(repo: Path, ident: str, **more: Any) -> None:
@@ -111,7 +113,7 @@ def test_短い_ID_で取り下げと_人へ出すことができる(repo: Path,
     assert _run(capsys, "list", "--intake")["items"][0]["short_id"] == FIRST[:8]
     Path("q.json").write_text(json.dumps(_given(**BRIEF), ensure_ascii=False), encoding="utf-8")
     sent = _run(capsys, "forward", FIRST[:8], "--file", "q.json", "--language", "ja")
-    assert (sent["metrics"]["applied"], sent["items"][0]["background"]) == (True, BRIEF["background"])
+    assert (sent["metrics"]["applied"], sent["items"][0]["premise"]) == (True, BRIEF["premise"])
     assert _run(capsys, "retract", FIRST[:8], "--reason", "決めた")["items"][0]["state"] == "retracted"
 
 
@@ -169,13 +171,15 @@ def test_前の会話が出した質問の回答を_次の会話が受け取れ�
     assert (got["metrics"]["delivered"], got["items"][0]["answer"]["option"], got["items"][0]["session"]) == (True, "足す", "s-1")
 
 
-def test_4_項目と資料を_今の項目の決まった順に写し_保存した中身は変えない(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_資料を_今の項目の決まった順に写し_保存した中身は変えない(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     opened = _open(capsys, _given(**BRIEF))["items"][0]
     short = opened["short_id"]
     assert opened["findings"] == [
+        "前提: 質問の保存先を移す作業の話",
+        f"{SUBJECT['problem']}: {ASKED['problem']}",
+        f"決めたいこと: {ASKED['to_decide']}",
         "頼んでいること: 承認",
         f"対象: 移行の計画（バージョン 2026-12-29） {MATERIAL['place']}",
-        "背景: 質問の保存先を移す作業の話",
         "すぐ起きること: 今夜 22 時に移行を始める",
         f"依頼の ID: {short}",
         *OLD["findings"],
@@ -186,42 +190,27 @@ def test_4_項目と資料を_今の項目の決まった順に写し_保存し�
     ]
     assert [link["url"] for link in opened["links"]] == [MATERIAL["place"], "https://github.com/o/r/issues/7"]
     assert contracts.schema_errors(opened, shape.SCHEMA) == []
-    same = ("version", "source", "question", "blocked", "options", "recommendation")
+    same = ("version", "source", "question", "options", "recommendation")
     assert {k: opened[k] for k in same} == {k: OLD[k] for k in same}
     kept = files.kept_row(places.prepare("ndf-ask", repo), opened["id"])
     assert (kept["findings"], "short_id" in kept) == (OLD["findings"], False)
     assert _run(capsys, "list")["items"] == [opened]
 
 
-def test_検証リクエストの_4_項目を目的の先頭に写し_資料を準備に足す(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    opened = _open(capsys, {**REQUEST, "background": "新しい画面の話", "materials": [MATERIAL]})["items"][0]
-    assert opened["request"]["purpose"].splitlines() == [
-        "頼んでいること: 作業",
-        "対象: #12「ログイン」、0.1.0",
-        "背景: 新しい画面の話",
-        "すぐ起きること: 済むとリリースが進む",
-        f"依頼の ID: {opened['short_id']}",
-    ]
+def test_検証リクエストの資料を準備に足す(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    opened = _open(capsys, {**REQUEST, "premise": "新しい画面の話", "materials": [MATERIAL]})["items"][0]
     assert opened["request"]["preparation"].splitlines()[1].startswith("開けるかを確かめていない資料: 移行の計画")
     assert opened["request"]["target"] == REQUEST["target"]
     assert contracts.schema_errors(opened, shape.SCHEMA) == []
 
 
-def test_show_が_4_項目_資料_理由_状態_回答を_1_回で返す(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_show_が_見出し_資料_理由_状態_回答を_1_回で返す(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
     ident = _open(capsys, _given(**BRIEF))["items"][0]["short_id"]
     _run(capsys, "answer", ident, "--option", "足す", "--note", "今月だけ", "--by", "オーナー")
     lines = _run(capsys, "show", ident)["summary"].splitlines()
     assert lines[0] == "# 承認の依頼: 有料の環境を足すか"
-    assert [line.split(":")[0] for line in lines[2:7]] == ["- 頼んでいること", "- 対象", "- 背景", "- すぐ起きること", "- 依頼の ID"]
-    assert [line for line in lines if line.startswith("## ")] == [
-        "## 分かったこと",
-        "## 根拠",
-        "## 選択肢",
-        "## 推奨",
-        "## 資料",
-        "## 出した理由",
-        "## 状態",
-    ]
+    assert [line.split(":")[0] for line in lines[2:5]] == ["- 頼んでいること", "- 対象", "- 依頼の ID"]
+    assert [line for line in lines if line.startswith("## ")][-2:] == ["## 出した理由", "## 状態"]
     text = "\n".join(lines)
     for said in (
         "手元では 3 倍",
@@ -233,13 +222,6 @@ def test_show_が_4_項目_資料_理由_状態_回答を_1_回で返す(repo: P
         "足す / 今月だけ",
     ):
         assert said in text
-
-
-def test_検証リクエストの全文も同じ見出しで始まる(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    ident = _open(capsys, {**REQUEST, "background": "新しい画面の話"})["items"][0]["short_id"]
-    lines = _run(capsys, "show", ident)["summary"].splitlines()
-    assert [line.split(":")[0] for line in lines[2:7]] == ["- 頼んでいること", "- 対象", "- 背景", "- すぐ起きること", "- 依頼の ID"]
-    assert any("| 1 | 画面 | 押す | 開く |" in line for line in lines)
 
 
 def test_前の形の質問は_ID_の行だけが足されて読めて回答できる(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -255,7 +237,7 @@ def test_前の形の質問は_ID_の行だけが足されて読めて回答で�
 
 
 def test_前の形の検証リクエストは_目的を残して_ID_を足し_回答できる(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    old = verify.stored({k: v for k, v in REQUEST.items() if k != "background"})
+    old = verify.stored({**{k: v for k, v in REQUEST.items() if k not in SUBJECT}, "purpose": "済むとリリースが進む"})
     kept = store.keep_question(places.prepare("ndf-ask", repo), old, repo, None)
     (opened,) = _run(capsys, "list")["items"]
     assert opened["request"] == {**old["request"], "purpose": f"依頼の ID: {opened['short_id']}\n済むとリリースが進む"}

@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ask_forms import FOUR, OUTPUT
+from ask_forms import ASKED, OUTPUT
 
 from ndf.core import places
 from ndf.domains.ask import cli as ask_cli
@@ -46,10 +46,9 @@ def asked(repo: Path, capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     given = {
         "source": setting_choice.SOURCE,
         "question": "段階をどうするか",
-        "blocked": "設定を書けない",
         "findings": ["使う人が増えた"],
         "evidence": [OUTPUT],
-        **FOUR,
+        **ASKED,
         "options": [{"label": n, "changes": f"{n}と承認の動きが決まる"} for n in ("変える", "今のまま")],
         "recommendation": {"option": "変える", "reason": "使われ方に合うため"},
         "setting": {"key": KEY, "writes": [{"option": "変える", "value": "early"}]},

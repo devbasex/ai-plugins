@@ -12,13 +12,16 @@ from ndf.adapters import github
 from ndf.domains.ask.summary import SUBJECT
 
 URL_TARGET = {"kind": "url", "place": "https://docs.example.com/plan", "title": "移行の計画", "version": "2026-12-29"}
-# 依頼の 4 項目。対象は通信しない URL にする
-FOUR: dict[str, Any] = {
-    "asks_for": "choice",
-    "target": URL_TARGET,
-    "background": "確かめの場所を選ぶ話",
-    "happens_next": "選んだとおりに作業を始める",
+_COMMON: dict[str, Any] = {"asks_for": "choice", "target": URL_TARGET, "happens_next": "選んだとおりに作業を始める"}
+# 質問に必ず書く、どのテストでも同じ項目。対象は通信しない URL にする
+ASKED: dict[str, Any] = {
+    **_COMMON,
+    "premise": "確かめの場所を選ぶ話",
+    "problem": "負荷の確かめを始められない",
+    "to_decide": "確かめの場所。決まると確かめを始められる",
 }
+# 残っている前の形の質問が、3 つの欄の代わりに持つ項目
+OLD_ASKED: dict[str, Any] = {**_COMMON, "background": "確かめの場所を選ぶ話", "blocked": "負荷の確かめを始められない"}
 # 通信も push もしない根拠
 OUTPUT = {"kind": "output", "ref": "a.py", "command": "cat a.py"}
 

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ask_forms import FOUR, OUTPUT
+from ask_forms import ASKED, OUTPUT
 
 from ndf import contracts
 from ndf.contracts import result
@@ -73,10 +73,9 @@ def _ordinary() -> dict[str, Any]:
     return {
         "source": "ndf-ask:cost",
         "question": "足すか",
-        "blocked": "続きを始められない",
         "findings": ["遅い"],
         "evidence": [OUTPUT],
-        **FOUR,
+        **ASKED,
         "options": [{"label": "足す", "changes": "増える"}, {"label": "足さない", "changes": "変わらない"}],
         "recommendation": {"option": "足す", "reason": "早い"},
     }

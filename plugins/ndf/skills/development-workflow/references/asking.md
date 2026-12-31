@@ -20,7 +20,7 @@ AI が決める例:
 
 - 設計の選択・Tool とライブラリの選択・命名・ファイルの保存先
 - テストの方針・範囲・順序、実装の順序、並列の数
-- 範囲外の課題の扱い（`out-of-scope` で起票して進む）、課題を分ける・まとめる
+- 範囲外の Issue の扱い（`out-of-scope` で起票して進む）、Issue を分ける・まとめる
 - レビューの指摘を直すか退けるか（理由を記録する）
 - 曖昧なリクエストの解釈（最も筋の通る解釈を選び、選んだ理由を記録する）
 
@@ -78,7 +78,7 @@ AI が決める例:
 
 ```bash
 ndf ask revise 9f3a1c20 --reason "用語の説明が足りないため" --language ja <<'JSON'
-{"background": "新しい検索の処理が、同時に 100 人が使っても遅くならないかを確かめる作業の話。確かめを「負荷の確かめ」と呼ぶ"}
+{"premise": "新しい検索の処理が、同時に 100 人が使っても遅くならないかを確かめる作業の話。確かめを「負荷の確かめ」と呼ぶ"}
 JSON
 ```
 
@@ -86,25 +86,37 @@ JSON
 - 並びの項目（`materials`・`findings`・`evidence`・`options`・`steps`）は、残すものも含めて直した後の全部を書く。足すだけの項目では、今あるものをそのまま書き、後ろに足す
 - `open` と同じ検査（資料が開けるか・言い方・言語）を通らなければ、直す所と書き直し方が返り、質問は変わらない
 
+質問を出すときの見出しの順と必須の欄は、次のとおりである。書き方の SSOT は Skill `decision-request` の「示すもの」、検証リクエストの欄は [verification-request.md](verification-request.md) の「欄」にある。
+
+| 見出し | 必須の欄 | 任意の欄 |
+| --- | --- | --- |
+| 頼んでいること | `asks_for` | — |
+| 対象 | `target` | — |
+| 前提 | `premise` | — |
+| 課題 | `problem` | — |
+| 決めたいこと | `to_decide` | — |
+| 推す回答と理由 | `recommendation` | `changes_if`・`reversible` |
+| 選ぶとどうなるか | `options`・`happens_next` | — |
+| 分かったこと・資料 | `findings` | `evidence`・`materials` |
+
 直せるのは、人へ出していて回答を待っている質問だけである。直せる項目は、次の表の上から見て始めに当たった行で決まる。
 
 | 質問 | 直せる | 足すだけ（消すことも替えることもできない） |
 | --- | --- | --- |
 | 取り返しのつかない操作の許し（`ndf-ask:irreversible`・`ndf-ask:redline:<番号>`・`ndf-ask:guard`）と、学ぶ問い・設定の値を選ぶ質問 | なし | なし |
-| 検証リクエスト | `title`・`background`・`why_you`・`cost`・`preparation`・`steps` の文・`rollback` | `materials` |
+| 検証リクエスト | `title`・`premise`・`problem`・`why_you`・`cost`・`preparation`・`steps` の文・`rollback` | `materials` |
 | 書かれたとおりの内容で決めてもらう Issue の承認（`ndf-supervisor:issue-approval`）。3 つの欄を持つものだけで、無いものはどこも直せない | `premise`・`problem`・`changes_if` | `findings`・`evidence`・`materials` |
-| ほかの承認の依頼（`asks_for` が `approval`）と、`ndf supervisor`・`ndf run` が組んだ質問・会話の外から出した質問 | `question`・`background`・`blocked`・`changes_if` | `findings`・`evidence`・`materials` |
-| ほかの質問 | `question`・`background`・`happens_next`・`blocked`・`findings`・`evidence`・`materials`・`recommendation`・`changes_if`・`reversible`・`options` の説明 | — |
+| ほかの承認の依頼（`asks_for` が `approval`）と、`ndf supervisor`・`ndf run` が組んだ質問・会話の外から出した質問 | `question`・`premise`・`problem`・`changes_if` | `findings`・`evidence`・`materials` |
+| ほかの質問 | `question`・`premise`・`problem`・`to_decide`・`happens_next`・`findings`・`evidence`・`materials`・`recommendation`・`changes_if`・`reversible`・`options` の説明 | — |
 
 - 題は `question`（検証リクエストでは `title`）である。題を直しても、対象と、承認を渡す Issue は変わらない。前の題は「直した経緯」に残る
-- 3 つの欄（`premise`・`problem`・`to_decide`）を持つ質問では、表の `background` と `blocked` の代わりに `premise` と `problem` を直す。`to_decide` を直せるのは「ほかの質問」だけである
-- 3 つの欄の無い質問へ 3 つの欄を足せるのは、「ほかの質問」だけである。3 つをまとめて足す
+- 3 つの欄（`premise`・`problem`・`to_decide`）を必須にする前に出した質問は、表の `premise` と `problem` の代わりに、前の形の欄の `background`（背景）と `blocked`（決めないと止まること。検証リクエストには無い）を直す。3 つの欄を足せるのは「ほかの質問」だけで、3 つをまとめて足す
 
 **表に無い所を変えるときは、`ndf ask retract <ID> --reason <理由>` で取り下げ、新しい質問を出し直す。** 人が読んだものと違う中身への回答にしないためである。次のどれかに当たる場合である。
 
 - どの質問でも: 対象（`target`）・頼んでいること（`asks_for`）・区分（`source`）・選択肢の名前か数
 - 承認の依頼と、`ndf supervisor`・`ndf run` が組んだ質問: 上に加えて、決めたいこと（`to_decide`）・すぐ起きること（`happens_next`）・選択肢の説明・戻し方（`reversible`）・推奨（`recommendation`）を変えるときと、分かったこと・根拠・資料を消すか替えるとき
-- 検証リクエスト: 対象・決めたいこと（`to_decide`）・すぐ起きること（`purpose`）・確かめる条件（`condition`）・操作の手順（`operation_steps`）・受け入れテストの ID（`acceptance_test_id`）・手順の数を変えるときと、今ある資料を消すか替えるとき
+- 検証リクエスト: 対象・決めたいこと（`to_decide`）・確かめる条件（`condition`）・操作の手順（`operation_steps`）・受け入れテストの ID（`acceptance_test_id`）・手順の数を変えるときと、今ある資料を消すか替えるとき
 - 書かれたとおりの内容で決めてもらう Issue の承認: 承認の依頼の行に加えて、質問の文（`question`）を変えるとき。3 つの欄の無いものは、どこを変えるときも
 - 取り返しのつかない操作の許し・学ぶ問い・設定の値を選ぶ質問: どこを変えるときも（資料を足すだけでも）
 

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ask_forms import FOUR, OUTPUT
+from ask_forms import ASKED, OUTPUT
 
 from ndf.core import settings as core
 from ndf.domains.ask import cli as ask_cli
@@ -83,10 +83,9 @@ class Repo:
         given = {
             "source": setting_choice.SOURCE,
             "question": "設定をどうするか",
-            "blocked": "設定を書けない",
             "findings": ["使う人が増えた"],
             "evidence": [OUTPUT],
-            **FOUR,
+            **ASKED,
             "options": [{"label": n, "changes": f"{n}と承認の動きが決まる"} for n in ("変える", "消す", "今のまま")],
             "recommendation": {"option": "変える", "reason": "使われ方に合うため"},
             "setting": {"key": key, "writes": list(writes)},
@@ -279,7 +278,7 @@ def test_a_question_whose_values_cannot_be_checked_is_not_asked(repo: Repo, chan
 def test_a_setting_question_cannot_be_revised(repo: Repo) -> None:
     ident = repo.open("project.phase", *PHASE_WRITES)["items"][0]["id"]
     path = repo.top.parent / "r.json"
-    path.write_text(json.dumps({"blocked": "別のこと"}, ensure_ascii=False), encoding="utf-8")
+    path.write_text(json.dumps({"problem": "別のこと"}, ensure_ascii=False), encoding="utf-8")
     assert repo.ask("revise", ident, "--reason", "直す", "--language", "ja", "--file", str(path))["cause"]["kind"] == "precondition"
 
 

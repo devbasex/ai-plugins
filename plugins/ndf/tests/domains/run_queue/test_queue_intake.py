@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ask_forms import FOUR, issue_answer, serve_github
+from ask_forms import ASKED, issue_answer, serve_github
 from approval_evidence import Proofs
 from ndf.core import issue_body, places
 from ndf.domains.ask import cli as ask_cli
@@ -76,10 +76,10 @@ def _reshaped(asked: dict[str, Any], **changed: Any) -> dict[str, Any]:
     return {
         "source": asked["source"],
         "question": "#123「古い画面を消す」は目的が無くなったので閉じてよいか",
-        "blocked": "承認があるまで、#123 は開いたまま棚卸しの対象に残る",
         "findings": ["棚卸しの判断: 目的が無くなった", "#123 を参照する Issue は無い"],
         "evidence": [{"kind": "output", "ref": "docs/design.md:1", "command": "cat docs/design.md"}],
-        **{k: v for k, v in FOUR.items() if k not in asked or k not in ("asks_for", "target")},
+        **{k: v for k, v in ASKED.items() if k not in asked or k not in ("asks_for", "target")},
+        "problem": "承認があるまで、#123 は開いたまま棚卸しの対象に残る",
         "options": [
             {"label": stocktake_asks.APPROVE, "changes": "次の棚卸しが #123 を閉じる。開き直せば戻せる"},
             {"label": stocktake_asks.REJECT, "changes": "#123 は開いたまま残り、次の棚卸しがまた判断する"},
@@ -127,7 +127,7 @@ def test_ndf_supervisor_が組む質問は言い方で止めず_forward_で人�
     listed = _ask(capsys, "list", "--intake")
     assert [q["id"] for q in listed["items"]] == [decided["id"]] and "notices" not in listed["metrics"]
     # オーガナイザーが直さずに出そうとすると、open と同じ検査で止まる
-    same = _reshaped(decided, question="前回の件のとおり、この案と #9 で進めるか")
+    same = _reshaped(decided, question="前回の件のとおり、この案と #9 で進めるか", to_decide=decided["to_decide"])
     same["options"] = [{"label": o["label"], "changes": o["changes"]} for o in decided["options"]]
     same["recommendation"]["option"] = decided["options"][0]["label"]
     got = _forward(capsys, decided, same)
@@ -138,8 +138,8 @@ def test_ndf_supervisor_が組む質問は言い方で止めず_forward_で人�
     assert "to_decide" in {row["name"] for row in got["items"]}  # 行の文は決めたいことにも入るので、両方を直す
     fixed = _forward(capsys, decided, {**same, "question": "「移行の計画」の案で進めるか", "to_decide": "「移行の計画」の案を採るか"})
     assert fixed["status"] == "ok" and _listed(capsys) == [decided["id"]]
-    (shown,) = fixed["items"]  # 前の形の欄で直した文は、置き換えた先の見出しに出る
-    assert (shown["premise"], shown["problem"]) == (same["background"], same["blocked"])
+    (shown,) = fixed["items"]
+    assert (shown["premise"], shown["problem"]) == (same["premise"], same["problem"])
 
 
 def test_forward_で渡さなかった項目も_受け付けの質問の文のまま検査する(

@@ -51,8 +51,8 @@ def _serve(monkeypatch: pytest.MonkeyPatch, own: str = "PUBLIC", other: str = "P
 
 def _open(capsys: pytest.CaptureFixture[str], **changed: Any) -> dict[str, Any]:
     given = {
-        "kind": "verification", "title": "一覧の画面が開くこと", "target": TARGET, "background": "一覧の画面の話",
-        "purpose": "済むと作業が進む", "why_you": "本人のログインが必要", "cost": "無し", "preparation": "無し",
+        "kind": "verification", "title": "一覧の画面が開くこと", "target": TARGET, "premise": "一覧の画面の話",
+        "problem": "まだ誰も確かめていない", "to_decide": "済むと作業が進む", "why_you": "本人のログインが必要", "cost": "無し", "preparation": "無し",
         "steps": [{"open": "画面", "do": "押す", "expect": "開く"}], "rollback": "不要", **changed,
     }  # fmt: skip
     Path("v.json").write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
@@ -88,7 +88,7 @@ def test_出した側の番号と題を_ref_に_対象を_other_に残し_対象
 def test_出した後に_手順の文を直せる(repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch) -> None:
     _serve(monkeypatch)
     ident = _open(capsys)["items"][0]["id"]
-    Path("r.json").write_text(json.dumps({"background": "直した話"}, ensure_ascii=False), encoding="utf-8")
+    Path("r.json").write_text(json.dumps({"premise": "直した話"}, ensure_ascii=False), encoding="utf-8")
     got = _run(capsys, "revise", ident, "--reason", "文を直すため", "--language", "ja", "--file", "r.json")
     assert got["status"] == "ok" and got["items"][0]["request"]["target"]["other"] == KEPT
 

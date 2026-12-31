@@ -10,8 +10,10 @@ from typing import Any
 
 import pytest
 from ask_forms import issue_answer, serve_github
+from ndf import contracts
 from ndf.domains.ask import cli as ask_cli
-from ndf.domains.ask import files, forwarding, intake, store
+from ndf.domains.ask import brief, files, forwarding, intake, store
+from ndf.domains.ask.summary import REPLACED_BY, SUBJECT
 from ndf.domains.queue import ask_draft, ask_facts, decisions, history, observe, shape, token_talks, token_use
 from ndf.domains.run import ai
 from ndf.domains.run.spend import Spend
@@ -23,7 +25,9 @@ from .test_queue_verifications import Issues
 
 FIRST, AGAIN = "decide: 要求の承認", "decide: 要求の承認: 2 回目"
 ANSWER: dict[str, Any] = {
-    "background": "移行の計画を作り始める前に、要求を確かめる話",
+    "premise": "移行の計画を作り始める前に、要求を確かめる話",
+    "problem": "要求が決まらず、移行の作業が止まっている",
+    "to_decide": "この要求で作り始めるか。承認すると、移行の計画を作れる",
     "findings": ["移行の間は、保存が 1 時間止まる", "止める時間を減らす案は、費用が 2 倍になる"],
     "options": [
         {"label": decisions.APPROVE, "changes": "この要求で作り始める"},
@@ -111,7 +115,7 @@ def test_行の文だけが書き直された同じ承認は_1_件にまとま�
     (now,) = _questions(main)
     assert now["id"] != first["id"] and now["decide"]["condition"] == AGAIN
     assert now["findings"] == first["findings"] and now["recommendation"] == first["recommendation"]
-    assert now["premise"] == first["premise"] == ANSWER["background"]
+    assert now["premise"] == first["premise"] == ANSWER["premise"]
     assert intake.shown(now)  # もう一度捌かせずに、フロントへ出る
     assert store.present_question(decisions._folder(str(main)), first["id"])["state"] == files.RETRACTED
 
@@ -130,7 +134,7 @@ def test_本文も変わった承認は_資料を付け替えずに_前の資料
     assert _draft(main, world)["status"] == "ok"
     (prompt,) = asked_ai["prompts"]
     assert "Issue の題か本文が変わった" in prompt and ANSWER["recommendation"]["reason"] in prompt
-    assert ANSWER["background"] in prompt.split("変わったもの", 1)[1]
+    assert ANSWER["premise"] in prompt.split("変わったもの", 1)[1]
 
 
 def test_設計の_PR_の先頭のコミットが変わると_本文が同じでも資料を付け替えない() -> None:
@@ -187,8 +191,9 @@ def test_資料を_1_回で書かせて人へ出し_区分と対象は質問の�
     assert got["status"] == "ok" and intake.shown(now) and len(asked_ai["prompts"]) == 1
     assert (now["source"], now["target"]["place"]) == (before["source"], before["target"]["place"])
     assert now["recommendation"] == ANSWER["recommendation"]
-    # AI の書いた背景は前提に出て、ほかの 2 つの欄は質問の文のまま
-    assert (now["premise"], now["problem"], now["to_decide"]) == (ANSWER["background"], before["problem"], before["to_decide"])
+    # 書かれた文が、それぞれの見出しの下に入る
+    texts = {row["name"]: row["text"] for row in brief.headed(now)}
+    assert {name: texts[name] for name in SUBJECT.values()} == {heading: ANSWER[key] for key, heading in SUBJECT.items()}
     assert "要求の承認である" in asked_ai["prompts"][0] and "設計の承認である" not in asked_ai["prompts"][0]
 
 
@@ -225,6 +230,33 @@ def test_検査に当たった資料は直す所を添えて_1_回だけ書き�
     assert not intake.shown(_questions(main)[0])
     asked_ai["answers"] = [ANSWER]
     assert _draft(main, world)["status"] == "ok"
+
+
+@pytest.mark.parametrize("name", SUBJECT)
+def test_3_つの欄のどれかが無いか空の資料は_人へ出さない(
+    main: Path,  # noqa: F811
+    github: None,
+    asked_ai: dict[str, Any],
+    name: str,
+) -> None:
+    world = World(_body(FIRST))
+    _cycle(world, main)
+    lacking = [{k: v for k, v in ANSWER.items() if k != name}, {**ANSWER, name: ""}, {**ANSWER, name: " "}]
+    for answer in lacking:
+        assert contracts.schema_errors(answer, ask_draft.SCHEMA) != []  # AI の呼び出しが、返す形の誤りとして断る
+        asked_ai.update(answers=[answer], prompts=[])
+        got = _draft(main, world)
+        assert got["status"] == "stopped" and f"- {name}: " in asked_ai["prompts"][1]
+    assert not intake.shown(_questions(main)[0])
+    assert contracts.schema_errors(ANSWER, ask_draft.SCHEMA) == []
+
+
+def test_AI_への指示は_3_つの欄を書かせ_前の欄を書かせない(main: Path, github: None, asked_ai: dict[str, Any]) -> None:  # noqa: F811
+    world = World(_body(FIRST))
+    _cycle(world, main)
+    _draft(main, world)
+    (prompt,) = asked_ai["prompts"]
+    assert all(f"- `{name}`: " in prompt for name in SUBJECT) and not any(f"`{old}`" in prompt for old in REPLACED_BY)
 
 
 def test_選択肢の名前を変えた資料は人へ出さない(main: Path, github: None, asked_ai: dict[str, Any]) -> None:  # noqa: F811

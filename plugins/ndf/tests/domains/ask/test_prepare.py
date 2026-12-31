@@ -9,11 +9,12 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ask_forms import FOUR, OUTPUT, URL_TARGET, issue_answer, serve_github
+from ask_forms import ASKED, HEADED_NAMES, OLD_ASKED, OUTPUT, URL_TARGET, issue_answer, serve_github
 from ndf import contracts, place_paths
 from ndf.adapters import github_pulls
 from ndf.core import places
 from ndf.domains.ask import cli, files, intake, shape, wording
+from ndf.domains.ask.summary import SUBJECT
 
 API = "/repos/o/r"
 TOKEN = "ghp_" + "a1B2" * 9
@@ -61,14 +62,13 @@ def _given(kind: str = "question", **changed: Any) -> dict[str, Any]:
     if kind == "verification":
         return {
             "kind": "verification", "title": "ログインできること", "target": {"ref": "#12", "title": "ログイン", "version": "0.1.0"},
-            "background": "新しい画面の話", "purpose": "済むとリリースが進む", "why_you": "本人のログインが必要", "cost": "無し",
+            "premise": "新しい画面の話", "problem": "まだ誰も確かめていない", "to_decide": "済むとリリースが進む", "why_you": "本人のログインが必要", "cost": "無し",
             "preparation": "無し", "steps": [{"open": "画面", "do": "押す", "expect": "開く"}], "rollback": "不要", **changed,
         }  # fmt: skip
     return {
         "source": "ndf-ask:cost",
-        **FOUR,
+        **ASKED,
         "question": "有料の環境を足すか",
-        "blocked": "負荷の確かめを始められない",
         "findings": ["手元では 3 倍の時間がかかる"],
         "evidence": [OUTPUT],
         "options": [{"label": "足す", "changes": "月 10 ドル増える"}, {"label": "足さない", "changes": "確かめが 3 倍かかる"}],
@@ -112,8 +112,10 @@ def _refused(capsys: pytest.CaptureFixture[str], given: Any) -> list[dict[str, s
 # 必須の項目
 
 
-@pytest.mark.parametrize("name", ["asks_for", "target", "background", "happens_next"])
-def test_4_項目のどれかが無いか空なら_名前と書き方を返して出さない(repo: Path, capsys: pytest.CaptureFixture[str], name: str) -> None:
+@pytest.mark.parametrize("name", ["asks_for", "target", "happens_next"])
+def test_頼んでいることと対象とすぐ起きることのどれかが無いか空なら_名前と書き方を返して出さない(
+    repo: Path, capsys: pytest.CaptureFixture[str], name: str
+) -> None:
     for asks_for in ("approval", "choice"):
         given = _given(asks_for=asks_for)
         (row,) = _refused(capsys, _without(given, name))
@@ -128,12 +130,6 @@ def test_現状固定_JSON_として読めない質問は_理由を返して出�
     assert got["status"] == "stopped" and "質問の JSON を読めない" in json.dumps(got, ensure_ascii=False)
 
 
-def test_検証リクエストの背景が無いか空なら_名前と書き方を返して出さない(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    for given in (_without(_given("verification"), "background"), _given("verification", background="")):
-        (row,) = _refused(capsys, given)
-        assert (row["kind"], row["name"]) == ("missing", "background") and row["reason"]
-
-
 def test_根拠は_中身を読める対象か資料があれば省け_無ければ断る(
     repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -146,10 +142,10 @@ def test_根拠は_中身を読める対象か資料があれば省け_無けれ
 
 
 def test_承認の文に挙げたファイルと_URL_は_対象か資料に無ければ断る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    given = _given(asks_for="approval", question="plan.md を承認するか", background="https://docs.example.com/other の話")
+    given = _given(asks_for="approval", question="plan.md を承認するか", premise="https://docs.example.com/other の話")
     assert [(row["kind"], row["name"], row["found"]) for row in _refused(capsys, given)] == [
         ("unlisted", "question", "plan.md"),
-        ("unlisted", "background", "https://docs.example.com/other"),
+        ("unlisted", "premise", "https://docs.example.com/other"),
     ]
     materials = [{**URL_TARGET, "place": "https://docs.example.com/other"}, {"kind": "github", "place": "plan.md", "title": "計画"}]
     _shown(capsys, {**given, "materials": materials})
@@ -280,10 +276,10 @@ def test_根拠が_20_件を超える量は_切らずに断る(repo: Path, capsy
 
 
 def test_分かったことが_20_件を超える量は_切らずに断る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    # 4 項目と ID の 5 行と、確かめていない対象の 1 行が足される
-    assert len(_shown(capsys, _given(findings=["分かった"] * 14))["findings"]) == 20
+    # 3 つの欄・頼んでいること・対象・すぐ起きること・ID の 7 行と、確かめていない対象の 1 行が足される
+    assert len(_shown(capsys, _given(findings=["分かった"] * 12))["findings"]) == 20
     _run(capsys, "retract", _run(capsys, "list")["items"][0]["id"], "--reason", "x")
-    got = _open(capsys, _given(findings=["分かった"] * 15))
+    got = _open(capsys, _given(findings=["分かった"] * 13))
     assert [(row["name"], row["found"]) for row in got["items"]] == [("findings", "21 件")]
     assert len(_run(capsys, "list", "--all")["items"]) == 1
 
@@ -327,14 +323,14 @@ def test_URL_はどの項目でも替わらず_シークレットは値の所だ
     seen = f"前 {URLS} と --token plain-value と https://{MASK}@example.com/a と {MASK} の後"
     (repo / "memo.md").write_text(f"{said}\n", encoding="utf-8")
     materials = [{"kind": "inline", "place": "memo.md", "title": "手元"}]
-    names = ("background", "purpose", "why_you", "cost", "rollback")
+    names = ("premise", "problem", "to_decide", "why_you", "cost", "rollback")
     given = _given(
         kind,
         materials=materials,
         **(
             {**dict.fromkeys(names, said), "steps": [{"open": said, "do": said, "expect": said}]}
             if kind == "verification"
-            else {"background": said, "happens_next": said, "blocked": said, "findings": [said], "changes_if": said, "reversible": said,
+            else {"premise": said, "problem": said, "to_decide": said, "happens_next": said, "findings": [said], "changes_if": said, "reversible": said,
                   "evidence": [{"kind": "output", "ref": "memo.md", "command": f"cat {said}", "note": said}],
                   "options": [{"label": "足す", "changes": said, "sample": said}, {"label": "足さない", "changes": said, "sample": said}],
                   "recommendation": {"option": "足す", "reason": said}}
@@ -348,7 +344,7 @@ def test_URL_はどの項目でも替わらず_シークレットは値の所だ
 
 
 def test_直す所の文と知らせにも_シークレットの値を出さない(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    got = _open(capsys, _given(background=f"token {TOKEN}"))
+    got = _open(capsys, _given(premise=f"token {TOKEN}"))
     assert got["status"] == "stopped" and TOKEN not in json.dumps(got) and MASK in got["items"][0]["found"]
 
 
@@ -360,7 +356,8 @@ def _held(repo: Path, capsys: pytest.CaptureFixture[str], **more: Any) -> str:
     ident = "9f3a1c20" + "0" * 24
     evidence = [{"kind": "file", "ref": "x.py:1", "excerpt": "one", "clipped": False, "redacted": False}]
     row = {
-        **{k: v for k, v in _given(evidence=evidence).items() if k not in FOUR},
+        **{k: v for k, v in _given(evidence=evidence).items() if k not in ASKED},
+        "blocked": OLD_ASKED["blocked"],
         "version": 1,
         "id": ident,
         "repo": str(repo),
@@ -413,7 +410,7 @@ def test_人へ出すときに省いた対象と資料は_受け付けの質問�
     for other in ({"asks_for": "choice"}, {"target": {**URL_TARGET, "place": "https://docs.example.com/other"}}):
         assert "変えない" in _open(capsys, {**left_out, **other}, "forward", ident)["summary"]
     item = _open(capsys, left_out, "forward", ident)["items"][0]
-    assert item["findings"][0] == "頼んでいること: 承認"
+    assert "頼んでいること: 承認" in item["findings"]
     assert [row["ref"] for row in item["evidence"]] == ["x.py:1", "#7"]
     assert item["intake"]["state"] == files.SENT_ON and not intake.in_intake(item)
 
@@ -421,14 +418,20 @@ def test_人へ出すときに省いた対象と資料は_受け付けの質問�
 # フロントの無い会話・文書
 
 
-def test_フロントが無ければ_4_項目を質問の文の先頭に置き_全文を返す(
+def test_フロントが無ければ_3_つの欄と対象を質問の文の先頭に置き_全文を返す(
     repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("NDF_ASK_SCREEN")
     (repo / "memo.md").write_text("手元の一\n", encoding="utf-8")
     got = _open(capsys, _given(materials=[{"kind": "inline", "place": "memo.md", "title": "手元"}]))
     lines = got["metrics"]["ask_user_question"]["questions"][0]["question"].splitlines()
-    assert [line.split(":")[0] for line in lines] == ["頼んでいること", "対象", "背景", "すぐ起きること", "有料の環境を足すか"]
+    assert [line.split(":")[0] for line in lines] == [
+        *SUBJECT.values(),
+        "頼んでいること",
+        "対象",
+        "すぐ起きること",
+        "有料の環境を足すか",
+    ]
     text = got["metrics"]["material_text"]
     assert text.startswith("# 質問: 有料の環境を足すか\n\n- 頼んでいること: 選択\n") and "手元の一" in text
 
@@ -447,3 +450,26 @@ def test_案内の文書の_JSON_の例は_形と言い方の検査を通る(rep
     for given in examples:
         assert shape.problems(given, form) == []
         assert wording.check(given, "ja", repo) == ([], [])
+
+
+GUIDES = [
+    ("decision-request/SKILL.md", "input"),
+    ("development-workflow/references/asking.md", "input"),
+    ("development-workflow/references/approval-request.md", "input"),
+    ("development-workflow/references/verification-request.md", "verification_input"),
+]
+
+
+@pytest.mark.parametrize(("document", "form"), GUIDES, ids=[document for document, _ in GUIDES])
+def test_案内の文書の表は_見出しの名前と順と欄が_見せる形とスキーマに等しい(document: str, form: str) -> None:
+    text = (place_paths.CONTRACTS_DIR.parent / "skills" / document).read_text(encoding="utf-8")
+    (table,) = re.findall(r"^\| 見出し \| 必須の欄 \| 任意の欄 .*\n\| ---.*\n((?:\|.*\n)+)", text, re.MULTILINE)
+    cells = [[cell.strip() for cell in line.split("|")[1:4]] for line in table.splitlines()]
+    assert [name for name, _, _ in cells] == HEADED_NAMES
+    required, optional = ({field for row in cells for field in re.findall(r"`(\w+)`", row[i])} for i in (1, 2))
+    fields = contracts.load_schema(shape.SCHEMA)["$defs"][form]
+    # 題と区分と、検証リクエストの「手順」に出る欄は、6 つの見出しの外にある
+    outside = {"question", "source"} if form == "input" else {"kind", "title", "why_you", "cost", "preparation", "steps", "rollback"}
+    assert required == set(fields["required"]) - outside
+    assert optional <= set(fields["properties"]) - set(fields["required"])
+    assert {name: re.findall(r"`(\w+)`", row) for name, row, _ in cells if name in SUBJECT.values()} == {v: [k] for k, v in SUBJECT.items()}

@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ask_forms import FOUR, OUTPUT, URL_TARGET
+from ask_forms import ASKED, OLD_ASKED, OUTPUT, URL_TARGET
 from ndf import contracts
 from ndf.core import places
 from ndf.domains.ask import brief, cli, files, issue_ask, shape, store, verify
@@ -19,6 +19,8 @@ SUBJECT = {
     "to_decide": "残る確認を公開の後に回すか。決まると公開の作業を始められる",
 }
 NAMES = ["前提", "課題", "決めたいこと", "推す回答と理由", "選ぶとどうなるか", "分かったこと・資料"]
+KEPT_OUTPUT = {**OUTPUT, "excerpt": "one", "clipped": False, "redacted": False}
+OLD_NAMES = ["頼んでいること", "対象", "背景", "すぐ起きること"]
 KEYS = ["asks_for", "target", "premise", "problem", "to_decide", "advice", "effects", "facts"]
 _ASKED: dict[str, Any] = {
     "source": "ndf-ask:cost",
@@ -38,17 +40,16 @@ _WORK: dict[str, Any] = {
     "steps": [{"open": "画面", "do": "押す", "expect": "開く"}],
     "rollback": "不要",
 }
-_BASE = {k: v for k, v in FOUR.items() if k != "background"}
 # 種類 → 3 つの欄を持つ形
 NEW: dict[str, dict[str, Any]] = {
-    "質問": {**_ASKED, **_BASE, **SUBJECT},
-    "承認の依頼": {**_ASKED, **_BASE, **SUBJECT, "asks_for": "approval"},
+    "質問": {**_ASKED, **ASKED, **SUBJECT},
+    "承認の依頼": {**_ASKED, **ASKED, **SUBJECT, "asks_for": "approval"},
     "検証リクエスト": {**_WORK, **SUBJECT},
 }
-# 種類 → 3 つの欄の無い前の形
+# 種類 → 3 つの欄の無い前の形（新しくは出せない）
 OLD = {
-    "質問": {**_ASKED, **FOUR, "blocked": "公開の作業"},
-    "承認の依頼": {**_ASKED, **FOUR, "blocked": "公開の作業", "asks_for": "approval"},
+    "質問": {**_ASKED, **OLD_ASKED},
+    "承認の依頼": {**_ASKED, **OLD_ASKED, "asks_for": "approval"},
     "検証リクエスト": {**_WORK, "background": "公開の前の話", "purpose": "済むと公開が進む"},
 }
 
@@ -96,6 +97,16 @@ def _hold(repo: Path, given: dict[str, Any]) -> str:
     return str(store.keep_question(places.prepare("ndf-ask", repo), held, repo, None)["id"])
 
 
+def _put_old(repo: Path, capsys: pytest.CaptureFixture[str], kind: str) -> dict[str, Any]:
+    """3 つの欄を必須にする前に出し、保存先に残っている質問。"""
+    given = OLD[kind]
+    row = verify.stored(given) if kind == "検証リクエスト" else {**given, "evidence": [KEPT_OUTPUT]}
+    ident = store.keep_question(places.prepare("ndf-ask", repo), row, repo, "s-1")["id"]
+    item: dict[str, Any] = _run(capsys, "show", ident)["items"][0]
+    assert contracts.schema_errors(item, shape.SCHEMA) == []
+    return item
+
+
 @pytest.mark.parametrize("kind", NEW)
 def test_3_つの欄を持てば_2_行と_6_つの見出しの順で読める(repo: Path, capsys: pytest.CaptureFixture[str], kind: str) -> None:
     opened = _open(capsys, NEW[kind])
@@ -117,7 +128,7 @@ def test_質問の中身が見出しごとに入る(repo: Path, capsys: pytest.C
     assert text["effects"].splitlines() == [
         "回す: 公開が先に進む",
         "回さない: 公開が 1 週間遅れる",
-        f"すぐ起きること: {FOUR['happens_next']}",
+        f"すぐ起きること: {ASKED['happens_next']}",
     ]
     assert text["facts"].splitlines()[0] == _ASKED["findings"][0]
     assert "cat a.py" in text["facts"] and "開けるかを確かめていない資料" in text["facts"]
@@ -172,25 +183,88 @@ def test_一覧と直しも同じ_8_件を返し_回答できる(repo: Path, cap
 
 
 @pytest.mark.parametrize("kind", OLD)
-def test_3_つの欄が無ければ_今のまま出せて_8_件を持たない(repo: Path, capsys: pytest.CaptureFixture[str], kind: str) -> None:
-    opened = _open(capsys, OLD[kind])
-    front = opened["request"]["purpose"].splitlines() if "request" in opened else opened["findings"]
-    assert "brief" not in opened
-    assert [line.split(":")[0] for line in front[:4]] == ["頼んでいること", "対象", "背景", "すぐ起きること"]
-    assert _run(capsys, "answer", opened["id"], "--option", opened["options"][0]["label"])["metrics"]["applied"] is True
+def test_残っている前の形の質問は_前の_4_行のまま読めて回答でき_8_件を持たない(
+    repo: Path, capsys: pytest.CaptureFixture[str], kind: str
+) -> None:
+    old = _put_old(repo, capsys, kind)
+    assert _run(capsys, "list")["items"] == [old]
+    front = old["request"]["purpose"].splitlines() if "request" in old else old["findings"]
+    assert "brief" not in old
+    assert [line.split(":")[0] for line in front[:4]] == OLD_NAMES
+    shown = _run(capsys, "show", old["id"])["summary"].splitlines()
+    assert [line.removeprefix("- ").split(":")[0] for line in shown[2:6]] == OLD_NAMES
+    assert _run(capsys, "answer", old["id"], "--option", old["options"][0]["label"])["metrics"]["applied"] is True
+    assert _run(capsys, "wait", old["id"])["metrics"]["delivered"] is True
 
 
 @pytest.mark.parametrize("name", SUBJECT)
 @pytest.mark.parametrize("kind", NEW)
-def test_3_つの欄の一部だけなら_足りない欄と書き方を返して出さない(
+def test_3_つの欄のどれかが無いか空なら_足りない欄と書き方を返して出さない(
     repo: Path, capsys: pytest.CaptureFixture[str], kind: str, name: str
 ) -> None:
-    for given in ({k: v for k, v in NEW[kind].items() if k != name}, {**NEW[kind], name: " "}, {**OLD[kind], name: "x"}):
+    for given in ({k: v for k, v in NEW[kind].items() if k != name}, {**NEW[kind], name: ""}, {**NEW[kind], name: " "}):
         got = _run(capsys, "open", given=given)
-        lacks = [name] if name not in given or given[name] == " " else sorted(set(SUBJECT) - {name})
-        assert (got["status"], got["metrics"]["missing"]) == ("stopped", lacks)
-        assert all(len(row["reason"]) > 10 for row in got["items"])
+        assert (got["status"], got["metrics"]["missing"]) == ("stopped", [name])
+        (row,) = got["items"]
+        assert row["reason"] == _written_as(name)
     assert _run(capsys, "list")["items"] == []
+
+
+def _written_as(name: str) -> str:
+    """欄 `name` の書き方。"""
+    return str(contracts.load_schema(shape.SCHEMA)["$defs"]["input"]["properties"][name]["description"])
+
+
+@pytest.mark.parametrize(
+    ("kind", "old", "new"),
+    [
+        ("質問", "background", "premise"),
+        ("質問", "blocked", "problem"),
+        ("承認の依頼", "background", "premise"),
+        ("承認の依頼", "blocked", "problem"),
+        ("検証リクエスト", "background", "premise"),
+        ("検証リクエスト", "purpose", "to_decide"),
+    ],
+)
+def test_前の欄を書くと_3_つの欄がそろっていても断り_代わりの欄と書き方を返す(
+    repo: Path, capsys: pytest.CaptureFixture[str], kind: str, old: str, new: str
+) -> None:
+    got = _run(capsys, "open", given={**NEW[kind], old: "前の欄に書いた文"})
+    assert (got["status"], got["items"]) == (
+        "stopped",
+        [{"kind": "invalid", "name": old, "reason": f"`{old}` は `{new}` に書く。{_written_as(new)}"}],
+    )
+    assert _run(capsys, "list")["items"] == []
+
+
+def test_前の形のまま出すと_足りない_3_つの欄と前の欄の移し先がまとめて返る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    got = _run(capsys, "open", given=OLD["質問"])
+    assert {(row["kind"], row["name"]) for row in got["items"]} == {
+        *(("missing", name) for name in SUBJECT),
+        ("invalid", "background"),
+        ("invalid", "blocked"),
+    }
+
+
+@pytest.mark.parametrize("held", [NEW["質問"], OLD["質問"]], ids=["新しい形", "前の形"])
+def test_受け付けから人へ出すときも_3_つの欄が必要で_前の欄は断る(
+    repo: Path, capsys: pytest.CaptureFixture[str], held: dict[str, Any]
+) -> None:
+    ident = _hold(repo, held)
+    left_out = _run(capsys, "forward", ident, given={k: v for k, v in NEW["質問"].items() if k != "problem"})
+    assert (left_out["status"], left_out["metrics"]["missing"]) == ("stopped", ["problem"])
+    replaced = _run(capsys, "forward", ident, given={**NEW["質問"], "background": "前の欄に書いた文"})
+    assert (replaced["status"], [row["name"] for row in replaced["items"]]) == ("stopped", ["background"])
+    assert _run(capsys, "list")["items"] == []
+
+
+def test_前の形の質問の選択肢に無い推奨への直しは_断る(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    ident = _put_old(repo, capsys, "質問")["id"]
+    refused = _revise(capsys, ident, {"recommendation": {"option": "無い名前", "reason": "安いため"}})
+    assert [row["name"] for row in refused["items"]] == ["recommendation/option"]
+    revised = _revise(capsys, ident, {"background": "店を開く前の確認の話", "blocked": "公開の準備"})
+    assert revised["status"] == "ok", revised["summary"]
+    assert "背景: 店を開く前の確認の話" in revised["items"][0]["findings"]
 
 
 def test_受け付けの前の形の質問を_3_つの欄で人へ出すと_前の欄は見せない(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
@@ -203,7 +277,7 @@ def test_受け付けの前の形の質問を_3_つの欄で人へ出すと_前�
 
 
 def test_前の形の質問へは_3_つの欄をまとめてだけ足せる(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    ident = _open(capsys, OLD["質問"])["id"]
+    ident = _put_old(repo, capsys, "質問")["id"]
     refused = _revise(capsys, ident, {"premise": SUBJECT["premise"]})
     assert (refused["status"], refused["metrics"]["missing"]) == ("stopped", ["problem", "to_decide"])
     revised = _revise(capsys, ident, SUBJECT)["items"][0]
@@ -214,8 +288,8 @@ def test_前の形の質問へは_3_つの欄をまとめてだけ足せる(repo
 def test_承認と検証リクエストは_決めたいことを後から足すことも変えることもできない(
     repo: Path, capsys: pytest.CaptureFixture[str], kind: str
 ) -> None:
-    for given, fields in ((OLD[kind], SUBJECT), (NEW[kind], {"to_decide": "別のこと"}), (NEW[kind], {"background": "見えない文"})):
-        opened = _open(capsys, given)
+    for given, fields in ((None, SUBJECT), (NEW[kind], {"to_decide": "別のこと"}), (NEW[kind], {"background": "見えない文"})):
+        opened = _put_old(repo, capsys, kind) if given is None else _open(capsys, given)
         assert _revise(capsys, opened["id"], fields)["status"] == "stopped"
         assert _run(capsys, "show", opened["id"])["items"] == [opened]
         _run(capsys, "retract", opened["id"], "--reason", "次を試すため")
@@ -294,7 +368,7 @@ def test_取り返しのつかない操作と学ぶ問いと設定の選択で�
 def test_前の形の承認と検証リクエストは_背景と題を直しても前の形のまま見える(
     repo: Path, capsys: pytest.CaptureFixture[str], kind: str
 ) -> None:
-    ident = _open(capsys, OLD[kind])["id"]
+    ident = _put_old(repo, capsys, kind)["id"]
     title = "title" if kind == "検証リクエスト" else "question"
     got = _revise(capsys, ident, {"background": "店を開く前の確認の話", title: "予約アプリの確認を後に回してよいか"})
     assert got["status"] == "ok", got["summary"]
@@ -302,7 +376,7 @@ def test_前の形の承認と検証リクエストは_背景と題を直して�
     part = item.get("request", item)
     front = part["purpose"].splitlines() if "request" in item else item["findings"]
     assert "brief" not in item and not set(SUBJECT) & set(part)
-    assert [line.split(":")[0] for line in front[:4]] == ["頼んでいること", "対象", "背景", "すぐ起きること"]
+    assert [line.split(":")[0] for line in front[:4]] == OLD_NAMES
     assert front[2] == "背景: 店を開く前の確認の話"
 
 
