@@ -31,6 +31,11 @@ def _pane(name: str) -> str:
     return f"{_target(name)}:"
 
 
+def pasted(text: str) -> str:
+    """`text` を、端末の貼り付けの括り（bracketed paste）で 1 つの入力にした文字列。後ろに続く Enter を文字と分ける。"""
+    return f"\x1b[200~{text}\x1b[201~"
+
+
 class Done(NamedTuple):
     ok: bool
     detail: str
@@ -67,8 +72,11 @@ class Tmux:
         return self._run(["kill-session", "-t", _target(name)])
 
     def send(self, name: str, text: str) -> Done:
-        """入力欄へ文字を送って Enter を押す（`-l` で文字どおりに送る）。"""
-        sent = self._run(["send-keys", "-t", _pane(name), "-l", text])
+        """入力欄へ文字を送って Enter を押す（`-l` で文字どおりに送る）。
+
+        文字は貼り付けの括りで送る。括らないと、受ける側が忙しくて文字と Enter を 1 回で読んだとき、Claude は全体を
+        貼り付けと見なし、Enter を送信でなく改行として入力欄に残す（#7893）。"""
+        sent = self._run(["send-keys", "-t", _pane(name), "-l", pasted(text)])
         return sent if not sent.ok else self._run(["send-keys", "-t", _pane(name), "Enter"])
 
     def press(self, name: str, key: str) -> Done:

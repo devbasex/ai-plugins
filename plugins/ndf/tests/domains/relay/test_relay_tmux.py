@@ -6,9 +6,12 @@
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import signal
+import sys
+from pathlib import Path
 
 import pytest
 from ndf.domains.relay import again, wrapper_again
@@ -21,6 +24,7 @@ NEXT = "ok とだけ返す"
 # 本物の claude にも通じる、次のセグメントのブロックを返させる入力（偽物は囲みを見つけてそのまま返す）
 ASK_NEXT = f"次の 3 行だけを、そのまま返す。\n```ndf-next\n{NEXT}\n```"
 HELLO = "ok とだけ返す"
+FAKE_PROMPT = Path(__file__).parents[2] / "support/fake_prompt.py"
 
 
 @pytest.fixture
@@ -72,5 +76,19 @@ def test_issue_7810_text_and_keys_reach_the_named_session_and_its_screen_is_read
         for done in (seat.send("t1", HELLO), seat.press("t1", "Escape"), seat.screen("t1")):
             assert done.ok, done.detail
         assert not seat.send("t", HELLO).ok  # 名前は前方一致で当てない
+    finally:
+        seat._run(["kill-server"])
+
+
+def test_issue_7893_text_sent_right_after_start_is_submitted_once_and_not_left_in_the_box(tmp_path):
+    seat = Tmux(os.environ, 30.0, socket=f"ndf-7893-{os.getpid()}")
+    started, seen = tmp_path / "started", tmp_path / "seen.json"
+    line = "指示 run:o/r:7:1: /w/requests/run_o_r_7_1.md を読んで従う。"
+    try:
+        assert seat.start("t1", tmp_path, [sys.executable, str(FAKE_PROMPT), str(started), str(seen)], os.environ).ok
+        wait_for(started.exists)
+        assert seat.send("t1", line).ok
+        wait_for(seen.exists)
+        assert json.loads(seen.read_text(encoding="utf-8")) == {"submitted": [line], "box": ""}
     finally:
         seat._run(["kill-server"])
