@@ -7,6 +7,7 @@ import os
 import pytest
 
 from ndf.domains.entry import place as places
+from self_support import advance_ctime
 
 ACL = places.ACL_XATTR
 
@@ -36,37 +37,36 @@ def test_file_judgment_runs_ls_once_while_the_file_is_unchanged(tmp_path, mac):
     assert calls["file"] == [str(rc)] and calls["acl"] == []
 
 
-def test_file_judgment_reruns_when_the_file_ctime_changes(tmp_path, mac):
+def test_file_judgment_reruns_when_the_file_ctime_changes(tmp_path, mac, monkeypatch):
     calls, answer = mac
     rc = _rc(tmp_path)
     seen: dict = {}
     assert places._file_acl_free(rc, seen)
     answer["file"] = False
-    os.chmod(rc, 0o640)  # ctime が変わる
+    advance_ctime(monkeypatch, rc)
     assert places._file_acl_free(rc, seen) is False
     assert len(calls["file"]) == 2
 
 
-def test_file_judgment_ignores_changes_of_the_parent(tmp_path, mac):
+def test_file_judgment_ignores_changes_of_the_parent(tmp_path, mac, monkeypatch):
     # ファイル自体だけを見る判定なので、親ディレクトリの ctime が変わっても `ls` を起動し直さない
     calls, _ = mac
     rc = _rc(tmp_path)
     seen: dict = {}
     places._file_acl_free(rc, seen)
-    (tmp_path / "other").write_text("y\n")  # 親の ctime が変わる
-    os.chmod(tmp_path, 0o750)
+    advance_ctime(monkeypatch, tmp_path)
     places._file_acl_free(rc, seen)
     assert len(calls["file"]) == 1
 
 
-def test_parent_judgment_reruns_when_the_parent_changes(tmp_path, mac):
+def test_parent_judgment_reruns_when_the_parent_changes(tmp_path, mac, monkeypatch):
     calls, _ = mac
     rc = _rc(tmp_path)
     seen: dict = {}
     places._acl_free(rc, seen)
     places._acl_free(rc, seen)
     assert len(calls["acl"]) == 1
-    os.chmod(tmp_path, 0o750)  # 親の ctime が変わる
+    advance_ctime(monkeypatch, tmp_path)
     places._acl_free(rc, seen)
     assert len(calls["acl"]) == 2 and calls["file"] == []
 

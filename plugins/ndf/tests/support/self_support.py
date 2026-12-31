@@ -19,6 +19,17 @@ def put(path: Path, text: str, mode: int = 0o644) -> Path:
     return path
 
 
+def advance_ctime(monkeypatch, path: Path) -> None:
+    """`path` の ctime が 1 ns 進んだように見せる。続けて変えたときに実物の ctime が進むかは、環境の刻みで変わるため。"""
+    real_stat = os.stat
+
+    def stat(target, **kwargs):
+        st = real_stat(target, **kwargs)
+        return os.stat_result(tuple(st), {"st_ctime_ns": st.st_ctime_ns + 1}) if str(target) == str(path) else st
+
+    monkeypatch.setattr(os, "stat", stat)
+
+
 class FakeUv:
     """`run_uv` の差し替え。`tool install` は uv と同じ形（環境・導入記録・保存先のリンク）を作り、子のプロセスを起動しない。"""
 
