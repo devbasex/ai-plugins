@@ -123,9 +123,9 @@ web vitals (LCP/CLS/TTFB) が **autouse で自動実行** されます。
 
 `scripts/` 配下に CLI ヘルパが置かれています。
 
-- `scripts/classify_page_role.py <url>`: accessibility tree から page role を推定
-- `scripts/run_a11y_scan.py <url>`: axe-core で違反を検出
-- `scripts/check_cwv.py <url>`: Core Web Vitals を計測
+- `scripts/classify_page_role.py --url <url>`: accessibility tree から page role を推定
+- `scripts/run_a11y_scan.py --url <url>`: axe-core で違反を検出
+- `scripts/check_cwv.py --url <url>`: Core Web Vitals を計測
 
 ## トラブルシューティング
 
