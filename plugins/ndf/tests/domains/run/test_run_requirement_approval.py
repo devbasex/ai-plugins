@@ -80,6 +80,12 @@ class World:
     def unlabel_waiting(self, main: str, number: int) -> None:
         pass
 
+    def claim_asks(self, main: str, keys: Any) -> dict[Any, str]:
+        return {}  # ほかの計画は聞いていない（#7853）
+
+    def written_answer(self, main: str, number: int, condition: str) -> None:
+        return None
+
     def ask_decision(self, main: str, number: int, condition: str, reason: Optional[str] = None) -> None:
         facts = decisions.Facts("絞り込み", self.issues.body(number), reason)
         decisions.keep_decision(
