@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from enum import Enum
 from pathlib import PurePosixPath
 from typing import Any, Optional
@@ -80,13 +80,22 @@ def _suffix(path: str) -> str:
     return PurePosixPath(path).suffix.lower()
 
 
-def only_design(files: Optional[Sequence[str]]) -> bool:
+def only_design(files: Optional[Sequence[str]], drawn: bool = False) -> bool:
     """PR の変えたファイル `files` が、設計書と画面モック（と、同じ Issue のディレクトリの文書）だけか。読めなければ（None）偽（#7803）。
 
-    `docs/` の下と README・Skill の文書は、設計のほかの文書と見分けられないので数えない（`outside_design` より狭い）。"""
-    if not files or not all(issue_paths.in_issue_folder(f) and (is_mock(f) or _suffix(f) in _TEXTS) for f in files):
+    `docs/` の下と README・Skill の文書は、設計のほかの文書と見分けられないので数えない（`outside_design` より狭い）。
+    設計だけの回が作った PR（`drawn`。`drawn_pulls`）は、設計書の保存先によらず、変えたのが文書と画面モックだけなら真（#7867）。"""
+    if not files or not all(is_mock(f) or _suffix(f) in _TEXTS for f in files):
         return False
-    return any(is_mock(f) or issue_paths.design_issues(f) for f in files)
+    if drawn:
+        return not outside_design(files)
+    return all(map(issue_paths.in_issue_folder, files)) and any(is_mock(f) or issue_paths.design_issues(f) for f in files)
+
+
+def drawn_pulls(turns: Iterable[Mapping[str, Any]]) -> set[int]:
+    """回ごとの記録 `turns`（Issue ごとに回の順）から読む、設計だけの回が作った PR の番号（#7867）。同じ PR を後の回が実装に使えば除く。"""
+    drawn = {r["pr"]: r.get(DRAWING) for r in turns if r.get("pr") is not None}
+    return {pr for pr, only in drawn.items() if only}
 
 
 def drawing_note(data: Mapping[str, Any], body: str) -> str:

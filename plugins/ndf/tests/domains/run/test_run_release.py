@@ -701,17 +701,20 @@ def test_pull_without_a_record_is_read_from_its_issue(made: SimpleNamespace) -> 
 
 @pytest.mark.parametrize("recorded", [True, False])
 @pytest.mark.parametrize(
-    ("paths", "more", "choice"),
+    ("paths", "more", "drawn", "choice"),
     [
-        (["issues/3/design.md"], False, "approve"),
-        (["issues/3/design.md", "src/a.py"], False, "fix"),
-        (["issues/3/design.md"], True, "fix"),  # 続きのページがあり、変えたファイルを読み切れない
-        (None, False, "fix"),
+        (["issues/3/design.md"], False, None, "approve"),
+        (["issues/3/design.md", "src/a.py"], False, None, "fix"),
+        (["issues/3/design.md"], True, None, "fix"),  # 続きのページがあり、変えたファイルを読み切れない
+        (None, False, None, "fix"),
+        (["docs/a/design.md"], False, True, "approve"),  # 設計だけの回の記録がある（#7867）
+        (["docs/a/design.md", "src/a.py"], False, True, "fix"),
+        (["docs/a/design.md"], False, None, "fix"),
     ],
-    ids=["design", "with_code", "truncated", "unread"],
+    ids=["design", "with_code", "truncated", "unread", "drawn", "drawn_with_code", "not_drawn"],
 )
 def test_leftovers_of_a_design_only_pull_do_not_recommend_a_fix(
-    made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, paths: list[str] | None, more: bool, choice: str, recorded: bool
+    made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, paths: list[str] | None, more: bool, drawn: Any, choice: str, recorded: bool
 ) -> None:
     """設計書だけの PR の残りは直す理由にせず、コードを含むか、変えたファイルを読めない PR の残りは直す理由にする（#7803）。"""
     _develop_to_main(made, "production")
@@ -720,6 +723,7 @@ def test_leftovers_of_a_design_only_pull_do_not_recommend_a_fix(
     if paths is not None:
         made.hub.files[6] = {"pageInfo": {"hasNextPage": more}, "nodes": [{"path": p} for p in paths]}
     monkeypatch.setattr(run_release.report, "issue_records", lambda *_: [{"issue": 3, "pr": 6, **left}] if recorded else [])
+    monkeypatch.setattr(run_release.record, "issue_turns", lambda *_: {3: [{"pr": 6, "drawing_design": drawn}, {"pr": 8}]})
     with pytest.raises(run_release.ApprovalWaiting) as waiting:
         run_release.release("patch", made.work)
     approval = waiting.value.approval
