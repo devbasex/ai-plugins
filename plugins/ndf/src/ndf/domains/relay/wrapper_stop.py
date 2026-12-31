@@ -26,6 +26,7 @@ from ndf.domains.relay import (
     observe,
     signals,
     switch_decide,
+    tmux,
 )
 from ndf.domains.relay.account_decide import Pick
 from ndf.domains.relay.account_registry import METERED
@@ -192,7 +193,7 @@ class StopSteps:
     @staticmethod
     def typed(prompt: str) -> bytes:
         """最初のプロンプトを子の端末へ打つバイト列（貼り付けの括りで 1 つの入力にし、改行で送る）。"""
-        return b"\x1b[200~" + prompt.encode() + b"\x1b[201~\r"
+        return tmux.pasted(prompt).encode() + b"\r"
 
     def _note_first_input(self, sec: Section, prompt: str, target: Target) -> None:
         """起動の引数で最初のプロンプト `prompt` を送った時刻を残す。キーの子は初回のプロンプトの有無によらず、最初の払い出しを
