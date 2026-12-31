@@ -312,6 +312,14 @@ def history(folder: Path, ident: str) -> list[str]:
     return out
 
 
+def with_revisions(folder: Path, question: Mapping[str, Any]) -> dict[str, Any]:
+    """直した質問に、直した経緯（1 回ごとの時刻・理由・直した項目の名前。古い順）を足す。直していなければそのまま返す（#7907）。"""
+    if not files.times_revised(question):
+        return dict(question)
+    records = files.revision_records(folder, question["id"])
+    return {**question, "revisions": [{"at": r["at"], "reason": r["reason"], "fields": list(r["fields"])} for r in records]}
+
+
 def _in_one_line(value: Any) -> str:
     """項目の値を 1 行にする。"""
     return " ".join(value.split()) if isinstance(value, str) else json.dumps(_without_long(value), ensure_ascii=False)

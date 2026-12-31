@@ -18,6 +18,7 @@
 問う・回答を待つ・知らせるは、人との窓口のアダプター（`window`）の口を通す。窓口が `cli`（フロントが無い）なら質問を残さず、
 `AskUserQuestion` で聞くための入力と全文を返す。対象と資料の URL は、`cli` では本文に書く行、`screen` では質問の `links` で見せる。
 `revise` は変える項目だけの JSON を受け、`open` と同じ検査を通ったものだけを追記する。どこまで直せるかは質問の種類で決まる（`revise`。#7578）。
+`list` は、直した質問に、直した経緯を `revisions` で付ける（`--short` と受け付けの質問を除く。#7907）。
 検証リクエストに回答すると、計画が動いていなければその場で対象の Issue に反映する（`reflect`。#7247）。
 検証リクエストはフロントが無くても残し、回答の仕方を結果の要約と `ndf supervisor --status` に出す。回答は人だけが記録する。
 窓口がフロントのとき `ndf supervisor` が出す質問は、オーガナイザーの受け付けに置き、`forward` で人へ出すか、捌かれずに時間を過ぎるまで
@@ -315,7 +316,7 @@ def _list(folder: Path, every: bool, held: bool, kind: Optional[str], guardian: 
         return _list_intake(found)
     if kind == learn.KIND:
         return _emit_questions(found, f"学ぶ問い {len(found)} 件（回答は任意）")
-    return _list_shown([q for q in found if every or intake.shown(q)], guardian)
+    return _list_shown([revise.with_revisions(folder, q) for q in found if every or intake.shown(q)], guardian)
 
 
 def _list_intake(questions: list[dict[str, Any]]) -> int:
