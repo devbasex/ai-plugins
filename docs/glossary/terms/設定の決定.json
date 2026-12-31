@@ -1,0 +1,7 @@
+{
+  "term": "設定の決定",
+  "code": "setting_decision",
+  "context": "ndf-project-settings",
+  "meaning": "設定のキー 1 つについて、値・決めた者（人か AI）・根拠・日付・NDF のバージョン・前提を残した記録。既定のままと決めたことも含む。リポジトリの設定は対応の記録のファイル（.ndf/upgrades.json）に、PC と個人の設定はその PC に残す",
+  "source": "docs/ndf/detail/settings.md"
+}

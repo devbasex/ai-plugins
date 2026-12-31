@@ -25,7 +25,7 @@ from ndf.core import settings
 from ndf.domains.ask import setting_choice
 from ndf.domains.project import check, strategy_measure, strategy_rules
 from ndf.domains.project import strategy_write as bw
-from ndf.domains.project.items import obj, seq
+from ndf.domains.project.items import EXISTING, obj, seq
 from ndf.domains.records import jsonfile
 from ndf.domains.settings import write as settings_write
 
@@ -96,7 +96,7 @@ def _init(args: argparse.Namespace, root: Path, presets: dict[str, Any]) -> int:
     base: dict[str, Any] = {"kind": args.kind, "evidence": seen}
     if state != "new":
         reason = f"既存のリポジトリです。`{bs.COMMAND} measure` で測ってください"
-        return _emit({**base, "status": "stopped", "failed": [{"rule": "existing", "pointer": "", "reason": reason}]})
+        return _emit({**base, "status": "stopped", "failed": [{"rule": EXISTING, "pointer": "", "reason": reason}]})
     if not args.kind:
         question = {"pointer": "/kind", "why": "no_kind", "candidates": list(bw.kinds()), "evidence": []}
         return _emit({**base, "status": "ask", "questions": [question]})

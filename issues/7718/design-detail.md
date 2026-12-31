@@ -157,8 +157,7 @@
 
 ```json
 {
-  "metrics": {"total": 189, "decided": 120, "undecided": 68, "not_needed": 1},
-  "setup": "yes",
+  "metrics": {"total": 189, "decided": 120, "undecided": 68, "not_needed": 1, "setup": "yes"},
   "items": [
     {
       "kind": "setting-decision",
@@ -166,6 +165,7 @@
       "state": "undecided",
       "decider": "human",
       "question": "phase",
+      "set": true,
       "value": "initial",
       "findings": [{"kind": "mismatch", "text": "リリースが 6 件ある", "evidence": ["releases: v1.0.0（2026-12-20）"]}]
     }
@@ -179,7 +179,11 @@
 
 次のときに断ります。
 
-- 根拠が空、知らないキー、知らない前提、スキーマに合わない値
+- 根拠が空、知らないキー、知らない前提、スキーマに合わない値、同じキーの重なり
+- 根拠が秘密（token・API キー）の形に当たる
+- 決めなくてよいキー
+- PC と個人の設定のキーを、コンテナの中で記録しようとした（作り直すと消えるため）
+- リポジトリの設定のキーに、PC か個人の設定を前提として付けた（PC の値が共有の記録に入るため）
 - AI の会話の中で、人が決めるキーか、変えるには人に聞く値を、人の選択（`--choice`）なしに記録しようとした。未設定から書くときも同じ
 - 今の値が、`--choice` の質問で人が選んだ値と違う。値の決まらなかったキーを、その答えで記録しようとした
 

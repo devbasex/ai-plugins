@@ -507,7 +507,8 @@ def _items_text(schema: Any, base: SchemaFile | None = None) -> str:
     shapes = opt(schema, "oneOf", None) if isinstance(schema, dict) else None
     if not isinstance(shapes, list) or not shapes:
         return f"`items` の要素: {_props_text(schema, base)}"
-    lines = [f"`items` の要素は次の {len(shapes)} つの形のどれかである。各項目の意味は結果のスキーマにある。\n"]
+    # 箇条書きの前に空行を挟まない（ページが文書の行数の上限を超える）
+    lines = [f"`items` の要素は次の {len(shapes)} つの形のどれかである。各項目の意味は結果のスキーマにある。"]
     for shape in shapes:
         kind = opt(opt(opt(shape, "properties", {}), "kind", {}), "const", None) if isinstance(shape, dict) else None
         title = str(opt(shape, "description", "")).split("。")[0] if isinstance(shape, dict) else ""

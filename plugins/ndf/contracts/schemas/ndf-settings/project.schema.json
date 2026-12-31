@@ -194,7 +194,8 @@
       "x-ndf": {
         "class": "guard",
         "writer": "ndf project write",
-        "public": "guard"
+        "public": "guard",
+        "no_decision": "解析が書く値の指紋で、人も AI も選ばない"
       }
     },
     "workflow": {

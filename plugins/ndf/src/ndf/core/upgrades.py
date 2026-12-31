@@ -13,6 +13,7 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
+from types import MappingProxyType
 from typing import Any, NamedTuple, Optional
 
 from ndf import place_paths
@@ -20,9 +21,9 @@ from ndf.core import settings
 
 # 項目の定義と、対応が不要なキーの一覧の保存先（コントラクトの保存先の下）
 ITEMS, NONE = "upgrades/items", "upgrades/none"
-# リポジトリの記録のファイルの名前（`.ndf/` の下）と、形のバージョン
+# リポジトリの記録のファイルの名前（`.ndf/` の下）と、書く形のバージョン。1（設定の決定を持つ前の形。#7718）も読み、次に記録するときに 2 で書く
 RECORD = place_paths.name_in_place("upgrades")
-VERSION = 1
+VERSION = 2
 # 記録に書く判定
 DONE, DECLINED, NOT_APPLICABLE = "done", "declined", "not_applicable"
 SETTLED = (DONE, DECLINED, NOT_APPLICABLE)
@@ -32,6 +33,19 @@ OPEN, ELSEWHERE = "open", "elsewhere"
 
 class UpgradeError(Exception):
     """記録か設定を JSON として読めない・形が違う。"""
+
+
+class Record(NamedTuple):
+    """リポジトリの記録（`.ndf/upgrades.json`）の中身: 項目の ID → 判定、設定のキー → 決定（#7718）、「NDF の設定を行うか」への回答（聞いていなければ None）。"""
+
+    items: Mapping[str, Any] = MappingProxyType({})
+    decisions: Mapping[str, Any] = MappingProxyType({})
+    setup: Optional[Mapping[str, Any]] = None
+
+    def written(self) -> dict[str, Any]:
+        """ファイルに書く中身。いつも今の形（`VERSION`）で書く。"""
+        rows = {name: value for name, value in self._asdict().items() if value is not None}
+        return {"version": VERSION, **{name: dict(value) for name, value in rows.items()}}
 
 
 class Repo(NamedTuple):
@@ -114,14 +128,22 @@ def parsed_settings(name: str, text: str) -> dict[str, Any]:
     return data
 
 
-def decided_rows(repo: Repo) -> dict[str, Any]:
-    """記録の行（項目の ID → 判定）。記録が無ければ空。知らない ID の行も返す（前のバージョンへ戻したときに失わない）。"""
+def whole_record(repo: Repo) -> Record:
+    """記録の全体。記録が無ければ空の記録。バージョン 1 は、設定の決定が無いとして読む。"""
     data = repo.read(RECORD)
     if data is None:
-        return {}
-    if data.get("version") != VERSION or not isinstance(data.get("items"), dict):
-        raise UpgradeError(f"{settings.SETTINGS_DIR}/{RECORD} の形が違う（読める version は {VERSION}）")
-    return data["items"]
+        return Record()
+    given = {name: data[name] for name in Record._fields if name in data}
+    # バージョンごとの、必ずある区分（1 は items だけ、2 は decisions も）
+    needed = {1: Record._fields[:1], VERSION: Record._fields[:2]}.get(data.get("version"))
+    if needed is None or not given.keys() >= set(needed) or not all(isinstance(rows, dict) for rows in given.values()):
+        raise UpgradeError(f"{settings.SETTINGS_DIR}/{RECORD} の形が違う（読める version は 1・{VERSION}）")
+    return Record(**given)
+
+
+def decided_rows(repo: Repo) -> Mapping[str, Any]:
+    """対応の記録の行（項目の ID → 判定）。記録が無ければ空。知らない ID の行も返す（前のバージョンへ戻したときに失わない）。"""
+    return whole_record(repo).items
 
 
 def _is_set(repo: Repo, key: str) -> bool:

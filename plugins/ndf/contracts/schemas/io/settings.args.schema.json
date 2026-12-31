@@ -9,6 +9,77 @@
       "additionalProperties": false,
       "properties": {
         "subcommand": {
+          "const": "decide",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "key": {
+          "type": "string",
+          "description": "決めたキーの名前。--reason と一緒に渡す",
+          "x-ndf-positional": true
+        },
+        "--reason": {
+          "type": "string",
+          "description": "その値にした根拠"
+        },
+        "--file": {
+          "type": "string",
+          "description": "決定をまとめて渡す JSON のファイル（decisions に key・reason・premises）。1 つでも記録できなければ、どれも書かない"
+        },
+        "--by": {
+          "type": "string",
+          "description": "決めた者として記録に残す名前。省けば、人なら OS の利用者の名前、AI の会話の中なら AI"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根。省けば今の場所"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
+          "const": "decisions",
+          "description": "下位の命令（入れ子は空白でつなぐ）"
+        },
+        "--state": {
+          "type": "string",
+          "enum": [
+            "decided",
+            "undecided",
+            "not_needed"
+          ],
+          "description": "この状態のキーだけを返す。数は絞る前のもの"
+        },
+        "--scope": {
+          "type": "string",
+          "enum": [
+            "repo",
+            "pc"
+          ],
+          "default": "repo",
+          "description": "repo はリポジトリの設定、pc は PC と個人の設定"
+        },
+        "--root": {
+          "type": "string",
+          "default": ".",
+          "description": "リポジトリの根。省けば今の場所"
+        }
+      },
+      "required": [
+        "subcommand"
+      ]
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "subcommand": {
           "const": "get",
           "description": "下位の命令（入れ子は空白でつなぐ）"
         },

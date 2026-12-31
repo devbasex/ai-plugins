@@ -11,7 +11,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Optional
 
@@ -88,14 +88,29 @@ def _put_rows(top: Path, main: Path, rows: Mapping[str, Mapping[str, Any]]) -> N
 
     書いた後の `_listing` が読むものを先に読み、読めない設定があれば書く前に止まる。"""
     _planned(top)
-    path = top / core.SETTINGS_DIR / upgrades.RECORD
     version = identity.version_of(identity.ROOT)
+
+    def with_rows(before: upgrades.Record) -> upgrades.Record:
+        fresh = {k: {**row, "ndf_version": version} for k, row in rows.items() if not _same_decision(before.items.get(k), row)}
+        return before._replace(items=with_fresh(before.items, fresh)) if fresh else before
+
+    change_record(top, main, with_rows)
+
+
+def with_fresh(rows: Mapping[str, Any], fresh: Mapping[str, Any]) -> dict[str, Any]:
+    """`rows` に `fresh` を足し、名前の順に並べたもの（同じ名前は置き換える）。"""
+    return dict(sorted({**rows, **fresh}.items()))
+
+
+def change_record(top: Path, main: Path, change: Callable[[upgrades.Record], upgrades.Record]) -> None:
+    """記録を排他の中で読み、`change` が返した中身に置き換える。変わらなければ書かない。"""
+    path = top / core.SETTINGS_DIR / upgrades.RECORD
     with write.settings_lock(path, main):
-        before = upgrades.decided_rows(_repo_at(top))
-        fresh = {k: {**row, "ndf_version": version} for k, row in rows.items() if not _same_decision(before.get(k), row)}
-        if fresh:
+        before = upgrades.whole_record(upgrades.folder_repo(top))
+        after = change(before)
+        if after != before:
             path.parent.mkdir(exist_ok=True)
-            write.replace_file(path, write.settings_text({"version": upgrades.VERSION, "items": dict(sorted({**before, **fresh}.items()))}))
+            write.replace_file(path, write.settings_text(after.written()))
 
 
 def _same_decision(before: Optional[Mapping[str, Any]], row: Mapping[str, Any]) -> bool:

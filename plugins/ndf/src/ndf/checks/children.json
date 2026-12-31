@@ -736,6 +736,8 @@
       "packages": [
         "ndf.domains.records",
         "ndf.domains.settings.cli",
+        "ndf.domains.settings.decide",
+        "ndf.domains.settings.decisions",
         "ndf.domains.settings.migration",
         "ndf.domains.settings.scopes",
         "ndf.domains.settings.sub_move",
@@ -1057,6 +1059,8 @@
       "packages": [
         "ndf.core.places",
         "ndf.core.disk_space",
+        "ndf.core.setting_decisions",
+        "ndf.core.setting_digest",
         "ndf.core.settings",
         "ndf.core.strategy_section",
         "ndf.core.upgrades",

@@ -19,12 +19,13 @@ from ndf.adapters import git_remote, git_untracked
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.git_parse import HEADS, SURROGATE, mask_urls, nul_paths
 from ndf.core import settings, upgrades
+from ndf.core.setting_decisions import PHASE_SETUP_TRAILER
 from ndf.domains.project import check
 from ndf.domains.project.measure_ci import Gh, GhUnavailable
 
 RULES = "data/phase-setup.json"
 # 段階を自動で書いたコミットの、末尾の行
-AUTO_TRAILER = "NDF-Phase-Setup: auto"
+AUTO_TRAILER = PHASE_SETUP_TRAILER
 PACKAGES_SCOPE = "read:packages"
 # 事実の ID。設定・git・GitHub の順
 PHASE, DECLINED, AUTO_WRITTEN = "phase", "phase_declined", "auto_written"
