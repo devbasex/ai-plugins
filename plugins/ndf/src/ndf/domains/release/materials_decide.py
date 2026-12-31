@@ -32,12 +32,14 @@ def material_lines(head: str, base: str, config: str) -> list[str]:
 
 
 class PullFact(NamedTuple):
-    """含む PR 1 件の事実。`body` は PR の本文（変更点を組む材料。#4882）。"""
+    """含む PR 1 件の事実。`body` は PR の本文（変更点を組む材料。#4882）。
+    `files` は変えたファイルのパスで、全部を読めなければ None（#7803）。"""
 
     number: int
     title: str
     tally: checks_decide.Tally
     body: str = ""
+    files: Optional[tuple[str, ...]] = None
 
 
 class Facts(NamedTuple):

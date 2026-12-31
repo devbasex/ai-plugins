@@ -73,6 +73,7 @@ from ndf.domains.release import record_decide, trusted_steps, version_decide, ve
 from ndf.domains.release.workspace import AssembleError
 from ndf.domains.run import (
     check_waits,
+    design_ahead,
     deploys,
     design_judge,
     design_rows,
@@ -776,13 +777,15 @@ def _pull_material(run: Run, version: str, pull: github.Pull, records: Sequence[
 def _release_material(run: Run, version: str, landing: gate.Landing, records: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
     """`version` を本番へ出す承認の材料。含む PR は `run.tip` までに入ったもの。`ndf supervisor` は、人の回答が挙げたバージョンを `version` と照らす。"""
     numbers = _pulls_since(run, run.store(run.git.workdir()))
-    unrecorded = _pull_checks(run, numbers, records)
-    material = gate.release_material("本番へのリリース", landing, run.hub.repo, numbers, records, unrecorded)
+    facts = gather.pull_facts(run.hub, numbers)
+    designs = {f.number for f in facts if design_ahead.only_design(f.files)}
+    read = gate.IncludedPulls(_pull_checks(run, facts, records), designs)
+    material = gate.release_material("本番へのリリース", landing, run.hub.repo, numbers, records, read)
     opened = step_settings.opened(run.git.workdir())
     if opened.feature(design_judge.FEATURE):
         material |= design_rows.release_rows(run.hub.repo, landing.head, numbers, records)
     if step_settings.settled_on_staging(opened):
-        material = gate.with_staging(material, _staged_issues(run, numbers), tracker_of(run).ref)
+        material = gate.with_staging(material, _staged_issues(run, [f for f in facts if f.number not in designs]), tracker_of(run).ref)
     return {"version": version, **material, "confirmations": release_checks.confirmations_note(tracker_of(run), version)}
 
 
@@ -794,17 +797,17 @@ def _issues_closed_by(run: Run, facts: Sequence[materials_decide.PullFact]) -> d
     return {pr: [issues[n] for n in found if n in issues] for pr, found in linked.items()}
 
 
-def _pull_checks(run: Run, numbers: Sequence[int], records: Sequence[Mapping[str, Any]]) -> dict[int, gate.Unrecorded]:
-    """`ndf run` の記録の無い含む PR の、CI・本文と、本文が閉じる Issue の状態と本文（#6422）。"""
+def _pull_checks(run: Run, facts: Sequence[materials_decide.PullFact], records: Sequence[Mapping[str, Any]]) -> dict[int, gate.Unrecorded]:
+    """含む PR `facts` のうち `ndf run` の記録の無いものの、CI・本文と、本文が閉じる Issue の状態と本文（#6422）。"""
     recorded = {r["pr"] for r in records if r.get("pr") is not None}
-    facts = gather.pull_facts(run.hub, [n for n in numbers if n not in recorded])
-    closed = _issues_closed_by(run, facts)
-    return {f.number: gate.Unrecorded(f.tally, f.body, closed[f.number]) for f in facts}
+    unread = [f for f in facts if f.number not in recorded]
+    closed = _issues_closed_by(run, unread)
+    return {f.number: gate.Unrecorded(f.tally, f.body, closed[f.number]) for f in unread}
 
 
-def _staged_issues(run: Run, numbers: Sequence[int]) -> list[dict[str, Any]]:
-    """含む PR が閉じる Issue（番号の順。重ねない）。検証環境での確認の証跡を読む（#6454）。"""
-    found = {i["number"]: i for issues in _issues_closed_by(run, gather.pull_facts(run.hub, numbers)).values() for i in issues}
+def _staged_issues(run: Run, facts: Sequence[materials_decide.PullFact]) -> list[dict[str, Any]]:
+    """含む PR `facts` が閉じる Issue（番号の順。重ねない）。検証環境での確認の証跡を読む（#6454）。"""
+    found = {i["number"]: i for issues in _issues_closed_by(run, facts).values() for i in issues}
     return [found[n] for n in sorted(found)]
 
 

@@ -52,6 +52,7 @@ class Hub:
         self.approvals: list[str] = []  # レビューで承認したコミット
         self.refusal: Callable[[], object] | None = None  # 戻す PR のマージを断るときに呼ぶ関数
         self.bodies: dict[int, str] = {}  # 含む PR の本文（無ければ変更点だけ）
+        self.files: dict[int, dict] = {}  # 含む PR の変えたファイル（無ければ読めない）
         self.issue_rows: dict[int, dict] = {}  # 番号ごとの Issue（`state`・`body`）
         self.comments: dict[int, list[str]] = {}  # Issue ごとに書いたコメント
         self.assignees: dict[int, list[str]] = {}  # Issue か PR に付けた担当者
@@ -129,7 +130,10 @@ class Hub:
     def nodes(self, numbers: list[int], node: str, *_: object, **__: object) -> dict[int, dict]:
         if node == "issue":
             return {n: {"labels": {"nodes": []}, "milestone": None, **self.issue_rows[n]} if n in self.issue_rows else {} for n in numbers}
-        return {n: {"title": f"変更 {n}", "body": self.bodies.get(n, "## 利用者向けの変化\n\n- 速くなる\n")} for n in numbers}
+        return {
+            n: {"title": f"変更 {n}", "body": self.bodies.get(n, "## 利用者向けの変化\n\n- 速くなる\n"), "files": self.files.get(n)}
+            for n in numbers
+        }
 
     def visibilities(self, repos: list[str]) -> dict[str, str]:
         return {r: "PUBLIC" for r in repos}
@@ -692,6 +696,35 @@ def test_pull_without_a_record_is_read_from_its_issue(made: SimpleNamespace) -> 
     assert again.value.approval["risks"] == [run_release.gate.NO_RISK]
 
 
+@pytest.mark.parametrize("recorded", [True, False])
+@pytest.mark.parametrize(
+    ("paths", "more", "choice"),
+    [
+        (["issues/3/design.md"], False, "approve"),
+        (["issues/3/design.md", "src/a.py"], False, "fix"),
+        (["issues/3/design.md"], True, "fix"),  # 続きのページがあり、変えたファイルを読み切れない
+        (None, False, "fix"),
+    ],
+    ids=["design", "with_code", "truncated", "unread"],
+)
+def test_leftovers_of_a_design_only_pull_do_not_recommend_a_fix(
+    made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, paths: list[str] | None, more: bool, choice: str, recorded: bool
+) -> None:
+    """設計書だけの PR の残りは直す理由にせず、コードを含むか、変えたファイルを読めない PR の残りは直す理由にする（#7803）。"""
+    _develop_to_main(made, "production")
+    left = {"unmet": ["未実装の画面"], "unmet_code": True, "conditions": "0" * 16}
+    made.hub.bodies[6] = run_release.gate.leftover.pull_note(left)
+    if paths is not None:
+        made.hub.files[6] = {"pageInfo": {"hasNextPage": more}, "nodes": [{"path": p} for p in paths]}
+    monkeypatch.setattr(run_release.report, "issue_records", lambda *_: [{"issue": 3, "pr": 6, **left}] if recorded else [])
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    approval = waiting.value.approval
+    assert approval["recommend"]["choice"] == choice
+    assert any("未実装の画面" in r for r in approval["risks"]) is (choice == "fix")
+    assert ("design_only" in approval) is (choice == "approve")
+
+
 def test_checks_left_in_included_issues_move_to_check_issues_and_the_originals_close_on_release(made: SimpleNamespace) -> None:
     """含む PR が閉じずに残した Issue の確認をバージョンの確認の Issue に分け、版上げのマージと同時に元の Issue を閉じる（#6453）。"""
     made.hub.bodies[5] = "## 利用者向けの変化\n\n- 速くなる\n\nRefs #3\n"
@@ -727,6 +760,18 @@ def test_issue_6454_staging_のリポジトリは版上げの_PR_の承認資料
         "evidence": ["#3: - 2026-12-18 ndf 12.4.11 qa #201: 通った（件数 12 が出た）"],
     }
     assert approval["risks"] == ["検証環境で確かめていない: #3: check: qa: 保存した後に一覧へ戻ることを見る"]
+
+
+def test_staging_rows_of_a_design_only_pull_are_not_risks(made: SimpleNamespace) -> None:
+    """verify.settled_at が staging でも、設計書だけの PR が閉じる Issue の残った行を危険に出さない（#7803）。"""
+    _develop_to_main(made, "production")
+    _write(made.work, ".ndf/settings.json", {"version": 1, "verify": {"settled_at": "staging"}})
+    made.hub.bodies[6] = "Closes #3\n"
+    made.hub.files[6] = {"pageInfo": {"hasNextPage": False}, "nodes": [{"path": "issues/3/design.md"}]}
+    made.hub.issue_rows[3] = {"number": 3, "state": "OPEN", "body": STAGED_BODY}
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    assert waiting.value.approval["risks"] == [run_release.gate.NO_RISK]
 
 
 def test_issue_6454_既定の_release_のリポジトリは版上げの_PR_の承認資料に検証環境の証跡を足さない(made: SimpleNamespace) -> None:

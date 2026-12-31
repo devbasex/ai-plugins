@@ -306,6 +306,24 @@ def test_設計の_PR_に入れてよいのは_文書と画像と_文書のデ�
     assert design_ahead.outside_design([path]) == ([path] if stray else [])
 
 
+@pytest.mark.parametrize(
+    ("files", "only"),
+    [
+        (("issues/7/design.md", "issues/7/first-read-samples.md"), True),
+        (("issues/7-8/design-detail.md", "issues/7-8/mock/list.html", "issues/7-8/mock/list.PNG"), True),
+        (("issues/7/design.md", "src/list.py"), False),
+        (("issues/7/design.md", "issues/7/list.py"), False),
+        (("issues/7/design.md", "skills/list/SKILL.md"), False),
+        (("issues/7/notes.md",), False),  # 設計書もモックも無い
+        (("docs/manual.md",), False),
+        ((), False),
+        (None, False),  # 読めない
+    ],
+)
+def test_設計だけの_PR_とみなすのは_Issue_のディレクトリの設計書と画面モックだけの変更(files: tuple[str, ...] | None, only: bool) -> None:
+    assert design_ahead.only_design(files) is only
+
+
 def test_prototype_で先に作らない_Issue_は_作る前の承認を求めずに実装する(main: Path) -> None:
     world = World(_with(LATER))
     outside = Run(main, world, "new_feature", _review())
