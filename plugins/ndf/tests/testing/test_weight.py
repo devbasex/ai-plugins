@@ -333,8 +333,37 @@ def test_files_over_the_limit_are_heavy(runner):
     files = [f"tests/a{i}.py" for i in range(weight.LIGHT_FILES + 1)]
     assert weight.classify(f"{runner} {' '.join(files[:-1])}", suites) is None
     assert weight.classify(f"{runner} {' '.join(files)}", suites) == "scope"
-    # 同じファイルの中のテストは、いくつ挙げても 1 つ
+    # 同じファイルの中のテストは、`::` で挙げればいくつでも 1 つ。行の番号で挙げれば別々に数える
     assert weight.classify(f"{runner} {' '.join(f'a.py::t{i}' for i in range(9))}", suites) is None
+    assert weight.classify(f"{runner} {' '.join(f'a.test.ts:{i}' for i in range(9))}", suites) == "scope"
+
+
+@pytest.mark.parametrize(
+    ("command", "kind"),
+    [
+        ("docker compose exec -T app pytest tests", "scope"),
+        ("docker compose exec -T app vitest run src", "scope"),
+        ("docker compose exec -T app pytest tests/", "scope"),
+        ("docker compose exec -T app pytest tests/unit", "scope"),
+        ("docker compose exec -T app pytest tests/test_a.py", None),
+        ("FOO=1 timeout -k 5 60 podman exec app pytest tests", "scope"),  # ラッパーの後ろのコンテナの実行系
+        ("docker compose exec -T app composer test -- tests", "scope"),  # scripts の中身もコンテナの中で動く
+        ("docker compose exec -T app composer test -- tests/ATest.php", None),
+        # 選択肢の値はフォルダーと読まない
+        ("docker compose exec -T app pytest -k name tests/test_a.py", None),
+        ("docker compose exec -T app pytest tests/test_a.py --tb short", None),
+        ("docker compose exec -T app vitest run a.test.ts -t name", None),
+        ("docker compose exec -T app npm run dev", None),  # 起動の語の後ろの名前は対象でない
+        # コンテナを使わない起動では、名前だけの語をフォルダーと読まない
+        ("pytest tests", None),
+        ("uv run --project docker pytest tests", None),
+        ("timeout 60 pytest docker", None),
+        ("composer test -- tests", None),
+    ],
+)
+def test_bare_folder_name_is_heavy_only_in_a_container(command, kind):
+    suites = [{"runner": "vitest"}, {"runner": "pytest"}, {"runner": "phpunit"}, {"runner": "npm"}]
+    assert weight.classify(command, suites, scripts=_composer_scripts, folders=lambda path: False) == kind
 
 
 def test_npm_script_named_like_a_folder_is_not_a_folder_target():
