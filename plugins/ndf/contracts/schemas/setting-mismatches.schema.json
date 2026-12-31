@@ -1,0 +1,52 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "setting-mismatches.schema.json",
+  "title": "設定の調べの表（前提に使う事実と、開発の状況との食い違いの規則）",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["facts", "mismatches", "matched_paths", "repos"],
+  "properties": {
+    "$schema": {"type": "string"},
+    "summary": {"type": "string"},
+    "facts": {
+      "type": "object",
+      "description": "設定の前提に使える事実の名前 → 材料と、残す粗さ",
+      "propertyNames": {"pattern": "^[a-z][a-z_]*$"},
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "keep", "from"],
+        "properties": {
+          "name": {"type": "string", "minLength": 1, "description": "人へ示す名前"},
+          "keep": {"enum": ["presence", "kinds"], "description": "presence は none か some、kinds は見つけた種類の一覧"},
+          "from": {"type": "object", "minProperties": 1, "additionalProperties": {"type": "string", "minLength": 1}, "description": "事実の ID → 見つけた場所"}
+        }
+      }
+    },
+    "mismatches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "keys", "when", "facts", "text"],
+        "properties": {
+          "id": {"type": "string", "pattern": "^[a-z][a-z-]*$"},
+          "keys": {"$ref": "#/$defs/Names", "minItems": 1},
+          "when": {
+            "type": "object",
+            "minProperties": 1,
+            "maxProperties": 1,
+            "additionalProperties": false,
+            "description": "値の条件。unset は書いていないか null、value はその値",
+            "properties": {"unset": {"const": true}, "value": {}}
+          },
+          "facts": {"$ref": "#/$defs/Names", "minItems": 1},
+          "text": {"type": "string", "minLength": 1, "description": "人が読む文"}
+        }
+      }
+    },
+    "matched_paths": {"$ref": "#/$defs/Names"},
+    "repos": {"$ref": "#/$defs/Names"}
+  },
+  "$defs": {"Names": {"type": "array", "uniqueItems": true, "items": {"type": "string", "minLength": 1}}}
+}

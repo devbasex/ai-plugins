@@ -1,5 +1,5 @@
 {
-  "summary": "リポジトリの段階（phase）の判定の表（#7714）。almost_empty は「新しいかほとんど空」の上限で、すべて以下のときだけ当てはまる。recommend は推す値の線（old_days 日以上前から公開の跡があり、直近 active_days 日にもあり、作る人以外で Issue か PR を書いた人が outside_users 人以上なら production）。program_extensions はプログラムのファイルに数える拡張子、vendored はファイルの合計にだけ数える、外から持ってきた物のディレクトリの名前。deploy_files はデプロイの設定とワークフロー、package_files はパッケージとコンテナの定義のファイルで、/ のある行はリポジトリの根からのパス、無い行はどの階層のファイルの名前にも当てる。max_names は事実に載せるファイルの名前の数。github は GitHub の API の読み方で、paths は公開の跡の一覧のパス、package_types は GitHub Packages の種類、max_pages は 1 つの一覧を読むページの上限",
+  "summary": "リポジトリの段階（phase）の判定の表（#7714）。almost_empty は「新しいかほとんど空」の上限で、すべて以下のときだけ当てはまる。recommend は推す値の線（old_days 日以上前から公開の跡があり、直近 active_days 日にもあり、作る人以外で Issue か PR を書いた人が outside_users 人以上なら production）。program_extensions はプログラムのファイルに数える拡張子、vendored はファイルの合計にだけ数える、外から持ってきた物のディレクトリの名前。deploy_files はデプロイの設定とワークフロー、package_files はパッケージとコンテナの定義のファイルで、/ のある行はリポジトリの根からのパス、無い行はどの階層のファイルの名前にも当てる。max_names は事実に載せるファイルの名前の数。github は GitHub の API の読み方で、paths は公開の跡の一覧のパス、package_types は GitHub Packages の種類、max_pages は 1 つの一覧を読むページの上限。setting_files と test_commands は段階の判定に使わず、設定の調べ（#7909）だけが読む。setting_files は事実の名前 → 種類 → ファイルの型（当て方は deploy_files と同じ）で、release_files には deploy_files のうち ci_files に無い型も deploy の種類として足す。test_commands は、CI のファイルにあればテストを流すとみなすコマンドの正規表現",
   "version": 1,
   "almost_empty": {"commits": 10, "program_files": 5, "files": 50},
   "recommend": {"old_days": 90, "active_days": 90, "outside_users": 3},
@@ -28,5 +28,43 @@
     "package.json", "pyproject.toml", "setup.py", "setup.cfg", "Cargo.toml", "composer.json", "*.gemspec", "pom.xml", "build.gradle",
     "build.gradle.kts", "*.nuspec", "*.csproj", "*.fsproj", "pubspec.yaml", "mix.exs", "*.podspec", "Package.swift", "*.cabal",
     "Dockerfile", "Dockerfile.*", "*.Dockerfile", "*.dockerfile", "Containerfile"
+  ],
+  "setting_files": {
+    "program_languages": {
+      "c": ["*.c", "*.h"], "cpp": ["*.cc", "*.cpp", "*.cxx", "*.hpp"], "csharp": ["*.cs"], "dart": ["*.dart"], "elixir": ["*.ex", "*.exs"],
+      "go": ["*.go"], "java": ["*.java"], "javascript": ["*.js", "*.jsx", "*.mjs", "*.cjs"], "kotlin": ["*.kt", "*.kts"], "php": ["*.php"],
+      "python": ["*.py"], "ruby": ["*.rb"], "rust": ["*.rs"], "scala": ["*.scala"], "shell": ["*.sh", "*.bash"], "sql": ["*.sql"],
+      "swift": ["*.swift"], "terraform": ["*.tf"], "typescript": ["*.ts", "*.tsx", "*.mts", "*.cts"]
+    },
+    "lock_files": {
+      "bun": ["bun.lock", "bun.lockb"], "bundler": ["Gemfile.lock"], "cargo": ["Cargo.lock"], "cocoapods": ["Podfile.lock"],
+      "composer": ["composer.lock"], "go": ["go.sum"], "mix": ["mix.lock"], "npm": ["package-lock.json", "npm-shrinkwrap.json"],
+      "nuget": ["packages.lock.json"], "pdm": ["pdm.lock"], "pipenv": ["Pipfile.lock"], "pnpm": ["pnpm-lock.yaml"], "poetry": ["poetry.lock"],
+      "pub": ["pubspec.lock"], "swiftpm": ["Package.resolved"], "uv": ["uv.lock"], "yarn": ["yarn.lock"]
+    },
+    "ci_files": {
+      "azure": ["azure-pipelines.yml"], "bitbucket": ["bitbucket-pipelines.yml"], "circleci": [".circleci/config.yml"], "drone": [".drone.yml"],
+      "github-actions": [".github/workflows/*.yml", ".github/workflows/*.yaml"], "gitlab": [".gitlab-ci.yml"], "jenkins": ["Jenkinsfile"],
+      "travis": [".travis.yml"]
+    },
+    "test_files": {
+      "csharp": ["*Tests.cs", "*Test.cs"], "dart": ["*_test.dart"], "elixir": ["*_test.exs"], "go": ["*_test.go"],
+      "java": ["*Test.java", "*Tests.java"], "javascript": ["*.test.js", "*.test.jsx", "*.test.mjs", "*.spec.js", "*.spec.jsx"],
+      "kotlin": ["*Test.kt"], "php": ["*Test.php"], "python": ["test_*.py", "*_test.py"], "ruby": ["*_spec.rb", "*_test.rb"],
+      "rust": ["tests/*.rs", "*/tests/*.rs"], "shell": ["*.bats"], "swift": ["*Tests.swift"],
+      "typescript": ["*.test.ts", "*.test.tsx", "*.spec.ts", "*.spec.tsx"]
+    },
+    "doc_places": {"doc": ["doc/*"], "docs": ["docs/*"], "documentation": ["documentation/*"]},
+    "release_files": {
+      "workflow": [
+        ".github/workflows/*release*.y*ml", ".github/workflows/*deploy*.y*ml", ".github/workflows/*publish*.y*ml"
+      ],
+      "tool": [".goreleaser.yml", ".goreleaser.yaml", ".releaserc", ".releaserc.*", "release.config.*", "release-please-config.json", ".changeset/config.json"]
+    }
+  },
+  "test_commands": [
+    "\\b(pytest|tox|nox|unittest|vitest|jest|rspec|phpunit|ctest|bats)\\b",
+    "\\b(npm|pnpm|yarn|bun|deno|go|cargo|dotnet|flutter|dart|swift|mix|make|rake|rails)( run)? test\\b",
+    "\\b(mvnw?|gradlew?|xcodebuild)\\b.*\\b(test|verify|check)\\b"
   ]
 }

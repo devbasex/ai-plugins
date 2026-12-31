@@ -1,0 +1,62 @@
+{
+  "$schema": "../schemas/setting-mismatches.schema.json",
+  "summary": "設定の調べ（ndf.domains.settings.survey。#7909）の表。facts は設定の前提に使える事実の名前で、from は材料の事実（ndf.domains.project.phase_facts の ID）→ 人へ示す場所、keep は前提に残す粗さ（presence は none か some、kinds は見つけた種類の一覧）。mismatches は開発の状況との食い違いの規則で、keys のどれも when に当たり（unset は書いていないか null、value はその値）、facts のどれかの跡があれば、食い違いとする。matched_paths は値のパターンに当たるファイルがあるはずのキー、repos は値（object ならキー）がリポジトリの名前のキー",
+  "facts": {
+    "release": {"name": "リリース", "keep": "presence", "from": {"releases": "GitHub の Releases", "tags": "GitHub のタグ"}},
+    "deploy": {
+      "name": "デプロイ",
+      "keep": "presence",
+      "from": {"deployments": "GitHub の Deployments", "deploy_environments": "GitHub の Environments", "pages": "GitHub Pages"}
+    },
+    "packages": {"name": "公開したパッケージ", "keep": "presence", "from": {"packages": "GitHub Packages"}},
+    "outside_users": {"name": "作る人以外の利用", "keep": "presence", "from": {"outside_users": "GitHub の Issue と PR を書いた人"}},
+    "languages": {"name": "言語", "keep": "kinds", "from": {"program_languages": "リポジトリのファイル"}},
+    "locks": {"name": "依存の lock", "keep": "kinds", "from": {"lock_files": "リポジトリのファイル"}},
+    "ci": {"name": "CI", "keep": "kinds", "from": {"ci_files": "リポジトリのファイル"}},
+    "tests": {"name": "テスト", "keep": "kinds", "from": {"test_files": "リポジトリのファイル", "test_workflows": "テストを流すワークフロー"}},
+    "docs": {"name": "文書の保存先", "keep": "kinds", "from": {"doc_places": "リポジトリのファイル"}},
+    "release_config": {"name": "リリースとデプロイの設定", "keep": "kinds", "from": {"release_files": "リポジトリのファイル"}}
+  },
+  "mismatches": [
+    {
+      "id": "phase-initial",
+      "keys": ["project.phase"],
+      "when": {"value": "initial"},
+      "facts": ["release", "deploy", "packages", "outside_users"],
+      "text": "段階が initial（使うのは作る人だけ）なのに、公開か、作る人以外の利用の跡がある"
+    },
+    {
+      "id": "no-test",
+      "keys": ["project.test"],
+      "when": {"unset": true},
+      "facts": ["tests"],
+      "text": "テストのコマンドが設定に無いのに、テストのファイルか、テストを流すワークフローがある"
+    },
+    {
+      "id": "no-release-steps",
+      "keys": ["release.steps"],
+      "when": {"unset": true},
+      "facts": ["release_config"],
+      "text": "リリースの手順が設定に無いのに、リリースかデプロイの設定がある"
+    },
+    {
+      "id": "no-worktree-deps",
+      "keys": ["worktree.deps.run", "worktree.deps.copy_from_main", "worktree.deps.copy_as_real", "worktree.deps.uv_sync_args"],
+      "when": {"unset": true},
+      "facts": ["locks"],
+      "text": "作業場所への依存の用意が設定に無いのに、依存の lock のファイルがある"
+    },
+    {
+      "id": "no-regenerate",
+      "keys": ["project.workflow.regenerate"],
+      "when": {"unset": true},
+      "facts": ["locks"],
+      "text": "マージで作り直すファイルが設定に無いのに、複数の PR がぶつかりうる lock のファイルがある"
+    }
+  ],
+  "matched_paths": [
+    "design.representative_repos.paths", "glossary.check.paths", "glossary.check.source_paths", "glossary.source", "pace.boundary_paths",
+    "review.copy_dup.code", "review.copy_dup.readme", "run.review_paths"
+  ],
+  "repos": ["queue.sub_patrols"]
+}

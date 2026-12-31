@@ -1,0 +1,7 @@
+{
+  "term": "設定の食い違い",
+  "code": "setting_mismatch",
+  "context": "ndf-project-settings",
+  "meaning": "設定の値が、リポジトリの事実から分かる開発の状況と合わないこと（リリースがあるのに段階が initial など）。規則は contracts/data/setting-mismatches.json が持ち、読めなかった事実では食い違いとしない",
+  "source": "docs/ndf/detail/settings.md"
+}

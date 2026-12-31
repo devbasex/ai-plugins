@@ -3,6 +3,8 @@
 読むだけで、追跡参照も設定も変えない（リモートのコミットは、参照を作らずに取得する）。読めなかった事実は 0 と書かずに、
 理由（`why`）を持つ事実として返す。判定は `phase_judge` が、ここの返す事実だけから行う。
 しきい値・拡張子・ファイルの名前の表は `contracts/data/phase-setup.json` が持つ。
+
+設定の調べ（`ndf.domains.settings.survey`。#7909）が使う事実（`collect_setting_facts`）も、同じ読み方で集める。段階の判定には渡さない。
 """
 
 from __future__ import annotations
@@ -38,6 +40,10 @@ FROM_GIT = (COMMITS, AUTHORS, FILES, PROGRAM_FILES, DEPLOY_FILES, PACKAGE_FILES,
 # 公開の跡（GitHub で読める、公開した記録）
 TRACES = (RELEASES, TAGS, DEPLOYMENTS, ENVIRONMENTS, PAGES, PACKAGES)
 FROM_GITHUB = (REPOSITORY, FORK, ARCHIVED, CAN_PUSH, *TRACES, OUTSIDE_USERS)
+# 設定の調べだけが使う事実。値は、見つけた種類 → 見つけた始めのファイル
+LANGUAGES, LOCK_FILES, CI_FILES, TEST_FILES = "program_languages", "lock_files", "ci_files", "test_files"
+TEST_WORKFLOWS, DOC_PLACES, RELEASE_FILES = "test_workflows", "doc_places", "release_files"
+FOR_SETTINGS = (LANGUAGES, LOCK_FILES, CI_FILES, TEST_FILES, TEST_WORKFLOWS, DOC_PLACES, RELEASE_FILES)
 
 # 一覧の 1 ページの件数（GitHub の上限）
 _PER_PAGE = 100
@@ -115,6 +121,17 @@ def not_asked(path: str) -> Any:
 def published_facts(main: Path, deadline: float, read: Optional[Read] = None, repo: Optional[str] = None) -> dict[str, Fact]:
     """メインディレクトリ `main` のリポジトリの、GitHub の事実だけ（引数は `collect_facts` と同じ）。"""
     return _github_facts(Git(main, deadline=deadline), read if read is not None else Gh(main, "", deadline).get, repo)[0]
+
+
+def collect_setting_facts(
+    main: Path, commit: str, deadline: float, read: Optional[Read] = None, repo: Optional[str] = None
+) -> dict[str, Fact]:
+    """設定の調べが使う事実: GitHub の事実と、コミット `commit`（設定を読むブランチの先頭）の木にあるファイルの種類。ほかの引数は `published_facts` と同じ。"""
+    try:
+        kinds = _file_kinds(Git(main, deadline=deadline), commit)
+    except GitError as exc:
+        kinds = dict.fromkeys(FOR_SETTINGS, Fact(why=str(exc)))
+    return {**published_facts(main, deadline, read, repo), **kinds}
 
 
 def _decoded(git: Git, *args: str) -> str:
@@ -237,7 +254,7 @@ def _file_facts(git: Git, tips: Tips, template: Mapping[str, str], has_content: 
     packages: set[str] = set()
     defined: set[str] = set()
     for tree in _file_trees(git, tips, template):
-        made = [p for p in tree.files if not set(p.split("/")[:-1]) & set(rules["vendored"])]
+        made = _made_here(tree.files, rules)
         own = _own_files(tree, template)
         mine = own.intersection(made)
         files = max(files, len(own))
@@ -253,6 +270,11 @@ def _file_facts(git: Git, tips: Tips, template: Mapping[str, str], has_content: 
     return {FILES: Fact(files), PROGRAM_FILES: Fact(programs), **listed}
 
 
+def _made_here(paths: Iterable[str], rules: Mapping[str, Any]) -> list[str]:
+    """外から持ってきた物のディレクトリの下を除いたパス。"""
+    return [p for p in paths if not set(p.split("/")[:-1]) & set(rules["vendored"])]
+
+
 def _own_files(tree: _Tree, template: Mapping[str, str]) -> set[str]:
     """ひな型 `template` と同じ中身のものを除いた、木のファイル。"""
     return {p for p, blob in tree.files.items() if blob is None or p not in template or template[p] != blob}
@@ -263,8 +285,13 @@ def _file_trees(git: Git, tips: Tips, template: Mapping[str, str]) -> Iterator[_
     at = git.workdir()
     yield _Tree(_work_files(git, at, template), lambda path: (at / path).read_bytes() if (at / path).is_file() else None)
     for sha in tips.shas:
-        files = _tree_rows(_nul_items(git, "ls-tree", "-r", "-z", "--full-tree", sha), 2)
+        files = _commit_files(git, sha)
         yield _Tree(files, lambda path, sha=sha: git.blobs(f"{sha}:{path}")[0])  # type: ignore[misc]
+
+
+def _commit_files(git: Git, sha: str) -> dict[str, Optional[str]]:
+    """コミット `sha` の木のファイル。"""
+    return _tree_rows(_nul_items(git, "ls-tree", "-r", "-z", "--full-tree", sha), 2)
 
 
 def _tree_rows(rows: Iterable[str], at: int) -> dict[str, Optional[str]]:
@@ -284,6 +311,35 @@ def _matches_name(path: str, patterns: Iterable[str]) -> bool:
     """`/` のある型は根からのパスに、無い型はファイルの名前に当てる。"""
     name = path.rsplit("/", 1)[-1]
     return any(fnmatchcase(path if "/" in pattern else name, pattern) for pattern in patterns)
+
+
+def _file_kinds(git: Git, commit: str) -> dict[str, Fact]:
+    """コミット `commit` の木にある、言語・依存の lock・CI・テスト・文書・リリースの設定の種類。"""
+    rules = phase_rules()
+    kinds: dict[str, dict[str, list[str]]] = rules["setting_files"]
+    paths = sorted(_made_here(_commit_files(git, commit), rules))
+    ci = [pattern for patterns in kinds[CI_FILES].values() for pattern in patterns]
+    deploy = {"deploy": [pattern for pattern in rules["deploy_files"] if pattern not in ci]}
+    looked = {**kinds, RELEASE_FILES: {**kinds[RELEASE_FILES], **deploy}}
+    found = {name: _first_of_kinds(paths, by_kind) for name, by_kind in looked.items()}
+    testing = _first_of_kinds(
+        _testing_files(git, commit, [p for p in paths if _matches_name(p, ci)], rules["test_commands"]), kinds[CI_FILES]
+    )
+    return {name: Fact(value) for name, value in {**found, TEST_WORKFLOWS: testing}.items()}
+
+
+def _first_of_kinds(paths: Iterable[str], kinds: Mapping[str, Iterable[str]]) -> dict[str, str]:
+    """`paths` にある種類 → その種類の型に当たる始めのパス。"""
+    listed = list(paths)
+    first = {kind: next((p for p in listed if _matches_name(p, patterns)), None) for kind, patterns in kinds.items()}
+    return {kind: path for kind, path in first.items() if path is not None}
+
+
+def _testing_files(git: Git, commit: str, paths: list[str], commands: Iterable[str]) -> list[str]:
+    """CI のファイル `paths` のうち、テストのコマンドを流すもの。"""
+    calls = re.compile("|".join(commands))
+    texts = zip(paths, git.blobs(*(f"{commit}:{path}" for path in paths)), strict=True) if paths else ()
+    return [path for path, raw in texts if raw is not None and calls.search(raw.decode("utf-8", "replace"))]
 
 
 def _never_published(path: str, tree: _Tree) -> bool:

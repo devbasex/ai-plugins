@@ -233,7 +233,7 @@ def _declared() -> dict[str, tuple[dict[str, Any], tuple[str, ...]]]:
     }
 
 
-def _key_prefix(file: str) -> tuple[str, ...]:
+def key_prefix(file: str) -> tuple[str, ...]:
     """設定のファイル `file` のキーの名前の接頭辞。`settings.json` のキーには付けない。"""
     return () if file == SHARED_FILE else (file.removesuffix(".json"),)
 
@@ -243,7 +243,7 @@ def definitions() -> dict[str, Definition]:
     """この NDF が知る全部のキー（キーの名前の順）。"""
     out = {}
     for file, (schema, main_keys) in _declared().items():
-        prefix = _key_prefix(file)
+        prefix = key_prefix(file)
         defs = schema["$defs"] if "$defs" in schema else {}
         for at, node, apart in _keys_in(schema, defs, ()):
             key = ".".join((*prefix, *at))
@@ -289,7 +289,7 @@ def gone_keys() -> dict[str, GoneKey]:
         if "reason" not in row:
             continue
         file, at = place_paths.name_in_place(row["file"]), tuple(row["old"].removeprefix("/").split("/"))
-        key = ".".join((*_key_prefix(file), *at))
+        key = ".".join((*key_prefix(file), *at))
         rules = Rules(scopes=(*HOST_SCOPES, REPO, LOCAL))
         found = Definition(key, file, at, at[0] in _declared()[file][1], {}, rules)
         out[key] = GoneKey(found, row["reason"], row.get("then"))
