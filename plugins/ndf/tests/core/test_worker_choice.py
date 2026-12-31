@@ -191,6 +191,9 @@ def test_a_refused_arm_switches_to_the_base_in_a_new_conversation_once(tmp_path,
     assert done.session == _value(fake.argv[1], "--session-id")
     assert [(r["request_try"], r["outcome"]) for r in rows] == [(1, "unknown"), (2, "ok")]
     assert "assign_id" not in rows[1] and "assign_id" not in done.launch
+    assert [r.get("model_refused") for r in rows] == [True, None]  # 拒否された起動を使用量ログで見分ける
+    assert rows[0]["repo"] == rows[1]["repo"]  # 切り替えた後の行も同じリポジトリに数える
+    assert [(r["switched"], r["reason"]) for r in _ledger() if r["kind"] == "launch_error"] == [(True, "model_refused")]
 
 
 def test_the_resume_after_the_switch_continues_the_request_number(tmp_path, rows, clock) -> None:
