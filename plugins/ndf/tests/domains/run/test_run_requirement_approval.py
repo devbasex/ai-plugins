@@ -216,6 +216,18 @@ def test_変更要求は承認と読まず_直した要求を新しい質問_1_�
     assert drive(repo, outside)["status"] == "done" and outside.coded
 
 
+def test_要求の承認の質問は_材料の設計と材料が挙げた_URL_を_1_回ずつリンクにする() -> None:
+    """現状固定（#7844）: リンクの順と題。"""
+    seen, issue, pull = "https://example.com/list", "https://github.com/o/r/issues/123", "https://github.com/o/r/pull/3"
+    body = f"{BODY}- [ ] {seen} と {seen} の並びにそろえる\n- [ ] {ROW}（材料の設計: {pull}）\n"
+    links = decisions.decision_question("/none", 123, issue, ROW, decisions.Facts("絞り込み", body))["links"]
+    assert [(link["kind"], link["url"], link["title"]) for link in links] == [
+        ("issue", issue, "Issue #123"),
+        ("pr", pull, "材料の設計の PR"),
+        ("doc", seen, seen),
+    ]
+
+
 @pytest.mark.parametrize(
     ("kind", "title", "body"),
     [

@@ -389,6 +389,8 @@ def test_unreadable_vulnerabilities_are_asked_again(world: World) -> None:
     got = world.look()
     assert dependency_look.OSV in got.unread
     assert got.vulnerabilities_at is None
+    before = NOW - 2 * DAY
+    assert world.look(Past({}, before)).vulnerabilities_at == before  # 現状固定（#7844）: 前に見た時刻を残す
 
 
 # --- CLI の保存先と環境 ---
