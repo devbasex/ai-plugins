@@ -167,7 +167,7 @@ def test_別のプロセスが進めている_Issue_は止まりとして返し_
     flow.keep(busy)
     for number in (7, 8):
         halt.request(folder, number)
-        stops.write(folder, [number], stops.input_note("tmux attach"), "前の止まり")
+        stops.write(folder, [number], {"kind": stops.INPUT_WAIT, "attach": "tmux attach"}, "前の止まり")
     ran: list[int] = []
     monkeypatch.setattr(git.Git, "remote_repo", lambda self: "o/r")
     monkeypatch.setattr(advance, "Outside", lambda main, name, tools, account=None: Fake(main))
