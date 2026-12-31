@@ -93,7 +93,7 @@ def test_without_selections_sends_only_the_query_of_the_file():
     wire = Wire([_first()])
     got = _hub(wire).branch_file_with("main", PATH, {})
     assert got == (FileAt(REPO, "{}", "c1", TIP), {}, [])
-    assert wire.seen == [(_flat(github_pulls.BRANCH_FILE), VARS)]
+    assert wire.seen == [(_flat(github_pulls.branch_file_query()), VARS)]
     assert wire.seen[0][0] == _first_query("")
 
 

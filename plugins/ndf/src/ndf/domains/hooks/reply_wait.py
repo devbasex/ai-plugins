@@ -619,11 +619,6 @@ def read_prose(lines: list[ProseLine]) -> ProseReading:
     return ProseReading("closing_report" if _closing_report(unquoted, kinds) else "report", delegated)
 
 
-def prose_kind(lines: list[ProseLine]) -> str:
-    """`read_prose` の種類だけ（テストと `reply_kind` が使う）。"""
-    return read_prose(lines).kind
-
-
 def reply_kind(text: str) -> str:
     """guard `stop-wait` が使う最後の応答の種類（11 系の `classify_reply` と同じ語）。
 
@@ -634,4 +629,4 @@ def reply_kind(text: str) -> str:
     `prose_lines` の返りを既に持つ呼び手は、これでなく `read_prose` を呼ぶ。
     """
     lines = prose_lines(text)
-    return prose_kind(lines) if lines else "none"
+    return read_prose(lines).kind if lines else "none"

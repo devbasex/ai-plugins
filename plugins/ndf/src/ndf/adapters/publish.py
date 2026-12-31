@@ -17,7 +17,7 @@ from __future__ import annotations
 import getpass
 import re
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
@@ -109,9 +109,9 @@ def local_accounts() -> frozenset[str]:
     return frozenset(n for n in names if len(n) >= MIN_ACCOUNT_CHARS)
 
 
-def repo_refs(text: str) -> set[str]:
-    """本文に出るリポジトリ（`<所有者>/<リポジトリ>`）。公開範囲を読む相手。"""
-    return {m["repo"] for pattern in _REPO_PATTERNS for m in pattern.finditer(text)}
+def repo_matches(text: str) -> Iterator[re.Match[str]]:
+    """本文に出るリポジトリへの参照の一致（`repo` の組が `<所有者>/<リポジトリ>`）。URL・番号の形の順。"""
+    return (m for pattern in _REPO_PATTERNS for m in pattern.finditer(text))
 
 
 def is_public(visibility: Mapping[str, str], repo: str) -> bool:
@@ -167,12 +167,11 @@ def _hidden_spans(
     found = run_log.secret_spans(text, secrets)
     marked = [(start, end, True) for start, end in found]
     lowered = {r.lower() for r in private}
-    for pattern in _REPO_PATTERNS:
-        for m in pattern.finditer(text):
-            if pattern is _REPO_URL and _overlaps(m.span(), found):
-                marked.append((m.start(), m.end(), True))
-            elif m["repo"].lower() in lowered:
-                marked.append((m.start(), m.end(), False))
+    for m in repo_matches(text):
+        if m.re is _REPO_URL and _overlaps(m.span(), found):
+            marked.append((m.start(), m.end(), True))
+        elif m["repo"].lower() in lowered:
+            marked.append((m.start(), m.end(), False))
     if bare is not None and bare.lower() in lowered:
         marked += [(m.start(), m.end(), False) for m in _bare_repo(bare).finditer(text)]
     return secret_lines.union_marked_spans(marked)
@@ -338,7 +337,7 @@ class Publisher:
 
         for text in texts:
             secrets = run_log.secret_spans(text)
-            for m in (m for pattern in _REPO_PATTERNS for m in pattern.finditer(text)):
+            for m in repo_matches(text):
                 if assume_public or not same_repo(m["repo"], self.hub.repo):
                     sort(m["repo"], m.span(), secrets)
             if assume_public:
