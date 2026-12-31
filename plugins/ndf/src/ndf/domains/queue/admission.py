@@ -82,11 +82,7 @@ def admit_chosen(
         print(f"判断が選んだ Issue を照らせない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         looked = {}
     waiting = {n: row for n, row in looked.items() if row is not None}
-    known = {row["issue"] for row in entry[ADMISSION]} if ADMISSION in entry else set()
-    entry[ADMISSION] = [
-        *({**row, CHOSEN: row[CHOSEN] or row["issue"] in waiting} for row in (entry[ADMISSION] if known else [])),
-        *({**row, CHOSEN: True} for n, row in waiting.items() if n not in known),
-    ]
+    _mark_chosen(entry, waiting)
     _put_whys(entry)
     is_launched = False
     for number in waiting:
@@ -95,6 +91,16 @@ def admit_chosen(
     # この判断のキューに残るので、流してよくなったものを `_enqueue` が入れた分は外す
     entry["queue"] = [n for n in entry["queue"] if n not in waiting]
     return [n for n in queue if n not in waiting_checks(entry) or n in named]
+
+
+def _mark_chosen(entry: dict[str, Any], waiting: Mapping[int, Mapping[str, Any]]) -> None:
+    """待たせる Issue の行 `waiting` を、選ばれたものとして計画に残す。前からある行は、前の中身のままにする。"""
+    rows = entry[ADMISSION] if ADMISSION in entry else []
+    known = {row["issue"] for row in rows}
+    entry[ADMISSION] = [
+        *({**row, CHOSEN: row[CHOSEN] or row["issue"] in waiting} for row in rows),
+        *({**row, CHOSEN: True} for n, row in waiting.items() if n not in known),
+    ]
 
 
 def _try_admit(world: World, main: str, entry: dict[str, Any], number: int, is_named: bool) -> bool:

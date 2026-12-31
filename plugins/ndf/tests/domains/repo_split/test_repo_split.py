@@ -323,6 +323,17 @@ def test_切り替えの記録で移す先に替わり_外すと移す元と前�
     assert "新しい側が落ちた" in world.body and ndf("status", 5)["metrics"]["fix_in"] == "source"
 
 
+@pytest.mark.parametrize(
+    ("files", "expected"),
+    [(["xa.py"], "unmet"), (["xa.py", "lib/sub/b.py"], "unknown"), (["lib/a.py", "sub/b.py"], "met")],
+    ids=["名前の終わりだけ同じ", "一部だけある", "別のディレクトリの下"],
+)
+def test_移すパスのファイルは_パスの区切りで照らす(ndf, world, files, expected) -> None:
+    _ready(world)
+    world.files[TARGET] += files
+    assert _results(ndf("status", "--target", TARGET, "--path", "src/tool"))["4a"] == expected
+
+
 # --- 公開の範囲（決定 5）---
 
 
