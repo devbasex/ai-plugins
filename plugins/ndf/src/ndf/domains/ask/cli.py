@@ -548,14 +548,21 @@ def _guardian_refusal(question: dict[str, Any], guardian: bool) -> Optional[str]
     return None if guardian and not window_kind.ai_session(os.environ) else kids.GUARDIAN_ONLY
 
 
-def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+def _refused_before_reading(args: argparse.Namespace, question: dict[str, Any]) -> Optional[tuple[str, str]]:
+    """回答の中身を読む前に断る、停止の種類と理由（回答する人と、読んだ直しの番号）。受けるなら None。"""
     if question["source"] in _HUMAN_ONLY and window_kind.ai_session(os.environ):
-        return result.emit(result.stopped(TOOL, "refused", _HUMAN_ONLY[question["source"]]))
+        return "refused", _HUMAN_ONLY[question["source"]]
     if (refused := _guardian_refusal(question, args.guardian)) is not None:
-        return result.emit(result.stopped(TOOL, "refused", refused))
+        return "refused", refused
     latest = files.times_revised(question)
     if args.revision is not None and not 0 <= args.revision <= latest:
-        return result.emit(result.stopped(TOOL, "invalid", f"まだ無い直しの番号: {args.revision}（0〜{latest} で渡す）"))
+        return "invalid", f"まだ無い直しの番号: {args.revision}（0〜{latest} で渡す）"
+    return None
+
+
+def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    if (refused := _refused_before_reading(args, question)) is not None:
+        return result.emit(result.stopped(TOOL, *refused))
     if args.option is None:
         names = learn.answer_names(question) if files.is_learn(question) else [o["label"] for o in question["options"]]
         args.option, args.note = _option_in_note(names, args.note)
