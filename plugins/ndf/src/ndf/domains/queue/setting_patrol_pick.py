@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from functools import cached_property
@@ -119,6 +119,15 @@ class Given:
     def waiting(self) -> list[OpenAsk]:
         """上限に数える、回答待ちの質問。会話で人が指定した値の質問は数えない。"""
         return [ask for ask in self.asks if ask.question != GIVEN]
+
+    @cached_property
+    def waiting_questions(self) -> set[str]:
+        return {ask.question for ask in self.waiting}
+
+    @cached_property
+    def taken(self) -> set[str]:
+        """もう質問か Issue に載ったか、回答で値が決まったキー。"""
+        return {*self.waiting_keys, *(() if self.issue_keys is None else self.issue_keys), *self.answered}
 
 
 class _Spot(NamedTuple):
@@ -233,19 +242,24 @@ def _pick_asks(given: Given, spots: Sequence[_Spot]) -> tuple[Ask, ...]:
 
 def _askable(given: Given, spots: Sequence[_Spot]) -> list[_Spot]:
     """今出せる質問のキー。PC と個人の決め忘れは、リポジトリの質問の回答がそろってから出す。"""
-    table = setting_questions.question_table()
-    waiting = {ask.question for ask in given.waiting}
-    taken = {*given.waiting_keys, *(() if given.issue_keys is None else given.issue_keys), *given.answered}
-    left = [
+    left = _unasked(given, spots)
+    personal = {name for name, question in setting_questions.question_table().items() if question["kind"] == "personal"}
+    repo_left = any(not spot.personal for spot in left) or not given.waiting_questions <= personal
+    if given.waiting_questions:
+        left = [spot for spot in left if spot.question != GAPS]
+    return [spot for spot in left if not (repo_left and spot.personal and spot.rank == _LAST)]
+
+
+def _unasked(given: Given, spots: Sequence[_Spot]) -> list[_Spot]:
+    """質問へ向かうキーのうち、まだ質問に出しておらず、取り下げられたままでもないもの。"""
+    return [
         spot
         for spot in spots
         if spot.asked
-        and spot.key not in taken
-        and spot.question not in waiting
+        and spot.key not in given.taken
+        and spot.question not in given.waiting_questions
         and not (spot.decider == core.HUMAN and spot.key in given.resting)
     ]
-    repo_left = any(not spot.personal for spot in left) or any(name not in table or table[name]["kind"] != "personal" for name in waiting)
-    return [spot for spot in left if not (spot.question == GAPS and waiting) and not (spot.personal and spot.rank == _LAST and repo_left)]
 
 
 def _asks_by_question(spots: Iterable[_Spot]) -> tuple[Ask, ...]:
@@ -263,16 +277,18 @@ def _pick_issue(given: Given, spots: Sequence[_Spot], asked: Collection[str]) ->
     """`asked` は、回答待ちの質問とこの回に出す質問。属するキーは、回答を材料に決めるので、まだ載せない。"""
     if given.issue_keys is not None:
         return None
-    # 段階の値は段階の質問の仕組み（#7714）が書き、PC と個人の値は PR を使わない
-    answered = [key for key in given.answered if key != PHASE and not _is_personal(key)]
-    free = [
-        spot
-        for spot in spots
-        if not spot.asked and spot.key not in given.waiting_keys and spot.key not in given.answered and spot.question not in asked
-    ]
-    keys = _keys_up_to_limit([answered, *([spot.key for spot in rows] for _, rows in groupby(free, key=_pick_order))])
+    keys = _keys_up_to_limit(_issue_chunks(given, spots, asked))
     findings = (*_findings_of(spot for spot in spots if spot.key in keys), *_keyless(given))
     return Issue(tuple(keys), findings) if keys or findings else None
+
+
+def _issue_chunks(given: Given, spots: Sequence[_Spot], asked: Collection[str]) -> Iterator[list[str]]:
+    """Issue に載せるキーのまとまり（載せる順）。回答で値が決まったキーが先で、AI が決めるキーは選ぶ順の同じものを 1 つにまとめる。"""
+    # 段階の値は段階の質問の仕組み（#7714）が書き、PC と個人の値は PR を使わない
+    yield [key for key in given.answered if key != PHASE and not _is_personal(key)]
+    free = [spot for spot in spots if not spot.asked and spot.key not in given.taken and spot.question not in asked]
+    for _, rows in groupby(free, key=_pick_order):
+        yield [spot.key for spot in rows]
 
 
 def _keys_up_to_limit(chunks: Iterable[Sequence[str]]) -> list[str]:

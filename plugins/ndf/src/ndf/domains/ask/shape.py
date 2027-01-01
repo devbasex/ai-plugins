@@ -14,14 +14,12 @@ from ndf import contracts
 from ndf.domains.ask import verify
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.ask.files import SHORT
-from ndf.domains.ask.summary import REPLACED_BY, SUBJECT
+from ndf.domains.ask.summary import RECOMMENDATION, REPLACED_BY, SUBJECT
 
 SCHEMA = "schemas/ask.schema.json"
 # 確かめる形: 質問・検証リクエスト（#6389）・学ぶ問い（#6736）
 INPUT, REQUEST, LEARN = "#/$defs/input", "#/$defs/verification_input", "#/$defs/learn_input"
 MISSING, INVALID = "missing", "invalid"
-# 質問の推奨の項目
-RECOMMENDATION = "recommendation"
 _SAME_LABELS = "選択肢の名前が重なっている"
 # AskUserQuestion の質問の見出し（12 字まで）と、推奨の選択肢の名前に足す語
 _HEADER, _RECOMMENDED = "判断", "（推奨）"

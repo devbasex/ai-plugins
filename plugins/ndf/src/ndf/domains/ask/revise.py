@@ -5,7 +5,7 @@
 
 | 質問 | 直せる | 足すだけ |
 | --- | --- | --- |
-| 取り返しのつかない操作の許し・守りの質問・学ぶ問い・設定の選択 | なし | なし |
+| 取り返しのつかない操作の許し・守りの質問・学ぶ問い・設定の選択・提案を選ぶ質問 | なし | なし |
 | 検証リクエスト | 題・背景・理由・かかる時間・準備・手順の文・戻し方 | 資料 |
 | Issue の承認（`issue_ask.SOURCE`。6 見出しの形だけ） | 推奨が変わる条件 | 分かったこと・根拠・資料 |
 | ほかの承認の依頼と、NDF が組んだ質問 | 質問の文・背景・決めないと止まるもの・推奨が変わる条件 | 分かったこと・根拠・資料 |
@@ -35,6 +35,7 @@ from ndf.domains.ask import (
     kids,
     materials,
     prepare,
+    proposal_ask,
     setting_choice,
     shape,
     verify,
@@ -94,6 +95,8 @@ def unrevisable(question: Mapping[str, Any]) -> Optional[str]:
         return f"学ぶ問いは直せない。{_ASK_AGAIN}"
     if setting_choice.is_choice(question):
         return f"設定の値を選ぶ質問は、読んだ人が選んだ値を変えないよう、直せない。{_ASK_AGAIN}"
+    if proposal_ask.is_proposal(question):
+        return f"提案を選ぶ質問は、読んだ人が選んだものを変えないよう、直せない。{_ASK_AGAIN}"
     if files.in_intake(question):
         return "オーガナイザーの受け付けにある質問は、`ndf ask forward` で形を直して人へ出す"
     return None

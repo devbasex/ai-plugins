@@ -43,6 +43,7 @@ AI が決める例:
 | `ndf-ask:setting` | 守りに関わる設定（`phase`・`branch_strategy`）の値を選んでもらう。質問は `ndf ask open` で作り、端末の Claude Code の会話では、返った入力をそのまま `AskUserQuestion` に渡して聞く。ほかは人が自分の端末か画面で回答する。書き込むコマンドが `--choice <質問の ID>` で回答と照らす。出し方は `project-analysis.md` の「守りに関わる設定は人が選ぶ」 | 外せない |
 | `ndf-ask:own-work` | 子どもの会話（設定 `kids.stage`）で、作品の中で戻せること（マージする・前のバージョンに戻す・やり直す）を子どもに聞く。ほかの区分は見守る人へ出るので、`ndf ask open` で出して回答を待つ | 外せない |
 | `ndf-ask:play` | ゲームの工程（`ndf run` の `game`）で、遊んで確かめた結果。質問は `ndf run` が残すので、AI は書かない。回答は人だけが記録する | 外せない |
+| `ndf-ask:proposal` | Vision への提案を 3 つまで載せ、1 つずつ「作る・後で・作らない」を選んでもらう。質問は NDF が残すので、AI は書かない。端末の Claude Code の会話では、`ndf ask show <質問の ID>` が返す `metrics.ask_user_question` をそのまま `AskUserQuestion` に渡して聞く。回答は人だけが記録する | 外せない |
 | `ndf-ask:learn` | 学ぶ問い: ビギナーモードの利用者に、作っているものの例で観点を予想してもらう。`ndf ask open` だけで出し、回答を待たずに作業を続ける。回答は人だけが記録する | 外せない |
 | `ndf-ask:<名前>` | プロジェクトが `.ndf/ask.json` の `extra` に書いた区分 | — |
 

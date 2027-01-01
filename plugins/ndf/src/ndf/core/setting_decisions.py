@@ -26,6 +26,8 @@ EXISTING = "existing"
 HUMAN_KEY = "人が決めるキーである"
 # 前提の名前の接頭辞（ほかの設定の値。`setting:project.phase` など）
 SETTING_PREMISE = "setting:"
+# 前提の名前の接頭辞（値のパスに当たるファイルがあるか。`files:src/auth/**` など）
+FILES_PREMISE = "files:"
 # 決定の行の、前提の欄の名前
 PREMISES = "premises"
 # 見直す理由。前提は、この後ろに前提の名前を付ける。`DEFINITION` は、決定の行で定義のダイジェストを持つ欄の名前でもある

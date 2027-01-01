@@ -35,6 +35,7 @@ LIMIT, SOURCE_LIMIT = 600, 120
 PHASE = "project.phase"
 STRATEGY = "project.branch_strategy"
 VIA, TARGET, ACTOR = f"{STRATEGY}.approval.via", f"{STRATEGY}.approval.target", f"{STRATEGY}.merge.actor"
+REQUIRED_PATHS = f"{STRATEGY}.approval.required_paths"
 ENV_APPROVAL = f"{STRATEGY}.{branch_strategy.ENVIRONMENTS}[].approval"
 VERIFY_ACTOR = f"{STRATEGY}.branches.verify[].merge_actor"
 VERSION_FORM = f"{STRATEGY}.release.version_form"
