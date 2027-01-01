@@ -1,6 +1,7 @@
 """規約の検査と生成（`ndf.checks.spec_docs`）: コードと SSOT の表と規約が食い違えば、名前を出して落とす。
 
-プラグインのコントラクト・生成物・`bin/`・Skill・エージェントを一時の保存先へ写し、そこを壊して確かめる（実物を書き換えない）。
+ファイルを壊して確かめるテストは、プラグインのコントラクト・生成物・`bin/`・Skill・エージェントを一時の保存先へ写して使う（`copy`）。
+実物の規約を読むだけのテストは、1 回だけ組んだモデル（`real_model`）を共有する。どちらも実物を書き換えない。
 """
 
 from __future__ import annotations
@@ -15,7 +16,7 @@ from urllib.request import url2pathname
 import pytest
 
 from ndf import contracts
-from ndf.checks import run, spec_docs, spec_model, spec_render
+from ndf.checks import spec_docs, spec_model, spec_render
 from ndf.checks.model import CheckError, Scope, Source, load_rules
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
@@ -29,10 +30,9 @@ def _row(data: dict, ident: str) -> dict:
     return next(r for r in data["rows"] if r["id"] == ident)
 
 
-def test_the_plugin_has_no_findings_and_render_is_stable(copy):
-    assert copy.findings() == []
-    model = spec_model.load(copy.root)
-    assert spec_render.render(model) == spec_render.render(spec_model.load(copy.root))
+def test_the_plugin_has_no_findings_and_render_is_stable(real_scope, real_model):
+    assert spec_docs.check(real_scope, load_rules()) == []
+    assert spec_render.render(real_model) == spec_render.render(spec_model.load(PLUGIN_ROOT))
 
 
 def test_hand_edit_of_a_page_is_caught_and_write_spec_restores_it(copy):
@@ -115,14 +115,14 @@ def test_env_reads_finds_the_four_forms_and_skips_names_in_variables():
     assert spec_docs.env_reads(tree) == [(2, "A"), (3, "B"), (4, "C"), (5, "D")]
 
 
-def test_written_calls_and_call_errors(copy):
+def test_written_calls_and_call_errors(real_model):
     text = "打つ: `ndf check --base x | tail`\n`ndf:design` は Skill\nplugins/p/bin/ndf contracts check --nope\nndf のサブコマンド\n"
     calls = spec_docs.written_calls(text)
     assert calls == [(1, ["check", "--base", "x"]), (3, ["contracts", "check", "--nope"])]
     # インラインのコードの後ろの地の文と、シェルの注釈の中の語は呼び出しに数えない
     marker = "ブロック（`# >>> ndf relay >>>` 〜 `# <<< ndf relay <<<`）で足す。ラッパー（`ndf relay`）の下では\n"
     assert spec_docs.written_calls(marker) == [(1, ["relay"])]
-    commands = {c.name: c for c in spec_model.load(copy.root).commands}
+    commands = {c.name: c for c in real_model.commands}
     assert spec_docs.call_errors(["check", "--only=I1", "<規則>"], commands) == []
     assert spec_docs.call_errors(["contracts", "check", "--nope"], commands) == ["引数 --nope が無い"]
     assert spec_docs.call_errors(["contracts", "nosuch"], commands) == ["下位の命令 nosuch が無い"]
@@ -169,10 +169,9 @@ def test_public_rows_must_hit_an_item_and_spec_locations_must_exist(copy):
     assert any("contracts/schemas/io" in d for d in details)
 
 
-def test_env_page_has_no_example_column_for_secrets(copy):
-    model = spec_model.load(copy.root)
-    page = spec_render.page_env(model)
-    secret = [r["id"] for r in model.env if r["secret"]]
+def test_env_page_has_no_example_column_for_secrets(real_model):
+    page = spec_render.page_env(real_model)
+    secret = [r["id"] for r in real_model.env if r["secret"]]
     lines = [line for line in page.splitlines() if any(line.startswith(f"| `{name}` ") for name in secret)]
     assert len(lines) == len(secret)
     assert all(line.count(" | ") == 5 for line in lines)
@@ -194,10 +193,10 @@ def test_plugin_without_contracts_is_not_checked(tmp_path):
 # --- 現状固定: spec-decl のキーと注釈の指摘（_key_errors を decl_findings 経由で通す） ---
 
 
-def _decl_only(copy, decl):
-    """実物のモデルの設定を 1 つに差し替え、spec-decl の指摘を (rule, path, line, detail) で返す。"""
-    model = dataclasses.replace(spec_model.load(copy.root), ndf_settings=(decl,))
-    found = spec_docs.decl_findings(model, copy.repo, lambda p: f"plugins/p/{p}")
+def _decl_only(model, repo, decl):
+    """モデル `model` の設定を 1 つに差し替え、設定のファイルの無いリポジトリ `repo` での、spec-decl の指摘を (rule, path, line, detail) で返す。"""
+    model = dataclasses.replace(model, ndf_settings=(decl,))
+    found = spec_docs.decl_findings(model, repo, lambda p: f"plugins/p/{p}")
     return [(f.rule, f.path, f.line, f.detail) for f in found]
 
 
@@ -214,7 +213,7 @@ def _decl(schema, read_by=({"skill": "s"},)):
     )
 
 
-def test_key_errors_pins_every_message_and_its_order(copy):
+def test_key_errors_pins_every_message_and_its_order(real_model, tmp_path):
     schema = {
         "properties": {
             "b_no_type": {"description": "d"},
@@ -225,7 +224,7 @@ def test_key_errors_pins_every_message_and_its_order(copy):
         "x-ndf-location": "elsewhere",
     }
     path = "plugins/p/contracts/schemas/ndf-settings/zz.schema.json"
-    assert _decl_only(copy, _decl(schema, read_by=())) == [
+    assert _decl_only(real_model, tmp_path, _decl(schema, read_by=())) == [
         (spec_docs.DECL, path, 1, "設定 zz: キー a_no_desc に説明（description）が無い"),
         (spec_docs.DECL, path, 1, "設定 zz: キー b_no_type に型が無い"),
         (spec_docs.DECL, path, 1, "設定 zz: キー c_not_dict に説明（description）が無い"),
@@ -236,24 +235,24 @@ def test_key_errors_pins_every_message_and_its_order(copy):
 
 
 @pytest.mark.parametrize("word", spec_docs.TYPE_WORDS)
-def test_key_errors_accepts_each_type_word(copy, word):
+def test_key_errors_accepts_each_type_word(real_model, tmp_path, word):
     schema = {"properties": {"k": {"description": "d", word: "x"}}, "x-ndf-location": "worktree", "examples": [{}]}
-    assert _decl_only(copy, _decl(schema)) == []
+    assert _decl_only(real_model, tmp_path, _decl(schema)) == []
 
 
 @pytest.mark.parametrize("location", ["main", "worktree"])
-def test_key_errors_without_properties_and_with_a_valid_location_has_no_findings(copy, location):
-    assert _decl_only(copy, _decl({"x-ndf-location": location, "examples": [{}]})) == []
+def test_key_errors_without_properties_and_with_a_valid_location_has_no_findings(real_model, tmp_path, location):
+    assert _decl_only(real_model, tmp_path, _decl({"x-ndf-location": location, "examples": [{}]})) == []
 
 
-def test_key_errors_missing_location_and_empty_examples_are_findings(copy):
-    found = _decl_only(copy, _decl({"examples": []}))
+def test_key_errors_missing_location_and_empty_examples_are_findings(real_model, tmp_path):
+    found = _decl_only(real_model, tmp_path, _decl({"examples": []}))
     assert [d for *_, d in found] == ["設定 zz: 注釈 x-ndf-location は main か worktree", "設定 zz: 例（examples）が無い"]
 
 
-def test_key_errors_are_not_run_for_a_ndf_settings_without_schema(copy):
+def test_key_errors_are_not_run_for_a_ndf_settings_without_schema(real_model, tmp_path):
     decl = dataclasses.replace(_decl({}), schema=None, sections=({"id": "s"},))
-    assert _decl_only(copy, decl) == []
+    assert _decl_only(real_model, tmp_path, decl) == []
 
 
 # --- 現状固定: spec-io の指摘（io_findings のサブコマンド・環境変数・起動スクリプトの 3 つの部分と並び） ---
@@ -265,18 +264,20 @@ def _command(name, extracted, manual, result_schema):
     )
 
 
-def _io_only(copy, sources=(), **fields):
-    """実物のモデルの列を差し替え、spec-io の指摘を (rule, path, line, detail) で返す。"""
-    model = dataclasses.replace(spec_model.load(copy.root), **fields)
-    scope = Scope(copy.repo, copy.root, "p")
+def _io_only(model, root, sources=(), **fields):
+    """モデル `model` の列を差し替え、空のディレクトリ `root` に `sources` だけを書いて、spec-io の指摘を (rule, path, line, detail) で返す。"""
+    model = dataclasses.replace(model, **fields)
+    scope = Scope(root, root, "p")
     for rel, text in sources:
-        copy.write(rel, text)
-        scope.sources.append(Source(copy.path(rel), f"plugins/p/{rel}"))
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        scope.sources.append(Source(path, f"plugins/p/{rel}"))
     found = spec_docs.io_findings(model, scope, lambda p: f"plugins/p/{p}")
     return [(f.rule, f.path, f.line, f.detail) for f in found]
 
 
-def test_io_findings_pins_command_messages_and_their_order(copy):
+def test_io_findings_pins_command_messages_and_their_order(real_model, tmp_path):
     ok = {"properties": {"tool": {"const": "c-ok"}}}
     commands = (
         _command("c-both", True, True, {"properties": {"tool": {"const": "other"}}}),
@@ -285,7 +286,7 @@ def test_io_findings_pins_command_messages_and_their_order(copy):
         _command("c-manual", False, True, {"properties": {}}),
     )
     io = "plugins/p/contracts/schemas/io"
-    assert _io_only(copy, commands=commands, env=(), launchers=(), bin_files=()) == [
+    assert _io_only(real_model, tmp_path, commands=commands, env=(), launchers=(), bin_files=()) == [
         (spec_docs.IO, io, 1, "サブコマンド c-both: argparse から取り出せる。手書きの引数の表（manual-args）の行を消す"),
         (spec_docs.IO, io, 1, "サブコマンド c-both: 結果のスキーマの tool の const が c-both でない"),
         (spec_docs.IO, io, 1, "サブコマンド c-none: 引数を取り出せず、手書きの引数の表（manual-args）にも行が無い"),
@@ -294,19 +295,24 @@ def test_io_findings_pins_command_messages_and_their_order(copy):
     ]
 
 
-def test_io_findings_pins_env_messages_for_code_only(copy):
+def test_io_findings_pins_env_messages_for_code_only(real_model, tmp_path):
     code = "import os\nos.environ['KNOWN']\nos.getenv('UNKNOWN_B')\nos.environ.get('UNKNOWN_A')\n"
     sources = [("src/ndf/zz_env.py", code), ("tests/zz_env.py", code)]
-    found = _io_only(copy, sources, commands=(), env=({"id": "KNOWN"},), launchers=(), bin_files=())
+    found = _io_only(real_model, tmp_path, sources, commands=(), env=({"id": "KNOWN"},), launchers=(), bin_files=())
     assert found == [
         (spec_docs.IO, "plugins/p/src/ndf/zz_env.py", 3, "環境変数 UNKNOWN_B が環境変数の表（env）に無い"),
         (spec_docs.IO, "plugins/p/src/ndf/zz_env.py", 4, "環境変数 UNKNOWN_A が環境変数の表（env）に無い"),
     ]
 
 
-def test_io_findings_pins_launcher_messages_and_their_order(copy):
+def test_io_findings_pins_launcher_messages_and_their_order(real_model, tmp_path):
     found = _io_only(
-        copy, commands=(), env=(), launchers=({"id": "z-row"}, {"id": "a-row"}, {"id": "both"}), bin_files=("y-bin", "both", "b-bin")
+        real_model,
+        tmp_path,
+        commands=(),
+        env=(),
+        launchers=({"id": "z-row"}, {"id": "a-row"}, {"id": "both"}),
+        bin_files=("y-bin", "both", "b-bin"),
     )
     launchers = "plugins/p/contracts/domains/launchers.json"
     assert found == [
@@ -317,9 +323,10 @@ def test_io_findings_pins_launcher_messages_and_their_order(copy):
     ]
 
 
-def test_io_findings_orders_commands_then_env_then_launchers(copy):
+def test_io_findings_orders_commands_then_env_then_launchers(real_model, tmp_path):
     found = _io_only(
-        copy,
+        real_model,
+        tmp_path,
         [("src/ndf/zz_env.py", "import os\nos.getenv('NOPE')\n")],
         commands=(_command("c", True, False, None),),
         env=(),
@@ -334,16 +341,14 @@ def test_io_findings_orders_commands_then_env_then_launchers(copy):
     ]
 
 
-def test_io_findings_of_the_real_model_is_empty(copy):
-    scope = Scope(copy.repo, copy.root, "p")
-    scope.sources = run.collect(copy.root, copy.repo)
-    assert spec_docs.io_findings(spec_model.load(copy.root), scope, lambda p: f"plugins/p/{p}") == []
+def test_io_findings_of_the_real_model_is_empty(real_scope, real_model):
+    assert spec_docs.io_findings(real_model, real_scope, lambda p: f"plugins/p/{p}") == []
 
 
 # --- 現状固定: Skill のページの行（page_skills の Skill・報告・起動スクリプトの行） ---
 
 
-def test_page_skills_pins_the_rows_of_skills_reports_and_launchers(copy):
+def test_page_skills_pins_the_rows_of_skills_reports_and_launchers(real_model):
     skill = spec_model.SkillSpec
     skills = (
         skill(name="a-moved", surface=spec_model.INTERNAL, present=False, row=False),
@@ -369,7 +374,7 @@ def test_page_skills_pins_the_rows_of_skills_reports_and_launchers(copy):
         {"id": "l1", "kind": "launcher", "passes_to": "p", "meaning": "mm"},
         {"id": "l2", "kind": "other", "passes_to": "q", "meaning": "nn"},
     )
-    model = dataclasses.replace(spec_model.load(copy.root), skills=skills, entrypoints=entrypoints, launchers=launchers)
+    model = dataclasses.replace(real_model, skills=skills, entrypoints=entrypoints, launchers=launchers)
     page = spec_render.page_skills(model)
     assert [line for line in page.splitlines() if line.startswith("| `")] == [
         "| `a-moved`（skills/ へ移す前） | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | — | — |",
