@@ -306,7 +306,7 @@ def _drop_lacking(
             turn.drop(proposal["title"], reason)
             continue
         ident = again or uuid.uuid4().hex[:12]
-        kept[ident] = _ranked({**proposal, "id": ident, "key": key, "later": again is not None}, materials, failed, turn)
+        kept[ident] = _with_rank_facts({**proposal, "id": ident, "key": key, "later": again is not None}, materials, failed, turn)
     if turn.gaps:  # 提案を受けた回だけ
         _drop_not_again(proposals, kept, ledger, turn)
     return list(kept.values())
@@ -322,7 +322,7 @@ def _drop_reason(proposal: Mapping[str, Any], basis: Basis, declined: Collection
     return DECLINED if proposal_key(proposal) in declined else None
 
 
-def _ranked(proposal: Mapping[str, Any], materials: Materials, failed: Collection[Optional[int]], turn: Turn) -> dict[str, Any]:
+def _with_rank_facts(proposal: Mapping[str, Any], materials: Materials, failed: Collection[Optional[int]], turn: Turn) -> dict[str, Any]:
     """順位の材料（差・元の Issue・費用の見込み・Vision の文）を付けた提案。`failed` は効き目の無かった Issue の番号。"""
     number = proposal["vision"]["sentence"]
     # 効き目の無かった記録の無い番号と、足すだけの提案には、元の Issue との重なりを除かない

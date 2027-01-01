@@ -48,7 +48,7 @@ def issue_text(load: Load, at: str) -> tuple[str, str]:
     values.sort(key=lambda one: one[1].digest is None)  # 差分のハッシュは、ほかの値を書くと合わなくなるので、先に打たせる
     ai = [key for key in load.keys if key not in human]
     notes = [finding_line(one) for one in load.findings if one.kind != sv.UNDECIDED]
-    return _title(load.keys, at), contracts.load_text(BODY).format(
+    return _title_from_questions(load.keys, at), contracts.load_text(BODY).format(
         version=identity.version_of(identity.ROOT),
         human="\n".join(_decided_line(key, answer, load.now) for key, answer in values) or _NONE,
         ai="\n".join(_key_line(key, load.now) for key in ai) or _NONE,
@@ -58,7 +58,7 @@ def issue_text(load: Load, at: str) -> tuple[str, str]:
     )
 
 
-def _title(keys: Iterable[str], at: str) -> str:
+def _title_from_questions(keys: Iterable[str], at: str) -> str:
     """Issue の題。キーの質問の題を 2 つまで並べる。"""
     table = setting_questions.question_table()
     owners = [setting_questions.owning_questions(key, table.values()) for key in keys if key in settings.definitions()]

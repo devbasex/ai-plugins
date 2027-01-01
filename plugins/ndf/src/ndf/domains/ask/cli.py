@@ -220,7 +220,7 @@ def _open_question(args: argparse.Namespace) -> int:
     if isinstance(source, str) and source in _NDF_ONLY:
         return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない: {_NDF_ONLY[source]}"))
     request = verify.is_request(given)
-    question, bad = _prepared(given, request)
+    question, bad = _checked_question(given, request)
     said = wording.check(given, args.language, Path.cwd())
     if bad or said.stops:
         return _report_bad([*bad, *said.stops])
@@ -233,7 +233,7 @@ def _open_question(args: argparse.Namespace) -> int:
     return _read_and_ask(question, said.notices, args.language)
 
 
-def _prepared(given: Any, request: bool) -> tuple[Any, list[dict[str, str]]]:
+def _checked_question(given: Any, request: bool) -> tuple[Any, list[dict[str, str]]]:
     """NDF が項目を補った質問か検証リクエスト（`request` が真）と、直す所。形が合わなければ、補わずに直す所だけを返す。"""
     if bad := shape.problems(given, shape.REQUEST) if request else shape.problems(given):
         return given, bad
