@@ -403,6 +403,28 @@ def test_人にしかできない行は_human_に書き換え_作業は切り出
     assert len(sc.read_conditions(issues.bodies[103])) == 2 and 103 not in issues.closed  # 手段を待つ行は残す
 
 
+@pytest.mark.parametrize(
+    ("sort", "left", "note", "closed", "filed"),
+    [
+        (verify_plan.PEOPLE, ["human: 試す"], "人にしかできない", False, None),
+        (verify_plan.DUPLICATE, [], "重複としてまとめた", True, None),
+        (verify_plan.WORK, [], "作業として切り出した", True, 900),
+        (verify_plan.LACKING, ["check: pc-2: 試す"], "手段が足りない", False, 900),
+    ],
+)
+def test_現状固定_仕分けごとに_残る行と結果の行と閉じるかと起票した_Issue(
+    sort: str, left: list[str], note: str, closed: bool, filed: Optional[int]
+) -> None:
+    issues, text = Issues({101: _body("check: pc-2: 試す")}), "check: pc-2: 試す"
+    row = {"issue": 101, "text": text, "environment": "pc-2", "what": "試す"}
+    got = verify_results.apply_sort(issues, row, {"sort": sort, "reason": "根拠"}, CONTEXT)
+    url = None if filed is None else issues.link(filed)
+    assert got == {"sort": sort, "closed": closed, "filed": url}
+    assert [c["text"] for c in sc.read_conditions(issues.bodies[101])] == left
+    line = f"- {note}: {text}（{CONTEXT['at']}・NDF {CONTEXT['version']}・仕分け） 根拠" + (f" → {url}" if url else "")
+    assert line in issues.bodies[101].splitlines()
+
+
 PC_START = "check: pc-2: 0.4.3 に更新した PC で起動できることを見る"
 PC_KEEP = "check: pc-2: 同じ PC で設定が残ることを見る"
 PC_LOG = "check: pc-2: 起動のログに警告が無いことを見る"

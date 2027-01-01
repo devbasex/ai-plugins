@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import history, plan, shape, verify_cycle, verify_results, verify_retry, verify_usage
+from ndf.domains.queue import history, plan, shape, verify_cycle, verify_plan, verify_results, verify_retry, verify_usage
 from ndf.domains.relay import queue_window, registry
 from ndf.domains.run import release_checks
 from ndf.domains.run.spend import Spend
@@ -18,7 +18,7 @@ from ndf.domains.run import start_conditions as sc
 
 from .test_queue_plan import MAIN, _close, _quick_rest, _turn_with_wish  # noqa: F401 自動で使う fixture も持ち込む
 from .test_queue_verify import CONTEXT, RESTART, Issues, _body, _waits
-from .test_queue_verify_cycle import Verifying
+from .test_queue_verify_cycle import RECORDS, Verifying
 
 # 2026-12-21 の停止と再開で確かめられた 2 行の形（作り物の Issue の番号で書く）
 NO_PROMPT = "human: 停止と再開で確認画面が出ない"
@@ -468,3 +468,13 @@ def test_記録を読めない周と_元の_Issue_に書けない周は_読ん�
 
     monkeypatch.setattr(world, "usage_records", unread)
     assert _cycle(world, entry, got) == [] and got["usage_at"] == before
+
+
+def test_現状固定_変更が届いていない行と_開発の記録で測る行は_AI_に渡さない(tmp_path: Path) -> None:
+    _log(tmp_path, "w1", STOP_AND_RESUME)
+    issues = Issues({101: _body(CONTINUES, RESTART, RECORDS)})
+    world = UsageWorld(tmp_path, issues)
+    entry, got = _entry(issues.bodies)
+    got["unarrived"] = {verify_plan.line_key({"issue": 101, "text": RESTART}): {}}
+    assert _cycle(world, entry, got) == []
+    assert [rows for rows, _ in world.matched] == [[CONTINUES]]

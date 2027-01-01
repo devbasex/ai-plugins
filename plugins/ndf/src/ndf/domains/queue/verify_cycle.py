@@ -203,6 +203,12 @@ def _write_matches(
     return written, None
 
 
+def _rows_to_observe(entry: Mapping[str, Any], got: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """利用の記録と突き合わせる行。届く前の記録では確かめず（#7245）、`ndf-records` の行は AI に渡さない（#7962）。"""
+    due = remeasure.due_rows(verify_usage.rows_to_match(entry[WAITS]), _cycle_time().date())
+    return [r for r in due if verify_plan.line_key(r) not in got["unarrived"] and not remeasure.is_records(r["text"])]
+
+
 def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> list[dict[str, Any]]:
     """利用の記録で拾う（`ndf verify --usage`。#6675）: 確認の Issue の済んでいない行と、読んだ位置から後に増えた利用の記録を、AI に 1 回で
     突き合わせさせ、スクリプトが検査を通した回答を `verify_results.apply_result` で元の Issue に書く。チェックを付けた行は、この周の条件待ちで
@@ -210,9 +216,7 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
 
     行が無いか、増えた記録が無ければ AI を呼ばない。AI か書き込みが失敗したら読んだ位置を進めず、後の周で同じ記録を渡し直す（AI の失敗が
     続けば間隔を延ばし、上限の回数でやめる。`verify_retry`）。書いた結果を返す。"""
-    due = remeasure.due_rows(verify_usage.rows_to_match(entry[WAITS]), _cycle_time().date())
-    # 届く前の記録では確かめない（#7245）。`ndf-records` の行は AI に渡さない（#7962）
-    rows = [r for r in due if verify_plan.line_key(r) not in got["unarrived"] and not remeasure.is_records(r["text"])]
+    rows = _rows_to_observe(entry, got)
     if not rows:
         return []
     try:

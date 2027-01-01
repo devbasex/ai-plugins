@@ -221,7 +221,7 @@ def test_risky_removal_returns_the_word_that_can_expand_to_nothing(command, word
     ],
 )
 def test_expanded_variables_reads_the_word_from_the_left(word, found):
-    assert rm_variable.expanded_variables(word) == found
+    assert [text for text, _ in rm_variable.expanded_variables(word)] == found
 
 
 def test_the_guard_denies_and_tells_how_to_rewrite(tmp_path):

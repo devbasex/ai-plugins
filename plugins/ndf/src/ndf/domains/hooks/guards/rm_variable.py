@@ -41,19 +41,15 @@ _HELP = (
 )
 
 
-def expanded_variables(word: str, quote: str = "") -> list[str]:
-    """語の字面の、展開が効く位置にある名前付きの変数の展開（`$NAME`）と `${…}` の字面。
+def expanded_variables(word: str, quote: str = "") -> list[tuple[str, bool]]:
+    """語の字面の、展開が効く位置にある名前付きの変数の展開（`$NAME`）と `${…}` の字面と、その展開が二重引用の中か
+    （既定値の空の判定が引用の状態で変わる）。
 
     `${…:-…}`・`${…:+…}` などの既定値・代替値の中で評価される展開も、外側の字面の後ろに続けて返す。
     単引用・ANSI-C 引用（`$'…'`）の中・`\\$` で逃がした `$`・特殊パラメータ（`$$`・`$1` など）・閉じていない `${` は返さない。
     状態は「引用の外」「単引用の中」「ANSI-C 引用の中」「二重引用の中」「二重引用の中の `${…}` の既定値」の 5 つ。
     `quote` は読み始めの状態。
     """
-    return [text for text, _ in _scan(word, quote)]
-
-
-def _scan(word: str, quote: str = "") -> list[tuple[str, bool]]:
-    """`expanded_variables` の展開の字面と、その展開が二重引用の中か（既定値の空の判定が引用の状態で変わる）。"""
     found: list[tuple[str, bool]] = []
     i = 0
     while i < len(word):
@@ -107,7 +103,7 @@ def _expansion(word: str, start: int, found: list[tuple[str, bool]], in_double: 
         found.append((word[start : end + 1], in_double))
         operand = _OPERAND.fullmatch(word[start + 2 : end])
         if operand:
-            found.extend(_scan(operand.group(1), _IN_DOUBLE if in_double else ""))
+            found.extend(expanded_variables(operand.group(1), _IN_DOUBLE if in_double else ""))
         return end + 1
     if nxt and nxt in _SPECIAL:
         return start + 2
@@ -383,7 +379,7 @@ def _operands(argv: tuple[str, ...], source: tuple[str, ...]) -> list[str]:
 
 
 def _risky(word: str) -> list[str]:
-    return [text for text, in_double in _scan(word) if can_be_empty(text, in_double)]
+    return [text for text, in_double in expanded_variables(word) if can_be_empty(text, in_double)]
 
 
 def risky_removal(script) -> str | None:

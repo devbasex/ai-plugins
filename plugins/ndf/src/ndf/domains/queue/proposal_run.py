@@ -23,7 +23,7 @@ import tempfile
 import unicodedata
 import uuid
 from collections import Counter
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -328,13 +328,13 @@ def _drop_lacking(
     """項目の欠けた提案・差の分からない文からの提案・断った提案とキーが同じ提案・この回で 2 つ目の提案を落とし、残りに ID と順位の材料を付ける。"""
     basis = Basis(outside, materials, frozenset(c["url"].strip() for c in turn.changes), frozenset(turn.gaps))
     declined = {p.key for p in ledger.in_state(ledgers.State.DECLINED)}
-    later = {p.key: p.id for p in ledger.in_state(ledgers.State.LATER)}
-    origins = {p.id: p.origin for p in ledger.in_state(ledgers.State.LATER)}  # 直すか消す提案は、後でにした後も元の Issue を持ち続ける
+    later = ledger.in_state(ledgers.State.LATER)
+    origins = {p.id: p.origin for p in later}  # 直すか消す提案は、後でにした後も元の Issue を持ち続ける
     failed = {p.issue for p in ledger.in_state(ledgers.State.INEFFECTIVE)} | set(origins.values()) - {None}
     kept: dict[str, dict[str, Any]] = {}
     for proposal in proposals:
         key = proposal_key(proposal)
-        again = proposal["later"] if proposal["later"] in later.values() else later.get(key)
+        again = _later_id(proposal, later)
         reason = _drop_reason(proposal, basis, declined, turn)
         if reason is None and (key in {k["key"] for k in kept.values()} or again in kept):
             reason = f"{DUPLICATE}（この回のほかの提案）"
@@ -348,6 +348,12 @@ def _drop_lacking(
     if turn.gaps:  # 提案を受けた回だけ
         _drop_not_again(proposals, kept, ledger, turn)
     return list(kept.values())
+
+
+def _later_id(proposal: Mapping[str, Any], later: Iterable[ledgers.Proposal]) -> Optional[str]:
+    """提案が、後でにした提案 `later` のどれかを見直したものなら、その ID。"""
+    ids = {p.key: p.id for p in later}
+    return proposal["later"] if proposal["later"] in ids.values() else ids.get(proposal_key(proposal))
 
 
 def _drop_reason(proposal: Mapping[str, Any], basis: Basis, declined: Collection[str], turn: Turn) -> Optional[str]:
