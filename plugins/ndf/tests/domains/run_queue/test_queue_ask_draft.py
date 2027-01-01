@@ -281,6 +281,81 @@ def test_対象を開けない質問は_AI_を呼ばずに受け付けへ戻す(
     assert asked_ai["prompts"] == [] and not intake.shown(_questions(main)[0])
 
 
+def _mocks(screens: int) -> tuple[str, ...]:
+    """画面 `screens` 個分の画面モック（HTML と 2 つの幅の PNG）。"""
+    ends = (".html", "--mobile.png", "--pc.png")
+    return tuple(f"issues/123/mock/s{i:02}--empty{end}" for i in range(screens) for end in ends)
+
+
+def _ask_design(main: Path, monkeypatch: pytest.MonkeyPatch, paths: tuple[str, ...], text: str = "") -> World:  # noqa: F811
+    """設計を先に作った Issue の、ファイル `paths` を持つ設計の PR の承認の質問を出す。"""
+    link, sha = "https://github.com/o/r/pull/7", "a" * 40
+    contents = {f"/repos/o/r/contents/{p}@{sha}": {"type": "file", "sha": "b", "content": ""} for p in paths}
+    serve_github(monkeypatch, {"/repos/o/r/issues/7": issue_answer(7, pull=True), "/repos/o/r/pulls/7": PULL, **contents})
+    world = World(f"{_body(f'decide: 設計の承認: {link}')}\n{decisions.design_ahead.HEADING}\n\n画面を先に決める\n")
+    world.design = decisions.Design(link, "移行の設計", f"## なぜ\n\n保存が遅い{text}", sha, paths)
+    _cycle(world, main)
+    return world
+
+
+DOCS = ("issues/123/design.md", "docs/plan.md")
+
+
+@pytest.mark.parametrize(
+    ("screens", "shown", "omitted"),
+    [
+        pytest.param(25, (), 75, id="HTML_だけでも超えればリンク_1_件"),
+        pytest.param(14, _mocks(14)[::3], 28, id="画像を_HTML_に代表させると上限ちょうど"),
+        pytest.param(15, (), 45, id="代表させても_1_件超える"),
+    ],
+)
+def test_画面モックが多い設計は_設計書を残し_載せなかった数と見る所を承認の文に出して人へ出す(
+    main: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    asked_ai: dict[str, Any],
+    screens: int,
+    shown: tuple[str, ...],
+    omitted: int,
+) -> None:
+    world = _ask_design(main, monkeypatch, (*DOCS, *_mocks(screens)))
+    got = _draft(main, world)
+    assert got["status"] == "ok", got["summary"]
+    (now,) = _questions(main)
+    assert intake.shown(now) and len(brief.projected(now)["evidence"]) <= 20
+    *papers, rest = now["materials"]
+    assert [m["title"] for m in papers] == [*DOCS, *shown]
+    assert [link["title"] for link in now["links"] if link["kind"] == "doc"] == [*DOCS, *shown]
+    told = "\n".join(row["text"] for row in brief.headed(now))
+    assert f"載せていない画面モック {omitted} 個" in told and rest["url"] == "https://github.com/o/r/pull/7"
+
+
+def test_資料が上限に収まる設計は_画面モックをまとめない(
+    main: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    asked_ai: dict[str, Any],
+) -> None:
+    # 根拠の 2 件・対象の PR と合わせて、上限ちょうどの 20 件
+    paths = ("docs/plan.md", *_mocks(5), "issues/123/design.md")
+    world = _ask_design(main, monkeypatch, paths)
+    assert _draft(main, world)["status"] == "ok"
+    (now,) = _questions(main)
+    assert len(brief.projected(now)["evidence"]) == 20
+    assert [m["title"] for m in now["materials"]] == list(paths)
+
+
+@pytest.mark.parametrize("text", ["", "（https://example.com/a を見る）"], ids=["URL_無し", "AI_が書き直す文に資料に無い_URL"])
+def test_設計書だけで上限を超える質問は_AI_を呼ばずに受け付けへ戻す(
+    main: Path,  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+    asked_ai: dict[str, Any],
+    text: str,
+) -> None:
+    world = _ask_design(main, monkeypatch, (*(f"docs/p{i:02}.md" for i in range(18)), *_mocks(1)), text)
+    got = _draft(main, world)
+    assert got["status"] == "stopped" and "上限は 20 件" in got["summary"]
+    assert asked_ai["prompts"] == [] and not intake.shown(_questions(main)[0])
+
+
 def test_承認でない決めることは_1_回の呼び出しへ渡さず_会話が捌く(main: Path, asked_ai: dict[str, Any]) -> None:  # noqa: F811
     world = World(_body("decide: 保存の場所を東と西のどちらにするか"))
     _cycle(world, main)

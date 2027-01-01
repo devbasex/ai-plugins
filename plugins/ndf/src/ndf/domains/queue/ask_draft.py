@@ -88,8 +88,8 @@ def draft(main: Path, start: str, language: str, tracker_at: Callable[[Path], tr
 
 def _ask_and_send_draft(desk: Desk, prompt: str) -> dict[str, Any]:
     """AI に書かせ、検査を通ったものを人へ出す。"""
-    if unread := _unread_subjects(desk):  # AI が直せない誤りなので、呼ぶ前に戻す
-        return _back(desk, f"対象か資料を開けないので、AI を呼んでいない: {unread}")
+    if wrong_subjects := _subject_problems(desk):  # AI が直せない誤りなので、呼ぶ前に戻す
+        return _back(desk, f"対象か資料を人へ見せられないので、AI を呼んでいない: {wrong_subjects}")
     asked, problems = prompt, "書いていない"
     for _ in range(_TRIES):
         try:
@@ -129,13 +129,14 @@ def _send_draft(desk: Desk, ready: Mapping[str, Any], request: first_read.Reques
     return result.result(TOOL, result.OK, f"{subject}人へ出した。推す案: {shape.recommended_option(ready)}{outcome.not_read_note()}")
 
 
-def _unread_subjects(desk: Desk) -> str:
-    """質問の対象と資料のうち、開けないものと理由。無ければ空。"""
-    # 3 つの欄の無い前の形の質問でも、対象と資料を確かめる所まで進める
-    filled = dict.fromkeys(SUBJECT, desk.question["question"])
-    own = filled | {k: desk.question[k] for k in contracts.load_schema(SCHEMA)["required"] if k in desk.question}
-    found = forwarding.ready_for_person(desk.question, with_script_fields(desk.question, own), desk.language, desk.main)
-    return "・".join(f"{p['name']}: {p['reason']}" for p in found.problems if p["name"].split("/")[0] in (TARGET, MATERIALS))
+def _subject_problems(desk: Desk) -> str:
+    """質問の対象と資料のうち開けないものと、件数が上限を超えることの理由。無ければ空。"""
+    own = {k: desk.question[k] for k in contracts.load_schema(SCHEMA)["required"] if k in desk.question}
+    # AI が書き直す文の誤りや、3 つの欄の無い前の形で、対象と資料を確かめる前に止まらないよう、文は仮のものにする
+    text = desk.question["question"]
+    filled = {**own, **dict.fromkeys(SUBJECT, text), "findings": [text]}
+    found = forwarding.ready_for_person(desk.question, with_script_fields(desk.question, filled), desk.language, desk.main)
+    return "・".join(f"{p['name']}: {p['reason']}" for p in found.problems if p["name"].split("/")[0] in (TARGET, MATERIALS, "evidence"))
 
 
 def _back(desk: Desk, why: str) -> dict[str, Any]:

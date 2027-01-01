@@ -32,7 +32,7 @@ from urllib.parse import quote
 from ndf.core import design_settings, issue_body, issue_paths, issue_sections, places, tracker
 from ndf.domains.ask import approval_proof, brief, files, intake, store, summary, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
-from ndf.domains.queue import ask_again, ask_overlap, start_waits, verifications
+from ndf.domains.queue import ask_again, ask_overlap, design_papers, start_waits, verifications
 from ndf.domains.run import (
     approved_design,
     criteria_marks,
@@ -173,11 +173,17 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
     named = f"{name}『{facts.title}』" if facts.title else name
     pull = design_url(condition, link)
     links = [window.make_link("issue", link, f"Issue {name}")]
+    evidence = [
+        brief.issue_evidence(link, "決めることを書いた Issue", condition),
+        *([] if pull is None else [brief.issue_evidence(pull, "承認する設計の PR", what)]),
+        *_file_evidence(what, Path(main)),
+    ]
+    papers = _papers(facts, len(evidence))
     if pull is not None:
         deciding, problem, options = "設計を承認するか", f"承認するまで {name} は作り始めない", OPTIONS
         question = f"{named}の{deciding}"
         points = _design_points(facts)
-        links += _design_links(pull, facts.design, _has_material(facts.body))
+        links += _design_links(pull, facts.design, papers.shown)
     elif requirement_gate.is_requirement(condition):
         deciding, problem, options = "要求を承認するか", f"承認するまで {name} は作り始めない", REQUIREMENT_OPTIONS
         question = f"{named}の{deciding}"
@@ -200,16 +206,12 @@ def decision_question(main: str, number: int, link: str, condition: str, facts: 
         summary.PROBLEM: problem,
         summary.TO_DECIDE: f"{deciding}。決まると、{name} の作業が始まる",
         "findings": points,
-        "evidence": [
-            brief.issue_evidence(link, "決めることを書いた Issue", condition),
-            *([] if pull is None else [brief.issue_evidence(pull, "承認する設計の PR", what)]),
-            *_file_evidence(what, Path(main)),
-        ],
+        "evidence": evidence,
         "options": [dict(o) for o in options],
         "recommendation": {"option": APPROVE, "reason": facts.reason or NO_REASON},
         "links": links,
         brief.ASKS_FOR: "approval" if is_gate(condition) else "choice",
-        **_target(name, link, pull, facts),
+        **_target(name, link, pull, facts, papers),
         brief.HAPPENS_NEXT: options[0]["changes"],
         DECIDE: decided,
     }
@@ -229,7 +231,7 @@ def _settings(facts: Facts) -> Mapping[str, Any]:
     return {design_settings.UNREAD: "Issue を読めなかった"} if found and facts.issue_unread else found
 
 
-def _target(name: str, link: str, pull: Optional[str], facts: Facts) -> dict[str, Any]:
+def _target(name: str, link: str, pull: Optional[str], facts: Facts, papers: design_papers.Papers) -> dict[str, Any]:
     """質問の対象（`target`）と読む資料（`materials`）。設計の承認なら設計の PR と先頭のコミットを対象、設計書を資料にし、ほかは Issue を対象にする。"""
     if pull is None:
         return {brief.TARGET: brief.issue_target(name, facts.title, link, facts.updated)}
@@ -237,8 +239,12 @@ def _target(name: str, link: str, pull: Optional[str], facts: Facts) -> dict[str
     if design is None:
         return {brief.TARGET: {"kind": "github", "place": pull, "title": f"設計の PR{brief.NO_TITLE}", "version": brief.UNREAD}}
     target = {"kind": "github", "place": pull, "title": design.title or "設計の PR（題が無い）", "version": design.head[:12]}
-    docs = [link for link in _design_links(pull, design, _has_material(facts.body)) if link["kind"] == "doc"]
-    materials = [{"kind": "github", "place": doc["url"], "title": doc["title"], "version": design.head[:12]} for doc in docs]
+    docs = [(link["url"], link["title"]) for link in _design_links(pull, design, papers.shown) if link["kind"] == "doc"]
+    if papers.omitted:
+        docs.append(
+            (pull, f"載せていない画面モック {papers.omitted} 個（画面モックの全部は、設計の PR の変更したファイルの一覧で見られる）")
+        )
+    materials = [{"kind": "github", "place": place, "title": title, "version": design.head[:12]} for place, title in docs]
     return {brief.TARGET: target, **({brief.MATERIALS: materials} if materials else {})}
 
 
@@ -281,16 +287,22 @@ def approves_ahead(body: str, answered: Mapping[str, Any]) -> bool:
     return answered["answer"]["option"] == APPROVE and names_design(answered[DECIDE][CONDITION]) and _has_material(body)
 
 
-def _design_links(pull: str, design: Optional[Design], ahead: bool) -> list[dict[str, str]]:
-    """設計の PR と、PR が変えて残っている設計書（PR の先頭のコミットのファイル）へのリンク。設計を先に作った Issue（`ahead`）なら画面モックも足す。"""
+def _design_links(pull: str, design: Optional[Design], shown: Sequence[str]) -> list[dict[str, str]]:
+    """設計の PR と、資料に載せるファイル `shown`（PR の先頭のコミットのもの）へのリンク。"""
     got = design_gate.pull_of(pull)
     title = "設計の PR" + (f" #{got[1]}" if got is not None else "") + (f" {design.title}" if design is not None and design.title else "")
     out = [window.make_link("pr", pull, title)]
     if design is None or got is None:
         return out
-    docs = [p for p in design.files if _is_design_doc(p) or ahead and design_ahead.is_mock(p)]
     base = f"https://github.com/{got[0]}/blob/{design.head}"
-    return [*out, *(window.make_link("doc", f"{base}/{quote(p)}", p) for p in docs)]
+    return [*out, *(window.make_link("doc", f"{base}/{quote(p)}", p) for p in shown)]
+
+
+def _papers(facts: Facts, evidence: int) -> design_papers.Papers:
+    """設計の PR が変えて残っているファイルのうち、根拠 `evidence` 件と合わせて資料に載せるもの。画面モックは、設計を先に作った Issue だけで載せる。"""
+    files = () if facts.design is None else facts.design.files
+    mocks = [p for p in files if design_ahead.is_mock(p)] if _has_material(facts.body) else []
+    return design_papers.fitted([p for p in files if _is_design_doc(p) or p in mocks], mocks, evidence)
 
 
 def _requirement_links(body: str, link: str, points: Sequence[str]) -> list[dict[str, str]]:

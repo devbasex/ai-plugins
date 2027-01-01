@@ -3,6 +3,7 @@
   "count": 20,
   "max_chars": 2000,
   "read_by": [
-    "ndf.domains.ask.prepare"
+    "ndf.domains.ask.prepare",
+    "ndf.domains.queue.design_papers"
   ]
 }
