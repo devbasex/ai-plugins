@@ -406,16 +406,21 @@ NO_QUEUE = {"nameWithOwner": REPO, "pullRequest": {"id": "PR_7", "isMergeQueueEn
 
 
 @pytest.mark.parametrize(
-    ("lines", "pending"),
+    ("lines", "pending", "expected"),
     [
-        (['Required status check "e2e" is queued.'], ("e2e",)),
-        (['Required status check "e2e" is in progress.', 'Required status check "lint" is queued.'], ("e2e", "lint")),
-        (['Required status check "e2e" is queued.', 'Required status check "lint" has failed.'], ()),  # 待っても通らない
-        (['Required status check "e2e" is expected.'], ()),
-        (["Changes must be made through a pull request."], ()),
+        (['Required status check "e2e" is queued.'], ("e2e",), ()),
+        (['Required status check "e2e" is in progress.', 'Required status check "lint" is queued.'], ("e2e", "lint"), ()),
+        (['Required status check "e2e" is queued.', 'Required status check "lint" has failed.'], (), ()),  # 待っても通らない
+        (['Required status check "e2e" is expected.'], (), ("e2e",)),
+        (['Required status check "e2e" is expected.', 'Required status check "lint" is queued.'], (), ("e2e", "lint")),
+        (['Required status check "e2e" is expected.', 'Required status check "lint" has failed.'], (), ()),
+        (["Changes must be made through a pull request."], (), ()),
     ],
 )
-def test_6822_a_refusal_for_queued_or_running_required_checks_names_them(lines: list[str], pending: tuple[str, ...]) -> None:
-    """405 の理由が待機か実行中の必須のチェックだけなら、その名前を結果に持つ。ほかの理由が混じれば持たない。"""
+def test_6822_a_refusal_for_queued_or_running_required_checks_names_them(
+    lines: list[str], pending: tuple[str, ...], expected: tuple[str, ...]
+) -> None:
+    """405 の理由が待機か実行中の必須のチェックだけなら、その名前を結果に持つ。まだ登録されていないものを含めば別の欄に持ち、
+    ほかの理由が混じればどちらにも持たない。"""
     out = _hub(Wire(queue=NO_QUEUE, put=_rule_refusal(*lines))).merge(7, expect_head=HEAD)
-    assert (out.merged, out.pending) == (False, pending)
+    assert (out.merged, out.pending, out.expected) == (False, pending, expected)

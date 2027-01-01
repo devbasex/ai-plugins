@@ -750,6 +750,7 @@ def _recheck_failed_release(world: World, main: str, entry: dict[str, Any]) -> N
             return
         left = world.release_left(main)
         if not left:
+            world.forget_stopped_release(main)
             entry[RELEASE_RUN] = None
             return
         named = " ".join(f"#{n}" for n in pulls)

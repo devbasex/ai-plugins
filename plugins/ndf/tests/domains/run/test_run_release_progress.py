@@ -16,7 +16,7 @@ from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.queue import release_run, shape, status
 from ndf.domains.run import cli as run_cli
-from ndf.domains.run import lock, queue_slot, release_held, release_progress
+from ndf.domains.run import lock, queue_slot, release_held, release_progress, release_sync
 from ndf.domains.run import release as run_release
 
 from .test_run_release import _develop_to_main, made  # noqa: F401 fixture も持ち込む
@@ -61,7 +61,7 @@ STEPS = {
     "_land_pull": ("merge", 9),
     "_await_release": ("publish", 9),
     "_await_deploys": ("wait_deploy", 9),
-    "_sync_pull": ("sync_back", 9),
+    "sync_pull": ("sync_back", 9),
 }
 
 
@@ -78,7 +78,7 @@ def test_版上げの行が始めてから終わるまでステップを進め�
         seen.entry[shape.RELEASE_RUN] = LAUNCHED
     rows: dict[str, Any] = {}
     for name in STEPS:
-        _watch(seen, monkeypatch, run_release, name, rows)
+        _watch(seen, monkeypatch, release_sync if name == "sync_pull" else run_release, name, rows)
     # 承認まで進んだ PR を閉じ、作るところから流し直す
     seen.made.hub.prs.clear()
     record = seen.folder / release_held.APPROVAL_FILE

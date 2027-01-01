@@ -824,9 +824,15 @@ def read_head_checks(github: GitHub, sha: str, required: Iterable[str], tests: S
     return read(github.check_runs(sha), names, tests, open_suites) if reading.verdict == Verdict.MISSING else reading
 
 
-def watch_head(github: GitHub, sha: str, required: list[str], tests: list[str]) -> Callable[[], Reading]:
-    """コミット `sha` の必須のチェックを読む関数（`Watch.reader` に渡す）。読めなければ `GitHubError`。"""
-    return lambda: read_head_checks(github, sha, required, tests)
+def watch_head(github: GitHub, sha: str, required: list[str], tests: list[str], appear: bool = False) -> Callable[[], Reading]:
+    """コミット `sha` の必須のチェックを読む関数（`Watch.reader` に渡す）。読めなければ `GitHubError`。
+    `appear` なら、一覧のチェックがすべて終わっても現れない必須のチェックを、`missing` でなく、これから現れるものとして待つ（#6822）。"""
+
+    def read_once() -> Reading:
+        reading = read_head_checks(github, sha, required, tests)
+        return reading._replace(settled=False) if appear else reading
+
+    return read_once
 
 
 # チェックの一覧が空のまま待つ上限の秒の方針（`contracts/limits/`）。プロジェクトの設定 `ci.no_checks_seconds` があればそちらを使う

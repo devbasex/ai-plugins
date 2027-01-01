@@ -271,9 +271,11 @@ def test_失敗の理由の_PR_がマージされ_残りの工程が済んでい
     world = _failed(tmp_path)
     world.answers = [answer()]
     assert _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"]["state"] == "failed"  # まだマージされていない
+    assert world.stopped_release
     world.merged, world.answers = {20}, [answer()]
     assert _turn_with_wish(tmp_path, world, "#1 を先に")["repos"][MAIN]["release_run"] is None
     assert len(world.released()) == 1  # 消すだけで、版上げを起動し直さない
+    assert not world.stopped_release  # 次の版上げの指示は、新しい版上げになる（#6822）
 
 
 def test_失敗の理由の_PR_がマージされても_残りの工程があれば消さず_何が残るかを理由に出す(
@@ -296,6 +298,7 @@ def test_失敗した版上げを_ask_で対処済みと回答すれば消し_�
     state = _turn_with_wish(tmp_path, world, "失敗した版上げは手で直したので対処済み")
     assert state["repos"][MAIN]["release_run"] is None
     assert len(world.released()) == 1
+    assert not world.stopped_release
 
 
 def test_版上げが終われば計画から外れ_起動できなければ失敗として知らせる(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -348,6 +348,11 @@ class Fake:
     def lift_for_release(self, main: str) -> None:
         self.holding_release = False
 
+    stopped_release = True  # 戻す所で止まった版上げの記録があるか（#6822）
+
+    def forget_stopped_release(self, main: str) -> None:
+        self.stopped_release = False
+
     def release_conflicted(self, main: str, material: Any) -> bool:
         return False
 

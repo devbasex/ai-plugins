@@ -144,23 +144,27 @@ def send_merge(
     method: Optional[str],
     seconds: float = 0.0,
     hooks: Hooks = Hooks(),
+    appear: bool = False,
 ) -> github_merge.MergeOutcome:
     """PR `pull` のマージを、読んだ先頭で送る。レビューの承認が足りなければ `ReviewMissing`。
 
     必須の承認が足りない PR は、要求を送らずに止める。管理者の権限で動いていると、GitHub が断らずに保護を迂回してマージするためである。
     変更の要求は、必須でないリポジトリではマージを止めないので、断られたときだけ理由とみなす。
 
-    必須のチェックが待機か実行中という理由で断られたら、そのチェックが終わるまで待って送り直す（合わせて `seconds` 秒まで。#6822）。"""
+    必須のチェックが待機か実行中という理由で断られたら、そのチェックが終わるまで待って送り直す（合わせて `seconds` 秒まで。#6822）。
+    `appear` なら、まだ登録されていないという理由でも、現れて通るまで同じ上限で待つ。"""
     decision = _decision(hub, pull.number)
     if decision == _REQUIRED:
         raise ReviewMissing(f"#{pull.number} に必須のレビューの承認が無い")
 
     def resend() -> github_merge.MergeOutcome:
         hooks.before()
-        return hub.merge(pull.number, expect_head=pull.head_sha, method=method)
+        sent = hub.merge(pull.number, expect_head=pull.head_sha, method=method)
+        return sent._replace(pending=sent.expected) if appear and not sent.pending else sent
 
     def watch(names: Sequence[str], left: float) -> ci.WatchResult:
-        return ci.Watch(ci.watch_head(hub, pull.head_sha, list(names), []), left, on_round=hooks.on_round, sleep=time.sleep).run()
+        reader = ci.watch_head(hub, pull.head_sha, list(names), [], appear)
+        return ci.Watch(reader, left, on_round=hooks.on_round, clock=time.monotonic, sleep=time.sleep).run()
 
     outcome = resend()
     if outcome.pending:
@@ -184,7 +188,8 @@ def _after_checks(
     try:
         while outcome.pending and (left := until - time.monotonic()) > 0:
             names = ", ".join(outcome.pending)
-            tell(f"#{number} のマージを、必須のチェック {names} が待機か実行中なので断られた。終わるのを待って送り直す")
+            state = "まだ登録されていないか終わっていない" if outcome.expected else "待機か実行中な"
+            tell(f"#{number} のマージを、必須のチェック {names} が{state}ので断られた。終わるのを待って送り直す")
             watched = watch(outcome.pending, left)
             if watched.reading.verdict != ci.Verdict.PASSED:
                 return outcome

@@ -401,6 +401,7 @@ def settle_release_answer(
     if wants_approval and release_state(entry) != APPROVED and not _require_approval(world, main, entry, errors):
         return None
     if release_state(entry) == FAILED and wishes and answer.get("release_resolved"):
+        world.forget_stopped_release(main)
         entry[RELEASE_RUN] = None  # 人が対処済みと回答した失敗は消す。続く版上げは判断の種別のとおりに決める（#6384）
     if release_state(entry) == WAITING:
         return _settle_release_approval(world, main, entry, answer, wishes, errors)

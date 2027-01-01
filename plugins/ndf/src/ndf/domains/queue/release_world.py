@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 from ndf.domains.queue import release_run
 from ndf.domains.queue.shape import APPROVE_OPTION
-from ndf.domains.run import lock, release, release_approval, release_held, release_hold
+from ndf.domains.run import lock, release, release_approval, release_held, release_hold, release_sync
 
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
 RELEASE = 0
@@ -54,6 +54,10 @@ class ReleaseOps:
     def release_left(self: Any, main: str) -> list[str]:
         """出した版上げの残りの工程（`release.remaining`。済んでいれば空。#6384）。"""
         return release.remaining(Path(main))
+
+    def forget_stopped_release(self: Any, main: str) -> None:
+        """戻す所で止まった版上げの記録を消す。次の版上げの指示は、新しい版上げになる（`release_sync`。#6822）。"""
+        release_sync.forget_unsynced(self._run_folder(main))
 
     def release_busy(self: Any, main: str) -> bool:
         """版上げのロックを、ほかのマシンか同じマシンの別のプロセスが持っているか（`lock.release_busy`。#6648）。"""
