@@ -32,6 +32,7 @@ from ndf.contracts.worker_paths_open import (
     check_owned,
     check_unshared,
     dir_id,
+    lstat_or_none,
     held_dir,
     held_dir_id,
     open_existing_subdir,
@@ -237,7 +238,7 @@ def check_entries(wd: WorkDir, names: Iterable[str]) -> None:
     """
     for name in names:
         _check_name(name)
-        st = _lstat_or_none(wd, name)
+        st = lstat_or_none(wd, name)
         if st is None:
             continue
         if wd.created:
@@ -245,14 +246,6 @@ def check_entries(wd: WorkDir, names: Iterable[str]) -> None:
         kind = _unsafe_kind(st)
         if kind:
             raise EntryUnsafe(name, kind)
-
-
-def _lstat_or_none(wd: WorkDir, name: str) -> Optional[os.stat_result]:
-    """作業ディレクトリの直下の `name` をリンクをたどらずに `stat` する。無ければ None（初期化してよい）。"""
-    try:
-        return os.stat(name, dir_fd=wd.fd, follow_symlinks=False)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は初期化してよい
-        return None
 
 
 def _unsafe_kind(st: os.stat_result) -> Optional[str]:
@@ -375,7 +368,7 @@ def open_lock(wd: WorkDir, name: str) -> int:
     消せないことは、呼び手が `check_unshared` で確かめる。
     """
     _check_name(name)
-    if _lstat_or_none(wd, name) is None:
+    if lstat_or_none(wd, name) is None:
         _publish_lock(wd, name)
     try:
         fd = os.open(name, os.O_RDWR | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=wd.fd)
