@@ -46,7 +46,6 @@ GROUPS = {
     "textparse": ["unidiff"],
     "yamlio": ["ruamel.yaml"],
     "waits": ["tenacity"],
-    "notify": ["dotenv", "httpx"],
     "terminal": ["ptyprocess"],
     "durable": ["dbos", "filelock"],
 }
