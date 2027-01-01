@@ -1,0 +1,8 @@
+{
+  "summary": "ふだんの回に出す設定の質問の数の上限（#7950）。count は 1 回に出す数。回答を待つ設定の質問が pending 件あれば出さない",
+  "count": 1,
+  "pending": 3,
+  "read_by": [
+    "ndf.domains.queue.setting_patrol_pick"
+  ]
+}
