@@ -244,3 +244,20 @@ def test_old_name_queue_keeps_the_result_json_alone_on_stdout(state_home, capsys
 
 def test_aliases_point_only_to_commands_in_the_table():
     assert all(new in cli.COMMANDS and old not in cli.COMMANDS for old, new in cli.ALIASES.items())
+
+
+# 現状固定（#8002）: リポジトリを対象にする 2 つのサブコマンドの共通の引数（根拠は今の出力）
+@pytest.mark.parametrize("name", ["records", "worktree"])
+def test_repository_commands_share_the_cwd_option(name, capsys):
+    with pytest.raises(SystemExit) as stopped:
+        cli.main([name, "--help"])
+    shown = "".join(capsys.readouterr().out.split())
+    assert stopped.value.code == 0
+    assert shown.startswith(f"usage:ndf{name}[-h][--cwdCWD]{{")
+    assert "--cwdCWD対象のリポジトリの中の位置（既定はカレントディレクトリ）" in shown
+
+
+@pytest.mark.parametrize("name", ["records", "worktree"])
+def test_repository_commands_require_a_subcommand(name, capsys):
+    assert cli.main([name]) != 0
+    assert "the following arguments are required: command" in capsys.readouterr().err

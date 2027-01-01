@@ -13,7 +13,7 @@ import pytest
 
 from ndf import process_start
 from ndf.contracts import causes, facts
-from ndf.domains.relay import account_decide, account_login, account_metered, cli, session_env
+from ndf.domains.relay import account_choice, account_decide, account_dir, account_login, account_metered, account_relogin, cli, session_env
 from ndf.domains.relay import account_register
 from ndf.domains.relay import account_registry as reg
 
@@ -826,3 +826,17 @@ def test_read_url_strips_terminal_hyperlink(tmp_path, end):
     out = tmp_path / "login.out"
     out.write_text(f"If the browser didn't open, visit:\n\x1b]8;;{url}{end}{url}\x1b]8;;{end}\nPaste code here if prompted > ")
     assert account_login._read_url(out, None) == url
+
+
+# 現状固定（#8002）: 壊れた登録を、読む側はどれも登録が無いとして扱う（根拠は今の出力）
+@pytest.mark.parametrize("text", ["{broken", "[1]"])
+def test_a_broken_registration_is_read_as_missing(tmp_path: Path, text: str) -> None:
+    store = tmp_path / "accounts"
+    _account(store, "good")
+    (_account(store, "bad") / reg.ACCOUNT_FILE).write_text(text)
+    with pytest.raises(reg.AccountError):
+        reg.load(store, "bad")
+    assert list(account_choice.loaded(store)) == ["good"]
+    launch = account_dir.Launch({}, tmp_path, ())
+    assert account_dir.ready(store, "bad", {"HOME": str(tmp_path)}, launch).reason == "not_registered"
+    assert account_relogin.renewable(store, "bad", {"HOME": str(tmp_path)}, 0.0) is False
