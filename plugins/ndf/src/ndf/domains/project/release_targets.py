@@ -59,7 +59,7 @@ def delivery_candidates(workflows: Mapping[str, str]) -> list[dict[str, Any]]:
 
 
 def _declared_verify(branches: Mapping[str, Any]) -> list[str]:
-    """ブランチ戦略の設定 `branches` の、検証環境にするブランチ（ベースブランチ・検証ブランチの順）。"""
+    """ブランチ戦略の設定 `branches` の、クラウド検証環境にするブランチ（ベースブランチ・検証ブランチの順）。"""
     base = [branches["base"]] if isinstance(branches.get("base"), str) else []
     return base + [v["branch"] for v in seq(branches.get("verify")) if isinstance(v, Mapping) and isinstance(v.get("branch"), str)]
 
@@ -74,9 +74,9 @@ def _remote_branches(state: Mapping[str, Any]) -> tuple[Optional[str], list[str]
 
 def environment_candidates(state: Mapping[str, Any], section: Optional[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """環境の候補。設定のブランチ戦略があればそのブランチ（本番・ベース・検証ブランチ）、無ければリモートのブランチの構成
-    （HEAD を本番、ほかの既知のブランチ名を検証環境）から推す。
+    （HEAD を本番、ほかの既知のブランチ名をクラウド検証環境）から推す。
 
-    ベースブランチと検証ブランチは検証環境（承認に数えない）、本番ブランチは本番の環境にする。"""
+    ベースブランチと検証ブランチはクラウド検証環境（承認に数えない）、本番ブランチは本番の環境にする。"""
     branches = section.get("branches") if isinstance(section, Mapping) else None
     if isinstance(branches, Mapping) and isinstance(branches.get("production"), str):
         production, verify = branches["production"], _declared_verify(branches)

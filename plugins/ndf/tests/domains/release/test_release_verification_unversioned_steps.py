@@ -138,7 +138,7 @@ def test_retest_judgement_reads_only_the_same_unit() -> None:
 def test_a_passed_or_reasoned_row_passes_all_five_steps() -> None:
     # 5 つを通れば記録の PR へだけ書く
     hub = _hub(_made((WEB, WORKER)), checks=(_check((WEB,), "failed"),))
-    payload = _check((WEB, WORKER), retest="検証環境の接続を直した")
+    payload = _check((WEB, WORKER), retest="クラウド検証環境の接続を直した")
     record.write_verification(hub, RECORD_PULL, payload, unversioned=True)
     assert _written(hub)[-1] == payload
     assert _written(hub, WORK_PULL) == [] and _written(hub, PRODUCTION) == []

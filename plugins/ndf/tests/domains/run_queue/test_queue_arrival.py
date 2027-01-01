@@ -252,7 +252,7 @@ def test_URL_を直に書いた設定と形の合わない設定は誤りとし�
 
 
 def _deploying(place: Place, monkeypatch: pytest.MonkeyPatch, *merges: Sequence[str]) -> list[str]:
-    """`apps/**` だけが反映が必要なパスの設定にし、`merges` のファイルを変えたマージを変更にする。検証環境では、変更より前のコミットが
+    """`apps/**` だけが反映が必要なパスの設定にし、`merges` のファイルを変えたマージを変更にする。クラウド検証環境では、変更より前のコミットが
     動いている。返す並びには、読んだ URL が入る。"""
     place.configure({"arrival": {**HEADER, "deploy_paths": ["apps/**"]}})
     place.hub.merges = [place.commit_files(*files) for files in merges]
@@ -377,7 +377,7 @@ def test_設定が無く_GitHub_Release_を作らないリポジトリは_マー
     assert place.wait() is None
 
 
-def test_検証環境で確かめたら済みとするリポジトリは_GitHub_Release_を作っていてもマージで届いた(place: Place) -> None:
+def test_クラウド検証環境で確かめたら済みとするリポジトリは_GitHub_Release_を作っていてもマージで届いた(place: Place) -> None:
     place.configure({"settled_at": "staging"})
     assert place.wait() is None
     place.configure({"settled_at": "staging", "arrival": {"by": "session_ndf"}})

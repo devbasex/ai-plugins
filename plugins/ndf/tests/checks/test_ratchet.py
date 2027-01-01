@@ -256,6 +256,41 @@ def test_the_limit_is_compared_with_the_one_before_the_change(plugin, checked, m
     assert [a for a in asked if a] == [f"HEAD^1^{{commit}}\nHEAD^1:{rel}\n"]
 
 
+@pytest.mark.parametrize(
+    ("before", "count", "code"),
+    [
+        (["旧い語"], 3, 0),  # 足した語の 2 件だけ、基準を 1 件から 3 件へ上げた
+        (["旧い語", "元の語"], 3, 1),  # 前から移行中の語の基準を上げた
+        (None, 3, 1),  # 変更の前に用語集の設定が無い
+    ],
+)
+def test_the_limit_rises_only_by_the_words_added_to_migrating(plugin, checked, monkeypatch, before, count, code):
+    def config(migrating) -> str:
+        return json.dumps({"source": "g.json", "check": {"banned": {"words": [], "migrating": migrating}}}, ensure_ascii=False)
+
+    def rows(limit: int) -> str:
+        return body(1, **{"banned-word-migrating": {**ROW, "max": limit}})
+
+    (plugin.repo / ".ndf").mkdir()
+    (plugin.repo / ".ndf/glossary.json").write_text(config(["旧い語", "元の語"]), encoding="utf-8")
+    terms = [{"term": "新語", "deprecated": ["旧い語", "元の語"]}]
+    (plugin.repo / "g.json").write_text(json.dumps({"terms": terms}, ensure_ascii=False), encoding="utf-8")
+    plugin.write("skills/a/SKILL.md", "旧い語と元の語\n元の語\n")
+    plugin.write(ratchet.RATCHET_REL, rows(count))
+    _answer(monkeypatch, plugin)
+    answered = run._git_stdout
+    commit = _object("commit", "tree x\n")
+    settings = b"HEAD^1:.ndf/glossary.json missing\n" if before is None else _file(config(before))
+
+    def git(root, *args, stdin=""):
+        if args[-1] != "--batch":
+            return answered(root, *args, stdin=stdin)
+        return commit + (settings if stdin.endswith(".ndf/glossary.json\n") else _file(rows(1)))
+
+    monkeypatch.setattr(run, "_git_stdout", git)
+    assert checked("--only", "banned-word-migrating", "--ratchet-base", "HEAD^1")[0] == code
+
+
 def test_an_unknown_base_stops(plugin, checked, monkeypatch):
     plugin.write(ratchet.RATCHET_REL, body(1))
     _answer(monkeypatch, plugin, b"nope^{commit} missing\nnope:ratchet.json missing\n")

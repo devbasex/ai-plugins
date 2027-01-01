@@ -17,6 +17,7 @@ import subprocess
 import sys
 from collections import Counter
 from collections.abc import Callable, Iterable, Iterator
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
@@ -203,19 +204,48 @@ def _git_objects(out: bytes) -> list[Optional[bytes]]:
     return found
 
 
-def _ratchet_base(scope: Scope, path: Path, ref: Optional[str]) -> dict[str, ratchet.Baseline]:
-    """commit `ref` のラチェットの基準。`ref` が無いか基準のファイルを持たなければ空、`ref` を読めなければ `CheckError`。"""
-    if ref is None:
-        return {}
+def _base_file(scope: Scope, path: Path, ref: str) -> tuple[str, Optional[bytes]]:
+    """commit `ref` のファイル `path` の出所の名前と中身（無ければ None）。`ref` を読めなければ `CheckError`。"""
     where = f"{ref}:{scope.rel(path)}"
     objects = _git_objects(_git_stdout(scope.repo_root, "cat-file", "--batch", stdin=f"{ref}^{{commit}}\n{where}\n"))
     if len(objects) != 2 or objects[0] is None:
         raise CheckError(f"ラチェットの変更の前の commit を読めない: {ref}")
-    return ratchet.baselines_of(objects[1], where) if objects[1] is not None else {}
+    return where, objects[1]
+
+
+def _ratchet_base(scope: Scope, path: Path, ref: Optional[str]) -> dict[str, ratchet.Baseline]:
+    """commit `ref` のラチェットの基準。`ref` が無いか基準のファイルを持たなければ空、`ref` を読めなければ `CheckError`。"""
+    if ref is None:
+        return {}
+    where, data = _base_file(scope, path, ref)
+    return ratchet.baselines_of(data, where) if data is not None else {}
+
+
+def _with_added_words(
+    scope: Scope, rules: dict[str, Any], found: dict[str, list[Finding]], base: dict[str, ratchet.Baseline], ref: Optional[str]
+) -> dict[str, ratchet.Baseline]:
+    """変更の前の基準 `base` の移行中の語の行に、この変更で移行中にした語の件数を足したもの（数える語が増えた分で落とさない）。"""
+    row, hits = base.get(words.MIGRATING_RULE), found.get(words.MIGRATING_RULE)
+    if ref is None or row is None or not hits:
+        return base
+    config = scope.repo_root / identity.FIXED_WORDS["ndf_settings_dir"] / rules["words"]["glossary_config"]
+    where, data = _base_file(scope, config, ref)
+    if data is None:
+        return base
+    try:
+        before = contracts.parse_file(Path(where), data.decode("utf-8"))
+    except (ContractError, UnicodeDecodeError) as exc:
+        raise CheckError(f"変更の前の用語集の設定を読めない: {where}: {exc}") from exc
+    return {**base, words.MIGRATING_RULE: replace(row, max=row.max + words.added_hits(hits, before))}
 
 
 def ratcheted(
-    scope: Scope, found: dict[str, list[Finding]], listed: bool, written: list[str] | None, base_ref: Optional[str]
+    scope: Scope,
+    rules: dict[str, Any],
+    found: dict[str, list[Finding]],
+    listed: bool,
+    written: list[str] | None,
+    base_ref: Optional[str],
 ) -> list[Finding]:
     """ラチェットを当てる規則ごとの指摘 `found` を基準と比べた結果。`written` があれば、減った件数へ基準を下げ、パスを足す。
 
@@ -229,7 +259,8 @@ def ratcheted(
         commit = _git_stdout(scope.repo_root, "rev-parse", "HEAD").decode().strip()
         limits = ratchet.lower(path, counts, limits, commit, datetime.now(timezone.utc).date().isoformat())
         written.append(ratchet.RATCHET_REL)
-    why = ratchet.verdicts(counts, limits, _ratchet_base(scope, path, base_ref))
+    base = _with_added_words(scope, rules, found, _ratchet_base(scope, path, base_ref), base_ref)
+    why = ratchet.verdicts(counts, limits, base)
     over = {rule: f"{why[rule]}。{LISTING.format(rule=rule)}" for rule in why if counts[rule] > limits[rule].max}
     changed = _changed_paths(scope, base_ref) if over and not listed else frozenset()
     kept = [f for rule in over for f in found[rule] if listed or not changed.isdisjoint((f.path, *f.related))]
@@ -272,7 +303,7 @@ def _parts(
     # 構文の誤りで読めないファイルがあれば、件数が足りないので基準と比べない
     counted = {} if broken else {name: rule(scope, rules) for name, rule in RATCHETED.items() if not only or name in only}
     if counted:
-        yield ratcheted(scope, counted, bool(only), written, base_ref)
+        yield ratcheted(scope, rules, counted, bool(only), written, base_ref)
     yield from _chosen({**SELECTED_RULES, **SETTINGS_RULES}, scope, rules, only)
     if not only or budget.RULE in only:
         counts = budget.measure(scope)

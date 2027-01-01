@@ -1,6 +1,9 @@
 {
   "term": "ローカル検証環境",
   "context": "ndf-release",
-  "meaning": "所有PC の中で、プロダクトを動かして画面と API を確かめる環境。環境定義からリポジトリに 1 つ立ち、使うときだけ起動して止める。もう動いている手元の環境に作業場所の変更を載せる `ndf worktree localenv` とは別である",
+  "meaning": "所有PC の Docker で動かす、開発中のアプリ（英語は local test environment）。画面と API を確かめるために使うときだけ起動し、環境定義からリポジトリに 1 つ立てるもの（`ndf local-env`）と、作業場所ごとに起動するもの（設定 `worktree.testenv`）がある。クラウドに反映して確かめる「クラウド検証環境」とは、所有PC の中で動き、反映（デプロイ）をせずに確かめられる点が違う。もう動いている手元の環境に作業場所の変更を載せる `ndf worktree localenv` とは別である",
+  "deprecated": [
+    "検証環境"
+  ],
   "source": "plugins/ndf/skills/local-env/SKILL.md"
 }

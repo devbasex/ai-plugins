@@ -37,7 +37,7 @@ class Remade(Edited):
 
 
 def preview(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """検証環境を起動して遊ぶ所の URL を記録に残し、画面の読み込みを確かめる。読み込めなければ直しへ渡す。
+    """ローカル検証環境を起動して遊ぶ所の URL を記録に残し、画面の読み込みを確かめる。読み込めなければ直しへ渡す。
     キッズモードなら、起動の前に、段の基盤と例題の決まりに合うかを見る（#7511）。"""
     kids_game.refuse_broken_rules(job)
     entry = job.outside.open_preview(job.tree, step["kind"])

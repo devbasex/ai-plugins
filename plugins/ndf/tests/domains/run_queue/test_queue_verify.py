@@ -24,7 +24,7 @@ CONTEXT = {
 }
 ENVIRONMENTS = {
     "trial-session": {"about": "試し用のセッション", "reach": "ndf verify session", "parallel": 1},
-    "staging-screen": {"about": "検証環境の画面", "reach": "playwright", "parallel": 2},
+    "staging-screen": {"about": "クラウド検証環境の画面", "reach": "playwright", "parallel": 2},
 }
 RESTART = "check: trial-session: 試し用のセッションを止めて再開し、実行が続くことを見る"
 STATUS = "check: trial-session: 再開した後の `ndf run --status` に止まりが出ないことを見る"

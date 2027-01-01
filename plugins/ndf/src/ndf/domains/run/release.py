@@ -849,7 +849,7 @@ def _pull_checks(run: Run, facts: Sequence[materials_decide.PullFact], records: 
 
 
 def _staged_issues(run: Run, facts: Sequence[materials_decide.PullFact]) -> list[dict[str, Any]]:
-    """含む PR `facts` が閉じる Issue（番号の順。重ねない）。検証環境での確認の証跡を読む（#6454）。"""
+    """含む PR `facts` が閉じる Issue（番号の順。重ねない）。クラウド検証環境での確認の証跡を読む（#6454）。"""
     found = {i["number"]: i for issues in _issues_closed_by(run, facts).values() for i in issues}
     return [found[n] for n in sorted(found)]
 

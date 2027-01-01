@@ -1,0 +1,9 @@
+{
+  "term": "クラウド検証環境",
+  "context": "ndf-release",
+  "meaning": "変更をクラウドに反映（デプロイ）して、本番へ出す前に確かめる環境（英語は cloud test environment）。Web なら検証ブランチから反映する staging 環境が当たり、種類はリポジトリごとに設定で選ぶ。所有PC の Docker で動かす「ローカル検証環境」とは、クラウドで動き、反映した後に確かめる点が違う",
+  "deprecated": [
+    "検証環境"
+  ],
+  "source": "plugins/ndf/skills/release/references/form-service.md"
+}

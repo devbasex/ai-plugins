@@ -209,6 +209,12 @@ def migrating(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     return found
 
 
+def added_hits(hits: Collection[Finding], before: Mapping[str, Any]) -> int:
+    """移行中の語の出現 `hits`（`migrating`）のうち、変更の前の用語集の設定 `before` では移行中でなかった語の件数。"""
+    known = tuple(_detail(w, "") for w in _migrating_from(before))
+    return sum(not f.detail.startswith(known) for f in hits)
+
+
 def _shared_banned(scope: Scope, conf: Mapping[str, Any]) -> BannedWords:
     """禁止する語。1 回の検査で用語集の設定と用語集を 1 回だけ読み、`check` と `migrating` で共有する（`scope.shared`）。"""
     key = f"{__name__}.banned"
@@ -240,7 +246,12 @@ def _line_findings(matcher: Matcher, src: Source, no: int, line: str, allowed: s
     """1 行の当たり。例として許した語（`allowed`）と当てない語（`matcher.exempt`）の中の出現を除く。"""
     hits = [m.group() for m in matcher.found.finditer(line) if m.group() not in allowed and not _exempt_hit(line, m, matcher.exempt)]
     hits = hits if matcher.kept is None else [w for w in hits if w in matcher.kept]
-    return [Finding(matcher.rule, src.rel, no, f"「{w}」: {matcher.words[w]}") for w in hits]
+    return [Finding(matcher.rule, src.rel, no, _detail(w, matcher.words[w])) for w in hits]
+
+
+def _detail(word: str, reason: str) -> str:
+    """指摘の文。語で始める（`added_hits` が語を見分ける）。"""
+    return f"「{word}」: {reason}"
 
 
 def _exempt_hit(line: str, m: re.Match[str], exempt: Mapping[str, Collection[str]]) -> bool:

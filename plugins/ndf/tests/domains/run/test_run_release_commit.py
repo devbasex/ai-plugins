@@ -66,7 +66,7 @@ def _tag_commit(made: SimpleNamespace, tag: str = TAG) -> str:
 
 
 def test_6982_pins_the_commit_and_asks_without_a_pull(tagged: SimpleNamespace) -> None:
-    """PR を作らず、先頭のコミットを固定して承認を求める。材料に前の Release からの変更・対象のコミット・検証環境の結果が出る。承認の前にはタグも Release も作らない。"""
+    """PR を作らず、先頭のコミットを固定して承認を求める。材料に前の Release からの変更・対象のコミット・クラウド検証環境の結果が出る。承認の前にはタグも Release も作らない。"""
     pinned = git_sandbox.sh(tagged.origin, "rev-parse", "main", strip=True)
     with pytest.raises(run_release.ApprovalWaiting) as asked:
         run_release.release("patch", tagged.work)
@@ -79,7 +79,7 @@ def test_6982_pins_the_commit_and_asks_without_a_pull(tagged: SimpleNamespace) -
     )
     assert approval["commit"] == f"https://github.com/o/r/commit/{pinned}"
     assert approval["pulls"] == ["https://github.com/o/r/pull/5", "https://github.com/o/r/pull/6"]
-    assert approval["deploys_checked"] and approval["risks"]  # 検証環境で確かめた結果（無ければ無いと書いた行）
+    assert approval["deploys_checked"] and approval["risks"]  # クラウド検証環境で確かめた結果（無ければ無いと書いた行）
     assert _tag_commit(tagged) == "" and tagged.releases == []
     folder = places.resolve("ndf-run", tagged.work)
     assert release_run.waiting_by_hand(folder, release_held.APPROVAL_FILE) == {"level": "patch", "approval": approval}

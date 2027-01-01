@@ -318,7 +318,7 @@ class Outside:
         return None if proc.returncode == 0 else f"終了コード {proc.returncode}\n{out[-TAIL:]}"
 
     def open_preview(self, worktree: Path, kind: str) -> testenv.Entry:
-        """作業場所の検証環境を起動し、テストの種類 `kind` のエントリポイントを返す（#6702）。起動できなければ `Failed`。"""
+        """作業場所のローカル検証環境を起動し、テストの種類 `kind` のエントリポイントを返す（#6702）。起動できなければ `Failed`。"""
         try:
             found = testenv.target(worktree)
             if found is None:

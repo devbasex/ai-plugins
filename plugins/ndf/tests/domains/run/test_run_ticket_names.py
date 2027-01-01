@@ -11,7 +11,7 @@ from typing import Any
 import pytest
 from ndf import identity
 from ndf.adapters import claude
-from ndf.domains.run import account, advance, ai, children, flow, gate, issues, quickfix, record, scratch
+from ndf.domains.run import account, advance, ai, children, flow, gate, issues, quickfix, record, scratch, start_conditions
 from ndf.domains.run import cli as run_cli
 from ndf.domains.run.outside import ANSWER_SCHEMA
 
@@ -113,7 +113,7 @@ def test_即時修正の_PR_は_Redmine_のリポジトリでも番号だけで�
     assert capsys.readouterr().err == "#70 を流す\n"
 
 
-def test_検証環境の確認の材料は_渡された形で_Issue_の番号を書く() -> None:
+def test_クラウド検証環境の確認の材料は_渡された形で_Issue_の番号を書く() -> None:
     body = "## 着手の条件\n\n- [x] check: qa: 一覧を見る\n- check: qa: 保存を見る\n\n## 確かめの結果\n\n- 通った\n"
     material = {"risks": [gate.NO_RISK], "recommend": {"choice": "approve"}}
     got = gate.with_staging(material, [{"number": 7, "body": body}], lambda n: f"#R{n}")
@@ -122,7 +122,18 @@ def test_検証環境の確認の材料は_渡された形で_Issue_の番号を
         "left": ["#R7: check: qa: 保存を見る"],
         "evidence": ["#R7: - 通った"],
     }
-    assert got["risks"] == ["検証環境で確かめていない: #R7: check: qa: 保存を見る"]
+    assert got["risks"] == ["クラウド検証環境で確かめていない: #R7: check: qa: 保存を見る"]
+
+
+def test_呼び名を分ける前の_Issue_の本文の行も_今までどおり読める() -> None:
+    body = "## 着手の条件\n\n- [x] check: qa: 検証環境で一覧を見る\n- check: qa: 検証環境で保存を見る\n- human: 検証環境の画面の色を見る\n"
+    body += "\n## 確かめの結果\n\n- 検証環境で通った\n"
+    assert gate.staging_rows([{"number": 7, "body": body}], lambda n: f"#{n}") == (
+        ["#7: check: qa: 検証環境で一覧を見る"],
+        ["#7: check: qa: 検証環境で保存を見る", "#7: human: 検証環境の画面の色を見る"],
+        ["#7: - 検証環境で通った"],
+    )
+    assert start_conditions.unchecked_texts(body, (start_conditions.HUMAN,)) == ["human: 検証環境の画面の色を見る"]
 
 
 @pytest.mark.parametrize("tracked", [True, False], ids=["redmine", "github"])

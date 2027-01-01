@@ -514,7 +514,7 @@ def test_representative_is_the_last_record_on_the_authoritative_targets() -> Non
     [
         ([_row(1, "passed"), _row(1, "failed")], "failed"),
         ([_row(1, "failed"), _row(1, "passed")], "failed"),  # 理由の無い合格で不合格を覆さない
-        ([_row(1, "failed"), _row(1, "passed", "検証環境が落ちていた")], "passed"),
+        ([_row(1, "failed"), _row(1, "passed", "クラウド検証環境が落ちていた")], "passed"),
         ([_row(1, "not_run"), _row(1, "passed")], "passed"),
         ([_row(1, "not_run")], "not_run"),
         ([_row(2, "failed")], None),
@@ -784,7 +784,7 @@ def test_production_deliveries_take_the_production_channel_and_manual_ones() -> 
         {"target": "b", "channel": None, "kind": "manual"},
         {"target": "c", "channel": "production"},
         {"target": "d", "channel": "base"},
-        {"target": "e", "production": False},  # channel を省いた検証環境
+        {"target": "e", "production": False},  # channel を省いたクラウド検証環境
         {"target": "f", "production": True},
     ]
     assert [r["target"] for r in record_decide.production_deliveries(rows)] == ["a", "b", "c", "f"]
