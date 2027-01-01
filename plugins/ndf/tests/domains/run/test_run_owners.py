@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import threading
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -193,6 +194,21 @@ def test_閉じた後に実行を終えると_受け持ちもロックと一緒�
     owners.claim_issue(a, "origin", 7, B, T0 + SILENT * 2)
     assert other is not None and owners.release(a, "origin", other) is False  # 引き継がれてロックは消えている
     assert owners.read_owners(a, "origin").owners[7].plan == B.id
+
+
+def test_読み取りが並行する_fetch_と_1_回ぶつかっても_ロックと受け持ちを外す(a: git_adapter.Git, monkeypatch: pytest.MonkeyPatch) -> None:
+    owners.claim_issue(a, "origin", 7, A, T0)
+    held = lock.take_lock(a, "origin", 7, A.machine, T0, mark=lock.Mark(plan=A.id)).lock
+    assert held is not None
+    races = ["error: cannot lock ref 'refs/ndf/lock/3': is at 495d377 but expected 03c4508"]
+
+    def raced(args: list[str], cwd: Path) -> git_adapter.Completed:
+        return git_adapter.Completed(1, "", races.pop()) if args[0] == "fetch" and races else a.runner(args, cwd)
+
+    monkeypatch.setattr(git_adapter, "FETCH_RETRY_SECONDS", 0)
+    assert owners.release(replace(a, runner=raced), "origin", held)
+    left = owners.read_owners(a, "origin")
+    assert (races, left.owners, left.locks) == ([], {}, {})
 
 
 def test_計画が動いている知らせは_間隔の秒ごとに_1_回だけ書く(a: git_adapter.Git) -> None:

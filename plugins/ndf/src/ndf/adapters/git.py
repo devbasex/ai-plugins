@@ -897,10 +897,15 @@ class Git:
 
         既定の起動の関数は認証の入力を端末へ求めない。`FETCH_HEAD` を読まずに済むよう、マージする側は
         `refs/remotes/<remote>/<ブランチ>` を読む（ほかのセッションの fetch と `FETCH_HEAD` を取り合わない。#3317）。
-        別のプロセスの git と参照の更新がぶつかった失敗だけは、`FETCH_ATTEMPTS` 回まで繰り返す（#5956）。
+        参照の更新のぶつかりは `fetch_past_races` が繰り返す。
         """
+        return self.fetch_past_races("-q", "--no-tags", "--", remote, *refspecs)
+
+    def fetch_past_races(self, *args: str) -> Completed:
+        """`git fetch <args>...` を打ち、結果をそのまま返す。別の git（ほかのプロセスかスレッド）と参照の更新がぶつかった失敗だけは、
+        `FETCH_ATTEMPTS` 回まで繰り返す（#5956）。"""
         for left in reversed(range(FETCH_ATTEMPTS)):
-            done = self.attempt("fetch", "-q", "--no-tags", "--", remote, *refspecs)
+            done = self.attempt("fetch", *args)
             if done.returncode == 0 or not left or not is_ref_race(done.stderr):
                 break
             time.sleep(FETCH_RETRY_SECONDS)
