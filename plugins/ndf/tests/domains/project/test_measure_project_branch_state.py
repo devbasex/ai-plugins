@@ -42,7 +42,7 @@ def _declare(repo: Path, base: str, production: str) -> None:
         "kind": "plugin",
         "release_strategy": "trunk",
         "branches": {"base": base, "production": production},
-        "sprint": {"start": "production", "integrate": "check"},
+        "sprint": {"start": "production"},
         "release": {
             "form": "package-plugin",
             "version_store": {"kind": "plugin"},

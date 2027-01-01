@@ -36,6 +36,7 @@ def test_rename_table_matches_the_schemas():
         "project-changelog-heading",
         "project-branch-strategy-reviews",
         "project-sprint-doc-prs",
+        "project-sprint-integrate",
         "review-limits",
         "review-limits-rounds",
         "instructions-released-changelog",
@@ -160,10 +161,11 @@ def test_issue_3881_reviews_fail_the_schema_and_migrate_removes_them(tmp_path: P
     assert text is not None and f"{pointer} は消す" in text
 
 
-def test_8026_読む所の無い_doc_prs_は新しい設定に書けず_migrate_が消す():
-    pointer = "/branch_strategy/sprint/doc_prs"
+@pytest.mark.parametrize("key,value", [("doc_prs", "sprint"), ("integrate", "check")])
+def test_読む所の無い_sprint_のキーは新しい設定に書けず_migrate_が消す(key: str, value: str):
+    pointer = f"/branch_strategy/sprint/{key}"
     data = {"version": 1, "branch_strategy": section("plugin")}
-    data["branch_strategy"]["sprint"]["doc_prs"] = "sprint"
+    data["branch_strategy"]["sprint"][key] = value
     assert _errors("project", data)
     got, patch = renames.migrate("project", data)
     assert [(op["op"], op["path"]) for op in patch] == [("test", pointer), ("remove", pointer)]

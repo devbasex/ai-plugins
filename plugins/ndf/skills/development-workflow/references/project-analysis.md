@@ -484,6 +484,6 @@ ndf settings upgrades --decline <項目> --reason <理由>    # 使わない項�
 - 設定は worktree で書き、Pull Request で入れる。記録（`.ndf/upgrades.json`）も同じ Pull Request に含める
 - `approval` が真の項目は、値の案と根拠を利用者に示し、承認を受けてから書く。`phase` と `branch_strategy` は「守りに関わる設定は人が選ぶ」の順に進める
 - 旧いキーの差分が `phase` か `branch_strategy` の中を変えるとき、`--apply` は AI の中から打つと断られる。人が差分を見て、自分の端末で打つ
-- 差分に `branch_strategy.sprint.doc_prs` の削除があれば、そのリポジトリを使う人の NDF がみな 13.0.6 以降になるまで `--apply` を打たない。前のバージョンは、このキーが無いと止まる
+- 差分に `branch_strategy.sprint` の `doc_prs` か `integrate` の削除があれば、そのリポジトリを使う人の NDF がみな新しくなるまで `--apply` を打たない（`doc_prs` は 13.0.6 以降、`integrate` は 13.0.7 以降）。前のバージョンは、このキーが無いと止まる
 - 利用者が書いてある値は変えない。変えた方がよければ、今の値と案を示して聞く
 - 途中で止まったら、もう一度 1 行目を打つ。記録した項目を飛ばして、残りだけが出る

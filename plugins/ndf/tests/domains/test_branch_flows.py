@@ -14,7 +14,7 @@ import pytest
 from ndf.contracts import facts
 
 FLOWS = "branch-flows"
-CHOICES = ("start", "integrate")
+CHOICES = ("start",)
 KEYS = {"release_strategy", *CHOICES}
 
 
@@ -53,7 +53,7 @@ def _picked(decl: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
 
 def test_one_default_row_and_values_come_from_the_table():
     assert len(facts.rows(FLOWS, default=True)) == 1
-    assert flow_of(None) == {"row": "merge-base-branch", "start": "base", "integrate": "check"}
+    assert flow_of(None) == {"row": "merge-base-branch", "start": "base"}
 
 
 def test_selected_flow_of_another_repository():
@@ -61,16 +61,14 @@ def test_selected_flow_of_another_repository():
         "release_strategy": "release_branch",
         "start": "production",
     }
-    assert flow_of(decl) == {"row": "release-branch", "start": "production", "integrate": "check"}
+    assert flow_of(decl) == {"row": "release-branch", "start": "production"}
     assert facts.value(FLOWS, "release-branch", "keeps_sprint") is True
     assert facts.value(FLOWS, "release-branch", "release_from") == "production"
 
 
-@pytest.mark.parametrize("integrate", ["check", "release"])
-def test_trunk_flow_takes_both_integrate_points(integrate):
-    """trunk はスプリントブランチを本番ブランチへ入れる。結合の時点は承認の対象で分かれる（R6）ため、表は 2 つを許す。"""
-    decl = {"release_strategy": "trunk", "start": "production", "integrate": integrate}
-    assert flow_of(decl) == {"row": "trunk", "start": "production", "integrate": integrate}
+def test_trunk_flow_starts_from_production():
+    decl = {"release_strategy": "trunk", "start": "production"}
+    assert flow_of(decl) == {"row": "trunk", "start": "production"}
     assert facts.value(FLOWS, "trunk", "keeps_sprint") is False
 
 
@@ -80,7 +78,7 @@ def test_trunk_flow_takes_both_integrate_points(integrate):
         {"release_strategy": "release_branch", "start": "base"},
         {"release_strategy": "merge_base_branch", "reviews": {"impl": {}}},
         {"release_strategy": "merge_base_branch", "doc_prs": "base"},
-        {"release_strategy": "merge_base_branch", "integrate": "release"},
+        {"release_strategy": "merge_base_branch", "integrate": "check"},
         {"release_strategy": "whole"},
         {"release_strategy": "merge_base_branch", "squash": True},
     ],

@@ -290,10 +290,11 @@ def test_書いてあるコマンドは_人が今の値を選んだときだけ_
 # --- `--reason` と人の端末 ---
 
 
-def test_消した_doc_prs_が残る設定でも_ほかのキーを書けて_残った値は変えない(place: Place) -> None:
-    """前のバージョンが必須にしていたキーなので、残る間も設定の書き込みと解析の検査を止めない（#8026）。"""
+@pytest.mark.parametrize("key,value", [("doc_prs", "sprint"), ("integrate", "check")])
+def test_消した_sprint_のキーが残る設定でも_ほかのキーを書けて_残った値は変えない(place: Place, key: str, value: str) -> None:
+    """前のバージョンが必須にしていたキーなので、残る間も設定の書き込みと解析の検査を止めない（#8026・#8058）。"""
     kept = {"branch_strategy": section("plugin")}
-    kept["branch_strategy"]["sprint"]["doc_prs"] = "sprint"
+    kept["branch_strategy"]["sprint"][key] = value
     place.put("project.json", kept)
     assert place.human("set", "project.phase", "early", "--scope", "repo")["status"] == "ok"
     assert project_check.load(place.root) == {"version": 1, **kept, "phase": "early"}

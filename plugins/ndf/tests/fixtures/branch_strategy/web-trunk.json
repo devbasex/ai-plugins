@@ -6,8 +6,7 @@
     "base": "main"
   },
   "sprint": {
-    "start": "production",
-    "integrate": "release"
+    "start": "production"
   },
   "release": {
     "form": "service",

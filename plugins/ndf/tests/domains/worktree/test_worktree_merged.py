@@ -120,10 +120,11 @@ def test_read_snapshot_checks_the_section(tmp_path: Path) -> None:
         ndf_settings.read_snapshot(path)
 
 
-def test_8026_read_snapshot_は前のバージョンが書いた_doc_prs_を除いて読む(tmp_path: Path) -> None:
+@pytest.mark.parametrize("key,value", [("doc_prs", "sprint"), ("integrate", "check")])
+def test_read_snapshot_は前のバージョンが書いた_sprint_の消したキーを除いて読む(tmp_path: Path, key: str, value: str) -> None:
     path = _snapshot_file(tmp_path, "plugin")
     old = json.loads(path.read_text(encoding="utf-8"))
-    old["section"].setdefault("sprint", {})["doc_prs"] = "sprint"
+    old["section"].setdefault("sprint", {})[key] = value
     path.write_text(json.dumps(old), encoding="utf-8")
     assert ndf_settings.read_snapshot(path).section == strategy_fixture.section("plugin")
 

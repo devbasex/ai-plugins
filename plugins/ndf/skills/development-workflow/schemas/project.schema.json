@@ -690,20 +690,13 @@
           "type": "object",
           "additionalProperties": false,
           "required": [
-            "start",
-            "integrate"
+            "start"
           ],
           "properties": {
             "start": {
               "enum": [
                 "base",
                 "production"
-              ]
-            },
-            "integrate": {
-              "enum": [
-                "check",
-                "release"
               ]
             }
           }
@@ -1239,103 +1232,6 @@
                 "properties": {
                   "target": {
                     "const": "release_pr"
-                  }
-                }
-              }
-            }
-          }
-        },
-        {
-          "title": "R6",
-          "if": {
-            "required": [
-              "release_strategy",
-              "approval"
-            ],
-            "properties": {
-              "release_strategy": {
-                "const": "trunk"
-              },
-              "approval": {
-                "required": [
-                  "target"
-                ],
-                "properties": {
-                  "target": {
-                    "const": "production_pr"
-                  }
-                }
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "sprint": {
-                "properties": {
-                  "integrate": {
-                    "const": "release"
-                  }
-                }
-              }
-            }
-          }
-        },
-        {
-          "title": "R6",
-          "if": {
-            "required": [
-              "release_strategy",
-              "approval"
-            ],
-            "properties": {
-              "release_strategy": {
-                "const": "trunk"
-              },
-              "approval": {
-                "required": [
-                  "target"
-                ],
-                "properties": {
-                  "target": {
-                    "const": "release_pr"
-                  }
-                }
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "sprint": {
-                "properties": {
-                  "integrate": {
-                    "const": "check"
-                  }
-                }
-              }
-            }
-          }
-        },
-        {
-          "title": "R6",
-          "if": {
-            "required": [
-              "release_strategy"
-            ],
-            "properties": {
-              "release_strategy": {
-                "enum": [
-                  "merge_base_branch",
-                  "release_branch"
-                ]
-              }
-            }
-          },
-          "then": {
-            "properties": {
-              "sprint": {
-                "properties": {
-                  "integrate": {
-                    "const": "check"
                   }
                 }
               }

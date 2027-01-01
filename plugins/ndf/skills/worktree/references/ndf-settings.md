@@ -367,8 +367,8 @@ ndf worktree localenv verify "$WT"; echo $?
 ## 消した項目を設定から外す
 
 消した項目（改名表 `contracts/data/ndf-settings-renames.json` の行）が残る設定を読むと、NDF は項目の位置を示して止まる。
-既定の値へは倒さない。前のバージョンが必須にしていた項目（`branch_strategy.sprint.doc_prs`）だけは、止めずに除いて読む。
-`doc_prs` を `ndf settings migrate` で外すのは、そのリポジトリを使う人の NDF がみな 13.0.6 以降になった後にする。前のバージョンは、この項目が無いと止まる。
+既定の値へは倒さない。前のバージョンが必須にしていた項目（`branch_strategy.sprint` の `doc_prs`・`integrate`）だけは、止めずに除いて読む。
+この 2 つを `ndf settings migrate` で外すのは、そのリポジトリを使う人の NDF がみな 13.0.7 以降になった後にする。`doc_prs` は 13.0.5 まで、`integrate` は 13.0.6 までのバージョンが、無いと止まる。
 
 書き換えは 2 回の実行に分ける。1 回目は差分を示すだけで、ファイルを書かない。
 
