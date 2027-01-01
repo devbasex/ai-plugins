@@ -81,11 +81,18 @@ def is_input(path: str) -> bool:
 
 
 def tree(repo: git.Git, rev: str = "HEAD") -> dict[str, str]:
-    """`rev` の木の追跡ファイル（パス → blob）。`rev` が無ければ空。"""
-    done = repo.attempt("ls-tree", "-r", rev)
+    """`rev` の木の追跡ファイル（パス → blob）。`rev` が無ければ空。
+
+    `-z` で読み、ASCII でない名前を引用符とエスケープの付かない実際の名前で返す。UTF-8 でないバイトは、結果を JSON に
+    書けるように `\\xff` の形の文字にする。
+    """
+    try:
+        raw = repo.run_bytes("ls-tree", "-r", "-z", rev)
+    except git.GitError:
+        return {}
     found: dict[str, str] = {}
-    for line in done.stdout.splitlines() if done.returncode == 0 else []:
-        meta, _, path = line.partition("\t")
+    for row in git.nul_paths(raw.decode("utf-8", "backslashreplace")):
+        meta, _, path = row.partition("\t")
         parts = meta.split()
         if len(parts) == 3 and parts[1] == "blob":
             found[path] = parts[2]

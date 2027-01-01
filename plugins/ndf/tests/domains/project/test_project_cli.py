@@ -189,6 +189,64 @@ def test_measure_writes_outside_the_repo_only(repo, tmp_path, capsys, last_resul
     assert got["metrics"]["out"] == str(out)
 
 
+def _measure_cli(repo: Path, out: Path) -> dict:
+    """`measure` を打ち、保存した測定の結果を返す。"""
+    assert cli.main(["measure", "--root", str(repo), "--out", str(out), "--budget", "30"]) == 0
+    return json.loads(out.read_text(encoding="utf-8"))
+
+
+def _commit_in(repo: Path, folder: str, contents: dict[str, str]) -> None:
+    (repo / folder).mkdir(exist_ok=True)
+    for name, text in contents.items():
+        (repo / folder / name).write_text(text, encoding="utf-8")
+    _git(repo, "add", folder)
+    _git(repo, "commit", "-qm", folder)
+
+
+def test_issue_8101_a_change_under_a_japanese_directory_is_stale(repo, tmp_path, capsys, last_result):
+    _commit_in(repo, "業務", {"package.json": "{}"})
+    out = tmp_path / "m.json"
+    blob = _git(repo, "rev-parse", "HEAD:業務/package.json").strip()
+    assert _measure_cli(repo, out)["inputs"]["業務/package.json"] == blob
+    assert _write_cli(repo, out) == 0
+    capsys.readouterr()
+    assert cli.main(["check", "--root", str(repo)]) == 0
+    capsys.readouterr()
+    _commit_in(repo, "業務", {"package.json": '{"name": "x"}'})
+    assert _judged(capsys, last_result, repo) == (3, ["変わった入力: 業務/package.json"])
+
+
+def test_issue_8101_a_japanese_directory_measures_the_same_as_an_ascii_one(repo, tmp_path):
+    contents = {
+        "package.json": '{"scripts": {"test": "vitest run"}, "dependencies": {"react": "^19"}, "devDependencies": {"vitest": "^3"}}',
+        "vitest.config.ts": "export default {}\n",
+        "compose.yml": "services:\n  db:\n    image: mysql:8\n",
+    }
+    measured = []
+    for folder in ("app", "業務"):
+        _commit_in(repo, folder, contents)
+        data = _measure_cli(repo, tmp_path / "m.json")
+        del data["elapsed_seconds"]
+        measured.append(json.loads(json.dumps(data, ensure_ascii=False).replace(f"{folder}/", "<folder>/")))
+        _git(repo, "rm", "-rq", folder)
+        _git(repo, "commit", "-qm", "remove")
+    assert set(measured[0]["inputs"]) == {"pyproject.toml", *(f"<folder>/{name}" for name in contents)}
+    assert measured[1] == measured[0]
+    found = data["items"]["test"]["candidates"]
+    assert [lib["name"] for lib in data["items"]["materials"]["candidates"]["seeds"]["libraries"]] == ["react", "vitest"]
+    assert found["runners"] == [{"runner": "vitest", "config": ["業務/vitest.config.ts"], "dependency": ["vitest"]}]
+    assert found["compose_services"] == ["db"]
+
+
+def test_measure_writes_a_path_that_is_not_utf8(repo, tmp_path):
+    blob = _git(repo, "rev-parse", "HEAD:README.md").strip()
+    # そのような名前を作れないファイルシステムでも通るよう、索引へ直に置く
+    row = b"100644 " + blob.encode("ascii") + b"\t\xff/package.json\0"
+    subprocess.run(["git", "-C", str(repo), "update-index", "-z", "--index-info"], input=row, check=True)
+    _git(repo, "commit", "-qm", "bytes")
+    assert _measure_cli(repo, tmp_path / "m.json")["inputs"]["\\xff/package.json"] == blob
+
+
 def test_measure_masks_secrets_before_writing(repo, tmp_path, monkeypatch, capsys):
     token = "ghp_" + "A" * 24
     data = {"elapsed_seconds": 0.1, "items": {"materials": {"status": "measured", "value": {"readme": f"key {token}"}}}}
