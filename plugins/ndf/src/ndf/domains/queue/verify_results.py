@@ -393,11 +393,7 @@ def apply_sort(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any
         _drop_row(issues, number, body, text, f"{start_conditions.HUMAN}: {row['what']}")
     elif sort == verify_plan.LACKING:
         filed = _file_lacking(issues, row, context["since"])
-        found = _NUMBER.search(filed)
-        if found is not None:
-            add_result_line(issues, int(found[1]), f"- {issues.link(number)}: {text}", LACKING_ROWS)
-            prune_lacking(issues, int(found[1]))
-    elif sort == verify_plan.WORK and operation.HANDS_OVER and (design_only.is_settled(body) or _in_steps(row, body)):
+    elif sort == verify_plan.WORK and _goes_to_steps(row, body):
         _move_to_steps(issues, number, body)
         add_result_line(issues, number, f"- この Issue の手順へ移した: {text}（{context['at']}・NDF {context['version']}・仕分け）")
         return {"sort": sort, "closed": False, "filed": None}
@@ -409,6 +405,11 @@ def apply_sort(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any
     note = "".join(f" {v}" for v in (str(sorted_["reason"]).strip(), filed and f"→ {filed}") if v)
     add_result_line(issues, number, f"- {SORT_WORDS[sort]}: {text}（{context['at']}・NDF {context['version']}・仕分け）{note}")
     return {"sort": sort, "closed": _close_if_done(issues, number, text), "filed": filed}
+
+
+def _goes_to_steps(row: Mapping[str, Any], body: str) -> bool:
+    """作業の行 `row` を、起票せずに元の Issue（本文 `body`）の手順へ移すか（#7400）。"""
+    return operation.HANDS_OVER and (design_only.is_settled(body) or _in_steps(row, body))
 
 
 def _in_steps(row: Mapping[str, Any], body: str) -> bool:
@@ -429,8 +430,8 @@ def _move_to_steps(issues: Issues, number: int, body: str) -> None:
 
 
 def _file_lacking(issues: Issues, row: Mapping[str, Any], since: str) -> str:
-    """環境の「手段が足りない」の Issue の URL。開いていればそれを使い、無ければ起票する。起票の後に同じ題の開いた Issue を読み直し、
-    ほかの計画が同時に起票していれば番号の最も小さい 1 件にまとめる（#6831。待つ行は、まとめた後に足す）。"""
+    """環境の「手段が足りない」の Issue に待つ行 `row` を足し、その URL を返す。開いていればそれを使い、無ければ起票する。起票の後に同じ題の
+    開いた Issue を読み直し、ほかの計画が同時に起票していれば番号の最も小さい 1 件にまとめる（#6831。待つ行は、まとめた後に足す）。"""
     title = f"{LACKING_TITLE}{row['environment']}"
     filed = issues.file(title, _lacking_text(row), since, verify_plan.open_issue)
     found = _NUMBER.search(filed)
@@ -438,7 +439,10 @@ def _file_lacking(issues: Issues, row: Mapping[str, Any], since: str) -> str:
         return filed
     groups = lacking_groups([row for row in issues.changed_rows(since) if issues.is_mine(row)])
     same = groups[title] if title in groups else []
-    return issues.link(merge_lacking(issues, [int(found[1]), *same]))
+    number = merge_lacking(issues, [int(found[1]), *same])
+    add_result_line(issues, number, f"- {issues.link(int(row['issue']))}: {row['text']}", LACKING_ROWS)
+    prune_lacking(issues, number)
+    return issues.link(number)
 
 
 def lacking_groups(rows: Sequence[Mapping[str, Any]]) -> dict[str, list[int]]:
