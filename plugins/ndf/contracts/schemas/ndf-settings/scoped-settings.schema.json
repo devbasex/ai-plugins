@@ -297,6 +297,24 @@
             "description_en": "The queue calls issue discovery when this many seconds passed since the last run"
           }
         },
+        "proposal_interval_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "前の Vision への提案からこの秒がたったら、ndf supervisor が次の提案を作って 1 つの質問で人に聞く（features.vision_proposals が On のときだけ）。0 は「いつも」でなく、自動の提案を止める。前の提案への回答が済むまでは、過ぎても作らない",
+          "x-ndf": {
+            "public": "choice",
+            "trouble": "提案を選ぶ手間か、提案を作る AI の費用がかさむ。または、目指す姿に近づく提案がなかなか届かない",
+            "scopes": [
+              "pc",
+              "repo"
+            ],
+            "unit": "秒",
+            "default_from": "limits/queue.proposal#interval",
+            "applies": "now",
+            "since": "13.0.3",
+            "description_en": "Seconds from the last round of vision proposals to the next automatic one; 0 turns automatic proposals off"
+          }
+        },
         "debt_merged_pulls": {
           "type": "integer",
           "minimum": 0,
@@ -432,7 +450,7 @@
         },
         "sub_patrols": {
           "type": "object",
-          "description": "このリポジトリをメインとする、サブリポジトリごとの巡回。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs・dependencies）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。dependencies を書かなければ、サブリポジトリ自身の依存は見ない（same_as_main では、メインが見ていれば見る）。サブリポジトリ自身の queue.dependencies が false なら、どちらでも見ない。計画に入れたほかのリポジトリは、名前を書いていなくてもサブリポジトリになり、巡回は棚卸しと文書の巡回だけを行う。サブリポジトリは、必要な理由の行の無い Issue を流さず（人が名指しした Issue は流す）、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。独立したリポジトリは、自分の queue.sub_patrols に {} を書くと、ほかのメインに名前を書かれていない限り、サブリポジトリから外れる",
+          "description": "このリポジトリをメインとする、サブリポジトリごとの巡回。キーはサブリポジトリの owner/repo、値は same_as_main（やることも頻度もメインと同じ）か、巡回の種類（discover・debt・health・stocktake・docs・dependencies・proposals）ごとの頻度。書いた種類だけを巡回し、書いていない頻度はサブリポジトリの今の既定に従う。dependencies を書かなければ、サブリポジトリ自身の依存は見ない（same_as_main では、メインが見ていれば見る）。サブリポジトリ自身の queue.dependencies が false なら、どちらでも見ない。proposals は、サブリポジトリ自身の features.vision_proposals が Off か queue.proposal_interval_seconds が 0 なら、どちらでも動かさない。計画に入れたほかのリポジトリは、名前を書いていなくてもサブリポジトリになり、巡回は棚卸しと文書の巡回だけを行う。サブリポジトリは、必要な理由の行の無い Issue を流さず（人が名指しした Issue は流す）、棚卸しは queue.scope の範囲の中の Issue だけを見る（範囲を決めていなければ、開いている Issue をすべて見る）。独立したリポジトリは、自分の queue.sub_patrols に {} を書くと、ほかのメインに名前を書かれていない限り、サブリポジトリから外れる",
           "propertyNames": {
             "pattern": "^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$"
           },
@@ -525,6 +543,18 @@
                   "type": "object",
                   "additionalProperties": false,
                   "description": "依存の巡回（サブリポジトリ自身の依存の更新）。間隔は決まっていて、頻度の項目は無い"
+                },
+                "proposals": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "description": "Vision への提案（サブリポジトリの features.vision_proposals が On のときだけ動く）",
+                  "properties": {
+                    "interval_seconds": {
+                      "type": "number",
+                      "exclusiveMinimum": 0,
+                      "description": "前の提案からの間隔（秒）"
+                    }
+                  }
                 }
               }
             }
@@ -536,7 +566,7 @@
             ],
             "applies": "now",
             "since": "12.19.0",
-            "description_en": "Patrols per sub repository (owner/repo): same_as_main, or the chosen kinds (discover, debt, health, stocktake, docs, dependencies) with their frequencies. A sub repository's own dependencies are watched only when dependencies is chosen. Every other repository in the plan, listed or not, is then treated as a sub repository; an unlisted independent repository opts out with its own {}"
+            "description_en": "Patrols per sub repository (owner/repo): same_as_main, or the chosen kinds (discover, debt, health, stocktake, docs, dependencies, proposals) with their frequencies. A sub repository's own dependencies are watched only when dependencies is chosen. Every other repository in the plan, listed or not, is then treated as a sub repository; an unlisted independent repository opts out with its own {}"
           }
         }
       }
@@ -1101,7 +1131,7 @@
         "vision_proposals": {
           "type": "boolean",
           "default": false,
-          "description": "Vision（.ndf/mvv.md）に近づく提案を作れるようにするか。On なら ndf discover --aspect vision が、実績との差から根拠のそろった提案を 3 件まで作って返す。Issue は作らない。Off なら --aspect vision は使えず、ほかの動きは変わらない",
+          "description": "Vision（.ndf/mvv.md）に近づく提案を作れるようにするか。On なら ndf discover --aspect vision が、実績との差から根拠のそろった提案を 3 件まで作って返し、ndf supervisor が 2 週間に 1 回（queue.proposal_interval_seconds）提案を作って 1 つの質問で人に聞き、人が「作る」と選んだものだけを Issue にする。Off なら --aspect vision は使えず、ndf supervisor は提案を作らず、ほかの動きは変わらない",
           "x-ndf": {
             "public": "choice",
             "decider": "human",
@@ -1111,7 +1141,7 @@
             "since": "13.0.3",
             "on_since": null,
             "issue": 7960,
-            "description_en": "Whether ndf discover --aspect vision may draft up to three evidence-backed proposals that close the gap to the product vision; it files no issue"
+            "description_en": "Whether ndf discover --aspect vision and ndf supervisor may draft up to three evidence-backed proposals that close the gap to the product vision; only the ones a person chooses become issues"
           }
         }
       }

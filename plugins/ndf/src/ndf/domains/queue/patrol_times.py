@@ -43,6 +43,7 @@ from ndf.domains.queue.sub_patrols import (
     LABELS,
     LINES,
     MERGED,
+    PROPOSALS,
     STOCKTAKE,
 )
 
@@ -171,6 +172,10 @@ def _dependencies_times(asked: _Asked) -> _Times:
     return [_by_time(asked, INTERVAL, asked.frequency[INTERVAL], None if kept is None else _newest(kept["at"]))], None
 
 
+def _proposals_times(asked: _Asked) -> _Times:
+    return [_by_time(asked, INTERVAL, asked.frequency[INTERVAL], _newest(asked.shared_at(PROPOSALS)))], "前の提案への回答の後に始まる"
+
+
 # 種類 → 次の時期を求める口
 _TIMES: dict[str, Callable[[_Asked], _Times]] = {
     DISCOVER: _discover_times,
@@ -179,6 +184,7 @@ _TIMES: dict[str, Callable[[_Asked], _Times]] = {
     STOCKTAKE: _stocktake_times,
     DOCS: _docs_times,
     DEPENDENCIES: _dependencies_times,
+    PROPOSALS: _proposals_times,
 }
 
 

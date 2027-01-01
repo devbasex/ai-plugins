@@ -31,7 +31,7 @@ from typing import Any, Optional, Protocol
 from ndf import contracts
 from ndf.adapters.git import GitError
 from ndf.contracts import limits, result
-from ndf.core import json_pointer, places, tracker
+from ndf.core import json_pointer, places, settings, tracker
 from ndf.domains import tickets
 from ndf.domains.ask import files, store
 from ndf.domains.backlog import issues_gh, issues_redmine
@@ -40,18 +40,26 @@ from ndf.domains.queue import proposal_ledger as ledgers
 from ndf.domains.queue import proposal_materials as materials_of
 from ndf.domains.queue.discover_run import Budget
 from ndf.domains.queue.proposal_materials import Materials, Missing, Sentence, Target
-from ndf.domains.run import debt, outcome, ref_notes, report, reverts, skill_files, trackers
+from ndf.domains.run import debt, outcome, ref_notes, remeasure, report, reverts, skill_files, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.spend import Spend
 
 # 結果の metrics のキーと、1 回の上限
 KEY = "proposals"
 LIMIT = "queue.proposal"
+# 自動の提案の間隔の設定のキー（0 で止める）
+INTERVAL = "queue.proposal_interval_seconds"
+# 提案の回を選ぶ `--aspect` の値と、そのトグル（`features.<名前>`）
+VISION, FEATURE = "vision", "vision_proposals"
 # 外の変化を調べる AI に許す Tool。手元を読む Tool は渡さない（手元の内容が外へ出る道を作らない）
 WEB_TOOLS = "WebSearch,WebFetch"
 OUTSIDE_PROMPT, OUTSIDE_SCHEMA = "workflow/discover/outside.md", "workflow/discover/outside.schema.json"
 PROPOSE_PROMPT, PROPOSE_SCHEMA = "workflow/discover/propose.md", "workflow/discover/propose.schema.json"
 JUDGE_PROMPT, JUDGE_SCHEMA = "workflow/discover/judge.md", "workflow/discover/judge.schema.json"
+# 提案の種類（足す・変える・減らす・消す）
+KINDS = tuple(contracts.load_schema(PROPOSE_SCHEMA)["properties"][KEY]["items"]["properties"]["kind"]["enum"])
+# 提案の項目の名前: 効く Vision の文の番号・代わりにやめるもの
+SENTENCE, REPLACES = "sentence", "replaces"
 # 差の大きさ（大きい順）と、実績が無くて分からない差（最後の 1 つ）
 (*GAPS, UNKNOWN) = contracts.load_schema(PROPOSE_SCHEMA)["properties"]["gaps"]["items"]["properties"]["gap"]["enum"]
 # 確かめの AI に渡す、1 件の提案の検索で当たった閉じた Issue の数と、材料を集めるコマンドに使ってよい残りの秒の割合
@@ -135,15 +143,33 @@ def measured_days() -> int:
     return int(limits.value(discover_run.REMEASURE, "count"))
 
 
+def proposal_interval(main: Path, environ: Mapping[str, str]) -> float:
+    """リポジトリ `main` の、前の回から次の自動の提案までの秒（設定 `INTERVAL`。書いていなければ上限の設定の値）。0 は自動の提案を止める。"""
+    found = settings.Settings(main, main, environ).resolve(INTERVAL)
+    return limits.value(LIMIT, "interval") if found.scope == settings.DEFAULT else float(found.value)
+
+
+def read_vision(mvv: Optional[str]) -> tuple[list[Sentence], Optional[str]]:
+    """MVV の本文 `mvv`（無ければ None）の Vision の文と、提案を作れない理由（作れるなら None）。"""
+    found = None if mvv is None else materials_of.vision_sentences(mvv)
+    return (found, None) if found else ([], NO_MVV if mvv is None else NO_VISION)
+
+
+def measure_row(proposal: Mapping[str, Any]) -> Optional[str]:
+    """提案の効き目を、リリースから決めた日数の後に測る `check:` の行の文。行にできない環境の名前なら None。"""
+    measure, change = proposal["measure"], proposal["expected_change"]
+    metric = measure["metric"]
+    environment = measure["environment"] if metric is None else remeasure.RECORDS
+    how = measure["how"] if metric is None else f"{materials_of.METRICS[metric]}（{metric}）"
+    return remeasure.expected_text(environment, how, (change["now"], change["to"]), measured_days())
+
+
 def propose(outside: Outside, by: str, budget: Budget) -> dict[str, Any]:
     """提案の回を 1 回流し、結果 JSON を返す。`by` は呼び手（`human` か `plan`）。"""
     turn = Turn(budget)
-    mvv = outside.mvv_text()
-    found = None if mvv is None else materials_of.vision_sentences(mvv)
-    if not found:
-        turn.stopped = NO_MVV if mvv is None else NO_VISION
+    turn.sentences, turn.stopped = read_vision(outside.mvv_text())
+    if turn.stopped:
         return _ended(turn, by)
-    turn.sentences = found
     try:
         ledger, opened = outside.ledger(), outside.open_items()
     except _UNREAD as exc:  # 外部コマンド: 重なりを照らせない回は、AI を呼ばずに終える
@@ -195,11 +221,11 @@ def _ask_proposals(outside: Outside, materials: Materials, ledger: ledgers.Ledge
         turn.errors.append(f"提案を作れない: {exc.reason}")
         return []
     turn.budget.spent += spent
-    numbers = sorted(row["sentence"] for row in answer["gaps"])
+    numbers = sorted(row[SENTENCE] for row in answer["gaps"])
     if numbers != [s.number for s in turn.sentences]:
         turn.errors.append("Vision の文ごとの差がそろっていない回答を受けなかった")
         return []
-    turn.gaps = {row["sentence"]: _settled_gap(row) for row in answer["gaps"]}
+    turn.gaps = {row[SENTENCE]: _settled_gap(row) for row in answer["gaps"]}
     return list(answer["proposals"])
 
 
@@ -236,7 +262,7 @@ class Basis:
 
 
 def _has_vision(proposal: Mapping[str, Any], basis: Basis) -> bool:
-    return proposal["vision"]["sentence"] in basis.sentences and bool(proposal["vision"]["how"].strip())
+    return proposal["vision"][SENTENCE] in basis.sentences and bool(proposal["vision"]["how"].strip())
 
 
 def _has_grounds(proposal: Mapping[str, Any], basis: Basis) -> bool:
@@ -262,7 +288,10 @@ def _has_measure(proposal: Mapping[str, Any], basis: Basis) -> bool:
     measure = proposal["measure"]
     if measure["metric"] is not None:
         return measure["metric"] in basis.materials.metrics
-    return measure["environment"] in basis.outside.environments() and bool(measure["how"].strip())
+    if measure["environment"] not in basis.outside.environments() or not measure["how"].strip():
+        return False
+    # 今の値といくつになるかが空の提案は、「期待する変化」が欠けたものとして落とす
+    return not _has_expected(proposal, basis) or measure_row(proposal) is not None
 
 
 def _has_size(proposal: Mapping[str, Any], _basis: Basis) -> bool:
@@ -271,7 +300,7 @@ def _has_size(proposal: Mapping[str, Any], _basis: Basis) -> bool:
 
 def _has_replaced(proposal: Mapping[str, Any], basis: Basis) -> bool:
     """代わりにやめるものがあり、どれも場所がリポジトリにあるか。"""
-    rows = proposal["replaces"]
+    rows = proposal[REPLACES]
     return bool(rows) and all(r["what"].strip() and basis.outside.has_place(r["place"].strip()) for r in rows)
 
 
@@ -317,14 +346,14 @@ def _drop_reason(proposal: Mapping[str, Any], basis: Basis, declined: Collection
     lacking = [name for name, holds in ITEMS.items() if not holds(proposal, basis)]
     if lacking:
         return f"{LACKING}（{'・'.join(lacking)}）"
-    if turn.gaps[proposal["vision"]["sentence"]]["gap"] == UNKNOWN:
+    if turn.gaps[proposal["vision"][SENTENCE]]["gap"] == UNKNOWN:
         return UNKNOWN_GAP
     return DECLINED if proposal_key(proposal) in declined else None
 
 
 def _with_rank_facts(proposal: Mapping[str, Any], materials: Materials, failed: Collection[Optional[int]], turn: Turn) -> dict[str, Any]:
     """順位の材料（差・元の Issue・費用の見込み・Vision の文）を付けた提案。`failed` は効き目の無かった Issue の番号。"""
-    number = proposal["vision"]["sentence"]
+    number = proposal["vision"][SENTENCE]
     # 効き目の無かった記録の無い番号と、足すだけの提案には、元の Issue との重なりを除かない
     origin = proposal["origin"] if proposal["origin"] in failed and proposal["kind"] != "add" else None
     return {

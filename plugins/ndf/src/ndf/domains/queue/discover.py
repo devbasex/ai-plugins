@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf.core import settings
 from ndf.domains.queue import discover_run, events, history, stocktake
 from ndf.domains.queue.filed import note_filed
-from ndf.domains.queue.patrol_rules import finish_shared, patrol_rule
+from ndf.domains.queue.patrol_rules import begin_shared, finish_shared, patrol_rule
 from ndf.domains.queue.shape import (
     DISCOVER_LAST,
     DISCOVER_RANKS,
@@ -41,6 +41,7 @@ from ndf.domains.queue.shape import (
     discovering,
     issue_name,
     last_result,
+    proposing,
     retry_text,
     tried,
 )
@@ -141,8 +142,7 @@ def launch_discover(world: World, main: str, commit: Optional[str]) -> Optional[
     """課題発見を起動する。`commit`（`seen_commit`）があれば、共有の記録がそのまま残っていて、始めると書けたときだけ起動する。
     ほかの計画が先に始めていれば起動せずに `TAKEN` を返す。"""
     if commit is not None and not world.discovering(main):  # 起動の耐久ステップを流し直したときは、動いている 1 本をそのまま使う
-        seen = world.patrol_record(main, DISCOVER)
-        if ("" if seen is None else seen.sha) != commit or not world.begin_patrol(main, DISCOVER, seen):
+        if not begin_shared(world, main, DISCOVER, commit):
             return TAKEN
     world.discover(main)
     return None
@@ -167,7 +167,7 @@ def settle_discover_launch(state: dict[str, Any], main: str, failed: Optional[st
 def observe_discover(world: World, state: dict[str, Any], main: str, entry: dict[str, Any]) -> list[str]:
     """終わった課題発見の結果を読み、起票した Issue を範囲へ入れて順位を付ける棚卸しを待たせる。判断へ渡す出来事を返す。"""
     happened: list[str] = []
-    if discovering(entry) and not world.discovering(main):
+    if discovering(entry) and not proposing(entry) and not world.discovering(main):  # 提案の回の終わりは `proposals` が読む
         got = world.discover_result(main)
         finish_shared(world, main, DISCOVER)
         history.note_end(entry, KIND, None, got["error"], history.child_usage(got))
@@ -253,13 +253,14 @@ def discover_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     流し直す（`RETRYING`）として出し、前のバージョンで起きた失敗は出さない（#6633）。"""
     items = []
     if discovering(entry):
+        what = "Vision への提案を作っている" if proposing(entry) else "課題発見を流している"
         items.append(
             {
                 "kind": KIND,
                 "name": KIND,
                 "repo": main,
                 "result": "running",
-                "reason": f"課題発見を流している（{entry[DISCOVER_RUN]['at']} から）",
+                "reason": f"{what}（{entry[DISCOVER_RUN]['at']} から）",
             }
         )
     if (last := entry.get(DISCOVER_LAST)) is not None and (shown := last_result(last, upgrade.OWN_VERSION)) is not None:

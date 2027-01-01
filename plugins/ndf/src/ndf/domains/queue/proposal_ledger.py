@@ -8,8 +8,8 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Sequence
-from dataclasses import asdict, dataclass
+from collections.abc import Mapping, Sequence
+from dataclasses import asdict, dataclass, replace
 from enum import StrEnum, auto
 from pathlib import Path
 from typing import Any, Optional
@@ -21,11 +21,13 @@ REF = f"refs/{ref_notes.NAMESPACE}/proposals"
 
 
 class State(StrEnum):
-    """提案の状態のうち、次の提案の材料と止める条件になるもの: 回答待ち・後で・作らない・期待した変化が出なかった。"""
+    """提案の状態: 回答待ち・後で・作らない・作る（Issue はまだ）・Issue にした・期待した変化が出なかった。"""
 
     ASKED = auto()
     LATER = auto()
     DECLINED = auto()
+    CHOSEN = auto()
+    FILED = auto()
     INEFFECTIVE = auto()
 
 
@@ -52,6 +54,10 @@ class Proposal:
     def reason(self) -> Optional[str]:
         """最後の記録の理由。書いていなければ None。"""
         return self.events[-1].get("reason")
+
+    def with_event(self, event: Mapping[str, Any], issue: Optional[int] = None) -> Proposal:
+        """状態の記録 `event` を足した提案。`issue` は作った Issue の番号（渡さなければ今のまま）。"""
+        return replace(self, events=[*self.events, dict(event)], issue=self.issue if issue is None else issue)
 
 
 @dataclass(frozen=True)

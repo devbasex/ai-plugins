@@ -71,6 +71,7 @@ from ndf.domains.queue import (
     person_holds,
     plan,
     priority,
+    proposals,
     received_answers,
     release_fixes,
     release_run,
@@ -611,6 +612,8 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         token_use.KEY: _token_use(entry.get(health.KEY)),
         doc_patrol.DOC_LAST: _doc_patrol(entry.get(doc_patrol.DOC_LAST)),
         dependency_patrol.KEY: dependency_patrol.dependencies_status(entry),  # 依存の種類ごとの更新の担当と理由（#7705）
+        # Vision への提案の次の時期か起動しない理由と、最後の回（使わないリポジトリでは項目も出さない。#7961）
+        **({proposals.KEY: said} if (said := proposals.status_text(entry)) is not None else {}),
         patrol_times.KEY: entry[patrol_times.KEY],  # サブリポジトリの巡回の種類・頻度・次の時期（#7272）
         **issue_notes.repo_notes(main, entry),  # メンバーの一覧を使えない理由と、開発に渡していないコメントの件数（#7751）
     }
@@ -690,6 +693,11 @@ def _dependencies_said(metrics: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _proposals_said(metrics: Mapping[str, Any]) -> list[str]:
+    """リポジトリごとの、Vision への提案の次の時期か起動しない理由と、最後の回（#7961）。"""
+    return [f"。{row['repo']} の Vision への提案: {row[proposals.KEY]}" for row in metrics["repos"] if proposals.KEY in row]
+
+
 def _settings_said(metrics: Mapping[str, Any]) -> list[str]:
     """リポジトリごとの、設定の決定の数・待ち先・調べに失敗した理由（#7953）。"""
     return [
@@ -761,6 +769,7 @@ _STATE_CLAUSES = (
     _patrols_said,
     _dependencies_said,
     _settings_said,
+    _proposals_said,
     issue_notes.notes_said,
 )
 

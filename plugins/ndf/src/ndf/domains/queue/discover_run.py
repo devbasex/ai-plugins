@@ -671,7 +671,7 @@ def _file(outside: Outside, passed: Sequence[tuple[dict[str, Any], dict[str, Any
     rules: Optional[tuple[Optional[str], list[dict[str, Any]]]] = None
     for candidate, verdict in passed:
         if candidate["security"] or verdict["security"]:
-            public = _is_public(outside) if public is None else public
+            public = seen_by_anyone(outside) if public is None else public
             if public:
                 outside.keep_private({**candidate, "check": verdict["reason"], "text": discovered_text(candidate, verdict, turn.shown)})
                 private += 1
@@ -688,7 +688,7 @@ def _file(outside: Outside, passed: Sequence[tuple[dict[str, Any], dict[str, Any
     return filed, private
 
 
-def _is_public(outside: Outside) -> bool:
+def seen_by_anyone(outside: Outside) -> bool:
     """公開リポジトリか。読めなければ公開として扱う（見落として公開するほうが取り返しがつかない）。"""
     try:
         return outside.public()
@@ -928,12 +928,12 @@ class RealOutside:
         path.write_text(json.dumps([*kept, dict(candidate)], ensure_ascii=False), encoding="utf-8")
 
 
-def discover_ended(folder: Path) -> dict[str, Any]:
-    """`ndf supervisor` が読む、終わった回の結果（metrics の `discover`）。止まっていれば `error` に理由。"""
+def discover_ended(folder: Path, key: str = KEY, what: str = "課題発見") -> dict[str, Any]:
+    """`ndf supervisor` が読む、終わった回の結果（metrics の `key`）。止まっていれば `error` に理由。`what` は人が読む、回の名前。"""
     try:
         got = json.loads(release_run.written_last(folder / OUT))
-        body = dict(got["metrics"][KEY])
+        body = dict(got["metrics"][key])
     except (ValueError, KeyError, TypeError):  # noqa: NDF401 落ちた回は結果 JSON を出さない
-        reason = f"課題発見が結果を出さずに終わった: {release_run.written_last(folder / ERR) or '標準エラーも空'}"
+        reason = f"{what}が結果を出さずに終わった: {release_run.written_last(folder / ERR) or '標準エラーも空'}"
         return {"filed": [], "dropped": [], "private": 0, "error": reason}
     return {**body, "summary": got["summary"], "error": None if got["status"] == result.OK else got["summary"]}

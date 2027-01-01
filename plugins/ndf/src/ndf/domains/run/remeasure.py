@@ -28,6 +28,8 @@ from ndf.domains.run import criteria_marks, start_conditions
 _AFTER_RELEASE = "リリースから {days} 日後"
 _DAYS = _AFTER_RELEASE.format(days=r"(\d+)")
 _HEAD = rf"^({start_conditions.CHECK}: [\w.-]+: )"
+# NDF が初めから持つ環境の名前: `ndf run` の記録などの材料の数値を、提案の時と同じ集め方で測る行に書く（設定には書かない。#7961）
+RECORDS = "ndf-records"
 # 日付の決まっていない行・決まった行（ほかの `check:` の行の `<日付> 以降` も含む）
 _UNDATED = re.compile(rf"{_HEAD}{_DAYS}に")
 _DATED = re.compile(rf"{_HEAD}\d{{4}}-\d{{2}}-\d{{2}} 以降（{_DAYS}）に")
@@ -47,6 +49,17 @@ def row_text(asked: Optional[Mapping[str, Any]], days: int) -> Optional[str]:
         f"起票の時の値（{value}）より良くなったことを見る"
     )
     return text if metric and value and _UNDATED.match(text) else None
+
+
+def expected_text(environment: str, how: str, change: tuple[str, str], days: int) -> Optional[str]:
+    """Vision への提案の効き目を `environment` で測る `check:` の行の文（#7961）。`how` は測り方、`change` は提案の時の値と期待する値。
+    どれかが空か、環境の名前の形が違えば None。"""
+    how, now, to = (" ".join(text.split()) for text in (how, *change))
+    text = (
+        f"{start_conditions.CHECK}: {environment}: {_AFTER_RELEASE.format(days=days)}に、{how} を提案の時と同じ方法で測り、"
+        f"提案の時の値（{now}）から期待する値（{to}）へ変わったことを見る"
+    )
+    return text if how and now and to and _UNDATED.match(text) else None
 
 
 def before_merge_text(asked: Optional[Mapping[str, Any]]) -> Optional[str]:

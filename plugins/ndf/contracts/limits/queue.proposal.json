@@ -1,6 +1,7 @@
 {
-  "summary": "Vision への提案（ndf discover --aspect vision。#7960）の 1 回の上限: 残す提案の数 count（件）・秒 seconds・費用 usd。秒か費用に当たったら次の AI を呼ばずにやめ、確かめの済んでいない提案は返さない。課題発見の 1 回（queue.discover）にそろえた仮の値で、最初の 3 回の実測で決め直す",
+  "summary": "Vision への提案（ndf discover --aspect vision。#7960）の 1 回の上限: 残す提案の数 count（件）・秒 seconds・費用 usd。秒か費用に当たったら次の AI を呼ばずにやめ、確かめの済んでいない提案は返さない。ndf supervisor が自動で作るのは、前の回から interval 秒（2 週間）たってから（設定のキー queue.proposal_interval_seconds で変える。#7961）。課題発見の 1 回（queue.discover）にそろえた仮の値で、最初の 3 回の実測で決め直す",
   "count": 3,
+  "interval": 1209600,
   "seconds": 1800,
   "usd": 5,
   "read_by": [

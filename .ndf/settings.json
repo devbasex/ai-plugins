@@ -1,6 +1,7 @@
 {
   "$schema": "https://raw.githubusercontent.com/devbasex/ai-plugins/main/plugins/ndf/contracts/schemas/ndf-settings/scoped-settings.schema.json",
   "version": 1,
+  "features": {"vision_proposals": true},
   "verify": {
     "arrival": {"by": "session_ndf"},
     "environments": {

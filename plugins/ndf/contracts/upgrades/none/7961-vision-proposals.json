@@ -1,0 +1,8 @@
+{
+  "since": "13.0.3",
+  "reason": "Vision への提案を ndf supervisor が自動で作る間隔（queue.proposal_interval_seconds。既定は 2 週間で、0 で止める）と、サブリポジトリの巡回の種類 proposals を足した。どちらも features.vision_proposals が On のときだけ効くので、設定に何も書かなくてよい（#7961）",
+  "keys": {
+    "queue.proposal_interval_seconds": "1f6a2e6eaedb",
+    "queue.sub_patrols": "f1f5a3e67ca3"
+  }
+}
