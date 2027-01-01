@@ -20,6 +20,10 @@
         "discover": {
           "type": "object",
           "description": "課題発見の 1 回（#6576）: 呼び手 by（human か plan）・調べた観点と場所 looked（aspect・place）・起票した Issue の番号 filed・落とした候補 dropped（aspect・title・reason。reason は根拠が無い・MVV の項目が無い・見込みが無い・測り直す数値が無い・確かめで成り立たない・重複・上限を超えた・起票できないのどれかで始まる）・公開リポジトリで Issue にせず非公開で残したセキュリティの弱点の数 private・確かめる AI が判定した候補の数 checked・そのうち成り立った（起票してよい）数 held・止まった所 errors・起票の無かった回の続いた数 empty・秒 seconds・使用量 usd・usd_metered・tokens"
+        },
+        "proposals": {
+          "type": "object",
+          "description": "Vision への提案の 1 回（--aspect vision。#7960）。人へのリクエストの材料だけを返し、リクエストも起票もしない: 呼び手 by（human か plan）・AI を呼ばずに終えた理由 stopped（無ければ null）・残った提案 proposals（id・key・題 title・種類 kind・対象 target・効く文 vision・根拠 grounds・期待する変化 expected_change・測り方 measure・作る量 size（usd は費用の見込み）・代わりにやめるもの replaces・効き目の無かった元の Issue origin・後での提案の見直しか later・差 gap・確かめの理由 check）・Vision の文ごとの差 gaps（sentence・text・actual・source・gap）・調べられなかった Vision の文 unexamined・足りない材料 missing（name・setting・why）・外の変化 changes（what・url）・落とした提案 dropped（title・reason）・落とした理由ごとの件数 dropped_counts・止まった所 errors・秒 seconds・使用量 usd・usd_metered・tokens"
         }
       }
     },

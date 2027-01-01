@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/discover/outside.schema.json",
+  "title": "外の変化を調べる AI の回答",
+  "description": "ndf discover --aspect vision が、市場か環境の設定があるときだけ呼ぶ AI の回答（#7960）。出典の URL の無い変化は捨てる",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["changes"],
+  "properties": {
+    "changes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["what", "url"],
+        "properties": {
+          "what": {"type": "string", "description": "何がいつどう変わったかの 1 文"},
+          "url": {"type": "string", "description": "出典の URL"}
+        }
+      }
+    }
+  }
+}

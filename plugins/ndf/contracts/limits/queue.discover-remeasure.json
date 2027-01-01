@@ -1,7 +1,8 @@
 {
-  "summary": "課題発見（ndf discover）が起票した改善の Issue に付ける、測り直しの行の日数 count（日。#6713）: リリースからこの日数の後に、起票の時と同じ数値を測り直す。前の週と比べる数値（ndf run --report）が、変更の後の週だけで出そろう 2 週にした",
+  "summary": "課題発見（ndf discover）が起票した改善の Issue に付ける、測り直しの行の日数 count（日。#6713）: リリースからこの日数の後に、起票の時と同じ数値を測り直す。前の週と比べる数値（ndf run --report）が、変更の後の週だけで出そろう 2 週にした。Vision への提案（#7960）の実績の数値も、この日数の直近で数える",
   "count": 14,
   "read_by": [
-    "ndf.domains.queue.discover_run"
+    "ndf.domains.queue.discover_run",
+    "ndf.domains.queue.proposal_run"
   ]
 }

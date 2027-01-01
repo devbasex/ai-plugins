@@ -19,7 +19,7 @@ ALL = [key for key, found in settings.definitions().items() if found.rules.no_de
 REPO = [key for key in ALL if core.record_home(settings.definition(key)) == settings.REPO]
 AI_KEYS = [key for key in REPO if core.decider_of(settings.definition(key)) == core.AI]
 POLICY, PURPOSE, PLAIN, PHASE = "ask.mode", "mvv.body", "queue.debt_days", "project.phase"
-HUMAN_QUESTIONS = {"autonomy", "protected", "checks", "exposure", "phase", "purpose", "delivery", "docs"}
+HUMAN_QUESTIONS = {"autonomy", "protected", "checks", "exposure", "intake", "phase", "purpose", "delivery", "docs"}
 YES, NO = pick.Setup.YES, pick.Setup.NO
 
 
@@ -75,9 +75,9 @@ def test_nothing_is_picked_while_setup_waits() -> None:
     assert pick.pick_round(undecided(ALL, pick.Setup.UNASKED, asks=[pick.OpenAsk(SETUP, ())])) == pick.Picked()
 
 
-def test_started_round_bundles_the_eight_questions_with_human_keys() -> None:
+def test_started_round_bundles_the_nine_questions_with_human_keys() -> None:
     picked = pick.pick_round(undecided(ALL, pick.Setup.STARTED))
-    assert len(picked.asks) == 8 and {ask.question for ask in picked.asks} == HUMAN_QUESTIONS
+    assert len(picked.asks) == 9 and {ask.question for ask in picked.asks} == HUMAN_QUESTIONS
     assert sorted(key for ask in picked.asks for key in ask.keys) == sorted(set(REPO) - set(AI_KEYS))
     assert picked.issue is not None
 
@@ -238,7 +238,7 @@ def test_personal_questions_follow_repository_questions() -> None:
 
 
 def test_rest_is_picked_in_later_rounds_until_nothing_is_left() -> None:
-    """すぐに回答して書くと、まとめての 8 件と Issue 6 件で、リポジトリのキーがすべて決まる。"""
+    """すぐに回答して書くと、まとめての 9 件と Issue 6 件で、リポジトリのキーがすべて決まる。"""
     left, answered, asked, issues = set(REPO), [], [], []
     setup = pick.Setup.STARTED
     while left and len(issues) < 10:

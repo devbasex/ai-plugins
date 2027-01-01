@@ -131,6 +131,7 @@ CHOICE = [
     "features.design_first",
     "features.issue_approval",
     "features.safety_check",
+    "features.vision_proposals",
     "kids.stage",
     "project.workflow.pull_request.verify_branches",
     "queue.assignee",

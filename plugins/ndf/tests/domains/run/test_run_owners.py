@@ -254,3 +254,26 @@ def test_識別値は手元のパスを含まず_保存先の_UUID_から決ま�
     me = plan_identity.current(tmp_path / "one")
     kept = json.loads((places.resolve("ndf-queue", tmp_path / "one") / plan_identity.FILE).read_text(encoding="utf-8"))
     assert str(tmp_path) not in me.id and kept[plan_identity.KEY] not in me.id
+
+
+def test_識別値がまだ無いと読んだ直後に別の流れが作っても_それを消さず_同じ計画になる(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    main, read, others = tmp_path / "one", plan_identity.read_json, []
+
+    def read_then_lose(path: Path) -> object:
+        found = read(path)
+        if not others:  # 初めの読みの直後に、別の流れが先に作り終える
+            monkeypatch.setattr(plan_identity, "read_json", read)
+            others.append(plan_identity.current(main))
+        return found
+
+    monkeypatch.setattr(plan_identity, "read_json", read_then_lose)
+    assert plan_identity.current(main) == others[0]
+    assert plan_identity.current(main) == others[0]
+
+
+def test_壊れた識別値のファイルは作り直し_次からも同じ計画になる(tmp_path: Path) -> None:
+    main = tmp_path / "one"
+    (places.prepare("ndf-queue", main) / plan_identity.FILE).write_text("{", encoding="utf-8")
+    assert plan_identity.current(main) == plan_identity.current(main)

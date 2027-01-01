@@ -13,6 +13,7 @@ import git_sandbox
 import httpx
 import pytest
 from ndf.adapters import github
+from ndf.domains.queue import discover_cli as dc
 from ndf.domains.queue import discover_materials as dm
 from ndf.domains.queue import discover_run as dr
 from ndf.domains.run import criteria_marks, discovered, remeasure, report
@@ -775,12 +776,12 @@ def test_エントリポイントは人の呼び出しで_4_つ_計画の呼び�
     monkeypatch.setattr(dr.places, "main_dir", lambda _cwd: tmp_path)
     monkeypatch.setattr(dr, "discover_folder", lambda _main: tmp_path)
     monkeypatch.setattr(dr, "RealOutside", lambda _main: outside)
-    assert dr.main([]) == 0
+    assert dc.main([]) == 0
     assert [a for a, _p in outside.looked] == list(dr.ASPECTS)
     got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert (got["tool"], got["status"], got["metrics"]["discover"]["filed"]) == ("discover", "ok", [101])
     outside.looked = []
-    assert dr.main([dr.PLAN]) == 0
+    assert dc.main([dr.PLAN]) == 0
     assert [a for a, _p in outside.looked] == ["design"]  # 順に回す最初の観点
 
 

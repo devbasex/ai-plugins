@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/discover/judge.schema.json",
+  "title": "Vision への提案を確かめる AI の回答",
+  "description": "ndf discover --aspect vision が、提案を作った会話と別の会話で呼ぶ AI の、提案ごとの判定（#7960）。成り立ち、今あるものと重ならない提案だけを残す",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["verdicts"],
+  "properties": {
+    "verdicts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["index", "holds", "same", "reason"],
+        "properties": {
+          "index": {"type": "integer", "minimum": 0, "description": "提案の番号"},
+          "holds": {"type": "boolean", "description": "根拠のとおり成り立つか"},
+          "same": {"type": "array", "items": {"type": "string"}, "description": "同じことをする、今あるものの id。無ければ空"},
+          "reason": {"type": "string", "description": "判定の根拠の 1 文"}
+        }
+      }
+    }
+  }
+}
