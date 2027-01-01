@@ -441,13 +441,14 @@ def test_failed_deploy_is_not_done(made: SimpleNamespace, strategy: str) -> None
 
 
 def test_stopped_sync_is_finished_by_the_next_run(made: SimpleNamespace) -> None:
-    """戻す PR のマージが断られたら PR を示して止まり、次の実行が同じ PR を戻してから新しいバージョンを出す。"""
+    """戻す PR のマージが断られたら PR を示して止まり、次の実行が同じ PR を戻してそのリリースを終え、その次の実行が新しいバージョンを出す。"""
     _develop_to_main(made)
     made.hub.refusal = lambda: None
     with pytest.raises(run_release.ReleaseError, match="main を develop へ戻せない.*/pull/10"):
         _approved(made)
     made.hub.refusal = None
     _merge_into_develop(made, 7)
+    assert _approved(made)["version"] == "1.2.4"
     assert _approved(made)["version"] == "1.2.5"
     assert [c["base"] for c in made.hub.created] == ["main", "develop", "main", "develop"]
     assert made.hub.assignees == {9: ["runner"], 10: ["runner"], 11: ["runner"], 12: ["runner"]}  # 版上げと戻す PR の担当者は本人（#7114）
@@ -952,6 +953,7 @@ def test_next_release_counts_only_pulls_after_the_squashed_release(made: SimpleN
         with pytest.raises(run_release.ReleaseError, match="main を develop へ戻せない"):
             _approved(made)
         made.hub.refusal = None
+        _approved(made)  # 戻す所で止まったリリースを終える（次の版上げは始めない。#6822）
     else:
         _approved(made)
     assert not git_sandbox.sh(made.origin, "branch", "--contains", "develop~1", "--list", "main")  # main は develop の履歴を祖先に持たない

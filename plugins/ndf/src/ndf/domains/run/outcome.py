@@ -100,12 +100,14 @@ class ReleaseAsk(NamedTuple):
 
 def _release(ask: ReleaseAsk, main: Path, jobs: Sequence[flow.Job]) -> tuple[dict[str, Any], str]:
     """バージョンを上げて出し、結果と、出したコミットに含まれない Issue の知らせ（無ければ空）を返す。
-    出した Issue は記録に残し、もう一度実行しても 2 度出さない。含まれない Issue は出したと記録しない（#7020）。"""
+    出した Issue は記録に残し、もう一度実行しても 2 度出さない。含まれない Issue は出したと記録しない（#7020）。
+    止まった版上げの残りだけを行ったときは、新しい版上げを始めていないことも知らせる（`release_sync`。#6822）。"""
     rows = recorded_rows(places.prepare("ndf-run", main))
     release = importlib.import_module("ndf.domains.run.release")
     given = {"hotfix": ask.hotfix} if ask.hotfix else {}
     out = release.release(ask.level, main, rows, ask.approve and not jobs, ask.commit, **given)
     pulls = {j.number: j.data["pr"] for j in jobs if j.data.get("pr") is not None} if "commit" in out else {}
+    resumed = f"止まっていた v{out['version']} の版上げの残りを終えた。{out['next']}" if "next" in out else ""
     missed, why = list(pulls), "マージが含まれない"
     if pulls:
         try:
@@ -117,10 +119,10 @@ def _release(ask: ReleaseAsk, main: Path, jobs: Sequence[flow.Job]) -> tuple[dic
             job.save(released=True)
             flow.keep(job)
     if not missed:
-        return out, ""
+        return out, resumed
     names, shown = [f"#{n}" for n in missed], "・".join(j.name for j in jobs if j.number in missed)
     note = f"リリースした v{out['version']} のコミット {out['commit'][:12]} に {shown} の{why}ので、リリース済みと記録していない"
-    return {**out, "left_out": names}, note
+    return {**out, "left_out": names}, "。".join(filter(None, (note, resumed)))
 
 
 def _relaunch_stop(jobs: Sequence[flow.Job], fields: Mapping[str, Any], mark: Optional[str]) -> Optional[int]:

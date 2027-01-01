@@ -71,6 +71,8 @@ MERGE_QUEUE_REFUSED_STATUS = 405
 MERGE_QUEUE_PENDING = "ci_pending"
 # 405 の断りの理由のうち、必須のチェックが待機か実行中のもの（待てば通る。#6822）。名前はチェックの名前
 _PENDING_CHECK = re.compile(r'Required status check "([^"]+)" is (?:queued|in progress)')
+# 上に、まだ登録されていない必須のチェックを足したもの
+_EXPECTED_CHECK = re.compile(r'Required status check "([^"]+)" is (?:queued|in progress|expected)')
 MERGE_QUEUE_STATE_QUERY = (
     "query($owner: String!, $name: String!, $number: Int!, $branch: String!) { repository(owner: $owner, name: $name) {"
     " pullRequest(number: $number) { id isMergeQueueEnabled isInMergeQueue mergeQueueEntry { enqueuedAt } baseRefName }"
@@ -228,6 +230,9 @@ class MergeOutcome(NamedTuple):
     queued_before: bool = False
     # 断りの理由が、待機か実行中の必須のチェックだけのとき、その名前（`pending_checks`。待って送り直せば通る。#6822）
     pending: tuple[str, ...] = ()
+    # 断りの理由の必須のチェックが、待機・実行中・まだ登録されていない（expected）だけで、登録されていないものを含むとき、その名前。
+    # 現れないままのこともあるので、現れると分かっている呼び手（本番ブランチを戻す PR）だけが待つ（#6822）
+    expected: tuple[str, ...] = ()
 
 
 class FileAt(NamedTuple):
@@ -420,23 +425,28 @@ def refusal_kind(after: Pull, sent_sha: str) -> str:
     return _REFUSAL_KINDS.get(after.merge_state, "unknown")  # noqa: NDF502 ネットワーク: 表に無い mergeStateStatus（clean・unstable・unknown）は種類を決められない
 
 
-def refused_outcome(pull: Pull, after: Pull, detail: str, pending: tuple[str, ...] = ()) -> MergeOutcome:
-    """`pull` で送ったマージを断られた後に読み直した `after` から、断りの結果（種類と `behind`）を組む。`pending` は `pending_checks` の名前。
-    先頭が動いていれば、待っても通らないので `pending` を捨てる。"""
+def refused_outcome(pull: Pull, after: Pull, detail: str, status: int = 0, reasons: Sequence[str] = ()) -> MergeOutcome:
+    """`pull` で送ったマージを断られた後に読み直した `after` から、断りの結果（種類と `behind`）を組む。`status` と `reasons` は断りの状態と
+    理由の全文で、待てば通るチェックの名前（`pending`・`expected`）を読む。先頭が動いていれば、待っても通らないので読まない。"""
     kind = refusal_kind(after, pull.head_sha)
     behind = kind == "not_ci" and after.base_ref == pull.base_ref and after.merge_state == "behind"
-    return MergeOutcome(False, kind, detail, after.head_sha, behind=behind, pending=pending if after.head_sha == pull.head_sha else ())
+    refused = MergeOutcome(False, kind, detail, after.head_sha, behind=behind)
+    if after.head_sha != pull.head_sha:
+        return refused
+    pending = pending_checks(status, reasons)
+    return refused._replace(pending=pending, expected=() if pending else pending_checks(status, reasons, _EXPECTED_CHECK))
 
 
-def pending_checks(status: int, reasons: Iterable[str]) -> tuple[str, ...]:
-    """マージの断り（状態 `status`・理由の全文 `reasons`）の必須のチェックの理由が、すべて待機か実行中なら、その名前。ほかは空（#6822）。
+def pending_checks(status: int, reasons: Iterable[str], waits: re.Pattern[str] = _PENDING_CHECK) -> tuple[str, ...]:
+    """マージの断り（状態 `status`・理由の全文 `reasons`）の必須のチェックの理由が、すべて `waits`（既定は待機か実行中）なら、その名前。
+    ほかは空（#6822）。
 
-    ruleset の断りは 405 で `Required status check "e2e" is queued.` のように理由を 1 行ずつ並べる。失敗した・まだ無い（expected）
-    チェックが 1 つでも混じれば、待っても通らないので空にする。"""
+    ruleset の断りは 405 で `Required status check "e2e" is queued.` のように理由を 1 行ずつ並べる。失敗したチェックのように
+    `waits` に当たらない理由が 1 つでも混じれば、待っても通らないので空にする。"""
     if status != MERGE_QUEUE_REFUSED_STATUS:
         return ()
     lines = [line.strip() for text in reasons for line in text.splitlines() if line.strip().startswith("Required status check")]
-    names = [m.group(1) for line in lines if (m := _PENDING_CHECK.match(line))]
+    names = [m.group(1) for line in lines if (m := waits.match(line))]
     return tuple(names) if names and len(names) == len(lines) else ()
 
 

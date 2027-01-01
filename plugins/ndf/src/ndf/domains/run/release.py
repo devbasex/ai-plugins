@@ -9,7 +9,7 @@
 `run.transient` の回数と間隔で、ロックを持ったまま GitHub を読み直して続きからやり直す（`_on_transient`。#6622）。続きの位置は GitHub から
 読むので、書き込みの応答だけが失われても、同じバージョンを 2 度出さず、PR を 2 本作らず、承認を飛ばさない。回数を使い切れば最後の失敗を上げる。
 
-続きの位置は記録を持たずに GitHub から読む。同じコマンドを実行し直すと、次の順で決まる。
+続きの位置は、戻す所で止まった実行（下の `_finish_unsynced`）のほかは、記録を持たずに GitHub から読む。同じコマンドを実行し直すと、次の順で決まる。
 
 1. 今のバージョンのバージョンアップの PR がマージ済みで Release がまだ無い → CD の待ちから
 2. 次のバージョンの PR が開いている → CI の待ちから
@@ -18,7 +18,8 @@
 
 本番ブランチと開発のブランチが別のリリース方式（`merge_base_branch` など。`route_of` の `sync`）では、出した後に本番ブランチを
 開発のブランチへ戻す PR をマージする（`_sync_back`。#6008）。戻さないと次も同じバージョンを作ろうとするためである。戻す前に
-止まった実行の続きは、次の実行が始めに戻す。バージョンを持たない設定は、本番ブランチに入った版上げのコミットの題から数える。
+止まった実行の続きは、次の実行が始めに戻す。戻す所で止まった実行の続きは、記録（`release_sync`）から、そのバージョンの残りだけを
+行って終え、次のバージョンを始めない（`_finish_unsynced`。#6822）。バージョンを持たない設定は、本番ブランチに入った版上げのコミットの題から数える。
 
 版上げの PR を作ったら、含む PR の Issue に残った確認を、同じ機会に済ませられる小さな Issue（「v<バージョン> の確認: <機会>」）に分けて起票し、マージの後に
 元の Issue を閉じる（`release_checks`。#6453・#7065）。承認の材料には、分けた Issue の残りの数の合計（`confirmations`）を載せる。
@@ -96,6 +97,7 @@ from ndf.domains.run import (
     release_progress,
     release_reask,
     release_route,
+    release_sync,
     report,
     step_settings,
     transient,
@@ -187,11 +189,43 @@ def _release_locked(held: lock.Held, repo: Path, runs: Sequence[Mapping[str, Any
 
 
 def _release_by_pull(run: Run, repo: Path, runs: Sequence[Mapping[str, Any]], ask: _Ask) -> dict:
-    """版上げの PR を出す。途中で PR がマージ先と衝突したら、1 度だけ今の先頭から作り直して続ける（承認は求め直す。#7754）。"""
+    """版上げの PR を出す。途中で PR がマージ先と衝突したら、1 度だけ今の先頭から作り直して続ける（承認は求め直す。#7754）。
+    前の実行が戻す所で止まっていれば、そのバージョンの残りだけを行う（#6822）。"""
+    stopped = release_sync.unsynced(places.prepare("ndf-run", run.git.workdir()))
+    if stopped is not None:
+        return _finish_unsynced(run, stopped)
     try:
         return _bump_and_land(run, repo, runs, ask)
     except release_approval.Remake:
         return _bump_and_land(_start_run(repo, run.held), repo, runs, ask)
+
+
+def _finish_unsynced(run: Run, stopped: Mapping[str, Any]) -> dict:
+    """戻す所で止まった版上げ（記録 `stopped`）の残りを行い、そのバージョンの完了を返す。次のバージョンは始めない（#6822）。
+
+    `commit` は版上げの PR の先頭。一緒に流した Issue が、このバージョンに含まれるかを呼び手が確かめる。"""
+    version = str(stopped["version"])
+    if stopped["pr"] is None or not run.hub.pull(stopped["pr"]).merged:
+        _sync_back(run, version)
+    pull = _pull(run, version)
+    if pull is None:
+        raise ReleaseError(f"戻す所で止まった v{version} の版上げの PR が見つからない")
+    released = _await_delivery(run, version, pull)
+    release_sync.forget_unsynced(places.prepare("ndf-run", run.git.workdir()))
+    return {**_released_row(run, version, pull, released), "commit": pull.head_sha, "next": release_sync.NEXT}
+
+
+def _await_delivery(run: Run, version: str, pull: github.Pull) -> str:
+    """マージした版上げの PR の GitHub Release とデプロイを待ち、Release の URL を返す。"""
+    at_step(run, release_progress.PUBLISH, version=version, pr=pull.number)
+    release_checks.move_on_release(tracker_of(run), version)
+    run.keep_lock()
+    released = _await_release(run, version, pull)
+    run.keep_lock()
+    at_step(run, release_progress.WAIT_DEPLOY)
+    _await_deploys(run, pull)
+    run.keep_lock()
+    return released
 
 
 def _bump_and_land(run: Run, repo: Path, runs: Sequence[Mapping[str, Any]], ask: _Ask) -> dict:
@@ -226,16 +260,10 @@ def _bump_and_land(run: Run, repo: Path, runs: Sequence[Mapping[str, Any]], ask:
             if release_approval.drop_conflicted(run, run.hub.pull(pull.number)):
                 raise release_approval.Remake(str(exc)) from exc
             raise
-    at_step(run, release_progress.PUBLISH, version=version, pr=pull.number)
-    release_checks.move_on_release(tracker_of(run), version)
-    run.keep_lock()
-    released = _await_release(run, version, pull)
-    run.keep_lock()
-    at_step(run, release_progress.WAIT_DEPLOY)
-    _await_deploys(run, pull)
-    run.keep_lock()
+    released = _await_delivery(run, version, pull)
     row = {**_released_row(run, version, pull, released), "debt": release_debt.debt_row(run, tracker_of(run), version, pull)}
-    _sync_back(run)
+    _sync_back(run, version)
+    release_sync.forget_unsynced(places.prepare("ndf-run", run.git.workdir()))
     return row
 
 
@@ -556,7 +584,7 @@ def remaining(repo: Path) -> list[str]:
 
     `ndf supervisor` が、失敗した版上げの理由の PR が後からマージされたときに、失敗を消してよいかを確かめるのに使う（#6384）。"""
     run = _start_run(repo, None)
-    left = [f"{run.target} を {run.strategy.base} へ戻す PR のマージ"] if _sync_due(run) else []
+    left = [f"{run.target} を {run.strategy.base} へ戻す PR のマージ"] if release_sync.sync_due(run) else []
     current = _current_version(run, run.store(run.git.workdir()))
     pull = _pull(run, current)
     if pull is None or not pull.merged:
@@ -855,12 +883,13 @@ def _hold_for_approval(run: Run, level: str, version: str, pull: github.Pull, ap
     raise ApprovalWaiting(material, refused)
 
 
-def _await_ci(run: Run, pull: github.Pull) -> None:
-    """PR の先頭のコミットの必須のチェックが通るまで待つ。通らなければ `ReleaseError`。"""
+def _await_ci(run: Run, pull: github.Pull, appear: bool = False) -> None:
+    """PR の先頭のコミットの必須のチェックが通るまで待つ。通らなければ `ReleaseError`。`appear` なら、まだ登録されていないチェックが現れるのも待つ。"""
     required = measure_ci.required_contexts(run.hub.branch_rules(pull.base_ref))
     if not required:
         return
-    watch = ci.Watch(ci.watch_head(run.hub, pull.head_sha, required, []), limits.seconds("test-run.ci-wait"))
+    reader = ci.watch_head(run.hub, pull.head_sha, required, [], appear)
+    watch = ci.Watch(reader, limits.seconds("test-run.ci-wait"), sleep=time.sleep)
     reading = watch.run().reading
     if reading.verdict != ci.Verdict.PASSED:
         raise ReleaseError(f"#{pull.number} の CI が通らない: {release_ci.note_of(reading)}")
@@ -872,12 +901,14 @@ def _land_pull(run: Run, pull: github.Pull, version: Optional[str], method: str)
     本番ブランチと開発のブランチの履歴が切れ、戻す PR が衝突する。#6400）。
 
     人がマージする設定と、レビューの承認が足りない PR では、マージせずに `ApprovalWaiting`。必須のチェックが待機か実行中で断られたら、
-    CI を待つ時間まで待って送り直し、待つ間の理由を `ndf supervisor --status` へ残す（`check_waits`。#6822）。"""
+    CI を待つ時間まで待って送り直し、待つ間の理由を `ndf supervisor --status` へ残す（`check_waits`。#6822）。本番ブランチを戻す PR では、
+    必須のチェックがまだ登録されていないという断りも、現れて通るまで待つ。"""
     if approval_route.human_merges(run.strategy):
         raise _held_on_github(run, pull, version, release_route.route(run))
     try:
         tell = check_waits.teller(places.prepare("ndf-run", run.git.workdir()), check_waits.RELEASE)
-        outcome = on_github.send_merge(run.hub, pull, method, limits.seconds("test-run.ci-wait"), on_github.Hooks(tell))
+        seconds = limits.seconds("test-run.ci-wait")
+        outcome = on_github.send_merge(run.hub, pull, method, seconds, on_github.Hooks(tell), appear=version is None)
     except on_github.ReviewMissing as short:
         raise _held_on_github(run, pull, version, approval_route.github_route()) from short
     if not outcome.merged and outcome.kind != github_merge.MERGE_QUEUE_PENDING:
@@ -893,16 +924,20 @@ def _land_pull(run: Run, pull: github.Pull, version: Optional[str], method: str)
     return _wait_until_made(landed, limits.seconds("test-run.ci-wait"), f"#{pull.number} のマージ")
 
 
-def _sync_back(run: Run) -> bool:
+def _sync_back(run: Run, version: Optional[str] = None) -> bool:
     """本番ブランチを開発のブランチへ戻す PR をマージする。戻したら真、戻す必要が無ければ偽。
+    `version` は、この戻しの前に出したバージョン（途中で止まったときの続きのために残す。`release_sync`。出す前の戻しなら None）。
 
     方式は merge commit にする（squash・rebase では祖先の関係が切れ、次の版上げの PR が衝突する）。マージキューがあればその方式に従う。"""
-    if not _sync_due(run):
+    if not release_sync.sync_due(run):
         return False
     base = run.strategy.base
     at_step(run, release_progress.SYNC_BACK)
     run.keep_lock()
-    pull = _sync_pull(run, base)
+    folder = places.prepare("ndf-run", run.git.workdir())
+    release_sync.keep_unsynced(folder, version, None)  # 戻す PR を作れずに止まっても、続きと見分ける
+    pull = release_sync.sync_pull(run, base)
+    release_sync.keep_unsynced(folder, version, pull.number)
     try:
         try:
             _merge_sync(run, pull)
@@ -923,38 +958,11 @@ def _sync_back(run: Run) -> bool:
     return True
 
 
-def _sync_due(run: Run) -> bool:
-    """本番ブランチを開発のブランチへ戻す必要があるか（戻すリリース方式で、本番ブランチの先頭が開発のブランチに入っていない）。"""
-    base = run.strategy.base
-    if not branch_strategy.route_of(run.strategy).sync or base == run.target:
-        return False
-    for name in (run.target, base):
-        gather.fetch(run.git, run.remote, name)
-    return not run.git.is_ancestor(f"{run.remote}/{run.target}", f"{run.remote}/{base}")
-
-
 def _merge_sync(run: Run, pull: github.Pull) -> None:
     """戻す PR の CI を待ち、ロックを延ばしてから merge commit でマージする。"""
-    _await_ci(run, pull)
+    _await_ci(run, pull, appear=True)
     run.keep_lock()
     _land_pull(run, pull, None, github.MERGE_COMMIT)
-
-
-def _sync_pull(run: Run, base: str) -> github.Pull:
-    """本番ブランチを `base` へ戻す開いた PR。無ければ作り、並んだ別の実行が先に作っていればそれを使う。"""
-    found = run.hub.open_pulls_of_head(run.target, 1, base)
-    if found:
-        return found[0]
-    title = included_decide.SYNC_TITLE.format(production=run.target, base=base)
-    settings = partial(destination.project_at, run.git.workdir(), f"{run.remote}/{base}")
-    try:
-        made = github_create.create_pull(run.hub, run.target, base, title, "", pull_setting.assignees(settings))
-        return run.hub.pull(int(made["number"]))
-    except github.GitHubError as exc:
-        found = run.hub.open_pulls_of_head(run.target, 1, base) if exc.status == HTTPStatus.UNPROCESSABLE_ENTITY else []
-        if not found:
-            raise
-        return found[0]
 
 
 def _await_release(run: Run, version: str, pull: github.Pull) -> str:
