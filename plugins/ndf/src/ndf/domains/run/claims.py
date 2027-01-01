@@ -105,6 +105,9 @@ def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, me: Plan, outsid
     if call_or_say(job, "運用の Issue かを読めないので、そのまま流す", lambda: outside.is_operation(job.number)):
         _stop_unlocked(job, operation.reason_not_run())
         return False
+    if (given := transfers.given_reason(job.folder, job.number)) is not None:  # 受け取った計画が止まっても、渡した側は引き継がない（#7903）
+        _stop_unlocked(job, given)
+        return False
     try:
         with _TAKING:
             claimed = owners.claim_issue(repo_git, remote, job.number, me)
@@ -415,13 +418,12 @@ def let_go(job: flow.Job, main: Path, outside: Outside) -> None:
 
 
 def refuse_given(job: flow.Job, outside: Outside) -> bool:
-    """別のセッションへ渡した Issue（`transfers`。#7593）なら、取ったロックとラベルを外して流さないか。ロックを取った後に呼ぶ。
-    渡し終えた Issue は、受け取った計画が始められるように、今取った受け持ちも消す。"""
+    """別のセッションへ渡した Issue（`transfers`。#7593）なら、取ったロックとラベルを外して流さないか。ロックを取った後に呼ぶ
+    （取る前にも見るが、その直後に渡されることがある）。受け持ちは、受け取った計画が書き換えるまで残す。"""
     reason = transfers.given_reason(job.folder, job.number)
     if reason is None:
         return False
-    given = transfers.group_by_issue(transfers.read_groups(job.folder))
-    _release_lock(job, outside, ended=job.number in given and given[job.number]["state"] == transfers.GIVEN)
+    _release_lock(job, outside)
     _stop_unlocked(job, reason)
     return True
 

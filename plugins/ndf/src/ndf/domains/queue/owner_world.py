@@ -10,7 +10,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import git
 from ndf.domains.queue.own_locks import is_issue_closed
-from ndf.domains.run import lock, owners, plan_identity, report
+from ndf.domains.run import lock, owners, plan_identity, report, transfers
 
 
 class Shared(NamedTuple):
@@ -31,7 +31,10 @@ class Taken(NamedTuple):
 
 
 def not_owned_reason(main_dir: Path, number: int) -> Optional[str]:
-    """Issue `number` をこの計画が受け持てず、確かめを流さない・人へ問わない理由。受け持てたら None（#7877）。"""
+    """Issue `number` をこの計画が受け持てず、確かめを流さない・人へ問わない理由。受け持てたら None（#7877）。
+    渡した Issue は、受け取った計画が止まっていても引き継がない（#7903）。"""
+    if number in transfers.group_by_issue(transfers.groups_at(str(main_dir))):
+        return transfers.WHY
     g = git.Git(main_dir)
     try:
         claimed = owners.claim_issue(g, g.remote(), number, plan_identity.current(main_dir))

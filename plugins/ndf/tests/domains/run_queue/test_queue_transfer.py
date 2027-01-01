@@ -1,7 +1,7 @@
 """引き渡し（`ndf supervisor --transfer`・`--receive`・`--take-back`。#7593）: 名前の違う 2 台のマシンの計画で手順を通しても、同じ Issue が
 両方で流れず、途中で失敗すれば元へ戻せる。
 
-ロックの保存先は bare のリポジトリ、Issue の管理先は 2 台が共有する `Hub` で表す。`ndf run` の代わりに、本物のロックを掛けて記録を置く。"""
+ロックと受け持ちの保存先は bare のリポジトリ、Issue の管理先は 2 台が共有する `Hub` で表す。`ndf run` の代わりに、受け持ってから本物のロックを掛けて記録を置く。"""
 
 from __future__ import annotations
 
@@ -14,7 +14,17 @@ import pytest
 from ndf.core import places
 from ndf.core.issue_body import section_text
 from ndf.domains.queue import cli as queue_cli
-from ndf.domains.queue import decisions, person_hold_commands, person_holds, plan, shape, status, transfer_commands, transfer_settle
+from ndf.domains.queue import (
+    decisions,
+    owner_world,
+    person_hold_commands,
+    person_holds,
+    plan,
+    shape,
+    status,
+    transfer_commands,
+    transfer_settle,
+)
 from ndf.domains.queue.transfer_section import HEADING, Section, Unreadable, read_section, section_body
 from ndf.domains.run import claims, flow, halt, lock, owners, plan_identity, report, start_conditions, transfers
 
@@ -56,21 +66,47 @@ class Hub:
         names = self.labels.setdefault(number, set())
         (names.add if on else names.remove)(lock.running_label(who))
 
+    def is_closed(self, number: int) -> bool:
+        return number in self.closed
+
+    def append(self, number: int, section: str) -> None: ...
+
     def section(self, number: int) -> Optional[Section]:
         return read_section(self.bodies[number])
 
 
-class Site(Machine):
+class Site(owner_world.OwnerOps, Machine):
     """1 台のマシン: 自分の clone・計画・`ndf run` の記録を持つ。"""
 
     def __init__(self, origin: Path, who: str, hub: Hub, patch: pytest.MonkeyPatch, wants: list[int]) -> None:  # noqa: F811
         super().__init__(origin, who, [answer(queue=wants) for _ in range(20)], concurrency=9)
         self.hub, self.patch, self.main = hub, patch, str(origin.parent / who)
         self.folder, self.records = origin.parent / f"q{who}", dict[int, dict[str, Any]]()
-        self.runs = places.resolve("ndf-run", Path(self.main))
+        self.runs, self._books = places.resolve("ndf-run", Path(self.main)), {}
+
+    def _git(self, main: str) -> Any:
+        return self.g
+
+    def _issues(self, main: str) -> Any:
+        return self.hub
+
+    def _run_folder(self, main: str) -> Path:
+        return self.runs
+
+    def _open_rows(self, main: str, issues: Any) -> list[dict[str, Any]]:
+        return [{"number": n} for n in self.hub.bodies if n not in self.hub.closed]
+
+    @property
+    def plan(self) -> plan_identity.Plan:
+        return plan_identity.current(Path(self.main))._replace(machine=self.who)
+
+    def owned_by(self) -> dict[int, tuple[str, bool]]:
+        """Issue → 受け持つ計画のマシンの名前と、渡している途中か。"""
+        return {n: (o.machine, o.giving) for n, o in owners.read_owners(self.g, "origin").owners.items()}
 
     def launch(self, main: str, number: int) -> None:
-        got = lock.take_lock(self.g, "origin", number, self.who)
+        mine = owners.claim_issue(self.g, "origin", number, self.plan).mine
+        got = lock.take_lock(self.g, "origin", number, self.who) if mine else lock.Got(None)
         if got.lock is None:
             self.records[number] = {"issue": number, "status": flow.STOPPED, "step": "claim"}
             return
@@ -142,6 +178,13 @@ def sites(origin: Path, hub: Hub, monkeypatch: pytest.MonkeyPatch) -> tuple[Site
     return a, b
 
 
+def _pass(patch: pytest.MonkeyPatch, after: timedelta) -> None:
+    """どの計画にも、受け持ちの時刻を今から `after` 進める。"""
+    now = datetime.now(timezone.utc) + after
+    patch.setattr(owners, "_now", lambda: now)
+    patch.setattr(owner_world, "datetime", SimpleNamespace(now=lambda _tz: now))
+
+
 def _started(a: Site) -> None:
     """#1 は実行中、#2 は途中で止まってロックが残り、#3 は承認待ちで期限の切れたロックが残り、#4 はキューにある計画。"""
     a.concurrency = 3
@@ -167,7 +210,8 @@ def test_途中で止めた_Issue_と承認待ちを含む計画で手順を通�
     a, b = sites
     _given(a)
     got = b.ndf("--receive", "1")
-    assert (got["status"], got["metrics"]) == ("ok", {"received": [1, 2], "held": [3, 4]})
+    assert (got["status"], got["metrics"]) == ("ok", {"received": [1, 2], "held": []})
+    assert a.owned_by() == {1: ("b", False), 2: ("b", False), 3: ("a", False), 4: ("a", False)}
     a.concurrency = 9
     for _ in range(3):
         for site in (b, a):
@@ -177,20 +221,88 @@ def test_途中で止めた_Issue_と承認待ちを含む計画で手順を通�
     assert a.running == {4}
 
 
+def test_渡し始めてから受け取るか取り戻すまで_どちらの計画も始めず_取り戻すと元だけが流す(sites: tuple[Site, Site]) -> None:
+    a, b = sites
+    _started(a)
+    a.ndf("--transfer", "1", "2")
+    assert a.owned_by()[1] == a.owned_by()[2] == ("a", True)  # 止まるのを待つ間も渡している途中
+    a.reach_boundary()
+    a.concurrency = 9
+    for _ in range(2):
+        for site in (b, a):
+            site.turn()
+            assert not {1, 2} & (a.running | b.running)
+    a.ndf("--take-back", "1", "2")
+    for site in (b, a):
+        site.turn()
+    assert {1, 2} <= a.running and not {1, 2} & b.running
+    assert a.owned_by()[1] == a.owned_by()[2] == ("a", False)
+
+
+@pytest.mark.parametrize(("late", "taken"), [(-timedelta(minutes=5), False), (timedelta(minutes=1), True)])
+def test_元が終わらせる_Issue_は_元の計画の生存が_30_分途絶えた後だけ_保留を外さなくても先が引き継ぐ(
+    sites: tuple[Site, Site], monkeypatch: pytest.MonkeyPatch, late: timedelta, taken: bool
+) -> None:
+    a, b = sites
+    _given(a)
+    b.ndf("--receive", "1")
+    b.turn()
+    assert b.running == {1, 2} and person_holds.held_since(b.folder, b.main) == {}
+    _pass(monkeypatch, timedelta(minutes=30) + late)
+    b.turn()
+    assert (3 in b.running, b.owned_by()[3][0]) == (taken, "b" if taken else "a")
+
+
+def test_受け取った計画が止まっても_渡した計画は引き継がない(sites: tuple[Site, Site], monkeypatch: pytest.MonkeyPatch) -> None:
+    a, b = sites
+    _given(a)
+    b.ndf("--receive", "1")
+    _pass(monkeypatch, timedelta(hours=3))
+    a.concurrency = 9
+    for _ in range(2):
+        a.turn()
+    assert not {1, 2} & a.running
+    assert owner_world.not_owned_reason(Path(a.main), 1) == transfers.WHY
+    assert a.owned_by()[1] == a.owned_by()[2] == ("b", False)
+
+
+def test_渡した途中で元が止まると_30_分の後にほかの計画が引き継ぎ_戻った元は渡した組から外す(
+    sites: tuple[Site, Site], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    a, b = sites
+    a.launch(a.main, 1)
+    a.ndf("--transfer", "1", "5")
+    lock.renew(a.g, "origin", lock.read_locks(a.g, "origin")[1], datetime.now(timezone.utc) - timedelta(days=1))
+    _pass(monkeypatch, timedelta(minutes=31))
+    b.launch(b.main, 1)
+    a.reach_boundary()
+    a.ndf("--transfer", "5")
+    assert set(transfers.group_by_issue(transfers.read_groups(a.runs))) == {5}
+    assert a.owned_by() == {1: ("b", False), 5: ("a", True)}
+
+
+def test_取り戻した後の受け取りと_ほかの計画が受け持つ_Issue_の引き渡しは断る(sites: tuple[Site, Site], hub: Hub) -> None:
+    a, b = sites
+    a.ndf("--transfer", "5", "6")
+    section = hub.bodies[5]
+    a.ndf("--take-back", "6")
+    hub.bodies[5] = section  # 取り戻す前に読んだ章で受け取ろうとした
+    assert "#6" in b.ndf("--receive", "5")["cause"]["detail"]
+    assert a.owned_by() == {5: ("a", True), 6: ("a", False)}  # 1 件でも受け取れなければ、どれも変えない
+    assert "#6" in b.ndf("--transfer", "6", "7")["cause"]["detail"]
+    assert transfers.read_groups(b.runs) == []
+
+
 def test_止まるまでは渡し終えず_止まった次の周でロックとラベルが外れてから章が出る(sites: tuple[Site, Site], hub: Hub) -> None:
     a, _b = sites
     _started(a)
-    me = plan_identity.current(Path(a.main))
-    for number in (1, 2, 3):
-        assert owners.claim_issue(a.g, "origin", number, me).mine
     got = a.ndf("--transfer", "1", "2")
     assert (got["metrics"]["given"], got["metrics"]["stopping"]) == ([], [1, 2])
     a.turn()
     assert hub.section(1) is None and a.locks_left()[1] == "a"
-    assert set(owners.read_owners(a.g, "origin").owners) == {1, 2, 3}
     a.reach_boundary()
     entry = a.turn()
-    assert set(owners.read_owners(a.g, "origin").owners) == {3}  # 受け取った計画が、受け持ちの無い Issue として始める（#7877）
+    assert a.owned_by() == {1: ("a", True), 2: ("a", True), 3: ("a", False), 4: ("a", False)}
     section = hub.section(1)
     assert section is not None and (section.issues, section.kept, section.received) == ((1, 2), (3, 4), None)
     assert {1, 2} & {*a.locks_left(), *(n for n, names in hub.labels.items() if names)} == set()
@@ -274,6 +386,10 @@ def test_受け取られた後は断り_先がもう無ければロックの期�
     held = lock.read_locks(b.g, "origin")[1]
     lock.renew(b.g, "origin", held, datetime.now(timezone.utc) - timedelta(days=1))
     assert a.ndf("--take-back", "1", "--receiver-gone")["metrics"]["taken_back"] == [1]
+    assert (a.owned_by()[1], a.owned_by()[2]) == (("a", False), ("b", False))
+    # 止まった先から、ほかの計画が #2 を引き継いだ
+    owners.take_issues(b.g, "origin", [2], owners.Taking(plan_identity.Plan("cccc", "c"), may_take=lambda _owner: True))
+    assert "#2" in a.ndf("--take-back", "2", "--receiver-gone")["cause"]["detail"]
 
 
 def test_先が渡し返すと_元が受け取って流せる(sites: tuple[Site, Site], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -299,7 +415,7 @@ def _give_back(b: Site, monkeypatch: pytest.MonkeyPatch) -> None:
     b.turn()
 
 
-def test_7732_渡し返しても_元が終わらせる_Issue_は元で保留にならず_流れ続ける(
+def test_7732_渡し返しても_元が終わらせる_Issue_はどちらでも保留にならず_元で流れ続ける(
     sites: tuple[Site, Site], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     a, b = sites
@@ -310,11 +426,10 @@ def test_7732_渡し返しても_元が終わらせる_Issue_は元で保留に�
     got = a.ndf("--receive", "1")
     a.reach_boundary()
     assert (got["metrics"], a.running) == ({"received": [1, 2], "held": []}, {3, 4})
-    assert person_holds.held_since(a.folder, a.main) == {}
-    assert set(person_holds.held_since(b.folder, b.main)) == {3, 4}  # 先では、元が終わらせるので保留のまま
+    assert person_holds.held_since(a.folder, a.main) == person_holds.held_since(b.folder, b.main) == {}
 
 
-def test_7732_渡した先が自分で終わらせる_Issue_は_渡し返すと元で保留になる(
+def test_7732_渡した先が自分で終わらせる_Issue_は_渡し返しても先が受け持ち続ける(
     sites: tuple[Site, Site], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     a, b = sites
@@ -323,7 +438,8 @@ def test_7732_渡した先が自分で終わらせる_Issue_は_渡し返すと�
     b.launch(b.main, 7)
     b.records[7].update(status=flow.WAITING, step="approve_merge")
     _give_back(b, monkeypatch)
-    assert a.ndf("--receive", "1")["metrics"]["held"] == [7]
+    assert a.ndf("--receive", "1")["metrics"]["held"] == []
+    assert a.owned_by()[7] == ("b", False)
 
 
 def test_7732_人が自分で保留した_Issue_は_渡し返しても保留のまま残る(sites: tuple[Site, Site], monkeypatch: pytest.MonkeyPatch) -> None:
@@ -333,25 +449,10 @@ def test_7732_人が自分で保留した_Issue_は_渡し返しても保留の�
     at = "2026-12-29T00:00:00+00:00"
     person_holds.add_holds(a.folder, a.main, [4], at)  # 元の人の保留
     person_holds.add_holds(b.folder, b.main, [6], at)  # 先の人の保留
-    person_holds.remove_holds(b.folder, b.main, [3])  # 先が引き取った後に、先の人が保留し直した
-    person_holds.add_holds(b.folder, b.main, [3], at)
     _give_back(b, monkeypatch)
     a.ndf("--receive", "1")
-    assert set(person_holds.held_since(a.folder, a.main)) == {3, 4, 6}
-    assert set(person_holds.held_since(b.folder, b.main)) == {3, 4, 6}
-
-
-def test_7732_受け取った_Issue_をさらに別のマシンへ渡しても_元が終わらせる_Issue_はそこで保留になる(
-    sites: tuple[Site, Site], hub: Hub, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    a, b = sites
-    _given(a)
-    b.ndf("--receive", "1")
-    _give_back(b, monkeypatch)
-    section = hub.section(1)
-    assert section is not None and section.finishers() == {3: "a"}
-    b.who = "c"
-    assert b.ndf("--receive", "1")["metrics"]["held"] == [3]
+    assert set(person_holds.held_since(a.folder, a.main)) == {4}
+    assert set(person_holds.held_since(b.folder, b.main)) == {6}
 
 
 def test_7621_取り戻した結果の文は_戻した_Issue_と無視した_Issue_を分けて示す(sites: tuple[Site, Site]) -> None:
@@ -434,18 +535,18 @@ def test_止まる間に承認待ちに入った_Issue_は_組から外れて元
     assert (got["metrics"]["given"], got["metrics"]["kept"]) == ([2], [1])
     section = hub.section(2)
     assert section is not None and section.issues == (2,) and 1 in section.kept
+    assert (a.owned_by()[1], a.owned_by()[2]) == (("a", False), ("a", True))
 
 
 # --- 受け取り・保留 -------------------------------------------------------------------------
 
 
-def test_人の保留は一緒に運ばれ_先でも保留になり_閉じた番号は飛ばす(sites: tuple[Site, Site], hub: Hub) -> None:
+def test_人の保留は一緒に運ばれ_先でも保留になる(sites: tuple[Site, Site]) -> None:
     a, b = sites
     a.turn()
     person_holds.add_holds(a.folder, a.main, [5], "2026-12-29T00:00:00+00:00")
     a.ndf("--transfer", "5")
-    hub.closed = {3}
-    assert b.ndf("--receive", "5")["metrics"] == {"received": [5], "held": [1, 2, 4, 5]}
+    assert b.ndf("--receive", "5")["metrics"] == {"received": [5], "held": [5]}
 
 
 def test_保留できるかを確かめられなければ_受け取りを記録しない(sites: tuple[Site, Site], hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:

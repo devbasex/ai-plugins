@@ -237,12 +237,33 @@ def test_読めない受け持ちは_期限の切れたものとして取り直�
     assert owners.read_owners(a, "origin").owners[7].plan == A.id
 
 
-def test_渡している途中のフラグは_読んだ後に引き継がれていれば書けない(a: git_adapter.Git) -> None:
-    owners.claim_issue(a, "origin", 7, A, T0)
-    mine = owners.read_owners(a, "origin").owners[7]
-    assert owners.set_giving(a, "origin", mine, True)
-    assert owners.read_owners(a, "origin").owners[7].giving
-    assert owners.set_giving(a, "origin", mine, False) is False
+def test_渡している途中の_Issue_だけを受け取れ_理由なく進まない時計は渡すと止まる(
+    a: git_adapter.Git, b: git_adapter.Git, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for number in (7, 8):
+        owners.claim_issue(a, "origin", number, A, T0)
+        owners.set_idle(a, "origin", owners.read_owners(a, "origin").owners[number], lock.iso(T0))
+    _alive(a, A, T0 + IDLE)
+    monkeypatch.setattr(owners, "_now", lambda: T0 + IDLE - SECOND)  # 8 は、まだ引き継げない
+    assert owners.take_issues(a, "origin", [7], owners.Taking(A, giving=True)) == {}
+    assert owners.read_owners(b, "origin").right(7, B, T0 + IDLE) is Right.HELD
+    assert list(owners.take_issues(b, "origin", [7, 8], owners.Taking(B, may_take=lambda o: o.giving))) == [8]
+    assert owners.read_owners(b, "origin").owners[7].plan == A.id
+    assert list(owners.take_issues(b, "origin", [7, 8], owners.Taking(B, may_take=lambda o: o.giving, partly=True))) == [8]
+    found = owners.read_owners(a, "origin").owners[7]
+    assert (found.plan, found.giving) == (B.id, False)
+
+
+def test_人が取り戻すと_受け取った計画の切れたロックも消え_流している間は取れない(a: git_adapter.Git, b: git_adapter.Git) -> None:
+    now = datetime.now(timezone.utc)
+    owners.claim_issue(b, "origin", 7, B, now)
+    held = lock.take_lock(b, "origin", 7, B.machine, now, lock.Mark(plan=B.id)).lock
+    assert held is not None
+    assert "ロックの期限" in owners.take_issues(a, "origin", [7], owners.Taking(A, may_take=lambda _o: True))[7]
+    lock.renew(b, "origin", held, now - timedelta(days=1))
+    assert owners.take_issues(a, "origin", [7], owners.Taking(A, may_take=lambda _o: True)) == {}
+    book = owners.read_owners(a, "origin")
+    assert (book.owners[7].plan, book.locks) == (A.id, {})
 
 
 def test_書けないのがほかの計画に負けたためでなければ_理由を出して止まる(a: git_adapter.Git, monkeypatch: pytest.MonkeyPatch) -> None:
