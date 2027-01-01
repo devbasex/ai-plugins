@@ -27,10 +27,10 @@ from ndf.contracts import limits, result
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import debt, destination, refactoring
 from ndf.domains.run.ai import Launch, call_ai
+from ndf.domains.run.check_suites import check_commands
 from ndf.domains.run.codemetrics import Snapshot
 from ndf.domains.run.cross import seats, work
 from ndf.domains.run.spend import Spend
-from ndf.domains.run.steps import check_commands
 
 TOOL = cli.tool_of(__name__)
 PROPOSE = "workflow/cross/propose.md"

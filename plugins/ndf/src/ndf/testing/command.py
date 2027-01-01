@@ -27,7 +27,7 @@ from ndf import cli, identity, process_group
 from ndf.contracts import causes, result
 from ndf.testing import declared
 from ndf.testing import limits as limits_mod
-from ndf.testing import machine, records, slots, wait_marks, weight
+from ndf.testing import machine, passed, records, slots, wait_marks, weight
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
@@ -119,11 +119,14 @@ def _run(command: str, wait_limit: int | None) -> int:
         try:
             with slots.gate(command, cwd, options=options) as held:
                 mark.done(held.waited_seconds)
+                ran = passed.begin_pass(cwd, passed.suites_of(command, cwd))
                 code = _run_child(command, held, interrupted, started)
         except slots.Stopped as exc:
             return _stopped_from(exc, _again(command, wait_limit))
         except KeyboardInterrupt:
             return 128 + (interrupted[0] if interrupted else signal.SIGINT)
+    if code == 0:
+        passed.keep_pass(cwd, ran)  # 同じ中身なら、`ndf run` の検査の工程が流し直さない（#8081）
     if held.note:
         print(held.note, file=sys.stderr)
     return code

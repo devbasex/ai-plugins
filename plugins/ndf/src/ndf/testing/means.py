@@ -80,6 +80,15 @@ def suites_digest(suites: list[Mapping[str, Any]]) -> str:
     return hashlib.sha256(json.dumps(rows, ensure_ascii=False, sort_keys=True).encode("utf-8")).hexdigest()
 
 
+def local_checks(project: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """手元でテストを流す設定（`LOCAL_TEST`）で流す suite。静的解析・テストの順に並べる。ほかの設定では空。"""
+    found = decide(project)
+    if found.kind is not Kind.LOCAL_TEST:
+        return []
+    lint = [s for s in project["test"]["suites"] if isinstance(s, Mapping) and s.get("kind") == "lint" and s.get("command")]
+    return [*lint, *found.declarations]
+
+
 def decide(project: Mapping[str, Any]) -> Means:
     """設定の中身から手段と、手元で打つ内容を返す（モジュールの説明の表）。"""
     section, key = REQUIRED_CHECKS_KEYS

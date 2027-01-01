@@ -28,7 +28,7 @@ Suite = Mapping[str, Any]
 
 
 def _suite_paths(suite: Suite) -> list[str]:
-    return list(suite["paths"]) if "paths" in suite else []
+    return [p.removeprefix("./") for p in suite["paths"]] if "paths" in suite else []
 
 
 def _only_docs(suite: Suite) -> bool:
@@ -37,7 +37,7 @@ def _only_docs(suite: Suite) -> bool:
     return bool(paths) and all(p.rstrip("/") == ROOT or p.startswith(f"{ROOT}/") or p.endswith(DOC_SUFFIX) for p in paths)
 
 
-def _covers(suite: Suite, files: Sequence[str]) -> bool:
+def covers_any(suite: Suite, files: Sequence[str]) -> bool:
     """suite の対象が `files` のどれかを含むか。対象を書いていなければ全体を見るとみなす。"""
     paths = _suite_paths(suite)
     return not paths or any(in_scope(f, paths) or path_matches(f, paths) for f in files)
@@ -51,7 +51,7 @@ def docs_commands(project: Mapping[str, Any], files: Sequence[str]) -> list[str]
     """文書の工程が変えたファイル `files` に関わる検査のコマンド。"""
     lint = [s for s in _declared_suites(project) if s.get("kind") == "lint"]
     tests = [s for s in means.decide(project).declarations if _only_docs(s)]
-    return [str(s["command"]) for s in (*lint, *tests) if _covers(s, files)]
+    return [str(s["command"]) for s in (*lint, *tests) if covers_any(s, files)]
 
 
 def failure_logs(job: Job, commands: Sequence[str], seconds: float) -> list[str]:
