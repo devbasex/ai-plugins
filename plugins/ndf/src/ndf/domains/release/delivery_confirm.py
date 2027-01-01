@@ -30,7 +30,7 @@ import httpx
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.github import GitHub, GitHubError
 from ndf import contracts
-from ndf.contracts import facts, limits
+from ndf.contracts import facts, limits, settings_renames
 from ndf.core import branch_strategy
 from ndf.domains.release import record_decide
 
@@ -179,14 +179,16 @@ def declared_since(repo_git: Git, tip: str, commit: str, later: Sequence[str]) -
 
 
 def _deliveries_at(raw: Optional[bytes], after: str) -> DeliveriesAt:
-    """`after` の時点の `.ndf/project.json` の中身 `raw`（無ければ None）の分類。"""
+    """`after` の時点の `.ndf/project.json` の中身 `raw`（無ければ None）の分類。
+
+    コミット済みの設定は後から直せないので、消した項目が残っていても除いて読む（`branch_strategy.load_at_ref` と同じ。#8026）。"""
     if raw is None:
         return DeliveriesAt(ABSENT)
     try:
         project = json.loads(raw)
     except ValueError as exc:  # 利用者の入力: 壊れた設定は分類して止まる文に載せる
         return DeliveriesAt(BROKEN, reason=f"{after} の {branch_strategy.PROJECT} を JSON として読めない（{exc}）")
-    section = project.get(branch_strategy.SECTION) if isinstance(project, dict) else None
+    section = settings_renames.without_dropped("project", project).get(branch_strategy.SECTION) if isinstance(project, dict) else None
     release = section.get("release") if isinstance(section, dict) else None
     rows = record_decide.declared_deliveries(release) if isinstance(release, dict) else None
     if rows is None:

@@ -14,7 +14,7 @@ import pytest
 from ndf.contracts import facts
 
 FLOWS = "branch-flows"
-CHOICES = ("start", "doc_prs", "integrate")
+CHOICES = ("start", "integrate")
 KEYS = {"release_strategy", *CHOICES}
 
 
@@ -53,16 +53,15 @@ def _picked(decl: dict[str, Any], row: dict[str, Any]) -> dict[str, Any]:
 
 def test_one_default_row_and_values_come_from_the_table():
     assert len(facts.rows(FLOWS, default=True)) == 1
-    assert flow_of(None) == {"row": "merge-base-branch", "start": "base", "doc_prs": "base", "integrate": "check"}
+    assert flow_of(None) == {"row": "merge-base-branch", "start": "base", "integrate": "check"}
 
 
 def test_selected_flow_of_another_repository():
     decl = {
         "release_strategy": "release_branch",
         "start": "production",
-        "doc_prs": "sprint",
     }
-    assert flow_of(decl) == {"row": "release-branch", "start": "production", "doc_prs": "sprint", "integrate": "check"}
+    assert flow_of(decl) == {"row": "release-branch", "start": "production", "integrate": "check"}
     assert facts.value(FLOWS, "release-branch", "keeps_sprint") is True
     assert facts.value(FLOWS, "release-branch", "release_from") == "production"
 
@@ -70,8 +69,8 @@ def test_selected_flow_of_another_repository():
 @pytest.mark.parametrize("integrate", ["check", "release"])
 def test_trunk_flow_takes_both_integrate_points(integrate):
     """trunk はスプリントブランチを本番ブランチへ入れる。結合の時点は承認の対象で分かれる（R6）ため、表は 2 つを許す。"""
-    decl = {"release_strategy": "trunk", "start": "production", "doc_prs": "sprint", "integrate": integrate}
-    assert flow_of(decl) == {"row": "trunk", "start": "production", "doc_prs": "sprint", "integrate": integrate}
+    decl = {"release_strategy": "trunk", "start": "production", "integrate": integrate}
+    assert flow_of(decl) == {"row": "trunk", "start": "production", "integrate": integrate}
     assert facts.value(FLOWS, "trunk", "keeps_sprint") is False
 
 
@@ -80,6 +79,7 @@ def test_trunk_flow_takes_both_integrate_points(integrate):
     [
         {"release_strategy": "release_branch", "start": "base"},
         {"release_strategy": "merge_base_branch", "reviews": {"impl": {}}},
+        {"release_strategy": "merge_base_branch", "doc_prs": "base"},
         {"release_strategy": "merge_base_branch", "integrate": "release"},
         {"release_strategy": "whole"},
         {"release_strategy": "merge_base_branch", "squash": True},

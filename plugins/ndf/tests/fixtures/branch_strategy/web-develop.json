@@ -7,8 +7,7 @@
   },
   "sprint": {
     "start": "base",
-    "integrate": "check",
-    "doc_prs": "base"
+    "integrate": "check"
   },
   "release": {
     "form": "service",

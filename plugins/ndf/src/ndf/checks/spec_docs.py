@@ -30,7 +30,7 @@ from ndf.checks import spec_model, spec_render
 from ndf.checks.model import CheckError, Finding, Scope, contained
 from ndf.checks.spec_args import Arg, ArgTree
 from ndf.checks.spec_model import CONTRACTS, DECL_SCHEMA_DIR, IO_SCHEMA_DIR, CommandSpec, NdfSettingsSpec, SpecModel, opt
-from ndf.contracts import facts
+from ndf.contracts import facts, settings_renames
 
 DOCS, DECL, IO, SKILL, PUBLIC = "spec-docs", "spec-decl", "spec-io", "spec-skill", "spec-public"
 # キーの型の語（どれか 1 つを持てば型がある）
@@ -117,7 +117,8 @@ def _real_errors(decl: NdfSettingsSpec, path: Path) -> list[str]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError) as exc:
         return [f"JSON として読めない: {exc}"]
-    errs = Draft202012Validator(decl.schema).iter_errors(data)
+    read = settings_renames.without_skipped(decl.id, data) if isinstance(data, dict) else data
+    errs = Draft202012Validator(decl.schema).iter_errors(read)
     return sorted(f"/{'/'.join(str(p) for p in e.absolute_path)}: {e.message}" for e in errs)
 
 

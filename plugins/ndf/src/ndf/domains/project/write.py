@@ -21,6 +21,7 @@ from typing import Any, Callable, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters import git
 from ndf.adapters.secret_lines import MASK
+from ndf.contracts import settings_renames
 from ndf.domains.project import analysis_record, check
 from ndf.domains.records import files
 from ndf.domains.project.items import MEASURED, QUESTION, obj, seq, value_digest
@@ -389,7 +390,7 @@ def plan(inp: Inputs) -> Plan:
     written_before = analysis_record.written_digests(inp.existing)
     doc, item_rows = merge_project(inp.existing, inp.measure, inp.answers, written_before)
     doc, ci_row = _declare_ci_tests(doc, inp.existing, written_before, inp.root)
-    errs = contracts.schema_errors(doc, check.SCHEMA)
+    errs = contracts.schema_errors(settings_renames.without_skipped("project", doc), check.SCHEMA)
     if errs:
         raise WriteError(f"書き出す設定が形に合わない（解析器の誤り）: {'; '.join(errs[:3])}")
     record = _build_record(inp, doc, item_rows)

@@ -120,6 +120,14 @@ def test_read_snapshot_checks_the_section(tmp_path: Path) -> None:
         ndf_settings.read_snapshot(path)
 
 
+def test_8026_read_snapshot_は前のバージョンが書いた_doc_prs_を除いて読む(tmp_path: Path) -> None:
+    path = _snapshot_file(tmp_path, "plugin")
+    old = json.loads(path.read_text(encoding="utf-8"))
+    old["section"].setdefault("sprint", {})["doc_prs"] = "sprint"
+    path.write_text(json.dumps(old), encoding="utf-8")
+    assert ndf_settings.read_snapshot(path).section == strategy_fixture.section("plugin")
+
+
 def test_follow_detaches_main_dir_to_single_worktree(make_repo: Callable, run_git: Callable) -> None:
     main = make_repo({"version": 1, "follow_branch": True})
     wt = create.create(main, "feat/f").path

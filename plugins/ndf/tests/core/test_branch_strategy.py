@@ -236,6 +236,15 @@ def test_issue_3881_committed_settings_drop_removed_keys_but_working_files_stop(
     assert "/branch_strategy/reviews は消す" in e.value.reason
 
 
+def test_8026_前のバージョンが必須にしていた_doc_prs_は_残っていても止めずに除いて読む(make_repo):
+    """前のバージョンはこのキーが無いと止まるので、同じ設定を 2 つのバージョンが読む間、残しておけるようにする。"""
+    project = {"version": 1, "branch_strategy": section("plugin")}
+    project["branch_strategy"]["sprint"]["doc_prs"] = "sprint"
+    root = make_repo({"project.json": project})
+    assert bs.load(root).section == section("plugin")
+    assert bs.load_at_commit(bs.Git(cwd=root), "HEAD").section == section("plugin")
+
+
 def test_get_reads_one_value():
     s = bs.Strategy(section("mobile"))
     assert bs.get(s, "/branches/base") == "develop"
@@ -262,10 +271,10 @@ def test_snapshot_digest_and_diff():
     assert bs.snapshot_diff(snap, bs.Strategy(changed)) == ["/merge/method", "/verify"]
 
 
-# --- マージ先と起点（テスト設計の 22） -------------------------------------------------------------
+# --- ベースブランチと起点（テスト設計の 22） -------------------------------------------------------------
 
 EXPECT = {
-    # 種類: (スプリントの PR のマージ先, スプリントの起点)
+    # 種類: (ベースブランチ, スプリントの起点)
     "web-develop": ("develop", "develop"),
     "web-trunk": ("main", "main"),
     "mobile": ("develop", "main"),
@@ -275,23 +284,10 @@ EXPECT = {
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_five_kinds_targets(kind):
+def test_five_kinds_branches(kind):
     s = bs.Strategy(section(kind))
-    assert (s.pr_target("sprint"), s.sprint_start_ref()) == EXPECT[kind]
-    assert s.pr_target("release") == "main"
-
-
-def test_doc_target():
-    mobile = bs.Strategy(section("mobile"))
-    assert mobile.pr_target("doc", "sprint/x") == "sprint/x"
-    assert mobile.pr_target("doc", "sprint/x", integrated=True) == "sprint/x"
-    docs = bs.Strategy(section("docs"))
-    assert docs.pr_target("doc", "sprint/x") == "sprint/x" and docs.pr_target("doc", "sprint/x", integrated=True) == "main"
-    assert bs.Strategy(section("web-develop")).pr_target("doc") == "develop"
-    with pytest.raises(ValueError):
-        mobile.pr_target("doc")
-    with pytest.raises(ValueError):
-        docs.pr_target("other")
+    assert (s.base, s.sprint_start_ref()) == EXPECT[kind]
+    assert s.production == "main"
 
 
 # --- 作成の結果のコントラクト ---------------------------------------------------------------------------

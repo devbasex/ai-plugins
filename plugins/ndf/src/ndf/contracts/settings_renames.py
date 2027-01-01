@@ -44,7 +44,8 @@ def rows(error_type: type[contracts.ContractError], rel: str = TABLE) -> list:
 @dataclass(frozen=True)
 class Rename:
     """同じファイルの中で扱う改名表の 1 行。`new` が None なら消す行。`values` は旧い値 → 新しい値（無ければ空）。
-    `when` は消す行の条件（JSON Pointer → 値。全部が一致する中身だけを消す。無ければ空）。"""
+    `when` は消す行の条件（JSON Pointer → 値。全部が一致する中身だけを消す。無ければ空）。
+    `stops` が偽の消す行は、前のバージョンが必須にしていたキーで、残っていても止めずに除いて読む。"""
 
     id: str
     file: str
@@ -52,6 +53,7 @@ class Rename:
     new: Optional[str]
     values: Mapping[str, str] = field(default_factory=dict)
     when: Mapping[str, Any] = field(default_factory=dict)
+    stops: bool = True
 
 
 @dataclass(frozen=True)
@@ -82,6 +84,7 @@ def load() -> tuple[Rename, ...]:
             r["new"],
             dict(r["values"]) if "values" in r else {},
             dict(r["when"]) if "when" in r else {},
+            r["stops"] if "stops" in r else True,
         )
         for r in found
     )
@@ -180,9 +183,22 @@ def without_dropped(file: str, data: Mapping[str, Any]) -> dict[str, Any]:
 
     消す項目は読み手が無く、除いても読む値は変わらない。コミット済みの設定（マージ先のブランチなど）を、項目を消した後の規則で
     読むときに使う（#3881。消す変更の Pull Request が、まだ項目を持つマージ先の設定を読めずに止まらないように）。"""
+    return _minus_dropped(file, data, lambda row: True)
+
+
+def without_skipped(file: str, data: Mapping[str, Any]) -> dict[str, Any]:
+    """消す行のうち、残っていても止めない行（`stops` が偽）が指す項目だけを除いた写し。`data` は変えない。
+
+    前のバージョンが必須にしていたキーは、残すと新しいバージョンが、消すと前のバージョンが止まる。2 つのバージョンが同じ設定を
+    読む間（リリースの前後・チームの PC ごとの更新の差）に、どちらも止めないために使う（#8026）。"""
+    return _minus_dropped(file, data, lambda row: not row.stops)
+
+
+def _minus_dropped(file: str, data: Mapping[str, Any], drops: Callable[[Rename], bool]) -> dict[str, Any]:
+    """消す行のうち `drops` が真の行が指す項目を除いた写し。"""
     out = copy.deepcopy(dict(data))
     for row in load():
-        if row.file != file or row.new is not None:
+        if row.file != file or row.new is not None or not drops(row):
             continue
         for old, _ in list(expanded_positions(row, out)):
             container_of(out, old).pop(old[-1], None)

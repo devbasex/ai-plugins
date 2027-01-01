@@ -14,14 +14,13 @@ from typing import Optional
 
 FIX = Path(__file__).resolve().parents[1] / "fixtures" / "branch_strategy"
 KINDS = ("web-develop", "web-trunk", "mobile", "docs", "plugin")
-SPRINT_BRANCH = "sprint/s1"
-# 種類 → (スプリントの起点, スプリントの PR のマージ先, 設計 PR のマージ先, 版上げの PR のマージ先)
+# 種類 → (スプリントの起点, スプリントの PR のマージ先, 版上げの PR のマージ先)
 EXPECTED = {
-    "web-develop": ("develop", "develop", "develop", "main"),
-    "web-trunk": ("main", "main", SPRINT_BRANCH, "main"),
-    "mobile": ("main", "develop", SPRINT_BRANCH, "main"),
-    "docs": ("main", "main", SPRINT_BRANCH, "main"),
-    "plugin": ("main", "main", SPRINT_BRANCH, "main"),
+    "web-develop": ("develop", "develop", "main"),
+    "web-trunk": ("main", "main", "main"),
+    "mobile": ("main", "develop", "main"),
+    "docs": ("main", "main", "main"),
+    "plugin": ("main", "main", "main"),
 }
 
 
