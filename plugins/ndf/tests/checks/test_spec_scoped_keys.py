@@ -1,6 +1,7 @@
 """設定のコントラクトのページの「スコープを持つキー」の表（#6627）: 設定のスキーマの注釈 `x-ndf` から作り、スキーマと食い違えば落とす。
 
-プラグインの規約の入力と生成物を一時の保存先へ写し（`copy`）、そこのスキーマを変えて確かめる（実物を書き換えない）。
+ページを読むだけのテストは、1 回だけ組んだ実物の規約のモデル（`real_model`）を共有する。スキーマを変えるテストは、
+プラグインの規約の入力と生成物を一時の保存先へ写して使う（`copy`）。どちらも実物を書き換えない。
 """
 
 from __future__ import annotations
@@ -25,12 +26,12 @@ def _row(section: str, key: str) -> list[str]:
     return [cell.strip() for cell in line.strip("|").split(" | ")]
 
 
-def _page(copy) -> str:
-    return spec_render.render(spec_model.load(copy.root))[f"{spec_model.PAGES_DIR}/ndf-settings.md"]
+def _page(model) -> str:
+    return spec_render.render(model)[f"{spec_model.PAGES_DIR}/ndf-settings.md"]
 
 
-def test_each_scoped_key_row_shows_the_default_scopes_merge_applies_and_description_of_the_schema(copy):
-    shared = _section(_page(copy), "settings.json")
+def test_each_scoped_key_row_shows_the_default_scopes_merge_applies_and_description_of_the_schema(real_model):
+    shared = _section(_page(real_model), "settings.json")
     assert _row(shared, "queue.discover_interval_seconds") == [
         "`queue.discover_interval_seconds`（秒）",
         "`604800`",
@@ -42,20 +43,20 @@ def test_each_scoped_key_row_shows_the_default_scopes_merge_applies_and_descript
     assert _row(shared, "relay.context_limit")[1:5] == ["`450000`", "ユーザー・所有PC・リポジトリ・個人設定・起動ごと", "小さい方", "すぐ"]
     assert _row(shared, "verify.environments")[3] == "下のキーごとに重ねる（`deep`）"
     assert _row(shared, "queue.priority")[1:3] == ["—", "個人設定"]
-    worktree = _section(_page(copy), "worktree.json")
+    worktree = _section(_page(real_model), "worktree.json")
     assert _row(worktree, "worktree.disk.free_floor_gib")[2:5] == ["所有PC・リポジトリ", "大きい方", "すぐ"]
 
 
-def test_siblings_of_the_same_definition_are_one_row_and_the_names_are_listed_below(copy):
-    shared = _section(_page(copy), "settings.json")
+def test_siblings_of_the_same_definition_are_one_row_and_the_names_are_listed_below(real_model):
+    shared = _section(_page(real_model), "settings.json")
     assert _row(shared, "run.steps.<ai_step>.model")[2] == "ユーザー・所有PC・リポジトリ・個人設定"
     assert _row(shared, "run.steps.<plain_step>.seconds")[1] == "`workflow/run#steps.<plain_step>.seconds` の値"
     assert "| `run.steps.build." not in shared
     assert "- `<plain_step>` は `run.steps` の `check`・`check_docs`・`preview`・`pr`・`verify`・`approve_merge`・`merge`" in shared
 
 
-def test_files_without_scoped_keys_and_untracked_files_have_no_table(copy):
-    page = _page(copy)
+def test_files_without_scoped_keys_and_untracked_files_have_no_table(real_model):
+    page = _page(real_model)
     for path in ("ask.json", "settings.local.json", "worktree.local.json"):
         assert "スコープを持つキー" not in _section(page, path)
 

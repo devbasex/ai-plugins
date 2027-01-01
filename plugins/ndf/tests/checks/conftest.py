@@ -4,21 +4,24 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Iterator
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
 import git_sandbox
 import pytest
 
-from ndf.checks import child_deps, ratchet, run, spec_docs
-from ndf.checks.model import Finding, Scope, load_rules
+from ndf.checks import child_deps, ratchet, run, spec_docs, spec_model
+from ndf.checks.model import Finding, Scope, load_rules, walk
+from ndf.checks.spec_model import SpecModel
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 # 仮のディレクトリ名とプラグイン名。I1 が `identity.FINAL_NAME`（`ndf`）と別に `plugin.json` の `name` と
 # ディレクトリ名も当てることを確かめるため、どちらも `ndf` と違う名前にする（docs/ndf/detail/settings.md の「決めたことと理由」）
 DIR = "ndf-dev"
 NAME = "ndfdev"
-# 規約の規則のテストが一時の保存先へ写すディレクトリ
+# 規約の規則のテストが見るディレクトリ（書き換えるテストは一時の保存先へ写し、読むだけのテストは実物を読む）
 COPIED = ("contracts", "docs", "bin", "skills", "agents", "manifests")
 
 
@@ -80,7 +83,7 @@ def where():
 
 
 class Copy:
-    """プラグインの規約の入力と生成物を写したリポジトリ。"""
+    """プラグインの規約の入力と生成物を写したリポジトリ。ファイルを書き換えて検査するテストだけが使う。"""
 
     def __init__(self, tmp: Path) -> None:
         self.repo = tmp / "repo"
@@ -111,3 +114,26 @@ class Copy:
 @pytest.fixture
 def copy(tmp_path: Path) -> Copy:
     return Copy(tmp_path)
+
+
+@pytest.fixture
+def real_scope() -> Scope:
+    """実物のプラグインの、規約の入力と生成物だけを見る範囲（読むだけのテストが使う）。
+
+    リポジトリの根を `plugins/` にするのは、このリポジトリの `.ndf` の設定を検査に含めないため。
+    """
+    scope = Scope(PLUGIN_ROOT.parent, PLUGIN_ROOT, "p")
+    scope.sources = run.collect(PLUGIN_ROOT, scope.repo_root, [p for name in COPIED for p in walk(PLUGIN_ROOT / name)])
+    return scope
+
+
+@pytest.fixture(scope="module")
+def real_model() -> Iterator[SpecModel]:
+    """実物の規約のモデル。ファイルごとに 1 回だけ組んで共有するので、テストは書き換えず `dataclasses.replace` で差し替える。
+
+    表の行は読み手のキャッシュと同じ辞書で、組み直しても書き換えが残る。組んだ直後の写しと比べて、書き換えたテストを見つける。
+    """
+    model = spec_model.load(PLUGIN_ROOT)
+    built = deepcopy(model)
+    yield model
+    assert model == built, "テストが共有のモデル（real_model）を書き換えた"
