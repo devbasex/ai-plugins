@@ -273,7 +273,6 @@ IMPORT_NAMES = {
 }
 # import しない直接の依存と、その使われ方。4 つの pyproject.toml の直接の依存は、import の名前が見つかるかここに載る
 NO_IMPORT = {
-    "bump-my-version": "CLI として使う",
     "pytest-playwright": "pytest のプラグインとして読み込まれる",
     "pytest-xdist": "pytest のプラグインとして読み込まれる",
     "ruff": "CLI として使う",
