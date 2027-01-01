@@ -14,7 +14,8 @@
   流し直して動き出した実行（`running`）の PR は、また数える
 
 上限の間も、空いたスロットは衝突の解消と CI の失敗の直しに先に渡し（`starts.GIVE_SLOT`）、デフォルトブランチを直す Issue と
-人が急ぎと指定した Issue（`merge-first`）は始める（`starts.plan_starts`）。
+人が急ぎと指定した Issue（`merge-first`）は始める（`starts.plan_starts`）。確かめの Issue（`ndf verify`）は PR を作らないので、
+上限で待たせず、残りの件数にも数えない（#8030）。
 """
 
 from __future__ import annotations

@@ -158,3 +158,15 @@ def test_確かめの_Issue_は環境が空いてから_運用の_Issue_は渡�
     marked = [operations.brief(n, "題", None) for n in (7, 8)]
     state = _state(1, {"queue": [7, 8, 1], shape.OPERATIONS: marked}, {})
     assert start_forecast.start_positions(state, False) == {(MAIN, 1): 1, (MAIN, 7): 2, (MAIN, 8): 3}
+
+
+def test_確かめの_Issue_は上限が空くのを待つ実装の_Issue_より前の見込みになり_上限までの残りを減らさない() -> None:
+    def order(queue: list[int], pulls: int) -> list[int]:
+        state = _state(3, {}, {})
+        state["repos"][MAIN] = {**_verify_entry(queue, [201]), "priority": 1, "open_pulls": _pulls(pulls, limit=2)}
+        got = start_forecast.start_positions(state, False)
+        return [number for _main, number in sorted(got, key=lambda key: got[key])]
+
+    assert order([11, 12, 201], 2) == [201, 11, 12]  # 実装は上限が空いてから
+    assert order([201, 11, 12, 13], 1) == [201, 11, 12, 13]
+    assert order([11, 12, 201], 1) == [11, 201, 12]  # 残りの 1 件は実装が使う

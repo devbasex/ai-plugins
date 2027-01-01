@@ -9,12 +9,15 @@ from typing import Any
 
 import pytest
 from ndf.core.json_files import write_json
-from ndf.domains.queue import open_pulls, plan, shape, starts
+from ndf.domains.queue import filed, open_pulls, plan, shape, starts, verify_cycle, verify_results
 from ndf.domains.queue import world as world_mod
 from ndf.domains.release import ndf_settings
 from ndf.domains.run import halt, record
 
+from .test_queue_order import _verify_entry
 from .test_queue_plan import MAIN, OTHER, Fake, _entry, answer
+from .test_queue_verify import CONTEXT, RESTART, Issues, _body
+from .test_queue_verify_cycle import Verifying
 from .test_queue_waits import _items
 
 REPO = "o/r"
@@ -162,6 +165,47 @@ def test_急ぎの_Issue_とデフォルトブランチを直す_Issue_は上限
     assert _starts(queue=[900, 1], base_red=red, open_pulls=_pulls(6)) == [(MAIN, 900, "start")]
 
 
+def _verify_starts(queue: list[int], verifies: list[int], pulls: int, concurrency: int = 4) -> list[tuple[str, int, str]]:
+    """確かめの Issue `verifies`（どれも同じ環境）を含むキューから、開いている PR が `pulls` 件（上限 6）のときに始まるもの。"""
+    state = {**shape.initial(), "repos": {MAIN: {**_verify_entry(queue, verifies), "open_pulls": _pulls(pulls)}}}
+    return starts.plan_starts(state, Fake([], concurrency=concurrency), False)
+
+
+def test_上限に達していても_確かめの_Issue_はキューの順で始まり_実装の_Issue_は始まらない() -> None:
+    assert _verify_starts([1, 201, 2, 202], [201, 202], 6) == [(MAIN, 201, verify_cycle.KIND)]  # 202 は同じ環境が空くのを待つ
+    assert _verify_starts([1, 201], [201], 6, concurrency=0) == []  # 確かめもスロットを使う
+
+
+def test_確かめの_Issue_は上限までの残りに数えず_先に並んでいても始められる実装の_Issue_は減らない() -> None:
+    verify, first, second = (MAIN, 201, verify_cycle.KIND), (MAIN, 1, "start"), (MAIN, 2, "start")
+    assert _verify_starts([201, 202, 1, 2, 3], [201, 202], 4) == [verify, first, second]
+    assert _verify_starts([1, 201, 2, 3], [201], 4) == [first, verify, second]  # キューの順は崩さない
+    assert _verify_starts([201, 1, 2], [201], 4, concurrency=2) == [verify, first]  # 確かめが使うスロットの分は減る
+
+
+def test_確かめで通らなかった行の直しは新しい_Issue_として起票され_その実装は上限に従う() -> None:
+    issues = Issues({101: _body(RESTART)})
+    row, failed = (
+        {"issue": 101, "text": RESTART},
+        {"result": verify_results.FAILED, "how": "", "evidence": "再開しない", "reason": "続きが消えた"},
+    )
+    written = verify_results.apply_result(issues, row, failed, CONTEXT)
+    fix = filed.filed_number(written["filed"])
+    assert fix is not None and fix not in (101, 201)
+    world = Verifying()
+    world.results[201] = {"state": "finished", "results": [{**row, **written}], "retry_at": None}
+    entry = _verify_entry([], [201])
+    entry[shape.VERIFY]["runs"][0]["state"] = shape.RUNNING
+    state = {**shape.initial(), "repos": {MAIN: entry}}
+    verify_cycle.observe_verify(world, MAIN, entry)
+    filed.put_filed(world, state, MAIN, entry)
+    assert fix in entry[shape.INSIDE]  # 判断が待機へ入れられる
+    entry["queue"] = [fix]
+    for pulls, begun in ((6, []), (5, [(MAIN, fix, "start")])):
+        entry["open_pulls"] = _pulls(pulls)
+        assert starts.plan_starts(state, world, False) == begun
+
+
 def test_周は開いている_PR_を読み_上限に達していれば新しい_Issue_を始めない(tmp_path: Path) -> None:
     world = Fake([answer(queue=[1, 2])], concurrency=2)
     world.open_prs = _pulls(6)
@@ -179,6 +223,12 @@ def test_status_は上限で始めていないことと数えた_PR_を出す(tm
     assert waits == {"#1": ["open_pulls"], "#2": ["slot"]}
     assert got["metrics"]["repos"][0]["open_pulls"] == _pulls(6)
     assert "上限 6 件に達した" in got["summary"] and "#105" in got["summary"]
+
+
+def test_status_は上限に達していても_確かめの_Issue_の待つ理由に上限を出さない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    got = _items(tmp_path, monkeypatch, **{**_verify_entry([1, 201], [201]), "open_pulls": _pulls(6)})
+    waits = {i["name"]: [w["kind"] for w in i["waits"]] for i in got["items"] if i["result"] == "queued"}
+    assert waits == {"#1": ["open_pulls"], "#201": ["slot"]}
 
 
 def test_status_は上限に数えなかった_PR_と理由を出す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
