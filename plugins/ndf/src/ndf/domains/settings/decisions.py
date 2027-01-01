@@ -9,20 +9,22 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from datetime import UTC, datetime
+from functools import cached_property
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf import contracts
-from ndf.adapters.git import Git
+from ndf.adapters.git import Git, GitError
+from ndf.adapters.git_untracked import indexed_files, untracked_files
 from ndf.contracts import result
 from ndf.core import setting_decisions as core
 from ndf.core import setting_questions, settings, upgrades
 from ndf.core.approval_route import PHASE
 from ndf.core.setting_digest import definition_digest
 from ndf.domains.settings import scopes
-from ndf.domains.settings.survey import UNDECIDED, Finding
+from ndf.domains.settings.survey import UNDECIDED, Finding, path_premises
 
 SCHEMA = contracts.schema_path("settings-upgrades")
 # PC と個人の設定の決定のファイル（ユーザー・所有PC の設定の保存先の中）
@@ -68,6 +70,15 @@ def _refuse_broken(data: Any, shape: str, where: str) -> None:
         raise upgrades.UpgradeError(f"{where} を読めない: {'; '.join(errors)}")
 
 
+def files_in(top: Path, deadline: Optional[float] = None) -> Optional[list[str]]:
+    """作業場所のファイル（無視の対象を除き、まだコミットしていないものも含む）。読めなければ None。"""
+    git = Git(top, deadline=deadline)
+    try:
+        return [*indexed_files(git), *untracked_files(git)]
+    except GitError:  # noqa: NDF401 外部コマンド: 読めなければ、当たるファイルが無いとは言わない（調べが None を「分からない」と扱う）
+        return None
+
+
 class Survey:
     """1 つの作業場所から見た、設定のキーごとの状態。リポジトリの設定は、マージ前の PR でも決められるよう、作業場所のファイルから読む。"""
 
@@ -97,9 +108,18 @@ class Survey:
         keys = {name: name.removeprefix(core.SETTING_PREMISE) for name in names if name.startswith(core.SETTING_PREMISE)}
         return {name: self.now(known[key]).value.value for name, key in keys.items() if key in known}
 
+    @cached_property
+    def _tracked(self) -> Optional[list[str]]:
+        return files_in(self.top)
+
+    def path_premises(self, names: Collection[str]) -> dict[str, str]:
+        """前提 `names` のうちパスのものの、今の値。無ければ、ファイルの一覧を読まない。"""
+        return path_premises(names, self._tracked) if any(name.startswith(core.FILES_PREMISE) for name in names) else {}
+
     def judged(self, found: settings.Definition) -> core.Judged:
         row = self.row(found)
-        premises = {} if row is None else self.premises(row["premises"])
+        names = {} if row is None else row[core.PREMISES]
+        premises = {**self.premises(names), **self.path_premises(names)}
         return core.state_of_key(found, self.now(found), row, premises, None if row is not None else self.elsewhere(found))
 
     def judged_in(self, of_repo: bool) -> list[core.Judged]:
