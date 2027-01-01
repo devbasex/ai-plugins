@@ -8,7 +8,7 @@ import pytest
 from ndf.adapters import git as git_adapter
 from ndf.domains.queue import transfer_settle
 from ndf.domains.queue.shape import new_entry
-from ndf.domains.run import advance, flow, halt, lock, transfers
+from ndf.domains.run import advance, flow, halt, owners, transfers
 from ndf.domains.run import cli as run_cli
 
 from .conftest import git
@@ -24,12 +24,13 @@ def world(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Fake:
     return found
 
 
-def test_渡した_Issue_は工程を始めずに止まり_ロックを残さず_取り戻すと流れる(repo: Path, world: Fake) -> None:
+def test_渡した_Issue_は工程を始めずに止まり_ロックも受け持ちも変えず_取り戻すと流れる(repo: Path, world: Fake) -> None:
     folder = repo / ".ndf/run"
     transfers.write_groups(folder, [{"lead": 7, "issues": [7], "at": "", "state": transfers.GIVEN, "note": None}])
     [job] = advance.run_all([7], None, repo)
     assert (job.data["status"], job.data["reason"], job.data["times"]) == (flow.STOPPED, transfers.WHY, [])
-    assert lock.read_locks(git_adapter.Git(repo), "origin") == {}
+    book = owners.read_owners(git_adapter.Git(repo), "origin")
+    assert (book.locks, book.owners) == ({}, {})
     transfers.write_groups(folder, [])
     [again] = advance.run_all([7], None, repo)
     assert again.data["status"] == flow.DONE

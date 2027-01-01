@@ -207,7 +207,7 @@
         },
         "--receive": {
           "type": "string",
-          "description": "渡された Issue を受け取る。番号は渡した先頭の Issue。元が終わらせる Issue をこの計画で保留してから、本文に受け取りを書く"
+          "description": "渡された Issue を受け取る。番号は渡した先頭の Issue。受け持ちをこの計画へ移してから、本文に受け取りを書く"
         },
         "--take-back": {
           "type": "array",

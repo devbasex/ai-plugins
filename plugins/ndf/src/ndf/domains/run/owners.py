@@ -8,6 +8,7 @@
 - 引き継ぐ: 期限の後に、受け持ちの書き換えと前の計画の切れたロックの削除を、1 回の atomic な push で行う。ロックが残ると、
   戻った前の `ndf run` がそれを延ばして続けられるためである
 - 戻る: 期限を過ぎた自分の受け持ちは、書き直せたときだけ続ける。書き直せなければ、ほかの計画が引き継いでいる
+- 渡す: 人の引き渡しは、渡す側が `Owner.giving` を付け、受け取る側がそれを自分の受け持ちに書き換える（`take_issues`。#7903）
 - 終わる: Issue が閉じたら消す
 - 前のバージョンの計画が流しているか人へ聞いている（`old_asks`）Issue は、だれも受け持っていなくても受け持たない（#7902）
 
@@ -17,7 +18,7 @@ ref は公開されることがあるので、マシンの名前と識別値だ�
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from enum import Enum
@@ -105,6 +106,14 @@ def _is_past(since: str, key: str, now: datetime) -> bool:
     return now >= _time_up(since, key)
 
 
+# 人の引き渡しで、動いているほかの計画の受け持ちを取ってよいか
+MayTake = Callable[[Owner], bool]
+
+
+def _take_none(_owner: Owner) -> bool:
+    return False
+
+
 @dataclass(frozen=True)
 class Book:
     """1 回で読んだ、リポジトリのロック・受け持ち（どちらも Issue の番号 → 記録）・計画の生存（識別値 → 記録）・前のバージョンの計画が
@@ -155,6 +164,16 @@ class Book:
         if owner.plan == plan.id:
             return Right.LAPSED if lapsed else Right.MINE
         return Right.TAKEABLE if lapsed and running is None and not asked else Right.HELD
+
+    def refusal(self, number: int, plan: Plan, now: datetime, may_take: MayTake = _take_none) -> Optional[str]:
+        """`plan` が Issue `number` を人の引き渡しで受け持てない理由。受け持てれば None。ほかの計画が流している Issue は、いつも受け持てない。"""
+        running, owner = self.running(number, now), self.owners.get(number)
+        if running is not None and not running.held_by(plan.machine, plan.id):
+            return f"{running.machine} が流している（ロックの期限 {running.expires}）"
+        if self.right(number, plan, now) is not Right.HELD or (owner is not None and may_take(owner)):
+            return None
+        holder = self.holder(number, plan, now)
+        return None if holder is None else holder.text
 
 
 # --- 読む -----------------------------------------------------------------------------------
@@ -280,17 +299,50 @@ def reclaim_lapsed(g: git.Git, remote: str, book: Book, plan: Plan, now: datetim
 
 def set_idle(g: git.Git, remote: str, owner: Owner, since: Optional[str]) -> bool:
     """理由なく進まなくなった時刻を書く（None なら消す）。読んだ後にほかの計画が引き継いでいれば偽。"""
-    return _put_owner(g, remote, owner, replace(owner, idle_since=since))
-
-
-def set_giving(g: git.Git, remote: str, owner: Owner, giving: bool) -> bool:
-    """人が渡している途中かを書く。読んだ後にほかの計画が引き継いでいれば偽。"""
-    return _put_owner(g, remote, owner, replace(owner, giving=giving))
-
-
-def _put_owner(g: git.Git, remote: str, owner: Owner, new: Owner) -> bool:
-    change = _owner_change(_with_commit(g, new), owner.sha)
+    change = _owner_change(_with_commit(g, replace(owner, idle_since=since)), owner.sha)
     return ref_notes.push_changes(g, remote, [change], atomic=False).returncode == 0
+
+
+class Taking(NamedTuple):
+    """人の引き渡しでの受け持ち方: 受け持つ計画・渡している途中にするか・動いているほかの計画から取ってよいか・受け持てない Issue が
+    混ざっても残りを書くか。"""
+
+    plan: Plan
+    giving: bool = False
+    may_take: MayTake = _take_none
+    partly: bool = False
+
+
+def take_issues(g: git.Git, remote: str, numbers: Collection[int], taking: Taking) -> dict[int, str]:
+    """`numbers` をまとめて `taking` のとおりに受け持ち、受け持てない Issue → 理由を返す。1 件でもあれば、`partly` でない限り何も書かない。
+    書き込みは全部が通るか、1 つも通らない。断られた後の読み直しは上限の設定の回数まで行い、それでも書けなければ `LockError`。"""
+    return lock.retrying_store()(_try_take_issues, g, remote, numbers, taking)
+
+
+def _try_take_issues(g: git.Git, remote: str, numbers: Collection[int], taking: Taking) -> dict[int, str]:
+    book, now = read_owners(g, remote), _now()
+    refused = {n: why for n in numbers if (why := book.refusal(n, taking.plan, now, taking.may_take)) is not None}
+    if refused and not taking.partly:
+        return refused
+    changes = [change for n in numbers if n not in refused for change in _taking_changes(g, book, n, taking, now)]
+    done = ref_notes.push_changes(g, remote, changes, atomic=True) if changes else None
+    if done is not None and done.returncode != 0:
+        raise lock.LockError(f"受け持ちを書き換えられない（{_push_output(done)}）")
+    return refused
+
+
+def _taking_changes(g: git.Git, book: Book, number: int, taking: Taking, now: datetime) -> list[ref_notes.Change]:
+    """Issue `number` を `taking` のとおりに受け持つ書き込み。もうそのとおりなら空。ほかの計画から取るときは、その切れたロックも消す（I4）。"""
+    owner, held, plan, giving = book.owners.get(number), book.locks.get(number), taking.plan, taking.giving
+    if owner is None or owner.plan != plan.id:
+        new = Owner(number, "", *plan, lock.iso(now), giving=giving)
+    elif owner.giving != giving or book.is_gone(owner, now):
+        new = replace(owner, at=lock.iso(now), idle_since=None if giving else owner.idle_since, giving=giving)
+    else:
+        return []
+    change = _owner_change(_with_commit(g, new), "" if owner is None else owner.sha)
+    is_left = owner is not None and owner.plan != plan.id and held is not None and not held.held_by(plan.machine, plan.id)
+    return [change, _lock_deletion(held)] if is_left and held is not None else [change]
 
 
 def release(g: git.Git, remote: str, held: lock.Lock) -> bool:

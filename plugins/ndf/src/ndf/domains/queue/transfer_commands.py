@@ -1,14 +1,15 @@
 """`ndf supervisor` の引き渡し（#7593）: 渡す（`--transfer`）・受け取る（`--receive`）・取り戻す（`--take-back`）。判断の AI を通さない。
 
 渡した印（`run/transfers`）が元のマシンの計画と `ndf run` を止め、本文の章（`transfer_section`）が渡した内容と受け取りを持つ。
-受け取る側は、自分のほかが終わらせる Issue を自分の計画で保留してから、章に受け取りを書く。
+受け持ち（`run/owners`）は、渡す側が渡している途中のフラグを付け、受け取る側が自分へ書き換え、取り戻す側がフラグを外す（#7903）。
+元が終わらせる Issue は元の受け持ちなので、受け取る側は保留しない。
 """
 
 from __future__ import annotations
 
 import argparse
 from collections.abc import Callable, Mapping, Sequence
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -17,7 +18,7 @@ from ndf.core import durable_locks, places, tracker
 from ndf.domains.queue import person_holds, transfer_section, transfer_settle, wish_runs
 from ndf.domains.queue.person_hold_commands import Desk, hold_now
 from ndf.domains.queue.transfer_section import Section, Unreadable
-from ndf.domains.run import halt, lock, plan_identity, record, trackers, transfers
+from ndf.domains.run import halt, lock, owners, plan_identity, record, trackers, transfers
 
 FAILURES = (*transfer_settle.FAILURES, Unreadable, durable_locks.StoreInUse)
 
@@ -36,7 +37,7 @@ def add_transfer_options(p: argparse.ArgumentParser, one: Any) -> None:
         "--receive",
         type=tracker.issue_number,
         metavar="番号",
-        help="渡された Issue を受け取る。番号は渡した先頭の Issue。元が終わらせる Issue をこの計画で保留してから、本文に受け取りを書く",
+        help="渡された Issue を受け取る。番号は渡した先頭の Issue。受け持ちをこの計画へ移してから、本文に受け取りを書く",
     )
     one.add_argument(
         "--take-back", nargs="+", type=tracker.issue_number, metavar="番号", help="渡した Issue を取り戻し、止まった工程の続きから流す"
@@ -81,11 +82,14 @@ def operate_transfer(args: argparse.Namespace, desk: Desk) -> dict[str, Any]:
         return desk.refuse(f"引き渡しを進められない。直してから同じコマンドをもう一度打つ: {type(exc).__name__}: {exc}")
 
 
-def _others_locks(place: transfer_settle.Place, numbers: Sequence[int]) -> list[lock.Lock]:
-    """`numbers` のうち、ほかの計画が期限の切れていないロックを持つもの。"""
+def _take_owners(desk: Desk, place: transfer_settle.Place, numbers: Sequence[int], may_take: owners.MayTake) -> Optional[str]:
+    """`numbers` をすべてこの計画の受け持ちにする。1 件でも受け持てなければ、何も変えずに理由を返す。"""
     me = plan_identity.current(Path(place.main))
-    found = lock.running_elsewhere(lock.read_locks(place.g, place.g.remote()), me.machine, plan=me.id)
-    return [found[n] for n in numbers if n in found]
+    return _untaken_text(desk, owners.take_issues(place.g, place.g.remote(), numbers, owners.Taking(me, may_take=may_take)))
+
+
+def _untaken_text(desk: Desk, reasons: Mapping[int, str]) -> Optional[str]:
+    return "・".join(f"{desk.names([n])}（{text}）" for n, text in reasons.items()) if reasons else None
 
 
 # --- 渡す ---------------------------------------------------------------------------------
@@ -97,11 +101,10 @@ def _transfer_refusal(desk: Desk, place: transfer_settle.Place, numbers: Sequenc
     why = wish_runs.send_refusal(issues.repo, numbers, issues.issue_facts(numbers), tracker.kind_of(desk.main))
     if why is not None:
         return why
-    reasons = {held.number: f"{held.machine} が流している" for held in _others_locks(place, numbers)}
-    reasons |= transfer_settle.keep_reasons(place, numbers)
-    if not reasons:
-        return None
-    return "元のセッションが終わらせる Issue が混ざっている: " + "・".join(f"{desk.names([n])}（{text}）" for n, text in reasons.items())
+    book, me, now = owners.read_owners(place.g, place.g.remote()), plan_identity.current(Path(place.main)), datetime.now(timezone.utc)
+    reasons = {n: text for n in numbers if (text := book.refusal(n, me, now)) is not None}
+    said = _untaken_text(desk, {**reasons, **transfer_settle.keep_reasons(place, numbers)})
+    return None if said is None else f"渡せない Issue が混ざっている: {said}"
 
 
 def _transfer(desk: Desk, place: transfer_settle.Place, numbers: list[int], note: Optional[str]) -> dict[str, Any]:
@@ -160,17 +163,17 @@ def _receive(desk: Desk, place: transfer_settle.Place, lead: int) -> dict[str, A
     why = _receive_refusal(section, who)
     if why is not None or section is None:
         return desk.refuse(f"受け取らない: {why}")
-    others = {n: machine for n, machine in section.finishers().items() if machine != who}
-    if section.received is None:  # 受け取りを書いた後の再実行では、保留が済んでいる
-        facts = place.issues.issue_facts([*others, *section.held])
-        still_open = {int(f["issue"]) for f in facts if not f["closed"]}
-        holding = [n for n in (*others, *section.held) if n in still_open]
+    if section.received is None:  # 受け取りを書いた後の再実行では、受け持ちと保留が済んでいる
+        still_open = {int(f["issue"]) for f in place.issues.issue_facts(section.issues) if not f["closed"]}
+        left = _take_owners(desk, place, [n for n in section.issues if n in still_open], lambda owner: owner.giving)
+        if left is not None:
+            return desk.refuse(f"受け取らない: 渡している途中でない Issue がある: {left}")
+        holding = [n for n in section.held if n in still_open]
         hold_now(desk, holding, section.at, place.records(holding))
-        transfers.add_kept(place.runs, others, person_holds.held_since(place.folder, place.main))
         transfer_settle.write_section(place, lead, section.receive(who, record.now()), transfer_section.kept_note(body))
     _own_again(place, section)
     desk.wake()
-    held = [n for n in person_holds.held_since(place.folder, place.main) if n in {*others, *section.held}]
+    held = [n for n in person_holds.held_since(place.folder, place.main) if n in section.held]
     summary = f"{desk.names(section.issues)} を受け取った。ndf supervisor --detach で計画を始め、--ask で流すと送る"
     if held:
         summary += f"。{desk.names(held)} は保留した"
@@ -178,7 +181,7 @@ def _receive(desk: Desk, place: transfer_settle.Place, lead: int) -> dict[str, A
 
 
 def _own_again(place: transfer_settle.Place, section: Section) -> None:
-    """渡される前からこのマシンにあった、受け取った Issue の渡した印（渡し返された）と保留（前に受け取ったときの元の分）を消す。"""
+    """渡される前からこのマシンにあった、受け取った Issue の渡した印（渡し返された）と保留を消す。"""
 
     def older(at: str) -> bool:
         return datetime.fromisoformat(at) < datetime.fromisoformat(section.at)
@@ -213,17 +216,13 @@ def _chapter_of(place: transfer_settle.Place, group: Mapping[str, Any]) -> tuple
     return None, f"{section.giver} が渡し返している。ndf supervisor --receive {lead} で受け取る"
 
 
-def _take_back_refusal(place: transfer_settle.Place, chapters: Sequence[_Chapter], numbers: Sequence[int], gone: bool) -> Optional[str]:
-    if not gone:
-        for chapter in chapters:
-            if (taken := chapter.section.received) is not None:
-                return (
-                    f"{taken['machine']} が {taken['at']} に受け取っている。そのセッションの --transfer で渡し返してもらい、--receive で"
-                    "受け取る。もう無ければ --receiver-gone を付ける"
-                )
-    running = _others_locks(place, numbers)
-    if running:
-        return "・".join(f"#{held.number} は {held.machine} が流している（ロックの期限 {held.expires}）" for held in running)
+def _received_refusal(chapters: Sequence[_Chapter]) -> Optional[str]:
+    for chapter in chapters:
+        if (taken := chapter.section.received) is not None:
+            return (
+                f"{taken['machine']} が {taken['at']} に受け取っている。そのセッションの --transfer で渡し返してもらい、--receive で"
+                "受け取る。もう無ければ --receiver-gone を付ける"
+            )
     return None
 
 
@@ -234,7 +233,7 @@ def _chapters_to_fix(
     found = [_chapter_of(place, group) for group in groups if set(group["issues"]) & set(back)]
     chapters = [chapter for chapter, _why in found if chapter is not None]
     why = next((why for _chapter, why in found if why is not None), None)
-    return chapters, why or _take_back_refusal(place, chapters, back, gone)
+    return chapters, why or (None if gone else _received_refusal(chapters))
 
 
 def _take_back(desk: Desk, place: transfer_settle.Place, numbers: list[int], gone: bool) -> dict[str, Any]:
@@ -244,6 +243,11 @@ def _take_back(desk: Desk, place: transfer_settle.Place, numbers: list[int], gon
     chapters, why = _chapters_to_fix(place, groups, back, gone)
     if why is not None:
         return desk.refuse(f"1 件も戻していない: {why}")
+    receivers = {chapter.section.received["machine"] for chapter in chapters if gone and chapter.section.received is not None}
+    # 先の受け取りと重なれば、先に受け持ちを書いた方だけが通る。受け取った計画からさらに引き継いだ計画の受け持ちは取らない
+    left = _take_owners(desk, place, back, lambda owner: owner.machine in receivers)
+    if left is not None:
+        return desk.refuse(f"1 件も戻していない: {left}")
     for chapter in chapters:  # 先が受け取れないように、渡した印より先に章を直す
         transfer_settle.write_section(place, chapter.lead, chapter.section.without(back), chapter.note)
     transfers.write_groups(place.runs, transfers.drop_issues(groups, back))

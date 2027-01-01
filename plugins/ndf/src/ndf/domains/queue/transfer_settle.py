@@ -1,4 +1,5 @@
 """引き渡し（#7593）を進める: 元が終わらせる Issue を見分け、止まった Issue のロックとラベルを外し、本文に章を書いて渡し終える。
+渡す Issue の受け持ちには渡している途中のフラグ（`Owner.giving`）を付け、元が終わらせる Issue には元の受け持ちを書く（#7903）。
 
 `ndf supervisor --transfer` と計画の周の両方が `settle_groups` を呼ぶ。どちらが何度行っても結果は同じになる。
 渡す Issue のすべてが止まり、ロックとラベルが外れるまで、章を書かない。通信の失敗では組を `stopping` のままにし、次の周かもう一度の実行で続ける。
@@ -93,7 +94,7 @@ def keep_reasons(place: Place, numbers: Sequence[int]) -> dict[int, str]:
 
 
 def _left_to_giver(place: Place, given: Collection[int], late: Collection[int]) -> list[int]:
-    """受け取る側で流さない Issue: 計画に出ているものと承認を待つ記録のうち、渡しておらず、開いているもの。"""
+    """元が受け持ち続ける Issue: 計画に出ているものと承認を待つ記録のうち、渡しておらず、開いているもの。"""
     entry = place.entry
     shown = [n for n in shown_issues(entry) if n not in taken_elsewhere(entry)] if entry is not None else []
     waiting = [d["issue"] for d in report.issue_records(place.runs) if d.get("status") == flow.WAITING]
@@ -105,17 +106,23 @@ def _left_to_giver(place: Place, given: Collection[int], late: Collection[int]) 
 # --- 渡し終える ----------------------------------------------------------------------------
 
 
+def _own(place: Place, numbers: Sequence[int], giving: bool = False) -> list[int]:
+    """`numbers` をこの計画の受け持ちにし（`giving` なら渡している途中のフラグも付ける）、受け持てたものを返す。ほかの計画が受け持つものは除く。"""
+    if not numbers:
+        return []
+    me = plan_identity.current(Path(place.main))
+    refused = owners.take_issues(place.g, place.g.remote(), numbers, owners.Taking(me, giving, partly=True))
+    return [n for n in numbers if n not in refused]
+
+
 def _let_go(place: Place, numbers: Sequence[int]) -> None:
-    """止まった Issue の、この計画のロックと受け持ちとラベルを外す（受け取った計画が、受け持ちの無い Issue として始める。#7877）。
-    外せなければ例外（やり直す）。"""
+    """止まった Issue の、この計画のロックとラベルを外す。受け持ちは、受け取った計画が書き換えるまで残す。外せなければ例外（やり直す）。"""
     me, remote = plan_identity.current(Path(place.main)), place.g.remote()
-    book = owners.read_owners(place.g, remote)
+    locks = lock.read_locks(place.g, remote)
     for number in numbers:
-        held, owner = book.locks.get(number), book.owners.get(number)
+        held = locks.get(number)
         if held is not None and held.held_by(me.machine, me.id) and not lock.unlock(place.g, remote, held):
             raise Unsettled(f"{tracker.shown_ref(Path(place.main), number)} のロックを外せない")
-        if owner is not None and owner.plan == me.id and not owners.drop_owners(place.g, remote, [owner]):
-            raise Unsettled(f"{tracker.shown_ref(Path(place.main), number)} の受け持ちを消せない")
     label = lock.running_label(me.machine)
     for number, row in place.issues.rows_of(numbers).items():
         if label in [found_label["name"] for found_label in row["labels"]]:
@@ -133,23 +140,23 @@ def _still_running(records: Mapping[int, Mapping[str, Any]]) -> list[int]:
 
 
 def _settle_one(place: Place, group: Mapping[str, Any], given: Collection[int]) -> dict[str, Any]:
-    """止まるのを待つ組 1 つを進めた結果の組。止まる間に承認待ちかマージに入った Issue は、組から外して元に残す。"""
+    """止まるのを待つ組 1 つを進めた結果の組。止まる間に承認待ちかマージに入った Issue は、組から外して元に残す。
+    この計画が止まっていた間にほかの計画が引き継いだ Issue も、組から外す。"""
     records = place.records(group["issues"])
+    late = [n for n, data in records.items() if _keep_reason_of(data) is not None]
+    numbers = _own(place, [n for n in group["issues"] if n not in late], giving=True)
     if busy := _still_running(records):
         for number in busy:
             halt.request_pause(place.runs, number, halt.TRANSFER_REASON)
-        return dict(group)
-    late = [n for n, data in records.items() if _keep_reason_of(data) is not None]
-    numbers = [n for n in group["issues"] if n not in late]
+        return {**group, "issues": [n for n in group["issues"] if n in late or n in numbers]}
+    _own(place, late)
     if not numbers:
         return {**group, "issues": []}
     _let_go(place, numbers)
-    since = person_holds.held_since(place.folder, place.main)
-    held = [n for n in since if n in numbers]
-    kept = _left_to_giver(place, {*given} - {*late}, late)
+    held = [n for n in person_holds.held_since(place.folder, place.main) if n in numbers]
+    kept = _own(place, _left_to_giver(place, {*given} - {*late}, late))
     lead = group["lead"] if group["lead"] in numbers else numbers[0]
-    others = {n: machine for n, machine in transfers.kept_by(place.runs, since).items() if n in kept}
-    section = transfer_section.Section(tuple(numbers), tuple(kept), tuple(held), lock.machine(), group["at"], kept_by=others)
+    section = transfer_section.Section(tuple(numbers), tuple(kept), tuple(held), lock.machine(), group["at"])
     write_section(place, lead, section, group["note"])
     return {**group, "issues": numbers, "lead": lead, "state": transfers.GIVEN}
 
