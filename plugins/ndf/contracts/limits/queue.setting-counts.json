@@ -1,0 +1,7 @@
+{
+  "summary": "ndf supervisor が計画に残す、設定の調べごとの、決めていないキーなどの数を、最新の何回分残すか（#7951。設計は issues/7718/design.md の「データ構造」）。1 日に 1 回の定期の調べなら約 3 か月分にあたる",
+  "count": 90,
+  "read_by": [
+    "ndf.domains.queue.setting_patrol_counts"
+  ]
+}
