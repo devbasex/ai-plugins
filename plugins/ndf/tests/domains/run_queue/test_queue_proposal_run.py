@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Optional
 
@@ -44,10 +45,16 @@ def idea(title: str = "一覧の画面を速くする", sentence: int = 1, **mor
     return {**base, **more}
 
 
+# 効き目の無かった「前に入れたもの」を、スクリプトが消す提案の題
+REMOVAL = "効き目の無かった変更「前に入れたもの」を消す"
+
+
 def old(state: str, title: str, ident: str = "p1", issue: Optional[int] = None) -> Proposal:
     """提案の台帳の提案。"""
     event = {"state": state, "at": "2026-12-30T00:00:00+00:00", "reason": "使う人がいる"}
-    return Proposal(ident, pr.proposal_key(idea(title)), title, "change", {}, {}, [event], issue=issue)
+    vision = pm.Sentence(1, "人は判断だけをする。").mark()
+    measure = {"metric": "lead_seconds_median", "environment": None, "how": "", "now": "9000", "to": "7000"}
+    return Proposal(ident, pr.proposal_key(idea(title)), title, "change", vision, measure, [{**event, "value": 7300.0}], issue=issue)
 
 
 class Outside:
@@ -180,6 +187,8 @@ def test_差の分からない文と_実績の出所の無い文からの提案�
         ("根拠", {"grounds": [{"kind": "url", "source": "", "text": URL}]}),
         ("期待する変化", {"expected_change": {"now": "7200", "to": ""}}),
         ("期待する変化", {"expected_change": {"now": "7100", "to": "3600"}}),
+        ("期待する変化", {"expected_change": {"now": "7200", "to": "半分"}}),
+        ("期待する変化", {"expected_change": {"now": "7200", "to": "7200"}}),
         ("測り方", {"measure": {"metric": "無い数値", "environment": None, "how": ""}}),
         ("測り方", {"measure": {**ENV, "environment": "production"}}),
         ("測り方", {"measure": {**ENV, "how": ""}}),
@@ -254,7 +263,7 @@ def test_効き目の無かったものを消す提案は_閉じている元の_
     outside = Outside(idea("消す", kind="remove", origin=7))
     outside.held = Ledger("c1", (old("ineffective", "前に入れたもの", issue=7),))
     outside.opened = [{"id": i, "title": "x", "state": "open"} for i in opened]
-    outside.same = {"消す": same}
+    outside.same = {"消す": same, REMOVAL: same}
     assert titles(run(outside)) == (["消す"] if kept else [])
 
 
@@ -262,6 +271,52 @@ def test_効き目の無かったものを消す提案を_差の大きい提案�
     outside = Outside(idea("大", 1), idea("消す", 3, kind="remove", origin=7))
     outside.held = Ledger("c1", (old("ineffective", "前に入れたもの", issue=7),))
     assert titles(run(outside)) == ["消す", "大"]
+
+
+@pytest.mark.parametrize("missing", ["返さない", "欠けた", "成り立たない", "AI が落ちた"])
+def test_効き目の無かったものへの_AI_の提案が残らなければ_消す提案をスクリプトが組んで先頭に置く(missing: str) -> None:
+    fix = {"欠けた": [idea("直す", origin=7, grounds=[])], "成り立たない": [idea("直す", 3, origin=7)]}
+    outside = Outside(idea("大", 1), *fix.get(missing, []))
+    outside.held = Ledger("c1", (old("ineffective", "前に入れたもの", issue=7),))
+    outside.refuted = {"直す", REMOVAL}  # 測った結果が根拠なので、成り立たないと読まれても残す
+    outside.failing = {"propose"} if missing == "AI が落ちた" else set()
+    got = run(outside)
+    assert titles(got) == [REMOVAL, *([] if missing == "AI が落ちた" else ["大"])]
+    removal = got["proposals"][0]
+    assert (removal["kind"], removal["origin"], removal["measure"]["metric"]) == ("remove", 7, "lead_seconds_median")
+    assert removal["expected_change"] == {"now": "7200", "to": "7200 以下（今より悪くならない）"}
+    assert pm.goal_of(**removal["expected_change"]) == pm.Goal(7200, True)  # 消した後も、同じ数値で測れる
+
+
+def test_効き目の無かったものを直す提案を_AI_が返せば_消す提案は組まない() -> None:
+    outside = Outside(idea("直す", 3, origin=7))
+    outside.held = Ledger("c1", (old("ineffective", "前に入れたもの", issue=7),))
+    got = run(outside)
+    assert titles(got) == ["直す"] and got["dropped"] == []
+
+
+@pytest.mark.parametrize("state", ["filed", "effective", "unmeasured", "followed"])
+def test_効き目が無かったと決まっていないものは_消す提案にしない(state: str) -> None:
+    outside = Outside(idea("大", 1))
+    outside.held = Ledger("c1", (old(state, "前に入れたもの", issue=7),))
+    assert titles(run(outside)) == ["大"] and "前に入れたもの" not in outside.given["ineffective"]
+
+
+def test_環境で確かめたものを消す提案は_同じ確かめ方で_今より悪くならないことを期待する() -> None:
+    outside = Outside()
+    failed = old("ineffective", "前に入れたもの", issue=7)
+    outside.held = Ledger(
+        "c1", (replace(failed, measure={**ENV, "now": "40 回", "to": "0 回"}, events=[{**failed.events[0], "value": None}]),)
+    )
+    (got,) = run(outside)["proposals"]
+    assert (got["measure"], got["expected_change"]) == (ENV, {"now": "40 回", "to": "今より悪くならない"})
+
+
+def test_後でにした直すか消す提案は_元の_Issue_を持ち続ける() -> None:
+    outside = Outside(idea("前の案", later="p1"))
+    outside.held = Ledger("c1", (replace(old("later", "後での案"), origin=7),))
+    outside.same = {"前の案": ["issue:7"]}
+    assert [p["origin"] for p in run(outside)["proposals"]] == [7]
 
 
 def test_提案の台帳に効き目の無かった記録の無い番号を_origin_に書いても_重なりを除かない() -> None:

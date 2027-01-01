@@ -28,6 +28,7 @@ Issue の一覧とリポジトリの決まりは `judge_materials` に分け、�
 
 from __future__ import annotations
 
+import functools
 import json
 import os
 import subprocess
@@ -51,7 +52,7 @@ from ndf.domains.queue import (
     person_holds,
     admission_rows, admission_world, approval_world,
     account_state, arrival_world, ask_overlap, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, connection_world, debt_run, debt_world, decisions, dependency_world, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
-    judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, proposal_world, queue_order, release_ask_world, release_run, release_world, run_progress, setting_patrol_world, shared_rows, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
+    judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, proposal_ledger, proposal_world, queue_order, release_ask_world, release_run, release_world, run_progress, setting_patrol_world, shared_rows, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
@@ -890,14 +891,15 @@ class World(
         answer, _spent, _account = outside.decide(prompt, Path(main), {"seconds": verify_run.ai_seconds()}, SORT_SCHEMA)
         return {str(a["key"]): dict(a) for a in answer["rows"]}
 
-    def _verify_context(self) -> dict[str, Any]:
+    def _verify_context(self, main: str) -> dict[str, Any]:
         at = datetime.now(timezone.utc)
         since = (at - timedelta(days=7)).isoformat(timespec="seconds")
-        return {"at": at.isoformat(timespec="minutes"), "version": upgrade.OWN_VERSION or "不明", "since": since}
+        note = functools.partial(proposal_ledger.note_effect, Path(main))
+        return {"at": at.isoformat(timespec="minutes"), "version": upgrade.OWN_VERSION or "不明", "since": since, "note_effect": note}
 
     def apply_sort(self, main: str, row: Mapping[str, Any], sorted_: Mapping[str, Any]) -> dict[str, Any]:
         """AI が確かめられない行の仕分けを元の Issue へ書く（`verify_results.apply_sort`）。"""
-        return verify_results.apply_sort(self._issues(main), row, sorted_, self._verify_context())
+        return verify_results.apply_sort(self._issues(main), row, sorted_, self._verify_context(main))
 
     def usage_records(self, main: str, positions: Optional[Mapping[str, int]]) -> tuple[list[verify_usage.Record], dict[str, int]]:
         """このマシンの利用の記録のうち、読んだ位置 `positions` から後の抜き書きと、次の読んだ位置（`verify_usage.read_usage`。#6675）。"""
@@ -918,16 +920,16 @@ class World(
 
     def apply_usage(self, main: str, row: Mapping[str, Any], settled: Mapping[str, Any]) -> dict[str, Any]:
         """利用の記録で確かめた行を元の Issue へ書く（`ndf verify` と同じ `verify_results.apply_result`）。"""
-        context = verify_usage.usage_context(self._verify_context(), str(settled["by"]))
+        context = verify_usage.usage_context(self._verify_context(main), str(settled["by"]))
         return verify_results.apply_result(self._issues(main), row, settled, context)
 
     def copy_verified(self, main: str, run: Mapping[str, Any], row: Mapping[str, Any], moved: Mapping[str, Any]) -> dict[str, Any]:
         """確かめの Issue `run` が移る前の行に書いた結果 `moved` を、移った先の行 `row` へ写す（`verify_results.copy_result`。#6961）。"""
-        return verify_results.copy_result(self._issues(main), run, row, moved, self._verify_context())
+        return verify_results.copy_result(self._issues(main), run, row, moved, self._verify_context(main))
 
     def file_verify(self, main: str, environment: str, rows: Sequence[Mapping[str, Any]], busy: Collection[int] = ()) -> int:
         """環境 `environment` の確かめの Issue を起票し、番号を返す（`verify_results.file_verify`。#6643・#6923）。"""
-        return verify_results.file_verify(self._issues(main), environment, rows, self._verify_context()["since"], busy)
+        return verify_results.file_verify(self._issues(main), environment, rows, self._verify_context(main)["since"], busy)
 
     def verify_rows(self, main: str, number: int) -> list[dict[str, Any]]:
         """確かめの Issue `number` の本文にある確かめる行（`issue`・`text`）。"""
@@ -990,7 +992,7 @@ class World(
         url = issues.file(
             title,
             f"切り出した Issue {issues.link(number)} の `{verify_results.WATCH_FAILED}` が成り立った。\n",
-            self._verify_context()["since"],
+            self._verify_context(main)["since"],
         )
         verify_results.add_result_line(issues, number, f"- 期待と違った: → {url}")
         return url

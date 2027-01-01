@@ -12,6 +12,8 @@
 設定（`verify.environments`）に測れる環境が無い改善には、`check:` の行の代わりに、マージの前に作業場所で前後を測る受け入れ条件
 （`before_merge_text`）を付ける。環境の名前を作ると、確かめが「手段が足りない」で止まるためである（#6800）。
 
+Vision への提案から作った Issue の行（`expected_text`。#7961）も同じに書き換わる。`RECORDS` の行は AI を呼ばずにスクリプトが測る（#7962）。
+
 `ndf supervisor` は、日が来るまで行を確かめに回さない（`due_rows`）。`<日付> 以降に、…` と書いた `check:` の行も同じに待つ。
 日付を行の文に書くのは、行が元の Issue からバージョンの確認の Issue へ移っても、数え始めの日を失わないためである。
 """
@@ -34,6 +36,8 @@ RECORDS = "ndf-records"
 _UNDATED = re.compile(rf"{_HEAD}{_DAYS}に")
 _DATED = re.compile(rf"{_HEAD}\d{{4}}-\d{{2}}-\d{{2}} 以降（{_DAYS}）に")
 _NOT_BEFORE = re.compile(rf"{_HEAD}(\d{{4}}-\d{{2}}-\d{{2}}) 以降")
+# 提案の効き目を測る行だけが持つ文（課題発見の改善の測り直しと見分ける。#7962）
+_AS_PROPOSED = "を提案の時と同じ方法で測り"
 # AI が文を変えて書き写した測り直しの行（`リリースから 14 日後、…` など。#6800）
 _REWORDED = re.compile(rf"{_HEAD}(?:\d{{4}}-\d{{2}}-\d{{2}} 以降（)?{_DAYS}")
 
@@ -56,7 +60,7 @@ def expected_text(environment: str, how: str, change: tuple[str, str], days: int
     どれかが空か、環境の名前の形が違えば None。"""
     how, now, to = (" ".join(text.split()) for text in (how, *change))
     text = (
-        f"{start_conditions.CHECK}: {environment}: {_AFTER_RELEASE.format(days=days)}に、{how} を提案の時と同じ方法で測り、"
+        f"{start_conditions.CHECK}: {environment}: {_AFTER_RELEASE.format(days=days)}に、{how} {_AS_PROPOSED}、"
         f"提案の時の値（{now}）から期待する値（{to}）へ変わったことを見る"
     )
     return text if how and now and to and _UNDATED.match(text) else None
@@ -74,6 +78,16 @@ def before_merge_text(asked: Optional[Mapping[str, Any]]) -> Optional[str]:
 def is_remeasure(text: str) -> bool:
     """`check:` の行の文 `text` が、改善の測り直しか。"""
     return bool(_UNDATED.match(text) or _DATED.match(text))
+
+
+def is_effect(text: str) -> bool:
+    """`check:` の行の文 `text` が、Vision への提案の効き目を測る行か。"""
+    return is_remeasure(text) and _AS_PROPOSED in text
+
+
+def is_records(text: str) -> bool:
+    """`check:` の行の文 `text` が、AI を呼ばずに `ndf run` の記録などから測る行か。"""
+    return text.startswith(f"{start_conditions.CHECK}: {RECORDS}: ")
 
 
 def dated(text: str, released: date) -> str:

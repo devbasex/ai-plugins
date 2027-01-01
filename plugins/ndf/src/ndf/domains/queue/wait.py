@@ -145,7 +145,7 @@ def _summary(seen: Seen, metrics: Mapping[str, Any]) -> str:
         names = [_shown_name(e) for e in seen.found if e["kind"] == kind]
         if names:
             parts.append(f"{label}: {' '.join(dict.fromkeys(names))}")
-    told = (events.CONNECTION_BACK, events.IDLE, events.PAUSED, events.STOCKTAKE, events.DISCOVERED)
+    told = (events.CONNECTION_BACK, events.IDLE, events.PAUSED, events.STOCKTAKE, events.DISCOVERED, events.EFFECT_MEASURED)
     parts += [e["reason"] for e in seen.found if e["kind"] in told]
     changed = "。".join(parts) if parts else "前の待ちから変化は無い"
     now = f"流している {metrics['running']} 件・キュー {metrics['queued']} 件・回答を待つ質問 {metrics['asking']} 件"

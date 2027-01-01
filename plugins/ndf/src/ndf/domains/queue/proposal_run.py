@@ -10,7 +10,8 @@
 | 3 | Vision の文ごとの差と、提案を返させる。差の行が 1 文でも足りない回答は受けない | AI（手元を読む Tool だけ） |
 | 4 | 項目の欠けた提案・差の分からない文からの提案・断った提案とキーが同じ提案を落とす | スクリプト |
 | 5 | 残った提案の根拠と、断った提案・Issue・PR との重なりを、別の会話で確かめさせる | AI（手元を読む Tool だけ） |
-| 6 | 効き目の無かったものを直すか消す提案（`origin`）を先に、次に差の大きい順に、上限の件数まで選ぶ | スクリプト |
+| 6 | 効き目の無かったもの（`ineffective`）ごとに、AI の提案が残らなければ、スクリプトが提案の台帳の値から組んだ消す提案を使う（#7962） | スクリプト |
+| 7 | 効き目の無かったものを直すか消す提案（`origin`）を先に、次に差の大きい順に、上限の件数まで選ぶ | スクリプト |
 """
 
 from __future__ import annotations
@@ -57,9 +58,11 @@ OUTSIDE_PROMPT, OUTSIDE_SCHEMA = "workflow/discover/outside.md", "workflow/disco
 PROPOSE_PROMPT, PROPOSE_SCHEMA = "workflow/discover/propose.md", "workflow/discover/propose.schema.json"
 JUDGE_PROMPT, JUDGE_SCHEMA = "workflow/discover/judge.md", "workflow/discover/judge.schema.json"
 # 提案の種類（足す・変える・減らす・消す）
-KINDS = tuple(contracts.load_schema(PROPOSE_SCHEMA)["properties"][KEY]["items"]["properties"]["kind"]["enum"])
+KINDS = (*_, REMOVE) = tuple(contracts.load_schema(PROPOSE_SCHEMA)["properties"][KEY]["items"]["properties"]["kind"]["enum"])
 # 提案の項目の名前: 効く Vision の文の番号・代わりにやめるもの
 SENTENCE, REPLACES = "sentence", "replaces"
+# スクリプトが組んだ提案か（偽なら AI が作った）
+BY_SCRIPT = "by_script"
 # 差の大きさ（大きい順）と、実績が無くて分からない差（最後の 1 つ）
 (*GAPS, UNKNOWN) = contracts.load_schema(PROPOSE_SCHEMA)["properties"]["gaps"]["items"]["properties"]["gap"]["enum"]
 # 確かめの AI に渡す、1 件の提案の検索で当たった閉じた Issue の数と、材料を集めるコマンドに使ってよい残りの秒の割合
@@ -183,7 +186,8 @@ def propose(outside: Outside, by: str, budget: Budget) -> dict[str, Any]:
     _look_outside(outside, materials.targets, turn)
     answer = _ask_proposals(outside, materials, ledger, turn)
     candidates = _drop_lacking(outside, answer, materials, ledger, turn)
-    turn.kept = _pick_best(_judge(outside, candidates, ledger, opened, turn), turn)
+    passed = _judge(outside, [*candidates, *_removals(materials, ledger, turn)], ledger, opened, turn)
+    turn.kept = _pick_best(_without_covered(passed), turn)
     return _ended(turn, by)
 
 
@@ -277,10 +281,12 @@ def _has_grounds(proposal: Mapping[str, Any], basis: Basis) -> bool:
 
 
 def _has_expected(proposal: Mapping[str, Any], basis: Basis) -> bool:
-    """今の値といくつになるかがあるか。材料の数値で測るなら、今の値が材料の値と同じか。"""
+    """今の値といくつになるかがあるか。材料の数値で測るなら、今の値が材料の値と同じで、いくつになるかを後から数で比べられるか。"""
     now, to, metric = proposal["expected_change"]["now"], proposal["expected_change"]["to"], proposal["measure"]["metric"]
     values = basis.materials.metrics
-    return bool(now.strip() and to.strip()) and (metric not in values or materials_of.same_number(now, values[metric]))
+    if not (now.strip() and to.strip()):
+        return False
+    return metric not in values or (materials_of.same_number(now, values[metric]) and materials_of.goal_of(now, to) is not None)
 
 
 def _has_measure(proposal: Mapping[str, Any], basis: Basis) -> bool:
@@ -323,7 +329,8 @@ def _drop_lacking(
     basis = Basis(outside, materials, frozenset(c["url"].strip() for c in turn.changes), frozenset(turn.gaps))
     declined = {p.key for p in ledger.in_state(ledgers.State.DECLINED)}
     later = {p.key: p.id for p in ledger.in_state(ledgers.State.LATER)}
-    failed = {p.issue for p in ledger.in_state(ledgers.State.INEFFECTIVE)}
+    origins = {p.id: p.origin for p in ledger.in_state(ledgers.State.LATER)}  # 直すか消す提案は、後でにした後も元の Issue を持ち続ける
+    failed = {p.issue for p in ledger.in_state(ledgers.State.INEFFECTIVE)} | set(origins.values()) - {None}
     kept: dict[str, dict[str, Any]] = {}
     for proposal in proposals:
         key = proposal_key(proposal)
@@ -335,7 +342,9 @@ def _drop_lacking(
             turn.drop(proposal["title"], reason)
             continue
         ident = again or uuid.uuid4().hex[:12]
-        kept[ident] = _with_rank_facts({**proposal, "id": ident, "key": key, "later": again is not None}, materials, failed, turn)
+        origin = proposal["origin"] or origins.get(ident)
+        named = {**proposal, "id": ident, "key": key, "later": again is not None, "origin": origin}
+        kept[ident] = _with_rank_facts(named, materials, failed, turn)
     if turn.gaps:  # 提案を受けた回だけ
         _drop_not_again(proposals, kept, ledger, turn)
     return list(kept.values())
@@ -360,6 +369,7 @@ def _with_rank_facts(proposal: Mapping[str, Any], materials: Materials, failed: 
         **proposal,
         "gap": turn.gaps[number]["gap"],
         "origin": origin,
+        BY_SCRIPT: False,
         "size": {**proposal["size"], "usd": _usd(proposal, materials)},
         "vision": {**proposal["vision"], **turn.sentences[number - 1].mark()},
     }
@@ -372,6 +382,59 @@ def _drop_not_again(proposals: Sequence[Mapping[str, Any]], kept: Collection[str
     for old in ledger.in_state(ledgers.State.LATER):
         if old.id not in returned and old.key not in keys:
             turn.drop(old.title, NOT_AGAIN)
+
+
+# --- 効き目の無かったものを消す提案を組む（#7962） ---
+
+
+def _removals(materials: Materials, ledger: ledgers.Ledger, turn: Turn) -> list[dict[str, Any]]:
+    """効き目の無かったものごとの、スクリプトが組む消す提案。断った提案とキーが同じものは組まない。"""
+    declined = {p.key for p in ledger.in_state(ledgers.State.DECLINED)}
+    found = [_removal(p, materials, turn) for p in ledger.in_state(ledgers.State.INEFFECTIVE) if p.issue is not None]
+    return [got for got in found if got["key"] not in declined]
+
+
+def _removal(failed: ledgers.Proposal, materials: Materials, turn: Turn) -> dict[str, Any]:
+    """効き目の無かった提案 `failed` で入れたものを消す提案。提案の台帳の値から、同じ測り方で「今より悪くならない」ことを期待する。"""
+    target, measure = failed.key.partition("|")[2], failed.measure
+    sentence = next((s for s in turn.sentences if s.mark()["digest"] == failed.vision["digest"]), None)
+    number = None if sentence is None else sentence.number
+    proposal = {
+        "id": uuid.uuid4().hex[:12],
+        "title": f"効き目の無かった変更「{failed.title}」を消す",
+        "kind": REMOVE,
+        "target": target,
+        "vision": {SENTENCE: number, "how": "効き目の無いものを残さず、量を減らす", **failed.vision},
+        **_kept_measure(failed, materials),
+        "measure": {k: measure[k] for k in ("metric", "environment", "how")},
+        "size": {"added": 0, "removed": None, "issues": 1},
+        REPLACES: [{"what": f"「{failed.title}」で入れたもの", "place": f"Issue #{failed.issue} の変更"}],
+        "origin": failed.issue,
+        "later": False,
+        "gap": turn.gaps[number]["gap"] if number in turn.gaps else UNKNOWN,
+        BY_SCRIPT: True,
+    }
+    return {**proposal, "key": proposal_key(proposal), "size": {**proposal["size"], "usd": _usd(proposal, materials)}}
+
+
+def _kept_measure(failed: ledgers.Proposal, materials: Materials) -> dict[str, Any]:
+    """消す提案の根拠（効き目を測った結果）と、期待する変化（今より悪くならない）。"""
+    measure, no_worse = failed.measure, "今より悪くならない"
+    metric, goal = measure["metric"], materials_of.goal_of(measure["now"], measure["to"])
+    measured = failed.events[-1].get("value")
+    if metric is None or goal is None or measured is None:
+        ground = {"kind": "value", "source": f"Issue #{failed.issue} の確かめの結果", "text": "期待した変化が出なかった"}
+        return {"grounds": [ground], "expected_change": {"now": measure["now"], "to": no_worse}}
+    now = materials_of.plain_number(materials.metrics[metric] if metric in materials.metrics else measured)
+    word = materials_of.AT_MOST if goal.at_most else materials_of.AT_LEAST
+    ground = {"kind": "value", "source": metric, "text": materials_of.plain_number(measured)}
+    return {"grounds": [ground], "expected_change": {"now": now, "to": f"{now} {word}（{no_worse}）"}}
+
+
+def _without_covered(passed: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """確かめに残った提案から、同じ元の Issue への AI の提案があるときの、スクリプトが組んだ消す提案を除いたもの。"""
+    covered = {p["origin"] for p in passed if not p[BY_SCRIPT]}
+    return [p for p in passed if not p[BY_SCRIPT] or p["origin"] not in covered]
 
 
 def _usd(proposal: Mapping[str, Any], materials: Materials) -> Optional[float]:
@@ -433,8 +496,9 @@ def _drop_all(candidates: Sequence[Mapping[str, Any]], reason: str, turn: Turn) 
 
 
 def _overlap_reason(candidate: Mapping[str, Any], verdict: Optional[Mapping[str, Any]], opened: set[str]) -> Optional[str]:
-    """確かめの判定で落とす理由。残すなら None。閉じている元の Issue（`origin`）との重なりだけは、落とす理由にしない。"""
-    if verdict is None or not verdict["holds"]:
+    """確かめの判定で落とす理由。残すなら None。閉じている元の Issue（`origin`）との重なりだけは、落とす理由にしない。スクリプトが組んだ
+    消す提案は、測った結果が根拠なので、重なりだけを見る。"""
+    if verdict is None or not (verdict["holds"] or candidate[BY_SCRIPT]):
         return UNPROVEN
     own = f"{ISSUE}{candidate['origin']}"
     same = [s for s in verdict["same"] if s != own or own in opened]
@@ -445,7 +509,7 @@ def _overlap_reason(candidate: Mapping[str, Any], verdict: Optional[Mapping[str,
 
 def _pick_best(passed: Sequence[dict[str, Any]], turn: Turn) -> list[dict[str, Any]]:
     """効き目の無かったものを直すか消す提案を先に、次に差の大きい順に、上限の件数まで選ぶ。"""
-    ranked = sorted(passed, key=lambda p: (p["origin"] is None, GAPS.index(p["gap"])))
+    ranked = sorted(passed, key=lambda p: (p["origin"] is None, (*GAPS, UNKNOWN).index(p["gap"])))
     _drop_all(ranked[turn.budget.count :], OVER_COUNT, turn)
     return ranked[: turn.budget.count]
 
@@ -511,14 +575,24 @@ class RealOutside(discover_run.RealOutside):
         project = self._project() or {}  # noqa: NDF501 ファイル: 読めない設定は、材料の設定が無いとして扱う
         usage, skipped = self._usage(project, seconds)
         unused = self._unused(project)
-        metrics = self._metrics(None if unused is None else unused.value)
+        metrics = self._metrics(self._items(), None if unused is None else unused.value)
         targets, unset = materials_of.outside_targets(project)
         missing = (*materials_of.missing_metrics(metrics), *skipped, *unset)
         return Materials(metrics, usage, tuple(self.places()), () if unused is None else unused.evidence, missing, tuple(targets))
 
-    def _metrics(self, unused: Optional[float]) -> dict[str, float]:
+    def measured_now(self) -> tuple[dict[str, float], int]:
+        """効き目を測るための、提案の時と同じ集め方の直近の数値と、その間にマージした Issue の数（#7962）。"""
+        unused = self._unused(self._project() or {})  # noqa: NDF501 ファイル: 読めない設定は、材料の設定が無いとして扱う
+        items = self._items()
+        metrics = self._metrics(items, None if unused is None else unused.value)
+        return metrics, materials_of.merged_count(items, datetime.now(timezone.utc), measured_days())
+
+    def _items(self) -> list[dict[str, Any]]:
+        """`ndf run` の記録の行に、取り消した PR を添えたもの。"""
+        return reverts.marked(outcome.recorded_rows(discover_run.discover_folder(self.main)), self.main)[0]
+
+    def _metrics(self, items: Sequence[Mapping[str, Any]], unused: Optional[float]) -> dict[str, float]:
         folder = discover_run.discover_folder(self.main)
-        items, _ = reverts.marked(outcome.recorded_rows(folder), self.main)
         approved = [a["at"] for record in report.issue_records(folder) for a in record["approvals"]]
         return materials_of.recent_metrics(items, approved, self._answered(), unused, datetime.now(timezone.utc), measured_days())
 

@@ -63,6 +63,8 @@ MAIN_DIR_BEHIND = "main_dir_behind"
 MAIN_DIR = "main_dir"
 # ワーカーかレフェリーが範囲外の Issue を見つけた。急がないので待ちを終えず、次に戻るときの報告と `--status` に載せる（#7568）
 OUT_OF_SCOPE = out_of_scope.KEY
+# Vision への提案から作ったものの効き目が決まった。急がないので待ちを終えず、次に戻るときの報告に載せる（#7962）
+EFFECT_MEASURED = "effect_measured"
 # 切れていた接続が戻った。止まった Issue と続けた Issue をまとめて 1 回だけ知らせる（`connections`。#7642）
 CONNECTION_BACK = "connection_back"
 # レフェリーの判断が見つけた事象の `name`（ワーカーの分は、流していた Issue の番号）
@@ -146,6 +148,12 @@ def note_ended(state: dict[str, Any], main: str, before: Sequence[int], pulls: C
 def note_notice(state: dict[str, Any], main: str, kind: str, name: str, text: str) -> None:
     """人への知らせ（質問・承認待ち・人の作業待ち・同じ失敗・中断の完了）を足す。"""
     add_event(state, _OF_NOTICE[kind], main, name, text)
+
+
+def note_effects(state: dict[str, Any], main: str, effects: Sequence[Mapping[str, Any]]) -> None:
+    """この周に決まった、Vision への提案の効き目（行のある Issue `issue` と 1 行の知らせ `effect`）を足す。"""
+    for found in effects:
+        add_event(state, EFFECT_MEASURED, main, f"#{found['issue']}", found["effect"])
 
 
 def note_judged(state: dict[str, Any], main: str, judged: Mapping[str, Any]) -> None:

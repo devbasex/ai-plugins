@@ -3,5 +3,5 @@
   "name": "remote-origin",
   "kind": "not-a-violation",
   "reason": "提案の項目の名前 origin（期待した変化が出なかった元の Issue の番号）。リモート名でない",
-  "count": 1
+  "count": 2
 }

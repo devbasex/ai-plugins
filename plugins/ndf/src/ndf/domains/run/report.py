@@ -346,6 +346,11 @@ WEEKLY_KEYS = tuple(WEEKLY_NAMES)
 COMPARABLE = 3
 
 
+def is_few(*merged: int) -> bool:
+    """マージまで通った Issue の数のどれかが、中央値と割合を比べるには少ないか。"""
+    return min(merged) < COMPARABLE
+
+
 def per_week(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
     """週ごとの Issue の数・費用の合計と中央値・手戻り率・取り消し（`medians`）に、記録のある前の週との差（`change`）と改善したか（`improved`）を添える。
     週の分からない Issue（終わった工程が無い）は数えない。どちらかの週に値が無いか、マージまで通った Issue が `COMPARABLE` 件より少なければ差は None。"""
@@ -359,7 +364,7 @@ def per_week(items: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         if out:
             prev = out[-1]
             got["compared_with"] = prev["week"]
-            few = min(got["merged"], prev["merged"]) < COMPARABLE
+            few = is_few(got["merged"], prev["merged"])
             got["change"] = {k: None if few or got[k] is None or prev[k] is None else round(got[k] - prev[k], 4) for k in WEEKLY_KEYS}
             got["improved"] = improved(got["change"])
         out.append(got)

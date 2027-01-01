@@ -9,9 +9,9 @@ from typing import Any, Optional
 
 from ndf.core import places
 from ndf.domains.ask import files, window
-from ndf.domains.queue import discover_run, proposal_asks, proposal_ledger, proposal_run
+from ndf.domains.queue import discover_run, proposal_asks, proposal_effects, proposal_ledger, proposal_run, verify_results
 from ndf.domains.queue.sub_patrols import PROPOSALS
-from ndf.domains.run import step_settings
+from ndf.domains.run import release_checks, remeasure, step_settings
 
 
 class ProposalOps:
@@ -71,3 +71,11 @@ class ProposalOps:
         for found in filter(marked, issues.labeled_rows(proposal_asks.LABEL)):
             return int(found["number"])
         return int(issues.file(row["title"], row["body"], after, marked, [proposal_asks.LABEL]).rsplit("/", 1)[1])
+
+    def measure_effect(self: Any, main: str, row: Mapping[str, Any]) -> dict[str, Any]:
+        """`ndf-records` の行 `row`（`issue`・`text`）を、AI を呼ばずに提案の時と同じ集め方で測り、Issue と提案の台帳へ書く（#7962）。"""
+        origin = release_checks.split_origin(row["text"])[1] or row["issue"]
+        proposal = next((p for p in self.proposal_ledger(main).proposals if p.issue == origin), None)
+        answer = proposal_effects.measured_answer(proposal, *proposal_run.RealOutside(Path(main)).measured_now())
+        context = {**self._verify_context(main), "environment": remeasure.RECORDS, "by": proposal_effects.BY}
+        return verify_results.apply_result(self._issues(main), row, answer, context)

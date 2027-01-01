@@ -1,12 +1,14 @@
 """`ndf verify` の確かめの結果を元の Issue へ書く（#6386。設計は docs/ndf/detail/queue-verify.md の「確かめの結果」「検証困難」）。
 
-AI は行ごとの結果（決まった形の JSON）を返すだけで、本文を書くのはここである。結果は 4 つ:
+AI は行ごとの結果（決まった形の JSON）を返すだけで、本文を書くのはここである。結果は次のとおり:
 
 | 結果 | 元の Issue にすること |
 | --- | --- |
 | 通った | `check:` の行の先頭を `- [x]` にし、`## 確かめの結果` に日時・NDF のバージョン・環境・確かめの Issue・見たものを書く。条件が全部済めば閉じる |
 | 通らなかった | 不具合の Issue を起票し、`## 確かめの結果` にその URL を書く。行にはチェックを付けない |
 | 通らなかった（改善の測り直し） | 数値が良くならなかった。変更を戻すか次の候補の材料にするかを決める Issue を起票し、行を外す。残りの条件が全部済めば閉じる（#6713） |
+| 通らなかった（Vision への提案の効き目） | 期待した変化が出なかった。起票せずに行を外し、提案の台帳に書く。次の提案の回が、直すか消す提案にする（#7962） |
+| 測れなかった（同じ） | 2 回続けて確かめられなかったか、検証困難だった。行を外し、提案の台帳に書く。効き目が無かったとは扱わない |
 | 確かめられなかった | `## 確かめの結果` に理由を書いて行を残す |
 | 検証困難 | 行をチェックを付けずに外し、`## 確かめの結果` に理由を書く。残りの条件が全部済めば閉じる。起きたことを検知する `count:` の行があれば、別の Issue に切り出す（ラベル `ndf: watch`） |
 
@@ -32,12 +34,22 @@ from typing import Any, Optional, Protocol
 from ndf import identity
 from ndf.core import issue_sections
 from ndf.domains.queue import verifications, verify_plan
-from ndf.domains.run import design_only, operation, remeasure, start_conditions
+from ndf.domains.queue.proposal_ledger import State
+from ndf.domains.run import design_only, operation, release_checks, remeasure, start_conditions
 
 RESULTS = start_conditions.RESULTS_HEADING
 # 行ごとの結果
 PASSED, FAILED, UNVERIFIED, DIFFICULT = "passed", "failed", "unverified", "difficult"
 RESULT_WORDS = {PASSED: "通った", FAILED: "通らなかった", UNVERIFIED: "確かめられなかった", DIFFICULT: "検証困難"}
+# 提案の効き目を測れなかった（AI は返さず、スクリプトだけが決める）と、提案の効き目の結果 → 提案の台帳の状態・人が読む語（#7962）
+UNMEASURED = "unmeasured"
+_EFFECTS = {
+    PASSED: (State.EFFECTIVE, "期待した変化が出た"),
+    FAILED: (State.INEFFECTIVE, "期待した変化が出なかった"),
+    UNMEASURED: (State.UNMEASURED, "測れなかった"),
+}
+# 書いた結果が持つ、効き目が決まったことの 1 行の知らせの項目
+EFFECT = "effect"
 # AI が確かめられない行の仕分けの語（`verify_plan` の仕分けの名前 → 結果の行の語）
 SORT_WORDS = {
     verify_plan.WORK: "作業として切り出した",
@@ -129,10 +141,13 @@ def apply_result(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, An
     """確かめの Issue に入れた行 `row`（`issue`・`text`）へ、確かめた結果 `answer`（`judged` の後）を書く。
 
     `context` は `at`（日時）・`version`（NDF のバージョン）・`environment`・`verify_issue`（確かめの Issue の番号。仕分けで書くときは None）・`since`（起票の重複を
-    探す起点の時刻）。利用の記録で確かめた（`verify_usage`。#6675）ときは、どの記録で確かめたか `by`（E 番号）と、チェックを付けてよい行の種類 `kinds`
+    探す起点の時刻）・`note_effect`（提案の効き目を提案の台帳へ書く `proposal_ledger.note_effect`。リポジトリは渡してある）。利用の記録で確かめた（`verify_usage`。#6675）ときは、どの記録で確かめたか `by`（E 番号）と、チェックを付けてよい行の種類 `kinds`
     を足す。書いた結果（`result`・`checked`・`closed`・`filed`）を返す。"""
-    number, result = int(row["issue"]), answer["result"]
+    number = int(row["issue"])
     body = issues.body(number)
+    if remeasure.is_effect(row["text"]):
+        answer = _settle_effect(row, answer, context, _unverified_before(issues, body, row["text"], context))
+    result = answer["result"]
     where = _checked_by(issues, context)
     stamp = f"{context['at']}・NDF {context['version']}・環境 {context['environment']}・{where}"
     filed: Optional[str] = None
@@ -144,20 +159,60 @@ def apply_result(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, An
             section = start_conditions.conditions_text(changed)
             issues.put_in_body(number, start_conditions.HEADING, f"{start_conditions.HEADING}\n\n{section}\n")
             checked = True
-    elif result == FAILED and remeasure.is_remeasure(row["text"]):
-        filed = _file_ineffective(issues, row, answer, stamp, context["since"])
-        _drop_row(issues, number, body, row["text"])  # 測った結果は出たので、同じ行を測り直し続けない（#6713）
-    elif result == FAILED:
-        # 行は残って確かめ直すので、直して閉じた不具合を使い回すと、また通らなかったことが閉じた Issue に埋もれる（#6643）
-        title, text = f"確かめで通らなかった: {row['text']}", _failure_text(issues, row, answer, stamp)
-        filed = issues.file(title, text, context["since"], verify_plan.open_issue)
+    elif result in (FAILED, UNMEASURED):
+        filed = _settle_unmet(issues, row, answer, body, stamp, context["since"])
     elif result == DIFFICULT:
         _drop_row(issues, number, body, row["text"])
         filed = _cut_watch(issues, row, answer, context["since"])
     extra = "".join(f" {v}" for v in (answer["evidence"] if result == PASSED else answer["reason"], filed and f"→ {filed}") if v)
-    add_result_line(issues, number, f"- {RESULT_WORDS[result]}: {row['text']}（{stamp}）{extra}")
+    add_result_line(issues, number, f"- {result_word(result)}: {row['text']}（{stamp}）{extra}")
     closed = _close_if_done(issues, number, row["text"])
-    return {"result": result, "checked": checked, "closed": closed, "filed": filed}
+    effect = {EFFECT: answer[EFFECT]} if EFFECT in answer else {}
+    return {"result": result, "checked": checked, "closed": closed, "filed": filed, **effect}
+
+
+def _settle_unmet(issues: Issues, row: Mapping[str, Any], answer: Mapping[str, Any], body: str, stamp: str, since: str) -> Optional[str]:
+    """通らなかったか測れなかった行の後始末をし、起票した Issue の URL（無ければ None）を返す。測った結果が出た行は、測り直し続けないように外す。"""
+    number, text = int(row["issue"]), row["text"]
+    if answer["result"] == UNMEASURED or EFFECT in answer:  # 直すか消す提案は、次の提案の回が出す（#7962）
+        _drop_row(issues, number, body, text)
+        return None
+    if remeasure.is_remeasure(text):
+        filed = _file_ineffective(issues, row, answer, stamp, since)
+        _drop_row(issues, number, body, text)
+        return filed
+    # 行は残って確かめ直すので、直して閉じた不具合を使い回すと、また通らなかったことが閉じた Issue に埋もれる（#6643）
+    return issues.file(f"確かめで通らなかった: {text}", _failure_text(issues, row, answer, stamp), since, verify_plan.open_issue)
+
+
+def result_word(result: str) -> str:
+    """結果 `result` の、人が読む語。"""
+    return _EFFECTS[UNMEASURED][1] if result == UNMEASURED else RESULT_WORDS[result]
+
+
+def _unverified_before(issues: Issues, body: str, text: str, context: Mapping[str, Any]) -> bool:
+    """行 `text` を、今の確かめの Issue とは別の回でも確かめられなかったか（本文の `## 確かめの結果` から読む）。"""
+    section = start_conditions.section_text(body, RESULTS)
+    head, here = f"- {RESULT_WORDS[UNVERIFIED]}: {text}（", f"・{_checked_by(issues, context)}）"
+    return any(line.startswith(head) and here not in line for line in ([] if section is None else section.splitlines()))
+
+
+def _settle_effect(row: Mapping[str, Any], answer: Mapping[str, Any], context: Mapping[str, Any], again: bool) -> dict[str, Any]:
+    """Vision への提案の効き目の行 `row` の結果 `answer` を、期待した変化が出た・出なかった・測れなかったのどれかに決め、提案の台帳へ書き、
+    1 行の知らせ（`EFFECT`）を添える（#7962）。初めて確かめられなかった行（`again` が偽）は決めず、後で確かめ直す。"""
+    if answer["result"] == UNVERIFIED and not again:
+        return dict(answer)
+    settled = dict(answer)
+    if answer["result"] in (UNVERIFIED, DIFFICULT):
+        why = "2 回続けて確かめられなかった" if answer["result"] == UNVERIFIED else RESULT_WORDS[DIFFICULT]
+        settled |= {"result": UNMEASURED, "reason": f"{why}: {answer['reason']}"}
+    state, word = _EFFECTS[settled["result"]]
+    origin = release_checks.split_origin(row["text"])[1] or int(row["issue"])
+    # 提案の台帳はだれでも読めることがあるので、AI が見たものは書かず、どこで確かめたかだけを残す
+    reason = settled["measured_text"] if "measured_text" in settled else f"環境 {context['environment']} での確かめ"
+    context["note_effect"](origin, state, reason, settled.get("value"))
+    said = f"。{settled['measured_text']}" if "measured_text" in settled else ""
+    return {**settled, EFFECT: f"Vision への提案から作った #{origin} の効き目: {word}{said}"}
 
 
 def _checked_by(issues: Issues, context: Mapping[str, Any]) -> str:
@@ -320,17 +375,18 @@ def apply_sort(issues: Issues, row: Mapping[str, Any], sorted_: Mapping[str, Any
     | --- | --- |
     | 人にしかできない | 行を `human:` に書き換える |
     | 検証困難 | `apply_result` の検証困難と同じ（行を外し、検知の行があれば切り出す） |
+    | 人にしかできない・重複（Vision への提案の効き目の行） | 測れなかったとして行を外し、提案の台帳に書く（#7962） |
     | 手段が足りない | 環境ごとに 1 件の Issue にまとめて行を足し、行は残す |
     | 作業 | 作業の Issue を起票して行を外す。設計の承認が済んだ Issue（`design_only`）なら、起票せずにその Issue の手順へ移し、運用の Issue にする（#7400） |
     | 重複 | 行を外す |
 
-    `context` は `at`・`version`・`since`。書いた結果（`sort`・`closed`・`filed`）を返す。"""
+    `context` は `at`・`version`・`since`・`note_effect`。書いた結果（`sort`・`closed`・`filed`）を返す。"""
     sort, number, text = sorted_["sort"], int(row["issue"]), str(row["text"])
-    if sort == verify_plan.DIFFICULT:
+    if sort == verify_plan.DIFFICULT or (sort in (verify_plan.PEOPLE, verify_plan.DUPLICATE) and remeasure.is_effect(text)):
         watch = {"watch": sorted_["watch"], "watch_failed": sorted_["watch_failed"]}
         answer = {**unverified_answer(text, str(sorted_["reason"])), "result": DIFFICULT, **watch}
         got = apply_result(issues, row, answer, {**context, "environment": row["environment"], "verify_issue": None})
-        return {"sort": sort, "closed": got["closed"], "filed": got["filed"]}
+        return {"sort": sort, **{k: v for k, v in got.items() if k in ("closed", "filed", EFFECT)}}
     filed: Optional[str] = None
     body = issues.body(number)
     if sort == verify_plan.PEOPLE:

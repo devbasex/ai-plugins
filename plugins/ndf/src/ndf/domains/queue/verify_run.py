@@ -47,7 +47,7 @@ from ndf.adapters import github
 from ndf.adapters.git import Git
 from ndf.contracts import limits, result
 from ndf.core import durable, durable_calls, issue_body, places, settings, tracker
-from ndf.domains.queue import verify_plan, verify_results, verify_steps
+from ndf.domains.queue import proposal_ledger, verify_plan, verify_results, verify_steps
 from ndf.domains.queue.owner_world import not_owned_reason
 from ndf.domains.run import children, record, scratch, start_conditions, step_settings, trackers, upgrade
 from ndf.domains.run.ai import Failed, Launch, TimedOut, call_ai
@@ -116,6 +116,8 @@ class Outside(Protocol):
 
     def exists(self, path: str) -> bool: ...
 
+    def note_effect(self, issue: int, state: proposal_ledger.State, reason: str, value: Optional[float]) -> None: ...
+
 
 def ai_seconds() -> float:
     """AI の 1 回の呼び出しの上限の秒（`ndf supervisor` の仕分けも同じ秒）。"""
@@ -173,7 +175,7 @@ def run_verify(folder: Path, number: int, outside: Outside) -> dict[str, Any]:
 def _verify_result(number: int, name: str, got: Mapping[str, Any]) -> dict[str, Any]:
     """回の結果 JSON。`name` は人が読む文に書く確かめの Issue の番号。"""
     counts = Counter(str(row["result"]) for row in got["results"])
-    shown = "・".join(f"{verify_results.RESULT_WORDS[k]} {v} 行" for k, v in sorted(counts.items())) or "書いた結果なし"
+    shown = "・".join(f"{verify_results.result_word(k)} {v} 行" for k, v in sorted(counts.items())) or "書いた結果なし"
     said = (
         f"確かめの Issue {name}: {shown}"
         if got["state"] == verify_steps.FINISHED
@@ -380,6 +382,7 @@ def verify_write(
         "environment": environment,
         "verify_issue": number,
         "since": (at - timedelta(days=7)).isoformat(timespec="seconds"),
+        "note_effect": outside.note_effect,
     }
     got = verify_results.write_answers(outside.issues, rows, answers, context, outside.exists)
     return [{"issue": r["issue"], "text": r["text"], **g} for r, g in zip(rows, got)]
@@ -391,7 +394,7 @@ def verify_close(number: int, written: Sequence[Mapping[str, Any]]) -> None:
     issues = _ctx["outside"].issues
     if issues.is_closed(number):
         return
-    texts = [f"{verify_results.RESULT_WORDS[r['result']]}: {issues.ref(r['issue'])} {r['text']}" for r in written] or ["確かめる行が無い"]
+    texts = [f"{verify_results.result_word(r['result'])}: {issues.ref(r['issue'])} {r['text']}" for r in written] or ["確かめる行が無い"]
     shown = "\n".join(issue_body.progress_line(issue_body.VERIFY_RESULT, text) for text in texts)
     issues.put_in_body(number, "## 進行", f"## 進行\n\n{shown}\n")
     issues.close(number, "確かめる行が全部終わった（ndf verify）")
@@ -499,6 +502,9 @@ class RealOutside:
     def exists(self, path: str) -> bool:
         return Path(path).is_file()
 
+    def note_effect(self, issue: int, state: proposal_ledger.State, reason: str, value: Optional[float]) -> None:
+        proposal_ledger.note_effect(self.main, issue, state, reason, value)
+
 
 def run_owned(main_dir: Path, number: int, outside: RealOutside) -> dict[str, Any]:
     """確かめの Issue `number` を、専用の一時領域を渡して 1 回流し、結果 JSON を返す（#7359）。
@@ -551,7 +557,7 @@ def _match_usage(main_dir: Path) -> int:
     world = importlib.import_module("ndf.domains.queue.world").World(1)
     written = importlib.import_module("ndf.domains.queue.verify_cycle").usage_once(world, str(main_dir))
     counts = Counter(str(row["result"]) for row in written)
-    shown = "・".join(f"{verify_results.RESULT_WORDS[k]} {v} 行" for k, v in sorted(counts.items())) or "利用の記録で済んだ行なし"
+    shown = "・".join(f"{verify_results.result_word(k)} {v} 行" for k, v in sorted(counts.items())) or "利用の記録で済んだ行なし"
     return result.emit(result.result(TOOL, result.OK, f"利用の記録: {shown}", metrics={KEY: {"usage": written}}))
 
 
