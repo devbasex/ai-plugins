@@ -248,7 +248,7 @@ def new_entry() -> dict[str, Any]:
     `verify` は確かめのサイクルの値（`verify_cycle.new_verify`。無ければ None で、初めて読むときに作る。#6386）。
     `ci_time` は CI の時間の見張りの値（最後に読んだ実行と、ジョブごとに起票した Issue。無ければ None。`ci_time`。#6484）。
     `doc_split` は衝突しやすい文書を最後に見た時刻・結果の文と、載せた文書ごとの切り替えの Issue（無ければ None。`doc_split`。#6837）。
-    `settings_upgrades` は新しいバージョンに合わせていない設定について同じもの（項目ごとの対応の Issue。`upgrade_issue`。#6855）。
+    `setting_patrol` は設定の見回りの、最後に調べた時刻・調べごとの数の並び・出した質問と Issue（無ければ None。`setting_patrol`。#7953）。
     `health` は健全さの見張りの、流している測りと、見るものごとの測った値の並びと起票した Issue（無ければ None。`watch_health`。#7198）。`doc_patrol_run` は流している文書の巡回、`doc_patrol` は最後の結果（#7224）。`sub_patrols` は `--status` に出す、メインリポジトリの設定で決まる巡回の種類・頻度・次の時期（その設定で決めなければ None。`patrol_times`。#7272）。`dependencies` は依存の種類ごとの更新の担当と理由（見ていなければ None。`dependency_patrol`。#7705）。
     `escalated` はレフェリーがオーガナイザーへ上げたもの、`referee_tries` は止まりのキー（`referee.stop_key`）ごとにレフェリーが捌いた回数（#6488）。
     `stocktake_pending` は棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（#6505）。
@@ -271,7 +271,7 @@ def new_entry() -> dict[str, Any]:
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [], LOST_RUNS: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], OWNED: [], TAKEABLE: [], OWNERS_UNREAD: False, NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
-        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "settings_upgrades": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, dependency_kinds.KEY: None,
+        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "setting_patrol": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, dependency_kinds.KEY: None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], COMPARISONS: {}, ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, GONE_KEYS: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [], ADMISSION: [],
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [], SPLIT_PLACES: [],

@@ -1,6 +1,6 @@
 """設定の調べ（`survey`）へ、設定・決定の記録・リポジトリの事実を読んで渡し、見つけたことをキーごとに返す（#7911）。
 
-`ndf settings decisions` が使う。読むだけで、質問も Issue も出さず、AI も呼ばない。見つけたことの判定は `survey`、事実の集め方は
+`ndf settings decisions` と、設定の見回り（`ndf.domains.queue.setting_patrol_round`）が使う。読むだけで、質問も Issue も出さず、AI も呼ばない。見つけたことの判定は `survey`、事実の集め方は
 `ndf.domains.project.phase_facts` が持つ。
 """
 
@@ -32,7 +32,7 @@ def found_by_key(
 
     旧いキー・外したキー・知らないキーは、書いてある名前で返す。`deadline`・`read`・`repo` は `phase_facts.collect_facts` と同じで、
     GitHub を読むのはリポジトリの設定のときだけである。"""
-    given = _given_of(survey, **(_repo_materials(survey, deadline, read, repo) if of_repo else _own_materials(survey)))
+    given = _given_of(survey, **(_repo_materials(survey, deadline, read, None, repo) if of_repo else _own_materials(survey)))
     known = settings.definitions()
     found: defaultdict[str, list[Finding]] = defaultdict(list)
     for one in survey_settings(given):
@@ -40,6 +40,18 @@ def found_by_key(
             if key not in known or (core.record_home(known[key]) == settings.REPO) == of_repo:
                 found[key].append(one)
     return dict(found)
+
+
+def read_repo_facts(
+    survey: Survey, deadline: float, read: Optional[phase_facts.Read] = None, repo: Optional[str] = None
+) -> phase_facts.Facts:
+    """設定の調べと質問が使う、リポジトリの事実。引数は `found_by_key` と同じ。"""
+    return _facts_at(survey, deadline, _github_of(survey, deadline, read), repo)
+
+
+def all_findings(survey: Survey, facts: phase_facts.Facts, deadline: float, read: Optional[phase_facts.Read] = None) -> list[Finding]:
+    """リポジトリと PC と個人の設定をまとめて見た、見つけたことの全部。キーの無いもの（残っている対応の項目）も入れる。"""
+    return survey_settings(_given_of(survey, **_repo_materials(survey, deadline, read, facts), **_own_materials(survey)))
 
 
 def _given_of(survey: Survey, **materials: Any) -> Given:
@@ -65,14 +77,21 @@ def _keys_of_questions() -> dict[str, list[str]]:
 # --- リポジトリの設定の材料 ---
 
 
-def _repo_materials(survey: Survey, deadline: float, read: Optional[phase_facts.Read], repo: Optional[str]) -> dict[str, Any]:
+def _github_of(survey: Survey, deadline: float, read: Optional[phase_facts.Read]) -> phase_facts.Read:
+    return read if read is not None else Gh(survey.main, "", deadline).get
+
+
+def _repo_materials(
+    survey: Survey, deadline: float, read: Optional[phase_facts.Read], facts: Optional[phase_facts.Facts], repo: Optional[str] = None
+) -> dict[str, Any]:
+    """`facts` は、もう読んである事実（無ければ読む）。"""
     place = upgrades.folder_repo(survey.top)
     names = {found.file for found in settings.definitions().values()}
     names |= {Path(settings_renames.relpath(row.file)).name for row in settings_renames.load()}
-    github = read if read is not None else Gh(survey.main, "", deadline).get
+    github = _github_of(survey, deadline, read)
     return {
         "files": {name: data for name in sorted(names) if (data := place.read(name)) is not None},
-        "facts": _facts_at(survey, deadline, github, repo),
+        "facts": facts if facts is not None else _facts_at(survey, deadline, github, repo),
         "open_items": upgrades.open_items(place),
         "tracked": files_in(survey.top, deadline),
         "repo_exists": partial(_repo_exists, github),

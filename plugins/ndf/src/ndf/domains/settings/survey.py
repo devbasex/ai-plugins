@@ -29,6 +29,8 @@ UNRECORDED = "unrecorded_value"  # 今の値が、記録の値と違う
 REVIEW = "changed_premise"  # 決めたときの前提か定義が変わった
 UNFINISHED = "unfinished"  # 途中で終わった設定
 UNDECIDED = core.UNDECIDED  # 決定の記録が無い（新しいキーと決め忘れ）
+# 残っている対応の項目（`UNFINISHED`）の、根拠の名前。値は項目の ID
+OPEN_ITEM = "残っている対応の項目"
 KINDS = (MISMATCH, OLD_KEY, GONE_KEY, UNKNOWN_KEY, INVALID, UNRECORDED, REVIEW, UNFINISHED, UNDECIDED)
 # 前提に残す値: 跡が無い・ある
 NONE, SOME = "none", "some"
@@ -333,7 +335,7 @@ def _half_done(given: Given, judged: Iterable[core.Judged]) -> Iterator[Finding]
             UNFINISHED,
             tuple(item.keys),
             f"対応の項目 {item.id} が残っている: {item.gain}",
-            (Evidence("残っている対応の項目", item.id, "対応の記録"),),
+            (Evidence(OPEN_ITEM, item.id, "対応の記録"),),
         )
     left = [one.key for one in judged if one.state == core.UNDECIDED and one.row is None]
     partly = {name: keys for name, keys in given.questions.items() if not given.rows.keys().isdisjoint(keys)}

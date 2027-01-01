@@ -31,11 +31,6 @@ def commit_repo(git: Git, head: str) -> upgrades.Repo:
     )
 
 
-def left_at(main: Path, head: str) -> list[upgrades.Item]:
-    """コミット `head` の設定で残る項目。"""
-    return upgrades.open_items(commit_repo(Git(main), head))
-
-
 def is_declined(main: Path, head: str, item: str) -> bool:
     """コミット `head` の記録で、項目 `item` を行わないと決めてあるか。"""
     rows = upgrades.decided_rows(commit_repo(Git(main), head))

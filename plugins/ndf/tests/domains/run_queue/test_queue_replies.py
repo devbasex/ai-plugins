@@ -12,10 +12,11 @@ from typing import Any, Optional
 import pytest
 from ndf.contracts import limits
 from ndf.core import places
-from ndf.domains.ask import files, intake, play, store
+from ndf.domains.ask import files, intake, play, setting_choice, store
 from ndf.domains.hooks import organizer
 from ndf.domains.queue import answers, decisions, events, observe, plan, replies, shape, verifications, wait
 from ndf.domains.queue import cli as queue_cli
+from ndf.domains.queue.setting_patrol_drafts import REPAIR_SOURCE
 from ndf.domains.relay import queue_window
 from ndf.domains.run import on_github
 
@@ -106,6 +107,14 @@ def test_承認にも変更要求にも作らないにも_待ちが戻り_回答
     got = wait.wait_result("supervisor", seen)
     assert queue_cli.result.emit(got) == 0  # 結果のスキーマに通る
     assert files.REPORT in got["summary"]
+
+
+@pytest.mark.parametrize("source", [setting_choice.SOURCE, REPAIR_SOURCE])
+def test_設定の質問への回答は_次の設定の調べが受けると知らせる(main: Path, source: str) -> None:  # noqa: F811
+    state = _state(main)
+    _reply(main, _put(main, source=source), decisions.APPROVE)
+    (event,) = _tell(state, main)
+    assert event["reply"]["role"] == replies.WORKER and "設定の調べ" in event["reason"]
 
 
 def test_流し直しでも計画の再開でも同じ回答は_1_回だけ知らせる(main: Path) -> None:  # noqa: F811

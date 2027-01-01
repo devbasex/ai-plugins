@@ -21,7 +21,7 @@ from ndf import contracts
 from ndf.adapters import git_untracked
 from ndf.adapters.git import Git
 from ndf.contracts import facts, limits
-from ndf.core import branch_strategy, json_pointer, upgrades
+from ndf.core import branch_strategy, json_pointer
 from ndf.domains.queue import debt_run, upgrade_look
 from ndf.domains.queue.scope import is_issue
 from ndf.domains.records import doc_parts, glossary
@@ -178,16 +178,12 @@ def look_docs(main: Path, base: str, head: str, records: Mapping[int, Mapping[st
 
 
 class DocSplitOps:
-    """衝突しやすい文書の切り替えと、新しいバージョンへの対応（`upgrade_issue`）の外の口。"""
+    """衝突しやすい文書の切り替えの外の口と、題で Issue を探す口。"""
 
     def split_look(self: Any, main: str) -> SplitLook:
         """ベースブランチを取得し直して、断片へ切り替える文書を選ぶ（`look_docs`）。"""
         base = debt_run.patrol_base(Path(main))
         return look_docs(Path(main), base.branch, base.head, record.read_all(self._run_folder(main)))
-
-    def upgrades_left(self: Any, main: str) -> list[upgrades.Item]:
-        """ベースブランチを取得し直して、NDF の新しいバージョンへの対応で残る項目を選ぶ（#6855）。"""
-        return upgrade_look.left_at(Path(main), debt_run.patrol_base(Path(main)).head)
 
     def titled_all(self: Any, main: str, head: str) -> dict[int, str]:
         """題が `head` で始まる開いている Issue の番号 → 題（ほかのマシンが作ったものも含む）。本人のほかの人が作成した Issue は数えない。"""

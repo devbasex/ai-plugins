@@ -285,9 +285,9 @@
         "project.branch_strategy": {
           "stricter": "written",
           "options": {
-            "direct": {"use": "draft", "note": "マージがそのまま本番になる差分"},
-            "release": {"use": "draft", "note": "タグかリリースのブランチで出す差分"},
-            "staging": {"use": "draft", "note": "検証のブランチを通してから出す差分"}
+            "direct": {"use": "draft", "note": "マージがそのまま本番になる差分", "kinds": ["web-trunk", "docs"]},
+            "release": {"use": "draft", "note": "タグかリリースのブランチで出す差分", "kinds": ["plugin", "mobile"]},
+            "staging": {"use": "draft", "note": "検証のブランチを通してから出す差分", "kinds": ["web-develop"]}
           }
         }
       },

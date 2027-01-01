@@ -2,7 +2,7 @@
 
 `ndf ask open --file` へそのまま渡せる形で返す。今の値・事実・案は呼び手が渡し、回答ごとの値は `ndf.domains.settings.answers` が決める。
 関わるキーは質問 1 件にまとめ、選択肢ごとに、消える守りと緩む守りを先頭に並べる。段階（`phase`）は `phase_question` が組む。
-下書きの中身は `ndf.domains.queue.setting_patrol_asks` が AI に書かせ、まだどのコマンドにもつながない。
+下書きの中身は `ndf.domains.queue.setting_patrol_asks` が AI に書かせ、設定の見回り（`setting_patrol_round`）が出す。
 """
 
 from __future__ import annotations
@@ -35,6 +35,7 @@ _WHY = {
     answers.INCOMPARABLE: "今の値と、どちらが厳しいかを比べられない",
     answers.INVALID: "値が設定の形に合わない",
     answers.FREE_TEXT: "選択肢でない文で回答した",
+    answers.UNRECORDED: "載せた Issue が、決定を記録せずに閉じた",
 }
 
 

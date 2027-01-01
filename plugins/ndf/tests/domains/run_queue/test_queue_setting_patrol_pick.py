@@ -221,9 +221,10 @@ def test_personal_leftovers_wait_while_repository_gaps_wait_for_personal_questio
     assert [ask.keys for ask in pick.pick_round(replace(given, asks=[], answered=[POLICY])).asks] == [("kids.kanji",)]
 
 
-def test_resting_holds_back_only_keys_decided_by_human() -> None:
-    given = undecided(["queue.assignee", "kids.kanji"], resting=["queue.assignee", "kids.kanji"])
+def test_resting_holds_back_personal_keys_even_when_ai_decides() -> None:
+    given = undecided(["queue.assignee", "kids.kanji"], resting=["queue.assignee"])
     assert [(ask.keys, ask.decider) for ask in pick.pick_round(given).asks] == [(("kids.kanji",), core.AI)]
+    assert pick.pick_round(replace(given, resting=["queue.assignee", "kids.kanji"])) == pick.Picked()
 
 
 def test_personal_questions_follow_repository_questions() -> None:

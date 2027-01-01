@@ -1,8 +1,7 @@
 """`ndf supervisor` が計画のリポジトリを決まった間隔で見て、必要なら Issue を 1 件起票する見回りの、共通の進め方。
 
-衝突しやすい文書の切り替え（`doc_split`。#6837）と、NDF の新しいバージョンへの対応（`upgrade_issue`。#6855）が使う。どちらも計画のリポジトリの
-項目に、最後に見た時刻（`at`）・見た結果の文（`said`）・載せたものごとの Issue の番号（`issues`）を残す。
-間隔の判定は `elapsed` が持つ。起票した Issue を計画へ入れる処理（`plan_filed`）は、健全さの見張り（`watch_health`。#7198）も使う。
+衝突しやすい文書の切り替え（`doc_split`。#6837）が使う。計画のリポジトリの項目に、最後に見た時刻（`at`）・見た結果の文（`said`）・載せたものごとの Issue の番号（`issues`）を残す。
+間隔の判定は `elapsed` が持つ。起票した Issue を計画へ入れる処理（`plan_filed`）は、健全さの見張り（`watch_health`。#7198）と設定の見回り（`setting_patrol`。#7953）も使う。
 """
 
 from __future__ import annotations

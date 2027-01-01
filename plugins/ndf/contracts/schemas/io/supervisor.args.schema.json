@@ -250,6 +250,9 @@
         "--dependencies": {
           "type": "boolean"
         },
+        "--setting-patrol": {
+          "type": "boolean"
+        },
         "--reflect-answers": {
           "type": "boolean"
         },

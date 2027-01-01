@@ -1,7 +1,7 @@
 """設定の質問への回答から、決まった値・決まらないキー・追加の質問・記録する決定を返し、PC と個人の設定を PC に残す（#7952。設計は issues/7718/design.md の「回答から値を決める」）。
 
 値は、質問を出したときの材料（`setting_patrol_asks.Ask`）と対応表から決めるので、人に見せた値と同じになる。AI は、人が決めるキーの値を回答の後に決めない。
-人が決めるキーの値が決まらなければ、今の値のまま残し、1 回だけ追加の質問で聞く。まだ計画の周からは呼ばない。
+人が決めるキーの値が決まらなければ、今の値のまま残す。呼び手が、1 回だけ追加の質問（`setting_patrol_asks.draft_gaps`）で聞く。
 """
 
 from __future__ import annotations
@@ -20,9 +20,9 @@ from ndf.domains.ask import files
 from ndf.domains.ask import setting_choice as chosen
 from ndf.domains.project import setting_questions as sq
 from ndf.domains.queue import setting_patrol_asks as asks
-from ndf.domains.queue.setting_patrol_asks import GapAsk, Left
+from ndf.domains.queue.setting_patrol_asks import Left
 from ndf.domains.run.spend import Spend
-from ndf.domains.settings import answers, decide, gate, write
+from ndf.domains.settings import answers, decide, gate
 
 # AI が決めた値の、決定に残す名前
 DECIDER = "NDF の設定の調べ"
@@ -48,9 +48,6 @@ class Settled(NamedTuple):
     decided: dict[str, Decided]
     kept: dict[str, Left]  # 値が決まらず、今の値のまま残す、人が決めるキー
     for_ai: dict[str, Left]  # 回答を材料に、AI が決めるキー
-    more: Optional[GapAsk] = None  # `kept` を 1 件にまとめた追加の質問
-    failed: Optional[str] = None  # 追加の質問の案を書かせる AI を呼べなかった理由。もう一度呼べばやり直せる
-    spent: Spend = Spend()
 
 
 class Recorded(NamedTuple):
@@ -61,10 +58,8 @@ class Recorded(NamedTuple):
     spent: Spend = Spend()
 
 
-def settle_answers(answered: Sequence[Answered], materials: Sequence[Source]) -> Settled:
-    """出した質問がすべて片付いてから、その回答 `answered` をまとめて渡す。人が決めるキーが残れば、追加の質問を 1 件だけ組む。
-
-    `materials` は、追加の質問の値の案を作るのに読ませる文。段階（`phase`）の質問は #7714 が値を決めるので、渡さない。"""
+def settle_answers(answered: Sequence[Answered]) -> Settled:
+    """回答 `answered` から決まること。段階（`phase`）の質問は #7714 が値を決めるので、渡さない。"""
     decided: dict[str, Decided] = {}
     undecided: dict[str, Left] = {}
     for question, material in answered:
@@ -75,9 +70,7 @@ def settle_answers(answered: Sequence[Answered], materials: Sequence[Source]) ->
         said = _said_line(question)
         undecided |= {key: Left(material.now[key], why, said, material.found) for key, why in got.undecided.items()}
     kept = {key: one for key, one in undecided.items() if decider_of(settings.definition(key)) == HUMAN}
-    for_ai = {key: one for key, one in undecided.items() if key not in kept}
-    more = asks.draft_gaps(kept, materials)
-    return Settled(decided, kept, for_ai, more.ask, more.failed, more.spent)
+    return Settled(decided, kept, {key: one for key, one in undecided.items() if key not in kept})
 
 
 def settle_gaps(question: Mapping[str, Any], gaps: Mapping[str, sq.Gap]) -> Settled:
@@ -87,15 +80,10 @@ def settle_gaps(question: Mapping[str, Any], gaps: Mapping[str, sq.Gap]) -> Sett
     return Settled(_decided_by(question, got), {key: Left(gaps[key].now, why, said, ()) for key, why in got.undecided.items()}, {})
 
 
-def settle_setup(question: Mapping[str, Any], undecided: int) -> Optional[dict[str, Any]]:
-    """「NDF の設定を行うか」への回答の、記録する中身。`undecided` は、まだ決めていない数。どちらでもない文での回答は、断りとして記録しないので None。
-
-    回答に添えた文が秘密の形なら `write.Refused`。"""
-    said = question["answer"]
-    picked = next((c[chosen.SETUP] for c in question[chosen.FIELD][chosen.CHOICES] if c["option"] == said["option"]), None)
-    if picked is None:
-        return None
-    return decide.setup_part(picked, said["by"] or write.writer_name(None), [said["note"]], undecided)
+def setup_choice(question: Mapping[str, Any]) -> Optional[str]:
+    """「NDF の設定を行うか」への回答（`setting_choice.YES` か `NO`）。どちらでもない文での回答なら None。"""
+    said = question["answer"]["option"]
+    return next((c[chosen.SETUP] for c in question[chosen.FIELD][chosen.CHOICES] if c["option"] == said), None)
 
 
 def record_personal(root: Path, settled: Settled, materials: Sequence[Source]) -> Recorded:

@@ -414,3 +414,28 @@ def test_子ども向けの言い換えが_3_つの欄にも効く(repo: Path, c
     fields = dict.fromkeys(SUBJECT, "敵を避ける話")
     rows = {row["key"]: row["text"] for row in _open(capsys, {**NEW["質問"], **fields})["brief"]}
     assert all("｜敵《てき》" in rows[name] for name in SUBJECT)
+
+
+@pytest.mark.parametrize("kind", NEW)
+def test_何を決めるかの_1_文は_書いた値のまま渡り_直せて_無くても出せる(repo: Path, capsys: pytest.CaptureFixture[str], kind: str) -> None:
+    def told(item: dict[str, Any]) -> dict[str, Any]:
+        part: dict[str, Any] = item["request"] if kind == "検証リクエスト" else item
+        return {name: part[name] for name in ("headline",) if name in part}
+
+    long = "予約アプリの実機の確認を、公開の後に回してよいか" * 5  # 決まりの長さを超えても断らず、切らない
+    assert told(_open(capsys, {**NEW[kind], "headline": long})) == {"headline": long}
+    bare = _open(capsys, NEW[kind])
+    assert told(bare) == {}
+    revised = _revise(capsys, bare["id"], {"headline": "確認を後に回すか"})
+    assert revised["metrics"]["applied"] is True, revised["summary"]
+    assert told(revised["items"][0]) == {"headline": "確認を後に回すか"}
+
+
+@pytest.mark.parametrize(("given", "sent"), [({}, "公開を急ぐか"), ({"headline": "確認を後に回すか"}, "確認を後に回すか")])
+def test_形を直して人へ出すとき_何を決めるかの_1_文は_書けば入れ替わり_書かなければ残る(
+    repo: Path, capsys: pytest.CaptureFixture[str], given: dict[str, str], sent: str
+) -> None:
+    ident = _hold(repo, {**NEW["質問"], "headline": "公開を急ぐか"})
+    got = _run(capsys, "forward", ident, given={**NEW["質問"], **given})
+    assert got["status"] == "ok", got["summary"]
+    assert got["items"][0]["headline"] == sent

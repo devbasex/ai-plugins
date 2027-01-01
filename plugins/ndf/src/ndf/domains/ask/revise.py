@@ -6,9 +6,9 @@
 | 質問 | 直せる | 足すだけ |
 | --- | --- | --- |
 | 取り返しのつかない操作の許し・守りの質問・学ぶ問い・設定の選択・提案を選ぶ質問 | なし | なし |
-| 検証リクエスト | 題・背景・理由・かかる時間・準備・手順の文・戻し方 | 資料 |
+| 検証リクエスト | 題・何を決めるかの 1 文・背景・理由・かかる時間・準備・手順の文・戻し方 | 資料 |
 | Issue の承認（`issue_ask.SOURCE`。6 見出しの形だけ） | 推奨が変わる条件 | 分かったこと・根拠・資料 |
-| ほかの承認の依頼と、NDF が組んだ質問 | 質問の文・背景・決めないと止まるもの・推奨が変わる条件 | 分かったこと・根拠・資料 |
+| ほかの承認の依頼と、NDF が組んだ質問 | 質問の文・何を決めるかの 1 文・背景・決めないと止まるもの・推奨が変わる条件 | 分かったこと・根拠・資料 |
 | ほか | 対象・選択肢の名前と数のほか | — |
 
 依頼の 6 見出しの形（`is_headed`）では、「背景」「決めないと止まるもの」の代わりに `premise` と `problem` を直せる。「決めたいこと」は「ほか」の質問だけで
@@ -42,7 +42,19 @@ from ndf.domains.ask import (
     window,
     wording,
 )
-from ndf.domains.ask.summary import ASKS_FOR, BACKGROUND, BLOCKED, MATERIALS, PREMISE, PROBLEM, REPLACED_BY, SUBJECT, TARGET, is_headed
+from ndf.domains.ask.summary import (
+    ASKS_FOR,
+    BACKGROUND,
+    BLOCKED,
+    HEADLINE,
+    MATERIALS,
+    PREMISE,
+    PROBLEM,
+    REPLACED_BY,
+    SUBJECT,
+    TARGET,
+    is_headed,
+)
 
 FIXED = "unchangeable"  # 誤りの種類: 直せない項目か、足すだけの項目の消し替え
 _REASON = "--reason"
@@ -58,10 +70,12 @@ class _Scope(NamedTuple):
     adds: frozenset[str]
 
 
-_REQUEST = _Scope(frozenset(("title", BACKGROUND, "why_you", "cost", "preparation", "steps", "rollback")), frozenset((MATERIALS,)))
+_REQUEST = _Scope(
+    frozenset(("title", HEADLINE, BACKGROUND, "why_you", "cost", "preparation", "steps", "rollback")), frozenset((MATERIALS,))
+)
 _FACTS = frozenset(("findings", "evidence", MATERIALS))
 _ISSUE_APPROVAL = _Scope(frozenset(("changes_if",)), _FACTS)
-_APPROVAL = _Scope(frozenset(("question", BACKGROUND, BLOCKED, "changes_if")), _FACTS)
+_APPROVAL = _Scope(frozenset(("question", HEADLINE, BACKGROUND, BLOCKED, "changes_if")), _FACTS)
 # どの質問でも直せない項目（選択肢の名前と数は `_changed_frame` が見る）
 _NEVER = frozenset((ASKS_FOR, TARGET))
 

@@ -188,6 +188,7 @@
               "design": {"$ref": "../../schemas/approval-material.schema.json#/$defs/design"},
               "designs": {"$ref": "../../schemas/approval-material.schema.json#/$defs/designs"},
               "brief": {"$ref": "../../schemas/approval-material.schema.json#/$defs/brief"},
+              "headline": {"$ref": "../../schemas/ask.schema.json#/$defs/headline"},
               "behavior_change": {"$ref": "../../schemas/approval-material.schema.json#/$defs/behavior_change"},
               "impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/impact"},
               "verification": {"$ref": "../../schemas/approval-material.schema.json#/$defs/verification"},

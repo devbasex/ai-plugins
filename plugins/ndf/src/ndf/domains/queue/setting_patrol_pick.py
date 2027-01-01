@@ -1,7 +1,7 @@
 """設定の見回りが、この回に出す質問と Issue を選ぶ（#7950。設計は issues/7718/design.md の「1 回に出す量」）。
 
 見つけたこと・キーの状態・「NDF の設定を行うか」への回答・開いている Issue と質問は、呼び手が `Given` で渡す。ここは何も読み書きせず、AI も
-呼ばない。同じキーは、リポジトリの質問・Issue のどちらか片方にだけ向かう。まだ計画の周からは呼ばない。
+呼ばない。同じキーは、リポジトリの質問・Issue のどちらか片方にだけ向かう。
 """
 
 from __future__ import annotations
@@ -95,8 +95,8 @@ class Given:
 
     `findings` は設定の調べの結果、`states` はキーごとの状態。`issue_keys` は開いている設定の Issue に載ったキー（Issue が無ければ None）。
     `answered` は、人の回答から値が決まり、まだ書いていないキー（「行わない」の後に「直す」と回答したキーも）。`gaps` は、人へ 1 回だけまとめて
-    聞き直すキー（回答から値が決まらなかったキーと、記録なしで閉じた Issue に載っていたキー）。`resting` は、質問が回答なしで取り下げられ、
-    そのときから前提の変わっていないキー。"""
+    聞き直すキー（回答から値が決まらなかったキーと、記録なしで閉じた Issue に載っていたキー）。`resting` は、質問が回答なしで取り下げられたか
+    値が決まらず、そのときから前提の変わっていないキー（PC と個人の、AI が値を決められなかったキーも）。"""
 
     findings: Sequence[survey.Finding]
     states: Sequence[core.Judged]
@@ -157,10 +157,10 @@ def pick_round(given: Given) -> Picked:
 
 
 def _undecided_in_repo(states: Iterable[core.Judged]) -> int:
-    return sum(one.state == core.UNDECIDED and not _is_personal(one.key) for one in states)
+    return sum(one.state == core.UNDECIDED and not is_personal(one.key) for one in states)
 
 
-def _is_personal(key: str) -> bool:
+def is_personal(key: str) -> bool:
     """PC か個人の設定に置くキーか。旧いキーのように、もう設定のキーでない名前は、リポジトリのものとみなす。"""
     return key in settings.definitions() and core.record_home(settings.definition(key)) != settings.REPO
 
@@ -194,7 +194,7 @@ def _spot_of(given: Given, key: str, findings: tuple[survey.Finding, ...]) -> _S
         min(RANKS[finding.kind] for finding in findings),
         GAPS if key in given.gaps else next(iter(owners), REPAIR),
         core.HUMAN if given.setup.stopped or key in given.gaps or _needs_human(one, {f.kind for f in findings}) else core.AI,
-        _is_personal(key),
+        is_personal(key),
     )
 
 
@@ -258,7 +258,7 @@ def _unasked(given: Given, spots: Sequence[_Spot]) -> list[_Spot]:
         if spot.asked
         and spot.key not in given.taken
         and spot.question not in given.waiting_questions
-        and not (spot.decider == core.HUMAN and spot.key in given.resting)
+        and not ((spot.personal or spot.decider == core.HUMAN) and spot.key in given.resting)
     ]
 
 
@@ -277,23 +277,24 @@ def _pick_issue(given: Given, spots: Sequence[_Spot], asked: Collection[str]) ->
     """`asked` は、回答待ちの質問とこの回に出す質問。属するキーは、回答を材料に決めるので、まだ載せない。"""
     if given.issue_keys is not None:
         return None
-    keys = _keys_up_to_limit(_issue_chunks(given, spots, asked))
+    # 段階の回答は、調べの側が同じ Issue に足すので 1 個分を空ける
+    limit = int(limits.value(ISSUE_LIMIT, "count")) - (PHASE in given.answered)
+    keys = _keys_up_to_limit(_issue_chunks(given, spots, asked), limit)
     findings = (*_findings_of(spot for spot in spots if spot.key in keys), *_keyless(given))
     return Issue(tuple(keys), findings) if keys or findings else None
 
 
 def _issue_chunks(given: Given, spots: Sequence[_Spot], asked: Collection[str]) -> Iterator[list[str]]:
     """Issue に載せるキーのまとまり（載せる順）。回答で値が決まったキーが先で、AI が決めるキーは選ぶ順の同じものを 1 つにまとめる。"""
-    # 段階の値は段階の質問の仕組み（#7714）が書き、PC と個人の値は PR を使わない
-    yield [key for key in given.answered if key != PHASE and not _is_personal(key)]
+    # 段階の回答は調べの側が足し、PC と個人の値は PR を使わない
+    yield [key for key in given.answered if key != PHASE and not is_personal(key)]
     free = [spot for spot in spots if not spot.asked and spot.key not in given.taken and spot.question not in asked]
     for _, rows in groupby(free, key=_pick_order):
         yield [spot.key for spot in rows]
 
 
-def _keys_up_to_limit(chunks: Iterable[Sequence[str]]) -> list[str]:
+def _keys_up_to_limit(chunks: Iterable[Sequence[str]], limit: int) -> list[str]:
     """まとまりを分けずに、上限まで順に詰めたキー。後のまとまりが先のものを追い越さないよう、入りきらない所で止める。"""
-    limit = int(limits.value(ISSUE_LIMIT, "count"))
     keys: list[str] = []
     for chunk in chunks:
         if keys and len(keys) + len(chunk) > limit:
