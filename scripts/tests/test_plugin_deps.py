@@ -741,6 +741,12 @@ def test_every_direct_dependency_is_in_the_import_table(directory):
     assert missing == [], f"{directory}: IMPORT_NAMES か NO_IMPORT へ足す"
 
 
+@pytest.mark.parametrize("path", ["pyproject.toml", "uv.lock", "scripts/lib/ndf_wrappers.py", "scripts/plugin-deps.py"])
+def test_8020_unused_slack_sdk_is_not_declared(path):
+    """#8020: import する所の無い slack-sdk を、根の依存の宣言・lock・グループの表・import しない依存の表に戻さない。"""
+    assert re.search(r"slack[-_]sdk", (REPO / path).read_text(encoding="utf-8"), re.I) is None
+
+
 def data_file(tmp_path: Path, **over) -> Path:
     data = {
         "version": 1,

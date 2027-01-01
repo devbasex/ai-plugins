@@ -278,7 +278,6 @@ NO_IMPORT = {
     "pytest-xdist": "pytest のプラグインとして読み込まれる",
     "ruff": "CLI として使う",
     "shellcheck-py": "CLI（shellcheck）として使う",
-    "slack-sdk": "import する箇所が無い（scripts/lib/ndf_wrappers.py の GROUPS が名前だけを持つ）",
     "sudachidict-small": "sudachipy が辞書として名前で読む（plugins/ndf/src/ndf/domains/ask/beginner_text.py）",
 }
 AFFECTED_MARKER = "<!-- ndf:deps-affected -->"
