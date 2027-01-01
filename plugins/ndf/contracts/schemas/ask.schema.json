@@ -469,6 +469,40 @@
         }
       }
     },
+    "proposal_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["title", "details", "question", "options"],
+      "description": "提案を選ぶ質問（ndf-ask:proposal）に載せる提案 1 件（#7895）",
+      "properties": {
+        "title": {"type": "string", "pattern": "\\S", "description": "提案の題"},
+        "details": {
+          "type": "array",
+          "minItems": 1,
+          "items": {"type": "string", "pattern": "\\S"},
+          "description": "提案の中身の行（効く Vision・根拠・期待する変化・作る量・代わりにやめるもの）"
+        },
+        "question": {"type": "string", "pattern": "\\S", "description": "この提案だけを聞くときの質問の文"},
+        "options": {
+          "type": "array",
+          "minItems": 3,
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/option"},
+          "description": "この提案だけを選ぶ選択肢（<番号> 作る・<番号> 後で・<番号> 作らない）"
+        }
+      }
+    },
+    "proposal_choice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "choice", "reason"],
+      "description": "提案 1 件に選んだもの（#7895）",
+      "properties": {
+        "number": {"type": "integer", "minimum": 1, "maximum": 3, "description": "提案の番号（items の並びの順。1 から）"},
+        "choice": {"enum": ["作る", "後で", "作らない"], "description": "選んだもの"},
+        "reason": {"type": ["string", "null"], "description": "理由。「作らない」で書かれていなければ「理由の記入なし」、ほかは null"}
+      }
+    },
     "brief": {
       "description": "依頼の 6 見出しの形の中身: 頼んでいること・対象の 2 行と 6 つの見出し。見せる順に並び、いつも 8 件。`ndf ask` の結果と承認の行が持ち、保存はしない",
       "type": "array",
@@ -675,6 +709,13 @@
           "type": "string",
           "format": "date-time",
           "description": "回答を受けた時刻（UTC）"
+        },
+        "choices": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/proposal_choice"},
+          "description": "提案を選ぶ質問（ndf-ask:proposal）のとき、提案ごとに選んだもの。番号の順に全部が並ぶ。ほかの質問には無い（#7895）"
         },
         "by_ai": {
           "type": "boolean",
@@ -931,6 +972,13 @@
         },
         "setting": {
           "$ref": "#/$defs/setting_choice"
+        },
+        "items": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "items": {"$ref": "#/$defs/proposal_item"},
+          "description": "提案を選ぶ質問（ndf-ask:proposal）のとき、1 つずつ選ぶ提案の並び。回答は、全体の選択肢（options）か、全部の番号と選んだものを書いた文（1 作る、2 作らない: 理由）で渡す。渡す形には無い（#7895）"
         },
         "version": {
           "const": 1,

@@ -27,6 +27,7 @@ SPENT = "ask-spent"  # 守りの質問（`permit`）の許しか、設定の選�
 SPENT_SETTING = "ask-spent-setting"
 APPLYING = "ask-applying-lock"  # 1 つの回答で Issue を変える間の排他（#7247）
 REVISED = "ask-revised"  # 人へ出した後の直し 1 回（`revise`。#7578）
+CHOSEN = "ask-chosen"  # 提案を 1 件ずつ選ぶ途中の、提案 1 件の回答（`proposal_ask`。#7895）
 # 計画が回答を知らせたマーカー・終わった質問への受けなかった回答・それを知らせたマーカー（`queue.replies`。#7633）
 TOLD, REFUSED, REFUSED_TOLD = "ask-told", "ask-refused", "ask-refused-told"
 # 受け取ったマーカーの `by`: 計画が受け取り、窓口の会話へ知らせる
