@@ -33,7 +33,7 @@ REPO = Path(__file__).resolve().parents[2]
 # 根の pyproject.toml の [project.optional-dependencies] と同じグループ。値はグループが入ったかを見る import の名前
 GROUPS = {
     "github": ["githubkit"],
-    "md": ["markdown_it", "mdit_py_plugins"],
+    "md": ["markdown_it"],
     "mdtable": ["tabulate"],
     "schema": ["pydantic"],
     "jsonschema": ["jsonschema"],
