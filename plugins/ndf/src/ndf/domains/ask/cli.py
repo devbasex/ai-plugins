@@ -220,12 +220,7 @@ def _open_question(args: argparse.Namespace) -> int:
     if isinstance(source, str) and source in _NDF_ONLY:
         return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない: {_NDF_ONLY[source]}"))
     request = verify.is_request(given)
-    bad = shape.problems(given, shape.REQUEST) if request else shape.problems(given)
-    question = given
-    if not bad:
-        question, bad = prepare.prepared(given, Path.cwd(), {})
-        bad += choose.options_problem(given) if not request and _only_choices() else []
-        bad += [] if request else setting_choice.setting_problems(given)
+    question, bad = _checked_question(given, request)
     said = wording.check(given, args.language, Path.cwd())
     if bad or said.stops:
         return _report_bad([*bad, *said.stops])
@@ -236,6 +231,17 @@ def _open_question(args: argparse.Namespace) -> int:
     if setting_choice.is_choice(question):
         question = setting_choice.with_writes_shown(question)
     return _read_and_ask(question, said.notices, args.language)
+
+
+def _checked_question(given: Any, request: bool) -> tuple[Any, list[dict[str, str]]]:
+    """NDF が項目を補った質問か検証リクエスト（`request` が真）と、直す所。形が合わなければ、補わずに直す所だけを返す。"""
+    if bad := shape.problems(given, shape.REQUEST) if request else shape.problems(given):
+        return given, bad
+    question, bad = prepare.prepared(given, Path.cwd(), {})
+    if request:
+        return question, bad
+    unfit = choose.options_problem(given) if _only_choices() else []
+    return question, [*bad, *unfit, *setting_choice.setting_problems(given)]
 
 
 def _questions_here(every: bool) -> list[dict[str, Any]]:
@@ -548,14 +554,21 @@ def _guardian_refusal(question: dict[str, Any], guardian: bool) -> Optional[str]
     return None if guardian and not window_kind.ai_session(os.environ) else kids.GUARDIAN_ONLY
 
 
-def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+def _refused_before_reading(args: argparse.Namespace, question: dict[str, Any]) -> Optional[tuple[str, str]]:
+    """回答の中身を読む前に断る、停止の種類と理由（回答する人と、読んだ直しの番号）。受けるなら None。"""
     if question["source"] in _HUMAN_ONLY and window_kind.ai_session(os.environ):
-        return result.emit(result.stopped(TOOL, "refused", _HUMAN_ONLY[question["source"]]))
+        return "refused", _HUMAN_ONLY[question["source"]]
     if (refused := _guardian_refusal(question, args.guardian)) is not None:
-        return result.emit(result.stopped(TOOL, "refused", refused))
+        return "refused", refused
     latest = files.times_revised(question)
     if args.revision is not None and not 0 <= args.revision <= latest:
-        return result.emit(result.stopped(TOOL, "invalid", f"まだ無い直しの番号: {args.revision}（0〜{latest} で渡す）"))
+        return "invalid", f"まだ無い直しの番号: {args.revision}（0〜{latest} で渡す）"
+    return None
+
+
+def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    if (refused := _refused_before_reading(args, question)) is not None:
+        return result.emit(result.stopped(TOOL, *refused))
     if args.option is None:
         names = learn.answer_names(question) if files.is_learn(question) else [o["label"] for o in question["options"]]
         args.option, args.note = _option_in_note(names, args.note)
