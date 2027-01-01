@@ -22,6 +22,8 @@
 | 選ぶとどうなるか | `options`・`happens_next` | — | 承認する・却下するのそれぞれで変わることと、承認するとすぐ始まること（マージ・公開・実行など） |
 | 分かったこと・資料 | `findings` | `evidence`・`materials` | 確かめた事実と、ほかに読むもの。下の「2 層」の中身はここに置く |
 
+`ndf ask open` で出す承認には、何を決めるかの 1 文（`headline`。任意）も付ける。書くことと長さの決まりは Skill `decision-request` の「示すもの」にある。
+
 承認ゲート（`ndf-gate:<番号>`）は `ndf ask` で出さず、応答の本文にこの順で書く。レッドラインの操作など、区分 `ndf-ask:` の付く承認は `ndf ask open` で出し、書き方は Skill `decision-request` の「`ndf ask` で聞く」に従う。
 
 ## 承認資料は 2 層に分ける

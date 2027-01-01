@@ -1,0 +1,7 @@
+{
+  "term": "何を決めるかの 1 文",
+  "context": "ndf-workflow",
+  "meaning": "質問・承認の依頼・検証リクエストに付ける、何を決めるかを短く書いた文。任意の項目で、通知の題に使う。無ければ、通知は今の題を使う",
+  "code": "headline",
+  "source": "plugins/ndf/skills/decision-request/SKILL.md"
+}

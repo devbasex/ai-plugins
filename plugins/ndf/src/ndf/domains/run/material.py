@@ -30,6 +30,7 @@ Item = dict[str, Any]
 class Told(NamedTuple):
     """AI の回答の `approval_material`。書かなかった（前の形の記録も）・分からないと返した項目は None。"""
 
+    headline: Optional[str] = None
     behavior: Optional[Item] = None
     impact: Optional[Item] = None
     criteria: Optional[list[Item]] = None
@@ -63,6 +64,11 @@ def _told(given: Optional[Item]) -> Told:
 
 def _told_item(found: Optional[Item]) -> Item:
     return unavailable_item(NOT_TOLD) if found is None else known_item(**found)
+
+
+def headline(data: Mapping[str, Any]) -> Optional[str]:
+    """AI が書いた、何を決めるかの 1 文。書かなかったら None。"""
+    return _told(data.get("approval_material")).headline
 
 
 def _impact(found: Optional[Item]) -> Item:

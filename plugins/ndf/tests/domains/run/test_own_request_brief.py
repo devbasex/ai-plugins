@@ -15,7 +15,7 @@ from ask_forms import HEADED_NAMES, assert_headed
 from ndf import contracts
 from ndf.core import approval_route
 from ndf.domains.ask import brief, choose, files, permit, play, summary, window
-from ndf.domains.queue import asked_issue, decisions, release_end, settle_release, stocktake_asks
+from ndf.domains.queue import asked_issue, decisions, release_end, settle_release, status, stocktake_asks
 from ndf.domains.run import flow, gate, gate_brief, record
 from ndf.domains.run import release as run_release
 from ndf.domains.run.material import NOT_TOLD
@@ -334,3 +334,24 @@ def test_学ぶ問いには_4_項目を付けない() -> None:
     assert not {brief.TARGET, summary.PREMISE, brief.HAPPENS_NEXT, brief.ASKS_FOR} & set(learn)
     shown = brief.projected({"id": "0" * 32, "source": files.LEARN, "question": "何をした？"})
     assert "findings" not in shown
+
+
+def test_マージの承認は_AI_が書いた_1_文をそのまま渡し_書かなければ付けない(repo: Path) -> None:
+    told = {"approval_material": {**TOLD["approval_material"], "headline": "登録の画面を入れるか"}}
+    assert (_merge(repo, **told)["headline"], _staging(repo, **told)["headline"]) == ("登録の画面を入れるか",) * 2
+    empty = {"approval_material": {**TOLD["approval_material"], "headline": None}}
+    assert ["headline" in _merge(repo, **data) for data in (TOLD, empty)] == [False, False]
+
+
+def test_リリースと本番ブランチを戻す承認は_何を決めるかの_1_文を持つ(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    release, back = _release(monkeypatch), _return_pull(monkeypatch)
+    assert (release["headline"], back["headline"]) == ("1.2.0 を出すか", "main の変更を戻すか")
+
+
+@pytest.mark.parametrize(("versions", "headline"), [({"minor": "1.2.0"}, "1.2.0 を出すか"), ({}, None)])
+def test_バージョンを出すかの質問の行は_バージョンが分かるときだけ_1_文を持つ(
+    repo: Path, versions: dict[str, str], headline: str | None
+) -> None:
+    ask = {**_release_ask(), "question": "出すか", status.NEXT_VERSIONS: versions}
+    (row,) = status._release_items(str(repo), {status.RELEASE_ASK: ask, status.RELEASE_RUN: None})
+    assert row.get("headline") == headline
