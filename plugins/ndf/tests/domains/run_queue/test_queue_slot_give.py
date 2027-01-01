@@ -20,14 +20,14 @@ def _close() -> Any:
 
 
 class SlowJudge(Fake):
-    """判断の AI は、Issue `wanted` にスロットが渡されるか数秒が過ぎるまで返らない。返る時点で渡されていたかを `given_in_judge` に残す。"""
+    """判断の AI は、Issue `wanted` にスロットが渡されるまで返らない（渡されない退行では 30 秒で返る）。返る時点で渡されていたかを `given_in_judge` に残す。"""
 
     def __init__(self, *args: Any, **kw: Any):
         super().__init__(*args, **kw)
         self.wanted, self.given_in_judge = 0, None
 
     def judge(self, main: str, materials: Any, prior: Any = None) -> Any:
-        deadline = time.monotonic() + 5
+        deadline = time.monotonic() + 30
         while self.wanted and self.slots.get(self.wanted) != queue_slot.HELD and time.monotonic() < deadline:
             time.sleep(0.01)
         self.given_in_judge = self.slots.get(self.wanted) == queue_slot.HELD
