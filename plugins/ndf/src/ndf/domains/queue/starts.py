@@ -144,7 +144,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
 
     マージを待つ `ndf run` はスロットを返しているので数えない。AI の工程へ戻るためにスロットを求めたものには、どの起動より先に渡す。
     待つものが増え続けないよう、キューからは、流している数とマージを待つ数の合計が上限（`concurrency.merge_limit`）に達するまでだけ始める（#6641）。
-    人が急ぎと指定した Issue は、達していても空きスロットがあれば始める（#6820）。
+    人が急ぎと指定した Issue（#6820）と、PR を作らない確かめの Issue（#8033）は、達していても空きスロットがあれば始める。
 
     作業場所と記録の保存先の空きが下限を下回っているリポジトリ（計画の `disk`）は、キューの新しい Issue と課題発見を始めない。
     流している `ndf run` の続きは止めない（#6751）。
@@ -168,12 +168,12 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     for main, entry in ready.items():
         starts, resumed_verify[main], free = _continued_starts(main, entry, world, free)
         out += starts
-    slots = free  # 急ぎの Issue に使える空きスロット
+    slots = free  # 急ぎの Issue と確かめの Issue に使える空きスロット
     # 流している数（limit - free）とマージを待つ数の合計は、上限まで（#6641）
     free = min(free, concurrency.merge_limit(limit) - (limit - free) - (ci_waiting(state) - given))
     # 空きが下限を下回ったリポジトリ（#6751）と、対象のチケットの抽出条件を使えないリポジトリ（#7178）は新しく始めない
     roomy = {main: entry for main, entry in ready.items() if not entry.get(DISK) and not entry.get(FILTER_FAULT)}
-    queued = _queued_starts(state, {main: _pulls_capped(entry) for main, entry in roomy.items()}, free, resumed_verify)
+    queued = _queued_starts(state, {main: _pulls_capped(entry) for main, entry in roomy.items()}, free, slots, resumed_verify)
     free -= len(queued)
     queued += _urgent_starts(state, roomy, slots - len(queued), resumed_verify, queued)
     out += queued + _discover_starts(roomy, world, free) + _hand_starts(state, ready, queued)
@@ -289,9 +289,10 @@ def _slot_wanted(entry: Mapping[str, Any]) -> list[int]:
 
 
 def _queued_starts(
-    state: Mapping[str, Any], ready: Mapping[str, Mapping[str, Any]], free: int, taken: Mapping[str, list[int]]
+    state: Mapping[str, Any], ready: Mapping[str, Mapping[str, Any]], free: int, slots: int, taken: Mapping[str, list[int]]
 ) -> list[tuple[str, int, str]]:
-    """始めてよいリポジトリ `ready` のキューから、`free` 本の空きで起動する Issue と種類（確かめの Issue は `ndf verify`）。
+    """始めてよいリポジトリ `ready` のキューから起動する Issue と種類（確かめの Issue は `ndf verify`）。`slots` は空きスロット、`free` は
+    マージを待つ数の上限でも絞った空き。確かめの Issue はマージを待つものを増やさないので、`slots` だけで数える（#8033）。
     `taken` はリポジトリごとの、この周に先に起動すると決めたもの。
     ほかのリポジトリの Issue が待つ口を作る側は、待つ Issue がキューで占める位置で起動する（`pairs.wanted_first`。#7229）。"""
     order: list[tuple[str, int]] = []
@@ -310,13 +311,15 @@ def _queued_starts(
     ordered = [(main, number, verify_cycle.kind_of(ready[main], number) or START) for main, number in pairs.wanted_first(state, order)]
     out: list[tuple[str, int, str]] = []
     for main, number, kind in [*ordered, *later]:  # ほかのリポジトリが起票した Issue は、流す Issue が尽きてスロットが空いたときだけ
-        if free <= 0 and (main, number) not in fixes:  # デフォルトブランチを直す Issue は空きを待たない
+        room = slots if kind == verify_cycle.KIND else free
+        if room <= 0 and (main, number) not in fixes:  # デフォルトブランチを直す Issue は空きを待たない
             continue
         if file_holders(ready[main], number, begun[main]):  # この周に始める Issue とも、同じファイルを変えさせない（#7242）
             continue
         out.append((main, number, kind))
         begun[main].append(number)
         free -= 1
+        slots -= 1
     return out
 
 
@@ -333,12 +336,12 @@ def _urgent_starts(
         main: {**entry, "queue": [n for n in ready_queue(entry) if n in urgent_issues(entry) and n not in begun[main]]}
         for main, entry in ready.items()
     }
-    return _queued_starts(state, rest, free, {main: [*taken[main], *begun[main]] for main in ready}) if free > 0 else []
+    return _queued_starts(state, rest, free, free, {main: [*taken[main], *begun[main]] for main in ready}) if free > 0 else []
 
 
 def merge_full(state: Mapping[str, Any], limit: int) -> bool:
     """流している数とマージを待つ数の合計が上限（`concurrency.merge_limit`）に達し、キューから新しく始めないか（`plan_starts`。#6641）。
-    `limit` は同時に流す上限。急ぎの Issue は、達していても始める（#6820）。"""
+    `limit` は同時に流す上限。急ぎの Issue（#6820）と確かめの Issue（#8033）は、達していても始める。"""
     return slots_used(state) + ci_waiting(state) >= concurrency.merge_limit(limit)
 
 

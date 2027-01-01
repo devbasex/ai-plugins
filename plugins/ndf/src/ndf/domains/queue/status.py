@@ -133,6 +133,7 @@ from ndf.domains.queue.shape import (
     run_slot,
     slots_used,
     urgent_issues,
+    verify_filed,
     stocktaking,
     verifying,
 )
@@ -225,8 +226,8 @@ def _held_reasons(entry: Mapping[str, Any]) -> list[str]:
 def _waiting_kinds(entry: Mapping[str, Any], number: int, common: list[str], own: frozenset[str]) -> list[str]:
     """待っている理由のうち、種類だけで示すもの（引数は `_waiting_reasons` と同じ）。"""
     given = number in operations.marked_issues(entry)  # オーガナイザーへ渡す運用の Issue。スロットを使わない（#7175）
-    # 急ぎの Issue は、マージ待ちが満杯でも始める（#6820）
-    skipped = {starts.MERGE_FULL} if given or number in urgent_issues(entry) else set()
+    # 急ぎの Issue（#6820）と確かめの Issue（#8033）は、マージ待ちが満杯でも始める
+    skipped = {starts.MERGE_FULL} if given or number in urgent_issues(entry) | verify_filed(entry) else set()
     skipped |= {connections.AI_WAIT} if given else {HANDS_FULL}  # 運用の Issue を渡すのに AI は使わない
     kinds = [kind for kind in common if kind not in skipped]
     kinds += [AUTH] if entry["auth"] else []
