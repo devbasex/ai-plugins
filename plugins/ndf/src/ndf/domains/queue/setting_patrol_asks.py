@@ -29,7 +29,7 @@ from ndf.domains.run import ai
 from ndf.domains.run.spend import Spend
 from ndf.domains.settings import answers
 
-LIMIT = "queue.setting-asks"
+LIMIT = "queue.setting-draft"
 PROMPT, SCHEMA = "workflow/queue/setting_asks.md", "workflow/queue/setting_asks.schema.json"
 VALUES_PROMPT, VALUES_SCHEMA = "workflow/queue/setting_values.md", "workflow/queue/setting_values.schema.json"
 SYSTEM = (

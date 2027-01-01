@@ -74,6 +74,9 @@
       {"words": ["DAYS"], "keys": ["count"]}
     ],
     "limit_constants": [
+      {"name": "ndf.contracts.worker_paths_open._MAX_LINKS", "kind": "implementation", "reason": "シンボリックリンクをたどる回数の守り。設定の Issue 1 件に載せるキーの数（queue.setting-issue）とは別の事実で、値が同じなのは偶然"},
+      {"name": "ndf.domains.relay.session_env._MAX_LINK_HOPS", "kind": "implementation", "reason": "シンボリックリンクをたどる回数の守り。設定の Issue 1 件に載せるキーの数（queue.setting-issue）とは別の事実で、値が同じなのは偶然"},
+      {"name": "ndf.domains.worktree.testenv_decide.NAME_MAX", "kind": "implementation", "reason": "テスト環境の名前の長さの字数。設定の Issue 1 件に載せるキーの数（queue.setting-issue）とは別の事実で、値が同じなのは偶然"},
       {"name": "ndf.adapters.private_rows.WRITE_ATTEMPTS", "kind": "implementation", "reason": "追記だけの記録へ 1 行を書ききれなかったときに、同じ行を 1 回の write で書き直す回数（#1959）。書ききれないのは空きが無いときなどで、待ちや運用の方針ではない"},
       {"name": "ndf.core.durable_locks.PG_HEARTBEAT_SECONDS", "kind": "implementation", "reason": "ロックを持つ接続が idle_session_timeout（PG_IDLE_SESSION_MS）に切られないよう打つ問い合わせの間隔。接続の設定と組で決まる"},
       {"name": "ndf.domains.records.doc_site.DIAGRAM_TIMEOUT", "kind": "implementation", "reason": "mermaid の図を 1 枚描くコマンド（ブラウザを起動する mermaid-cli）が止まったときに CI を待たせ続けない安全網（#6172）。待ちや運用の方針ではない"},
