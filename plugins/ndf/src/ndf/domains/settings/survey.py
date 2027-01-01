@@ -1,7 +1,8 @@
 """設定の調べ（#7909。設計は issues/7718/design.md の「見つけること」）: 設定の不備・開発の状況との食い違い・前提の変化を見つける。
 
 定義はコントラクトから読み、設定の値・決定の記録・リポジトリの事実は呼び手が `Given` で渡す。ここは設定のファイルも git も GitHub も読まず、
-AI も呼ばない。事実の名前と食い違いの規則は `contracts/data/setting-mismatches.json` が持つ。まだどのコマンドにもつながない。
+AI も呼ばない。事実の名前と食い違いの規則は `contracts/data/setting-mismatches.json` が持つ。読んで渡すのは
+`ndf.domains.settings.findings` である。
 """
 
 from __future__ import annotations
@@ -268,7 +269,9 @@ def _wrong_names(given: Given, looked: Collection[str]) -> Iterator[Finding]:
     for key in table["repos"]:
         for name in _names_in(written, key):
             if given.repo_exists(name) is False:
-                yield Finding(INVALID, (key,), f"{key} のリポジトリ {name} が無い", (Evidence(key, name, "GitHub"),))
+                yield Finding(
+                    INVALID, (key,), f"{key} のリポジトリ {name} が無いか、この認証では見えない", (Evidence(key, name, "GitHub"),)
+                )
 
 
 def _names_in(written: Mapping[str, Any], key: str) -> list[str]:
@@ -294,7 +297,10 @@ def _changed_decisions(judged: Iterable[core.Judged], values: Mapping[str, Any])
         changes = [f"前提の {_premise_name(n)} が {one.row[core.PREMISES][n]} から {values[n]} に変わった" for n in names]
         changes += ["キーの定義が変わった"] if core.DEFINITION in one.review else []
         if changes:
-            yield Finding(REVIEW, (one.key,), f"{one.key}: {'・'.join(changes)}", tuple(Evidence(n, values[n], "今の事実") for n in names))
+            traces = [Evidence(n, values[n], "今の事実") for n in names]
+            if core.DEFINITION in one.review:
+                traces.append(Evidence("決めたときの定義のダイジェスト", one.row[core.DEFINITION], "決定の記録"))
+            yield Finding(REVIEW, (one.key,), f"{one.key}: {'・'.join(changes)}", tuple(traces))
 
 
 def _premise_name(name: str) -> str:
@@ -305,12 +311,19 @@ def _premise_name(name: str) -> str:
 def _half_done(given: Given, judged: Iterable[core.Judged]) -> Iterator[Finding]:
     """残っている対応の項目・一部のキーだけを決めた質問と、ほかの決めていないキー。"""
     for item in given.open_items:
-        yield Finding(UNFINISHED, tuple(item.keys), f"対応の項目 {item.id} が残っている: {item.gain}")
+        yield Finding(
+            UNFINISHED,
+            tuple(item.keys),
+            f"対応の項目 {item.id} が残っている: {item.gain}",
+            (Evidence("残っている対応の項目", item.id, "対応の記録"),),
+        )
     left = [one.key for one in judged if one.state == core.UNDECIDED and one.row is None]
     partly = {name: keys for name, keys in given.questions.items() if not given.rows.keys().isdisjoint(keys)}
     for name, keys in partly.items():
         rest = tuple(key for key in left if key in keys)
         if rest:
-            yield Finding(UNFINISHED, rest, f"同じ質問（{name}）のキーの一部だけを決めてある")
+            done = [key for key in keys if key in given.rows]
+            trace = Evidence("決めてあるキー", done, "決定の記録")
+            yield Finding(UNFINISHED, rest, f"同じ質問（{name}）のキーの一部だけを決めてある", (trace,))
     told = set().union(*partly.values())
     yield from (Finding(UNDECIDED, (key,), f"{key} をまだ決めていない") for key in left if key not in told)

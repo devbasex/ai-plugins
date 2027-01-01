@@ -83,7 +83,9 @@ def test_question_with_only_some_keys_decided_is_unfinished() -> None:
     values = {PLAIN: now(PLAIN), CAPACITY: now(CAPACITY, 20), PHASE: now(PHASE)}
     questions = {"pace": [PLAIN, CAPACITY], "purpose": [PHASE]}
     given = sv.Given(now=values, rows={CAPACITY: decided(values[CAPACITY])}, questions=questions)
-    assert [(one.kind, one.keys) for one in sv.survey_settings(given)] == [(sv.UNFINISHED, (PLAIN,)), (sv.UNDECIDED, (PHASE,))]
+    half, new = sv.survey_settings(given)
+    assert [(one.kind, one.keys) for one in (half, new)] == [(sv.UNFINISHED, (PLAIN,)), (sv.UNDECIDED, (PHASE,))]
+    assert [trace.value for trace in half.evidence] == [[CAPACITY]]
 
 
 def test_current_unfinished_items_and_questions_come_before_undecided_keys() -> None:
@@ -257,9 +259,8 @@ def test_premise_keeps_only_a_coarse_level() -> None:
 
 def test_changed_definition_is_reviewed() -> None:
     row = {**decided(now(PLAIN)), "definition": "0" * 12}
-    assert [(one.kind, one.keys) for one in sv.survey_settings(sv.Given(now={PLAIN: now(PLAIN)}, rows={PLAIN: row}))] == [
-        (sv.REVIEW, (PLAIN,))
-    ]
+    (one,) = sv.survey_settings(sv.Given(now={PLAIN: now(PLAIN)}, rows={PLAIN: row}))
+    assert (one.kind, one.keys, [trace.value for trace in one.evidence]) == (sv.REVIEW, (PLAIN,), ["0" * 12])
 
 
 # --- 記録と値の違い ---

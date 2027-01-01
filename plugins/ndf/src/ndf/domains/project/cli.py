@@ -74,7 +74,6 @@ from ndf.domains.records import files, jsonfile
 from ndf.domains.relay import signals
 
 TOOL = cli.tool_of(__name__)
-PHASE_LIMIT = "project.phase-facts"
 
 
 def _check(args: argparse.Namespace) -> int:
@@ -109,7 +108,7 @@ def _phase(args: argparse.Namespace) -> int:
     root = Path(args.root).resolve()
     try:
         decl = check.load(check.repo_dirs(root).main)
-        deadline = time.monotonic() + limits.seconds(PHASE_LIMIT)
+        deadline = time.monotonic() + limits.seconds(phase_facts.PHASE_LIMIT)
         facts = phase_facts.collect_facts(root, deadline)
         judged = phase_judge.judge_phase(facts, phase_facts.phase_rules(), datetime.now(timezone.utc))
         question = phase_question.phase_draft(decl if decl is not None else {}, facts, judged)
