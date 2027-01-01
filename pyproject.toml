@@ -17,7 +17,7 @@ dependencies = [
 
 [project.optional-dependencies]
 github = ["githubkit==0.18.1"]
-md = ["markdown-it-py==4.4.0", "mdit-py-plugins==0.8.0"]
+md = ["markdown-it-py==4.4.0"]
 mdtable = ["tabulate==0.10.0"]
 schema = ["pydantic==2.14.3"]
 jsonschema = ["jsonschema==4.26.0"]
