@@ -7,7 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Collection, Iterable, Iterator, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum, auto
 from functools import cached_property
 from itertools import groupby
@@ -154,6 +154,11 @@ def pick_round(given: Given) -> Picked:
     spots = _open_spots(given)
     asks = _pick_asks(given, spots)
     return Picked(asks, _pick_issue(given, spots, {ask.question for ask in (*given.asks, *asks)}))
+
+
+def faults_of(given: Given) -> tuple[survey.Finding, ...]:
+    """「行わない」の後も知らせるもの（食い違い・値の誤り・古いキー）。質問を出さないサブリポジトリで、オーガナイザーへ渡す。"""
+    return _findings_of(_open_spots(replace(given, setup=Setup.NO)))
 
 
 def _undecided_in_repo(states: Iterable[core.Judged]) -> int:

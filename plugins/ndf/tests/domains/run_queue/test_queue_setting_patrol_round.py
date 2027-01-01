@@ -21,6 +21,7 @@ from ndf.domains.ask import cli as ask_cli
 from ndf.domains.project import cli as project_cli
 from ndf.domains.project import strategy_measure
 from ndf.domains.queue import setting_patrol_round as rounds
+from ndf.domains.queue import setting_patrol_world
 from ndf.domains.records import jsonl
 from ndf.domains.run import ai
 from ndf.domains.run.spend import Spend
@@ -71,11 +72,11 @@ class Patrol:
                 rows.append({"id": part.partition(":")[0], "option": option, "reason": "見本に合う", "drafts": drafts})
         return {"questions": rows}, Spend(), None
 
-    def round(self, others: bool = False) -> dict[str, Any]:
-        """次の日の調べ。"""
+    def round(self, others: bool = False, sub: bool = False) -> dict[str, Any]:
+        """次の日の調べ。`sub` なら、サブリポジトリとして計画に入っている。"""
         self.day += timedelta(days=1)
         at, rows, sent = self.day.isoformat(timespec="seconds"), self.got["rows"], self.got["sent"]
-        told = rounds.Told(at, True, self.issue, others, rounds.count_rows(rows), rounds.notices_of(sent))
+        told = rounds.Told(at, True, self.issue, others, rounds.count_rows(rows), rounds.notices_of(sent), sub)
         made = rounds.run_round(self.world.top, self.world.top, self.world.base / "record", told, self.world.hub, "o/r")
         self.got = json.loads(json.dumps(made))
         if self.got["issue"] is not None:
@@ -192,6 +193,72 @@ def patrol(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captu
     made.world.push()
     monkeypatch.chdir(made.world.top)
     return made
+
+
+# --- サブリポジトリ（#8019） ---
+
+
+class Ops(setting_patrol_world.SettingPatrolOps):
+    """計画の外の口のうち、覚え書きの保存先だけを見本に向けたもの。"""
+
+    def __init__(self, patrol: Patrol) -> None:
+        self.folder = patrol.world.base / "record"
+
+    def _run_folder(self, _main: str) -> Path:
+        return self.folder
+
+
+def _withdraw(patrol: Patrol) -> list[str]:
+    return Ops(patrol).settings_withdraw(str(patrol.world.top), [one["id"] for one in patrol.got["asks"]], "サブリポジトリ")
+
+
+def test_サブリポジトリでは_決めていないキーが多くても_質問も_Issue_も_減らない知らせも出さない(patrol: Patrol) -> None:
+    for _ in range(3):
+        got = patrol.round(sub=True)
+        assert (got["asks"], got["issue"], got["notices"], got["sent"], got["found"]) == ([], None, {}, {}, [])
+    assert patrol.calls == 0 and patrol.undecided()[0] > ISSUE_KEYS
+
+
+def test_サブリポジトリで取り下げた後も_メインリポジトリとする計画では質問が出る(patrol: Patrol) -> None:
+    first = patrol.round()["asks"]
+    assert _withdraw(patrol) == [first[0]["id"]]
+    assert patrol.round(sub=True)["asks"] == []
+    assert patrol.round()["asks"] != first and patrol.asked() == ["setup"]
+
+
+def test_回答済みの質問は取り下げず_行うの回答があればサブリポジトリでも見回りを行う(patrol: Patrol) -> None:
+    patrol.round()
+    patrol.answer("setup", "行う")
+    assert _withdraw(patrol) == []
+    got = patrol.round(sub=True)
+    assert got["setup"] == "yes" and got["found"] is None and got["issue"] is not None
+    assert {"phase", "delivery", "protected"} <= set(patrol.asked())
+
+
+def test_サブリポジトリで見つけた食い違いと値の誤りと古いキーは_質問にせず計画へ返す(patrol: Patrol) -> None:
+    patrol.world.commit(".ndf/project.json", text=json.dumps({"version": 1, "phase": "initial", "nobody_knows": 1}))
+    patrol.world.commit(".ndf/settings.json", text=json.dumps({"version": 1, "queue": {"debt_days": "三日"}}))
+    patrol.world.push()
+    patrol.release()
+    got = patrol.round(sub=True)
+    told = "\n".join(f"{one['what']} {one['where']}" for one in got["found"])
+    assert all(name in told for name in (PHASE, "project.nobody_knows", "queue.debt_days")) and "まだ決めていない" not in told
+    assert (got["asks"], got["issue"]) == ([], None)
+
+
+# --- 題 ---
+
+
+def test_どの質問の題にも_リポジトリの名前が入る(patrol: Patrol) -> None:
+    def titles() -> list[str]:
+        return [patrol.question(name)["question"] for name in patrol.asked()]
+
+    patrol.round()
+    seen = titles()
+    patrol.answer("setup", "行う")
+    patrol.round()
+    seen += titles()
+    assert len(seen) > 3 and all(one.startswith("o/r: ") for one in seen)
 
 
 # --- 「NDF の設定を行うか」 ---

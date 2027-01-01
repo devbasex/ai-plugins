@@ -177,9 +177,10 @@ def test_設定の_Issue_を作った知らせは_管理先の書き方で書く
         settings_result=lambda _main: {"error": None, **found, "notices": None, "troubles": [], "issue": draft},
         settings_issues=lambda _main: [],
         umbrella=lambda *_args: 900,
+        sub_patrol=lambda *_args: None,
     )
     entry = {**_entry(kind), setting_patrol.KEY: {"run": {"at": found["at"]}}}
-    (said,) = setting_patrol.observe_settings(world, str(main), entry)
+    (said,) = setting_patrol.observe_settings(world, {"repos": {str(main): entry}}, str(main), entry)
     assert f"Issue {mark}900 を作った" in said and f"Issue {mark}900 を作った" in entry[setting_patrol.KEY]["said"]
 
 

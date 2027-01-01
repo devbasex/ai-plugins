@@ -241,8 +241,10 @@ def names_by_hand(one: pick.Ask) -> list[str]:
     ]
 
 
-def put_ask(main: Path, question: Mapping[str, Any]) -> dict[str, Any]:
-    """質問の形を確かめて、回答を待つ質問に残す。合わなければ `Unaskable`。"""
+def put_ask(main: Path, question: Mapping[str, Any], repo: Optional[str]) -> dict[str, Any]:
+    """質問の形を確かめて、回答を待つ質問に残す。合わなければ `Unaskable`。題の先頭に、リポジトリの名前 `repo`（owner/name。GitHub の
+    リモートが無ければディレクトリの名前）を置く。"""
+    question = {**question, "question": f"{repo or main.name}: {question['question']}"}
     bad = [*shape.problems(question), *setting_choice.setting_problems(question)]
     ready, more = (question, bad) if bad else prepare.prepared(question, main, {})
     if more:
