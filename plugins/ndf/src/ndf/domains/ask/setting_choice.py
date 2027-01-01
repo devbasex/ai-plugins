@@ -194,7 +194,7 @@ def setup_text(choice: str) -> str:
 
 def _written_text(key: str, wanted: Mapping[str, Any]) -> str:
     if UNSET in wanted:
-        return f"{key} を消す"
+        return f"{key} を消す（書いていなければ、そのまま）"
     return f"{key} に {wanted[VALUE]} を書く" if VALUE in wanted else f"{key} を、差分のハッシュ {wanted[DIGEST]} の中身に書き換える"
 
 
@@ -242,15 +242,16 @@ def claim_choice(
 
 def _asks_setting(question: Mapping[str, Any], root: Path, key: str) -> bool:
     """`question` が、リポジトリ `root` の設定 `key` を選ぶ質問か。"""
-    return is_choice(question) and question["repo"] == str(places.main_dir(root)) and question[FIELD].get("key") == key
+    field = question[FIELD] if is_choice(question) else {}
+    keys = {w[KEY] for c in field[CHOICES] if WRITES in c for w in c[WRITES]} if CHOICES in field else {field.get(KEY)}
+    return key in keys and question["repo"] == str(places.main_dir(root))
 
 
 def _require_picked(question: Mapping[str, Any], key: str, wanted: Mapping[str, Any]) -> None:
     """人が `question` で `wanted` を書く選択肢を選んでいなければ `Refused`。"""
     if question["state"] != files.ANSWERED:
         raise _unchosen(key, wanted, f"質問 {question['id']} に、人がまだ回答していないか、取り下げた")
-    picked = question["answer"]["option"]
-    if not any(w["option"] == picked and _wanted_of(w) == dict(wanted) for w in question[FIELD]["writes"]):
+    if not any(w[KEY] == key and _wanted_part(w) == dict(wanted) for w in _picked_writes(question)):
         raise _unchosen(key, wanted, f"質問 {question['id']} で人が選んだ値（{files.said(question['answer'])}）と違う")
 
 

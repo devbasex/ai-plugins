@@ -6,7 +6,7 @@
 | 推す回答と根拠・値の案 | AI |
 
 質問は、まとめて 1 回の呼び出しで書かせる。検査に合わない所だけを 1 回だけ書き直させ、それでも合わない値は、案が無いものとして扱う。
-質問を出すのも、使用量を記録するのも呼び手である。まだ計画の周からは呼ばない。
+質問を出すのも、使用量を記録するのも呼び手である。
 """
 
 from __future__ import annotations
@@ -63,11 +63,12 @@ class Ask(NamedTuple):
 
 
 class Drafted(NamedTuple):
-    """質問の ID → 出せる質問、質問の ID → 下書きを作れなかった理由、AI の使用量。"""
+    """質問の ID → 出せる質問、質問の ID → 下書きを作れなかった理由、AI の使用量、AI を呼べなかった理由（もう一度呼べばやり直せる）。"""
 
     asks: dict[str, Ask]
     unasked: dict[str, str]
     spent: Spend = Spend()
+    failed: Optional[str] = None
 
 
 class Left(NamedTuple):
@@ -145,7 +146,7 @@ def draft_asks(subjects: Mapping[str, Subject], materials: Sequence[Source]) -> 
             continue
         material = _draft_material(subjects[name], reply.drafts, reply.pick)
         asks[name] = Ask(sq.question_draft(name, material), material)
-    return Drafted(asks, unasked, written.spent)
+    return Drafted(asks, unasked, written.spent, written.failed)
 
 
 def draft_gaps(left: Mapping[str, Left], materials: Sequence[Source]) -> GapsDrafted:

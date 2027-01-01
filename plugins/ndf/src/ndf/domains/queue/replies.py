@@ -24,8 +24,9 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.core import issue_body, places, tracker
-from ndf.domains.ask import choose, files, intake, play, store, verify, window
+from ndf.domains.ask import choose, files, intake, play, setting_choice, store, verify, window
 from ndf.domains.queue import elapsed, events, instructions, start_waits
+from ndf.domains.queue.setting_patrol_drafts import REPAIR_SOURCE
 from ndf.domains.queue.shape import (
     AGAIN,
     APPROVALS,
@@ -224,6 +225,8 @@ def _next_of(main: str, entry: Mapping[str, Any], question: Mapping[str, Any]) -
     option, number = question["answer"]["option"], _target_of(main, question)[0]
     if question["session"] is not None:
         return Next(ORGANIZER, "質問を出した会話から引き継ぎ、回答に従って続ける")
+    if setting_choice.is_choice(question) or question["source"] == REPAIR_SOURCE:
+        return Next(WORKER, "次の設定の調べが、回答から値を決めて Issue に載せる（PC と個人の設定は、そこで書く）")
     if question["source"] == play.SOURCE:
         return Next(WORKER, "回答に合わせて、ndf run の続き（次の工程か作り直し）を始める")
     if question.get("kind") == verify.KIND:

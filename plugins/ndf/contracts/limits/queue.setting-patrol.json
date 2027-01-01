@@ -1,0 +1,9 @@
+{
+  "summary": "ndf supervisor の設定の見回り（#7953。設計は issues/7718/design.md の「処理の流れ」）: 前の調べから interval 秒たったら調べる（NDF のバージョンが上がったときは待たない）。1 回の調べが git と GitHub を読むのは seconds 秒までで、読めなかった事実は「分からない」として扱う。seconds は仮の値で、実測で決め直す",
+  "interval": 86400,
+  "seconds": 600,
+  "read_by": [
+    "ndf.domains.queue.setting_patrol",
+    "ndf.domains.queue.setting_patrol_round"
+  ]
+}

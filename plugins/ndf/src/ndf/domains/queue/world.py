@@ -51,7 +51,7 @@ from ndf.domains.queue import (
     person_holds,
     admission_rows, admission_world, approval_world,
     account_state, arrival_world, ask_overlap, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, connection_world, debt_run, debt_world, decisions, dependency_world, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
-    judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, shared_asks, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
+    judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, setting_patrol_world, shared_asks, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
@@ -151,8 +151,9 @@ def _started_name(key: int) -> str:
     }  # fmt: skip
     if key in children:
         return str(children[key].STARTED)
-    if key in dependency_world.STARTED_NAMES:
-        return dependency_world.STARTED_NAMES[key]
+    named = {**dependency_world.STARTED_NAMES, **setting_patrol_world.STARTED_NAMES}
+    if key in named:
+        return named[key]
     if key <= VERIFY_KEY:
         return f"verify-{VERIFY_KEY - key}.json"
     return release_run.STARTED if key == release_world.RELEASE else release_run.run_mark(key)
@@ -173,6 +174,7 @@ class World(
     release_ask_world.ReleaseAskOps,
     shared_asks.SharedAskOps,
     release_world.ReleaseOps,
+    setting_patrol_world.SettingPatrolOps,
     open_pulls.OpenPullsOps,
     pair_world.PairOps,
     operation_world.OperationOps,

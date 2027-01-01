@@ -20,13 +20,13 @@ from ndf.domains.queue import (
     doc_split,
     doc_split_world,
     history,
+    setting_patrol,
     shape,
     stocktake,
     stocktake_operations,
     stocktake_pulls,
     stocktake_run,
     take_ready,
-    upgrade_issue,
     verify_cycle,
     verify_plan,
     verify_results,
@@ -168,21 +168,19 @@ def test_文書の切り替えの起票と前の_Issue_の文は_管理先の書
 
 
 @KINDS
-def test_バージョンの対応の起票と前の_Issue_の文は_管理先の書き方で書く(main: Path, kind: str, mark: str) -> None:
+def test_設定の_Issue_を作った知らせは_管理先の書き方で書く(main: Path, kind: str, mark: str) -> None:
     _declare(main, kind)
-    left = [SimpleNamespace(id="split-docs", since="12.0.0", gain="衝突が減る", approval=False)]
-    opened: list[int] = []
+    draft = {"title": "NDF の設定を決める", "body": "本文", "keys": ["queue.parallel"], "items": []}
+    found = {"at": "2026-01-01T00:00:00+00:00", "setup": "yes", "setup_reason": None, "rows": [], "sent": {}, "asks": [], "left": []}
     world: Any = SimpleNamespace(
-        upgrades_left=lambda _main: left, titled_open=lambda *_args: opened[0] if opened else None, umbrella=lambda *_args: 900
+        settings_running=lambda _main: False,
+        settings_result=lambda _main: {"error": None, **found, "notices": None, "troubles": [], "issue": draft},
+        settings_issues=lambda _main: [],
+        umbrella=lambda *_args: 900,
     )
-    entry = _entry(kind)
-    (said,) = upgrade_issue.observe_upgrades(world, str(main), entry)
-    kept = entry[upgrade_issue.UPGRADES]
-    assert f"Issue {mark}900 を作った" in said and kept["said"].endswith(f"Issue {mark}900 を作った")
-    assert kept["issues"] == {"split-docs": 900}
-    assert upgrade_issue._file_upgrades(world, str(main), kept["issues"])[0].endswith(f"split-docs（{mark}900）")
-    opened.append(900)
-    assert upgrade_issue._file_upgrades(world, str(main), kept["issues"])[0] == f"対応の Issue {mark}900 が開いている"
+    entry = {**_entry(kind), setting_patrol.KEY: {"run": {"at": found["at"]}}}
+    (said,) = setting_patrol.observe_settings(world, str(main), entry)
+    assert f"Issue {mark}900 を作った" in said and f"Issue {mark}900 を作った" in entry[setting_patrol.KEY]["said"]
 
 
 @pytest.mark.parametrize("form", FORMS)

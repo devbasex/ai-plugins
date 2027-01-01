@@ -31,6 +31,7 @@ def _metrics(**extra: Any) -> dict[str, Any]:
         "members_fault": None,
         "comments_left": [],
         open_pulls.KEY: None,
+        "setting_patrol": None,
     }
     return {
         "state": "running",
@@ -70,6 +71,7 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
             scope.OUTSIDE_WHY: {authors.NO_ASSIGNEE: [5, 6], authors.OTHER_SCOPE: [7]},
             "running": [9],
             open_pulls.KEY: {"limit": 2, "pulls": [{"pr": 11, "issue": 1}]},
+            "setting_patrol": None,
         },
         {
             "repo": "o/b",
@@ -83,6 +85,7 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
             scope.OUTSIDE_WHY: {},
             "running": [],
             open_pulls.KEY: {"limit": 0, "pulls": []},
+            "setting_patrol": None,
         },
         {
             "repo": "o/c",
@@ -96,6 +99,7 @@ def test_範囲の外_PR_の上限_アカウントの上限_見張り無し_新�
             scope.OUTSIDE_WHY: {},
             "running": [],
             open_pulls.KEY: {"limit": 5, "pulls": []},
+            "setting_patrol": None,
         },
     ]
     metrics = _metrics(

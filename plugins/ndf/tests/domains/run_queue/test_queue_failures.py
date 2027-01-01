@@ -228,7 +228,7 @@ def test_状態は種類ごとに決まった順と理由で項目を出す(
         "health": None,
         "token_use": None,
         "doc_patrol": None,
-        "settings_upgrades": None,
+        "setting_patrol": None,
     }
     assert got["metrics"]["repos"] == [repo]
     assert (got["metrics"]["state"], got["metrics"]["stopping"], got["metrics"]["usage"]) == ("running", 0, None)
