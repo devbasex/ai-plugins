@@ -22,7 +22,7 @@
                                                                    今の値を、決めた者と根拠とともに記録する（`decide`。#7718）
 
     ndf settings setup yes|no [--reason <理由>] [--choice <質問の ID>] [--root <リポジトリ>]
-                                                                   「NDF の設定を行うか」への人の回答を記録する（`decide`。#7910）
+                                                                   「NDF の設定を行うか」への人の回答を、既定のブランチへ直接記録する（`decide`。#7944）
 
     ndf settings migrate --root <リポジトリ>                       差分と差分のハッシュを示す（書かない）
     ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>  示した差分を承認した後に書く

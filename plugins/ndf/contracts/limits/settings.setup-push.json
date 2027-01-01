@@ -1,0 +1,7 @@
+{
+  "summary": "ndf settings setup が、「NDF の設定を行うか」への回答を既定のブランチへ入れ終えるまでの、git の締め切り。過ぎたら止まり、人の選択は使用済みにしない（#7944）",
+  "seconds": 120,
+  "read_by": [
+    "ndf.domains.settings.setup_record"
+  ]
+}
