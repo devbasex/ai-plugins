@@ -23,7 +23,6 @@ import math
 import os
 import subprocess
 import sys
-import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -32,7 +31,7 @@ from typing import NamedTuple, Optional
 
 from filelock import FileLock
 
-from ndf import identity
+from ndf import identity, slot_pool
 from ndf.adapters import keychain, login_files
 
 # ログインの記録の名前と読み方は login_files が持つ。既存の呼び出し元のために名前を再輸出する
@@ -283,15 +282,8 @@ def _rewrite_cache(change) -> Path:
         if kept is None:
             kept = {}
         change(kept)
-        _replace_text(path, json.dumps(kept, ensure_ascii=False, sort_keys=True) + "\n")
+        slot_pool.replace_text(path, json.dumps(kept, ensure_ascii=False, sort_keys=True) + "\n")
     return path
-
-
-def _replace_text(path: Path, text: str) -> None:
-    """`text` を同じディレクトリの一時ファイルへ書き、`path` へ置き換える（読み手に書きかけを見せない）。"""
-    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
 
 
 def _checked_at(entry: object) -> Optional[float]:
@@ -339,7 +331,7 @@ def forget(runtime: str, now: float) -> bool:
         else:
             current = _checked_at(cache.get(runtime))
             text = _stamp(now if current is None else max(now, current))
-        _replace_text(path, text + "\n")
+        slot_pool.replace_text(path, text + "\n")
         return True
     except (identity.IdentityError, OSError):  # noqa: NDF401 ファイル: 書けなければ呼び出し元が理由に載せる
         return False
