@@ -374,10 +374,10 @@ def open_asks(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     return [a for a in entry["asks"] if may_ask(entry, a["issue"]) and (a["issue"] not in waiting or a.get(HANDING_OVER))]
 
 
-def handing_over(entry: Mapping[str, Any], closed: Collection[int] = ()) -> list[dict[str, Any]]:
-    """`ndf ask` の質問へ引き継ぐ途中の、人に問う質問（閉じた Issue `closed` のものを除く）。引き継いだ質問が人へ出るまで、
+def handing_over(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """`ndf ask` の質問へ引き継ぐ途中の、人に問う質問。引き継いだ質問が人へ出るまで、
     判断が挟まっても消さない（`referee.hand_over_asks`。#7639）。"""
-    return [a for a in entry["asks"] if a.get(HANDING_OVER) and a["issue"] not in closed]
+    return [a for a in entry["asks"] if a.get(HANDING_OVER)]
 
 
 def person_held(entry: Mapping[str, Any]) -> set[int]:

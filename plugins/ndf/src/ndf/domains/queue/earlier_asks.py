@@ -37,7 +37,7 @@ _SAID = re.compile(
 def how_to_answer(ask: Mapping[str, Any], name: str) -> str:
     """人に問う質問 `ask` への回答の仕方。承認なら、着手の条件の行を決められる形を挙げる。`name` は Issue の番号（`shape.issue_name` の形）。"""
     if ask.get("why") != "approval":
-        return "（ndf supervisor --ask で回答する）"
+        return "（ndf supervisor --source person --ask で回答する）"
     return f"（ndf supervisor --source person --ask に「{name} を{APPROVE}」「{name} {CHANGE}: <直す所>」「{name} は{DROP}」のどれかで回答する）"
 
 
@@ -76,10 +76,9 @@ def take_person_reply(entry: dict[str, Any], message: Mapping[str, Any]) -> None
 
     AI の会話からフラグ無しで届いた文は、人の回答かが分からない。承認にはせず、選択肢の無い回答として残し、行を質問にさせる。黙って捨てると、
     人が回答した後も行が決まらないままになる。"""
-    said_by = message.get(instructions.SAID_BY)
-    if said_by == instructions.ORGANIZER:
+    if message.get(instructions.SAID_BY) == instructions.ORGANIZER:
         return
-    by_person = instructions.PERSON in (said_by, message.get(instructions.TYPED_BY))
+    by_person = instructions.by_person(message)
     text = str(message["text"])
     named = issue_numbers(text)
     for (number, _), ask in _rows_asked_first(entry):

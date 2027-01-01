@@ -30,6 +30,8 @@ Issue を並べ直す（`queue_order`。#6624）。計画が起票した確か�
 本文の `## 着手の条件` が揃うのを待つ Issue（`waits`）は、判断の AI が回答してもキューへ入れない（#6154）。
 人に問う（`ask`）と回答しても、閉じる前に問う質問になっても問わず、人の作業待ち・条件待ちのまま出す（#6423）。
 
+前の判断が人に出した質問は、判断の AI が返し直さなくても、回答を受けるまで残す（`_left_asks`。#8041）。
+
 人の要望が `#番号` で挙げて人の作業を待つと回答した Issue（回答の `wait_human`）は、本文の `## 着手の条件` に人の作業を書いて条件待ちにし、
 その判断から問わず流さない。条件待ちは本文とラベルが持つので、周の境とバージョンの更新の後も残る。本文の `## 進行` に結果が書かれたら、
 流さずに判断し直す（`people`。#6330）。
@@ -573,6 +575,24 @@ def _awaiting_approval(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, A
     return {a["issue"] for a in (*entry[APPROVALS], *entry[ANSWERS])} | (unapproved_issues(entry) - _named(wishes))
 
 
+def _left_asks(
+    entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]], asks: Sequence[Mapping[str, Any]], gone: set[int], waiting: set[int]
+) -> list[dict[str, Any]]:
+    """前の判断が人に出し、まだ回答を受けていない質問（#8041）。この判断の質問 `asks` が置き換えたものと、閉じた・流している・人が保留した
+    Issue `gone` のものは残さない。人の要望が `#番号` で挙げたものと、条件待ちの Issue `waiting` のものも残さないが、`ndf ask` の質問へ
+    引き継ぐ途中のものは、引き継いだ質問が人へ出るまで残す（#7639）。"""
+    replaced = gone | {a["issue"] for a in asks}
+    settled = waiting | _named([w for w in wishes if instructions.by_person(w)])
+    handing = handing_over(entry)
+    return [a for a in entry["asks"] if a["issue"] not in replaced and (a["issue"] not in settled or a in handing)]
+
+
+def _unflowable_asked(asks: Sequence[Mapping[str, Any]], left: Sequence[Mapping[str, Any]], flowing: Collection[int]) -> set[int]:
+    """人に問うので流さない Issue: この判断の質問 `asks` と、前から回答の無い質問 `left` のもの。前からの質問は、今すぐ流すと決めた
+    `flowing` だけを除く。blocked by を待つものは、閉じても回答を受けるまで流さない（#8041）。"""
+    return {a["issue"] for a in asks} | ({a["issue"] for a in left} - set(flowing))
+
+
 def _drop_stops(entry: dict[str, Any], moved: set[int], waiting: set[int]) -> None:
     """キューへ入れたか閉じた Issue `moved` を、止まりと Issue の承認待ちから外す。条件待ちと人の要望などで待たせた Issue `waiting` は、
     停止理由によらず止まりから外す（待ちが外れたら `observe` が記録から戻す。#6523・#6782・#6803）。"""
@@ -612,7 +632,7 @@ def settle_answer(
     unclosed = {q["issue"] for q in questions}
     asking = [*(a for a in answer["ask"] if a["issue"] not in unclosed), *questions]  # 条件待ちは問わない（人の作業待ちで出す。#6423）
     _add_refusals(entry, errors, list(dict.fromkeys(a["issue"] for a in asking)), waiting, "は本文の着手の条件が揃うのを待つので問わない")
-    asks = [a for a in asking if a["issue"] not in waiting]
+    asks = [a for a in asking if a["issue"] not in waiting | person_held(entry)]
     closed = _close_all(world, main, entry, answer, untouched | unclosed, errors)
     _settle_marks(entry, judged)
     held = _settle_holds(entry, answer, wishes, errors)
@@ -621,17 +641,17 @@ def settle_answer(
     blocked = set(_recheck_queued(world, main, entry, answer, errors)) | _report_bugs(world, main, entry, answer, errors)
     parents, watched = _refuse_unrunnable(entry, answer["queue"], waiting, errors)
     repeated = _settle_repeated(entry, answer, wishes, closed, errors)
-    never = _never_whys(
-        closed, {a["issue"] for a in asks}, waiting, held, running, verifying, repeated, approving, outside, parents, watched
-    )
-    kept = never.keys() | blocked
     ordered = dict.fromkeys([*answer["queue"], *_queued_before(entry, answer, wishes, errors)])
+    left = _left_asks(entry, wishes, asks, closed | running | person_held(entry), waiting)
+    asked = _unflowable_asked(asks, left, ordered.keys() - blocked)
+    never = _never_whys(closed, asked, waiting, held, running, verifying, repeated, approving, outside, parents, watched)
+    kept = never.keys() | blocked
     placed = _keep_order(entry, _merge_all(world, main, entry, answer, [n for n in ordered if n not in kept], errors), wishes, errors)
     at_release = _approved_at_release(judged)
     _require_approvals(world, main, entry, answer, at_release, errors)  # 流し始める前に付ける
     _append_all(world, main, entry, answer, at_release, errors)
     _move_first(world, main, entry, answer, wishes, errors)
-    entry["queue"], entry["asks"] = placed.queue, [*handing_over(entry, closed), *asks]
+    entry["queue"], entry["asks"] = placed.queue, [*(a for a in left if a["issue"] not in placed.queue), *asks]
     _drop_stops(entry, set(placed.queue) | closed, blocked | waiting | held)
     put_fix_first(entry)  # 判断のキューでも、デフォルトブランチを直す Issue を先頭に保つ
     settle_release_answer(world, main, entry, judged, wishes, errors)

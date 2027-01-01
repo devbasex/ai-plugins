@@ -35,7 +35,7 @@ from ndf.domains.run import need_reason
 # 要望のメッセージの、だれの判断かの項目と値: 人の指示を伝えたもの・オーガナイザー自身の判断
 SAID_BY = "said_by"
 PERSON, ORGANIZER = "person", "organizer"
-# 要望のメッセージの、だれが打ったかの項目。値は `SAID_BY` と同じで、フラグが無くても入る。承認の質問への回答だけが読む（#7730）
+# 要望のメッセージの、だれが打ったかの項目。値は `SAID_BY` と同じで、フラグが無くても入る。質問への回答だけが読む（#7730・#8041）
 TYPED_BY = "typed_by"
 # 本文を読んでよい、閉じた Issue の書き手（GitHub の author_association）
 _WRITERS = frozenset({OWNER_ASSOCIATION, *PERMISSION_CHECKED_ASSOCIATIONS})
@@ -62,6 +62,11 @@ _PLACE_LATER = re.compile(r"^(?P<moved>[^をは]*)[をは](?P<place>.*(?:より(
 _PLACE_NEXT = re.compile(rf"(?P<anchor>{OWN_MARK}\d+)\s*の次")
 # 要望の文に名前があればテーマを挙げたとみなす、名前の長さの下限（1 文字の名前は、ほかの語の一部と見分けられない）
 _NAME_LENGTH = 2
+
+
+def by_person(wish: Mapping[str, Any]) -> bool:
+    """要望 `wish` を、人の質問への回答と読んでよいか: 人の指示を伝えたものか、AI の会話の外で人が打ったもの。"""
+    return PERSON in (wish.get(SAID_BY), wish.get(TYPED_BY))
 
 
 def utc(text: str) -> Optional[str]:

@@ -506,12 +506,12 @@ class Phased(Fake):
         return {**super().materials(main, entry, looked, wishes), "rules": rules}
 
 
-def _turn_with_wish(folder: Path, world: Fake, text: str) -> dict[str, Any]:
+def _turn_with_wish(folder: Path, world: Fake, text: str, **teller: str) -> dict[str, Any]:
     """休んでいる周へ人の要望を送り、判断が済んだ後の計画を返す。"""
     done: list[dict[str, Any]] = []
     resting = threading.Thread(target=lambda: done.append(plan.turn(folder, world)))
     resting.start()
-    assert plan.send_message(folder, {"kind": "request", "repo": MAIN, "text": text}) is not None
+    assert plan.send_message(folder, {"kind": "request", "repo": MAIN, "text": text, **teller}) is not None
     resting.join(60)
     return done[0]
 
@@ -677,12 +677,15 @@ def test_partial_で終わった_Issue_は実装があっても閉じず流し�
 
 def test_人に問うものができると1回だけ知らせ_回答が来るまで繰り返さず_また問えばまた知らせる(tmp_path: Path) -> None:
     ask = [{"issue": 7, "question": "どちらの形にするか"}]
-    world = Fake([answer(ask=ask), answer(ask=ask), answer(), answer(ask=ask)], lines=1200)  # 毎回の周で判断が回る
+    world = Fake([answer(queue=[1], ask=ask), answer(ask=ask), answer(), answer(ask=ask)], lines=1200)  # 毎回の周で判断が回る
     plan.turn(tmp_path, world, [MAIN])
-    assert world.notices == [("question", "#7: どちらの形にするか（ndf supervisor --ask で回答する）")]
+    assert world.notices == [("question", "#7: どちらの形にするか（ndf supervisor --source person --ask で回答する）")]
     plan.turn(tmp_path, world)  # 回答が来ないまま同じ質問が残る
     assert len(world.notices) == 1
-    plan.turn(tmp_path, world)  # 回答が来て質問が消えた
+    world.lines = 0  # 回答の要望だけで判断が回る
+    state = _turn_with_wish(tmp_path, world, "#7 は左の形にする", said_by="person", at="2027-01-01T00:00:00+00:00")
+    assert state["repos"][MAIN]["asks"] == []  # 回答が来て質問が消えた
+    world.lines = 1200
     state = plan.turn(tmp_path, world)  # 新しく問う
     assert len(world.notices) == 2
     assert state["notified"] == [f"{MAIN}|ask|7"]
