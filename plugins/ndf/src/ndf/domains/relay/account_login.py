@@ -794,10 +794,7 @@ def _continue_commit(store: Path, name: str, environ: Mapping[str, str], now: fl
 
 def _registered_result(store: Path, name: str) -> Optional[Added]:
     """登録済みの結果（確定が済んだ登録）。登録が無いか、登録し直しを待つ（`needs_relogin`）か、読めなければ None。"""
-    try:
-        acc = reg.load(store, name)
-    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は登録済みとして返さない（呼び手が記録の無い登録として確かめる）
-        return None
+    acc = account_dir.load_or_none(store, name)
     if acc is None or acc.needs_relogin:
         return None
     return Added.done(name, acc.email, acc.org_name)

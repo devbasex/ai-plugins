@@ -470,15 +470,8 @@ class _Begun:
     oauth: dict[str, Any]
 
 
-def _registered(store: Path, name: str) -> Optional[account_registry.Account]:
-    try:
-        return account_registry.load(store, name)
-    except account_registry.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は登録が無いとして読む（`reregistered`）
-        return None
-
-
 def _same_generation(f: _Fetch) -> bool:
-    got = _registered(f.store, f.name)
+    got = account_dir.load_or_none(f.store, f.name)
     return got is not None and got.generation == f.generation
 
 
@@ -633,7 +626,7 @@ def _credentials(f: _Fetch) -> Union[_Creds, str, None]:
     トークンは、拒まれたときのバックアップ（`spare`）にする。選んだものと同じなら `_send_or_spare` が送り直さない。"""
     try:
         with account_registry.locked(f.store, f.name, wait=f.gate.lock_wait(False)):
-            registered = _registered(f.store, f.name)
+            registered = account_dir.load_or_none(f.store, f.name)
             if registered is None or registered.generation != f.generation:
                 return "reregistered"
             if registered.needs_relogin:

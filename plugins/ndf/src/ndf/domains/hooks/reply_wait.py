@@ -617,16 +617,3 @@ def read_prose(lines: list[ProseLine]) -> ProseReading:
         # 判断できない見出し（UNSURE）を残したまま、別の場所の待ちだけとして通さない
         return ProseReading("report" if UNSURE in found else "elsewhere_wait", delegated)
     return ProseReading("closing_report" if _closing_report(unquoted, kinds) else "report", delegated)
-
-
-def reply_kind(text: str) -> str:
-    """guard `stop-wait` が使う最後の応答の種類（11 系の `classify_reply` と同じ語）。
-
-    `none`（コードのブロック・引用・表のほかに本文が無い）・`elsewhere_wait`（待ちの文がどれも別の場所の
-    待ちの報告だけで、ほかの句に本人への質問が無い）・`prose_wait`（本文で人の回答・承認を待つ）・`heading_wait`
-    （見出しで承認・選択を明示的に求め、後に本文が続く。モデルの判定へ回す）・`closing_report`
-    （定型の結びの前が完了の報告だけ）・`report`。
-    `prose_lines` の返りを既に持つ呼び手は、これでなく `read_prose` を呼ぶ。
-    """
-    lines = prose_lines(text)
-    return read_prose(lines).kind if lines else "none"

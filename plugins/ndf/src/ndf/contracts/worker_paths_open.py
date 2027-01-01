@@ -390,17 +390,18 @@ def check_owned(wd: WorkDir, names: Iterable[str]) -> None:
     ものを使わない）。無い名前は通す（後で作られないことは `check_unshared(wd)` が確かめる）。
     """
     for name in names:
-        st = _lstat(wd, name)
+        st = lstat_or_none(wd, name)
         if st is not None and stat.S_ISLNK(st.st_mode):
             raise EntryUnsafe(name, "symlink")
         if st is not None and (st.st_uid not in (0, os.geteuid()) or others_write(st)):
             raise EntryUnsafe(name, "foreign")
 
 
-def _lstat(wd: WorkDir, name: str) -> Optional[os.stat_result]:
+def lstat_or_none(wd: WorkDir, name: str) -> Optional[os.stat_result]:
+    """作業ディレクトリの直下の `name` をリンクをたどらずに `stat` する。無ければ None（初期化してよく、確かめるものも無い）。"""
     try:
         return os.stat(name, dir_fd=wd.fd, follow_symlinks=False)
-    except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は確かめるものが無い
+    except FileNotFoundError:  # noqa: NDF401 ファイル: 無い名前は無いとして返す
         return None
 
 

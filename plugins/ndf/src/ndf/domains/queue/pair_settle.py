@@ -265,15 +265,10 @@ def to_judge(state: Mapping[str, Any], main: str) -> dict[str, Any]:
     return {PAIRS: {**out, REPOS: [name for name, s in sides.items() if s != side]}}
 
 
-def _pair_answers(answer: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
-    """判断の回答の組の項目。前のバージョンの判断の回答は持たないので空。"""
-    return list(answer[key]) if key in answer else []
-
-
 def take_pairs(state: dict[str, Any], main: str, answer: Mapping[str, Any], errors: list[str]) -> None:
     """候補の組への回答を計画へ写す。受け取るのは、材料に載せた候補だけ。"""
     pending = {frozenset((r["main_issue"], r["sub_issue"])): r for r in _unjudged_rows(state, main)}
-    for item in _pair_answers(answer, "pairs"):
+    for item in referee.answer_rows(answer, "pairs"):
         provider, consumer = (written_ref(state, item[k]) for k in (pairs.PROVIDER, "consumer"))
         row = pending.get(frozenset(r for r in (provider, consumer) if r is not None))
         if row is None or provider is None or consumer is None:
@@ -318,7 +313,7 @@ def settle_alone(
     どれも確かめたとして二度と見せない。失敗したものは次の判断でもう一度見せる。"""
     entry = state["repos"][main]
     failed: set[int] = set()
-    for item in _pair_answers(answer, "counterparts"):
+    for item in referee.answer_rows(answer, "counterparts"):
         number = item["issue"]
         if number not in asked:
             errors.append(f"#{number} は材料の相手の無い Issue に無いので、相手を起票しない")

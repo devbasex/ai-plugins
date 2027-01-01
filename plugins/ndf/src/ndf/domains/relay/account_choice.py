@@ -114,16 +114,9 @@ def claude_version(env: Mapping[str, str], cwd: Path, exe_of: Optional[ExeOf] = 
     return cli_floor.version_at("claude", exe_of(), env, cwd)
 
 
-def _load(store: Path, name: str) -> Optional[reg.Account]:
-    try:
-        return reg.load(store, name)
-    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は候補にしない（`ready` の not_registered と同じ扱い）
-        return None
-
-
 def loaded(store: Path) -> dict[str, reg.Account]:
     """読める登録済みアカウント（名前の順。認証ファイルは読まない）。壊れた登録は登録が無いとして飛ばす（起動の前の確かめと同じ）。"""
-    return {n: a for n in reg.names(store) if (a := _load(store, n)) is not None}
+    return {n: a for n in reg.names(store) if (a := account_dir.load_or_none(store, n)) is not None}
 
 
 def refresh_ends(store: Path, accs: Mapping[str, reg.Account], environ: Mapping[str, str]) -> dict[str, Optional[float]]:

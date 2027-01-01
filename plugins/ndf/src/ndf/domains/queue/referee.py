@@ -72,10 +72,10 @@ SETTLED = ("decide", "to_check", STUCK_KIND, events.STOCKTAKE)
 
 def settles(answer: Mapping[str, Any]) -> bool:
     """判断の回答に、レフェリーとして捌いたものがあるか（計画の履歴の種類を分ける。#7275）。"""
-    return any(_answer_rows(answer, key) for key in SETTLED)
+    return any(answer_rows(answer, key) for key in SETTLED)
 
 
-def _answer_rows(answer: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
+def answer_rows(answer: Mapping[str, Any], key: str) -> list[dict[str, Any]]:
     """回答の項目 `key` の並び。前のバージョンの判断の回答は持たないので空。"""
     return list(answer[key]) if key in answer else []
 
@@ -173,7 +173,7 @@ def _escalate_unsettled(
 def settle_decisions(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
     """回答の `decide` を写す。人だけが回答する行（`escalate_gates` が上げる）への回答は写さない。決めた行は Issue に残し、決まらない行はオーガナイザーへ上げる。当たる行が 1 つに決まらない回答は
     反映せずに理由を `errors` へ足し、その Issue に残る `decide:` の行をオーガナイザーへ上げる（#6560）。"""
-    wanted = [item for item in _answer_rows(answer, "decide") if not is_gate(item[CONDITION])]  # 人だけが回答する行は決めない（#6640）
+    wanted = [item for item in answer_rows(answer, "decide") if not is_gate(item[CONDITION])]  # 人だけが回答する行は決めない（#6640）
     lines = _open_lines(entry, start_waits.decisions_of) if wanted else set()
     missed: dict[int, str] = {}
     settled: set[tuple[int, str]] = set()
@@ -197,7 +197,7 @@ def settle_decisions(world: World, main: str, entry: dict[str, Any], answer: Map
 
 def settle_checks(world: World, main: str, entry: Mapping[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
     """回答の `to_check` を写す。設定の `verify.environments` に無い環境と、当たる `human:` の行が条件待ちに 1 つに決まらない回答は書き換えない。"""
-    wanted = _answer_rows(answer, "to_check")
+    wanted = answer_rows(answer, "to_check")
     if not wanted:
         return
     lines = _open_lines(entry, start_waits.human_work_of)
@@ -273,7 +273,7 @@ def _release_named(entry: dict[str, Any], named: set[int]) -> None:
 
 def _stuck_items(answer: Mapping[str, Any], stuck: Mapping[int, Any]) -> dict[int, Mapping[str, Any]]:
     """回答の `stuck` の捌き。キューへ入れただけの止まった Issue も流し直しとして足す。"""
-    items = {i["issue"]: i for i in _answer_rows(answer, "stuck")}
+    items = {i["issue"]: i for i in answer_rows(answer, "stuck")}
     items.update({n: {"issue": n, "action": RETRY, "reason": "キューに入れた"} for n in answer["queue"] if n in stuck and n not in items})
     return items
 
@@ -363,7 +363,7 @@ def settle_stocktake(world: World, main: str, entry: dict[str, Any], answer: Map
     前倒し・後ろ倒し・反映しないと決めたら Issue に 1 行残し、反映するなら番号を次の棚卸しへ渡す。やらない（閉じる）は取り返しが
     つきにくいので、レフェリーが決めても人に問う。決まらなければ、前倒し・後ろ倒しは人へ質問にし、そのほかはオーガナイザーへ上げる。"""
     pending = {r["issue"]: r for r in entry.setdefault(STOCKTAKE_PENDING, [])}
-    for item in _answer_rows(answer, STOCKTAKE_KIND):
+    for item in answer_rows(answer, STOCKTAKE_KIND):
         number, choice = item["issue"], item["choice"]
         row = pending.get(number)
         if row is None:
