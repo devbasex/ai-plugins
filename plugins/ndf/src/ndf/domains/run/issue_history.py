@@ -11,6 +11,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.redmine import Kind, RedmineError, lf
 from ndf.core.tracker import Note, Ticket
+from ndf.values import text_digest
 
 
 class Version(NamedTuple):
@@ -45,12 +46,47 @@ class ReadHistory(NamedTuple):
 
     def is_current(self, row: Mapping[str, Any]) -> bool:
         """REST で読んだ今の Issue `row` が、履歴を読んだときのままか。更新の時刻は秒までなので、題と本文も比べる。"""
-        body = "" if row["body"] is None else lf(row["body"])  # REST は本文が無ければ null
-        return (row["updated_at"], lf(row["title"]), body) == (self.updated_at, self.found.title, self.found.body)
+        return (row["updated_at"], lf(row["title"]), _row_body(row)) == (self.updated_at, self.found.title, self.found.body)
 
 
-# 読んだ履歴の覚え: リポジトリ・Issue の番号・バージョンの全文を読んだか → 履歴。プロセスの中だけで持ち、記録には残さない
+def _row_body(row: Mapping[str, Any]) -> str:
+    """REST で読んだ Issue の本文。"""
+    return "" if row["body"] is None else lf(row["body"])  # REST は本文が無ければ null
+
+
+# 読んだ履歴の覚え: リポジトリ・Issue の番号・バージョンの全文を読んだか → 履歴。プロセスの中だけで持つ。プロセスをまたぐ分は `to_kept` が作る
 Histories = dict[tuple[str, int, bool], ReadHistory]
+
+
+def to_kept(read: ReadHistory) -> Optional[dict[str, Any]]:
+    """プロセスをまたいで使い回すために保存する形（#7994）。本文は SHA-256 だけを書き、全文は書かない。
+    今の本文と違うバージョンの全文が要る履歴は、全文なしでは戻せないので None（毎回読み直す）。"""
+    found = read.found
+    if any(v.text not in (None, found.body) for v in found.bodies):
+        return None
+    return {
+        "updated_at": read.updated_at,
+        "body_sha256": text_digest(found.body),
+        "titles": [list(v) for v in found.titles],
+        "bodies": [[v.by, v.name, v.at, v.text is not None] for v in found.bodies],
+    }
+
+
+def from_kept(kept: Mapping[str, Any], row: Mapping[str, Any]) -> Optional[ReadHistory]:
+    """`to_kept` の形から戻す。本文は、REST で読んだ今の Issue `row` から補う。今の本文が保存したときと違うか、形が壊れていれば None。"""
+    body = _row_body(row)
+    try:
+        if kept["body_sha256"] != text_digest(body):
+            return None
+        titles = tuple(Version(*v) for v in kept["titles"])
+        bodies = tuple(Version(by, name, at, body if is_now else None) for by, name, at, is_now in kept["bodies"])
+        title = titles[-1].text
+        if title is None or not bodies:
+            return None
+        # 保存するのは、最新のバージョンが今の題・本文と合う（settled）履歴だけである
+        return ReadHistory(kept["updated_at"], Authorship(title, body, titles, bodies, settled=True))
+    except (KeyError, IndexError, TypeError, ValueError):  # noqa: NDF401 ファイル: 壊れた保存は、無いものとして読み直す
+        return None
 
 
 class Comment(NamedTuple):

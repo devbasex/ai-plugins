@@ -1,7 +1,8 @@
 {
-  "summary": "実行の記録の日付のディレクトリと、GraphQL の点数の記録の日付のファイルを残す秒（30 日）。起点の実行と、その日の最初の点数の記録が、超えたものを消す",
+  "summary": "実行の記録の日付のディレクトリと、GraphQL の点数の記録の日付のファイルと、GraphQL で読んで使い回す結果のファイルを残す秒（30 日）。起点の実行と、その日の最初の点数の記録と、結果の保存が、超えたものを消す",
   "seconds": 2592000,
   "read_by": [
+    "ndf.adapters.github_kept",
     "ndf.adapters.github_points",
     "ndf.adapters.run_log"
   ]
