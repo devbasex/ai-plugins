@@ -124,6 +124,7 @@ from ndf.domains.queue.shape import (
     discovering,
     handed_issues,
     initial,
+    may_ask,
     issue_name,
     locked_issues,
     new_entry,
@@ -384,7 +385,7 @@ def _item_extras(
 def _approval_items(main: str, entry: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
     """承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）。揃うまでは問わない（#6399）。"""
     for a in entry[APPROVALS]:
-        held = APPROVAL_HELD if a.get(HELD) else "asking"
+        held = "asking" if may_ask(entry, a["issue"]) and not a.get(HELD) else APPROVAL_HELD
         asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": held, "reason": a["question"]}
         # 計画で流す PR は GitHub の番号なので、Redmine のチケットへ結ばない（#7219）
         ticket = None if a["issue"] in open_pulls.planned(entry) else tracker.ticket_link(main, a["issue"], os.environ)

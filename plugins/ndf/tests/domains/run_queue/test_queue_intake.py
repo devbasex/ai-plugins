@@ -105,7 +105,7 @@ def test_フロントではワーカーとレフェリーの質問がまず受�
     assert set(_listed(capsys, "--intake")) == {asked["id"], decided["id"]}  # オーガナイザーは受け付けを読む
     (row,) = entry[shape.WAITS]
     assert decisions.decision_ids(row, decisions.asked(str(main))) == []  # status の asks にも持たない
-    assert "オーガナイザーの受け付けにある" in decisions.decisions_text(row, decisions.asked(str(main)), {})
+    assert "オーガナイザーの受け付けにある" in decisions.decisions_text(row, decisions.asked(str(main)))
 
 
 def test_フロントの無い会話では今の道のまま直に人へ出す(

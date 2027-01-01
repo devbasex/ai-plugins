@@ -197,6 +197,7 @@ def make_case(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Case:
         monkeypatch.delenv(name, raising=False)
     made = Case(places.main_dir(main), tmp_path / "runs")
     monkeypatch.setattr(issue_gate, "is_on", lambda _main: True)
+    monkeypatch.setattr(admission_world, "not_owned_reason", lambda _main, _number: None)  # ほかの計画は無い（#7902）
     monkeypatch.setattr(issue_gate, "tell_person", lambda _main, _say, text: made.told.append(text))
     monkeypatch.setattr(issue_members, "read_members", lambda me, *_: Members(me, frozenset({MATE})))
     monkeypatch.setattr(issue_admission, "Desk", partial(issue_admission.Desk, check=made.check))

@@ -5,7 +5,6 @@
   "interval": 2,
   "max_interval": 30,
   "read_by": [
-    "ndf.domains.queue.shared_asks",
     "ndf.domains.run.lock"
   ]
 }

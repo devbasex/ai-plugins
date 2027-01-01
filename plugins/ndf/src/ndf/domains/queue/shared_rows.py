@@ -1,61 +1,70 @@
-"""ほかの計画が人へ聞いている `decide:` の行を、この計画から外し、その回答が Issue に写ったら会話へ知らせる（#7853）。
+"""ほかの計画が受け持つ Issue の `decide:` の行に人の回答が写ったら、この計画の会話へ知らせる（#7853）。
 
-聞いている計画の記録の読み書きは `shared_asks` が持ち、ここは計画の項目と質問を直すだけである。
+人へ聞くのは受け持つ計画だけ（`owned`。#7902）なので、ここは行を覚え、条件待ちから消えたときに本文の回答を読むだけである。
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from contextlib import AbstractContextManager
-from typing import Any
+from typing import Any, Optional, Protocol
 
-from ndf.domains.ask import files
-from ndf.domains.queue import decisions, earlier_asks, replies, start_waits
+from ndf.domains.queue import ask_overlap, decisions, replies, start_waits
 from ndf.domains.queue.decisions import CONDITION, Key
 from ndf.domains.queue.shape import WAITS, issue_name
-from ndf.domains.queue.shared_asks import SharedAskOps
 
-# 計画の項目: ほかの計画が人へ聞いている行（`issue`・`condition`・`machine`）
+# 計画の項目: ほかの計画が受け持つ Issue の、決まっていない行（`issue`・`condition`）
 KEY = "asked_elsewhere"
 Keeping = Callable[[str], AbstractContextManager[None]]
 
 
-def machines(entry: Mapping[str, Any]) -> dict[Key, str]:
-    """計画に残した、ほかの計画が人へ聞いている行 → マシンの名前。前の形の計画には項目が無い。"""
-    return {(row["issue"], row[CONDITION]): row["machine"] for row in (entry[KEY] if KEY in entry else ())}
+class Reader(Protocol):
+    """本文に写った回答を読む外の口（`AnswerOps`）。"""
+
+    def written_answer(self, main: str, number: int, condition: str) -> Optional[dict[str, Any]]: ...
 
 
-def claimed_rows(
-    world: SharedAskOps, main: str, entry: dict[str, Any], new: Sequence[Key], covered: Collection[Key], keeping: Keeping
-) -> list[Key]:
-    """これから質問にする行 `new` のうち、この計画が聞いてよいもの。質問が出ている行と先の質問で決まる行 `covered` も、聞いていることを延ばす。
-    ほかの計画が聞いている行の質問は取り下げる。`keeping` は、1 件の失敗を理由と一緒に出して続けるもの。"""
-    asking = decisions.unsettled_rows(entry[WAITS], main)
-    keys = {*new, *asking, *covered}
-    held = world.claim_asks(main, keys) if keys else {}
-    left = {**held, **_unread_rows(world, main, entry, keeping)}
-    if left or KEY in entry:
-        entry[KEY] = [{"issue": key[0], CONDITION: key[1], "machine": left[key]} for key in sorted(left)]
-    for key, machine in held.items():
-        if key in asking and asking[key]["state"] == files.WAITING:
-            decisions.drop_decision(main, asking[key]["id"], f"{machine} の計画が同じ行を人へ聞いている。その回答を待つ")
-        if decisions.is_gate(key[1]):
-            earlier_asks.drop_unanswered(entry, key[0])
-    return [key for key in new if key not in held]
+class AnswerOps:
+    """外の口（`world.World`）のうち、本文に写った回答を読む口。`World` が継ぐ。"""
+
+    def written_answer(self: Any, main: str, number: int, condition: str) -> Optional[dict[str, Any]]:
+        """Issue `number` の本文に写った、行 `condition` への人の回答（`ask_overlap.answer_in`）。"""
+        return ask_overlap.answer_in(self._issues(main).body(number), condition)
 
 
-def _unread_rows(world: SharedAskOps, main: str, entry: dict[str, Any], keeping: Keeping) -> dict[Key, str]:
-    """ほかの計画の回答を待っていた行のうち、決まって条件待ちから消えたものの回答を知らせに載せる。Issue を読めず、次のサイクルで読み直す行を返す。"""
-    rows = {(w["issue"], c["text"]) for w in entry[WAITS] for c in start_waits.decisions_of(w)}
-    unread = {key: machine for key, machine in machines(entry).items() if key not in rows}
-    for key in list(unread):
+def _known_asks(entry: Mapping[str, Any]) -> set[Key]:
+    return {(row["issue"], row[CONDITION]) for row in (entry[KEY] if KEY in entry else ())}
+
+
+def _undecided_rows(waits: Iterable[Mapping[str, Any]]) -> set[Key]:
+    return {(w["issue"], c["text"]) for w in waits for c in start_waits.decisions_of(w)}
+
+
+def _keep_asks(main: str, entry: dict[str, Any], keys: Collection[Key]) -> None:
+    """行 `keys` を覚える。この計画に届いた回答をこれから写す行は、ほかの計画の回答ではないので除く。"""
+    answered_here = {decisions.row_of(q) for q in decisions.unapplied_decisions(main)} if keys else set()
+    entry[KEY] = [{"issue": number, CONDITION: text} for number, text in sorted(set(keys) - answered_here)]
+
+
+def remember_rows(main: str, entry: dict[str, Any], others: Collection[int]) -> None:
+    """条件待ちから外す直前に、ほかの計画が受け持つ Issue `others` の決まっていない行を覚える。"""
+    _keep_asks(main, entry, _known_asks(entry) | _undecided_rows(w for w in entry[WAITS] if w["issue"] in others))
+
+
+def follow_rows(world: Reader, main: str, entry: dict[str, Any], rows: Sequence[Mapping[str, Any]], keeping: Keeping) -> None:
+    """条件待ちの Issue の一覧のうち、ほかの計画が受け持つ分 `rows` から、決まっていない行を覚え直す。覚えた行が決まって消えていれば、
+    写った回答を知らせに載せる。Issue を読めなければ、その行を残して次の周で読み直す。この計画が引き継いだ行は忘れる。"""
+    still = _undecided_rows(start_waits.refreshed_waits(rows, []))
+    unread = _known_asks(entry) - still - _undecided_rows(entry[WAITS])
+    for key in sorted(unread):
         with keeping(f"{issue_name(entry, key[0])} に写った回答を読めない"):
             keep_written(world, main, entry, key)
-            del unread[key]
-    return unread
+            unread.discard(key)
+    if still or unread or KEY in entry:
+        _keep_asks(main, entry, still | unread)
 
 
-def keep_written(world: SharedAskOps, main: str, entry: dict[str, Any], key: Key) -> None:
+def keep_written(world: Reader, main: str, entry: dict[str, Any], key: Key) -> None:
     """行 `key` への回答が Issue に写っていれば、待っていた会話への知らせに載せる。"""
     if (answer := world.written_answer(main, *key)) is not None:
         replies.keep_elsewhere(entry, *key, answer)

@@ -145,7 +145,7 @@ def _begin_open(job: flow.Job, claimed: owners.Claim, me: Plan, outside: Outside
 def _held_reason(claimed: owners.Claim, holder: Optional[lock.Lock]) -> str:
     """ほかの計画が受け持っているか、流しているので進めない理由。"""
     if claimed.holder is not None:
-        return owners.held_text(claimed.holder.machine)
+        return claimed.holder.text
     return f"他のマシン {holder.machine} が流している（ロックの期限 {holder.expires}）" if holder else "他のマシンが流している"
 
 
