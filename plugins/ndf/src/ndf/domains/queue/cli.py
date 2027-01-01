@@ -4,7 +4,7 @@
     ndf supervisor --priority <数>                                     # 打った所のリポジトリの優先（小さいほど先）を決めて加える
     ndf supervisor --scope milestone:<題>|label:<名前>|all               # 打った所のリポジトリの流してよい範囲を決めて（all は外して）加える
     ndf supervisor --status                                            # 計画の状態を結果 JSON で出す（何も進めない）
-    ndf supervisor --wait [--after <番号>]                              # 知らせる事象が出るか約 30 分で戻り、前の待ちからの変化を返す（背景で打つ）
+    ndf supervisor --wait [--after <番号>]                              # 急ぐ事象が出るか、急がない事象を約 30 分ためると戻り、前の待ちからの変化を返す（背景で打つ）
     ndf supervisor --ask "<要望>"                                       # 人の要望を送る（例「#123 を先に」「#45 はやらない」）
     ndf supervisor --ask "<要望>" --source person|organizer              # 人の指示を伝えた要望か、オーガナイザー自身の判断かのフラグを付ける（--order にも付ける）
     ndf supervisor --order "<番号の並び>"                               # 打った所のリポジトリの待機中の並び順を決める（判断の AI を通さない）
@@ -280,7 +280,8 @@ def _add_wait_options(p: argparse.ArgumentParser, one: Any) -> None:
     one.add_argument(
         "--wait",
         action="store_true",
-        help="人に問う・止まった・バージョンを出したなどの事象が出るか上限の秒（約 30 分）で戻り、前の待ちからの変化と次の待ち（next）を返す。"
+        help="急ぐ事象（人に問う・止まった・バージョンを出したなど）が出るか、急がない事象をためたまま、まとめる間隔（約 30 分）を過ぎると戻り、"
+        "前の待ちからの変化と次の待ち（next）を返す。知らせるものが無い間は戻らない。"
         "背景で打ち、戻るたびに利用者へ短く報告して next を実行する",
     )
     p.add_argument("--after", type=int, metavar="番号", help="--wait の、前の待ちが返した最後の事象の番号。省けば今の最後の番号")
@@ -728,7 +729,7 @@ def _report(folder: Path, main: Path, days: Optional[int]) -> int:
 
 
 def _wait_and_report(folder: Path, after: Optional[int]) -> int:
-    """知らせる事象か上限の秒まで待って返す。スーパーバイザーが居なければ、窓口を外す（見張りを付けない。#6162）。
+    """急ぐ事象が出るか、ためた急がない事象をまとめる間隔まで待って返す。スーパーバイザーが居なければ、窓口を外す（見張りを付けない。#6162）。
 
     打った会話が窓口なら、窓口の見張りが次に待つ番号を返す結果の最後の番号へ進める（手で打った待ちの分を読み直さない。#6535）。"""
     session = queue_window.session_of(os.environ)
@@ -739,7 +740,7 @@ def _wait_and_report(folder: Path, after: Optional[int]) -> int:
     if seen.why == wait.GONE:
         queue_window.close_window(folder, seen.after, seen.last)
     elif session is not None:
-        queue_window.move_after(folder, session, seen.last)
+        queue_window.move_after(folder, session, seen.last, wait.told_of(seen.state))
     return result.emit(wait.wait_result(TOOL, seen))
 
 

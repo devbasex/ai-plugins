@@ -27,6 +27,9 @@ KEY = "window"
 WATCHED = "watched"
 # 前に窓口だった会話の ID（古い順）。その会話が出した質問の回答は、計画が今の窓口へ知らせる（#7633）
 FORMER = "former"
+# 最後に会話へ渡した待ちの結果が伝えたもの（流している Issue `running`・回答を待つ質問 `asks`）と、渡した時刻 `at`。次の待ちが、
+# まとめる間隔の始まりと、前と同じで出さないものを決める（#8003）
+TOLD = "told"
 # 中継が窓口の会話を最初の入力なしで開き直すとき、最初の入力として送る 1 文。送らなければ会話は 1 回も応答せず、Stop の起床の hook が
 # 計画の見張りを張らない（止める前の見張りは止めたときに終わっている。#6528）
 RESUME_PROMPT = (
@@ -78,9 +81,11 @@ def claim(folder: Path, session: str, cwd: Path, after: int, watched: Optional[b
     同じ会話がもう一度実行したときは、前の見張りの続きの番号を残す。`watched` はその会話に起床の hook の登録があり、
     計画の見張りが付くか（`ndf supervisor --status` が出す。None は書かない。#6506）。"""
     found = read_window(folder)
+    told = {}
     if found is not None and found["session"] == session:
         after = found["after"]
-    row = {"session": session, "cwd": str(cwd), "after": after, "at": time.time(), **_former_of(last_window(folder), session)}
+        told = {TOLD: found[TOLD]} if TOLD in found else {}
+    row = {"session": session, "cwd": str(cwd), "after": after, "at": time.time(), **told, **_former_of(last_window(folder), session)}
     signals.replace_json(folder / WINDOW, row if watched is None else {**row, WATCHED: watched})
 
 
@@ -104,13 +109,21 @@ def _keep_last(folder: Path, found: Mapping[str, Any], after: int) -> None:
     signals.replace_json(folder / WINDOW, {"session": None, "after": after, "at": time.time(), **_former_of(found, None)})
 
 
-def move_after(folder: Path, session: str, after: int) -> None:
+def told_at(folder: Path, after: int) -> Optional[dict[str, Any]]:
+    """番号 `after` までを窓口の会話へ渡したときの `TOLD`。渡した記録が無いか、番号が合わなければ None。"""
+    found = read_window(folder)
+    return found[TOLD] if found is not None and found["after"] == after and TOLD in found else None
+
+
+def move_after(folder: Path, session: str, after: int, told: Optional[Mapping[str, Any]] = None) -> None:
     """窓口が `session` のままなら、見張りが次に待つ番号を `after` へ進める（会話へ渡した待ちの結果の最後の番号）。
+    `told` はその結果が伝えたもの（待ちの結果の `metrics.told`）で、渡した時刻と一緒に残す。無ければ前のものを消す。
 
     今より小さい番号へは戻さない（渡し済みの事象を後の見張りが読み直さない。#6535）。"""
     found = read_window(folder)
     if found is not None and found["session"] == session and after > found["after"]:
-        signals.replace_json(folder / WINDOW, {**found, "after": after})
+        kept = {k: v for k, v in found.items() if k != TOLD}
+        signals.replace_json(folder / WINDOW, {**kept, "after": after, **({} if told is None else {TOLD: {**told, "at": time.time()}})})
 
 
 def resume_prompt(folder: Path, session: str) -> Optional[str]:

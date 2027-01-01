@@ -63,7 +63,7 @@
           }
         },
         "sent_to": {"type": "string", "description": "--ask・--leave・回っている計画へリポジトリを足したとき: メッセージを送った周の実行の ID"},
-        "woke_by": {"type": "string", "enum": ["event", "timeout", "gone"], "description": "--wait: 戻った理由。知らせる事象が出た・上限の秒を過ぎた・計画を回しているプロセスが居ない（このときだけ next が無い）"},
+        "woke_by": {"type": "string", "enum": ["event", "timeout", "gone"], "description": "--wait: 戻った理由。急ぐ事象が出た・急がない事象をためたまま、まとめる間隔を過ぎた・計画を回しているプロセスが居ない（このときだけ next が無い）"},
         "after": {"type": "integer", "description": "--wait: この番号より後の事象を返した"},
         "last_seq": {"type": "integer", "description": "--wait: 最後の事象の番号。next の --after と同じ"},
         "running": {"type": "integer", "description": "--status: 流している ndf run の数（上限と比べる数。流している棚卸しと AI のステップの ndf verify も 1 本と数える。承認待ち・止まったもの・空きを待つ続き・CI とマージを待つもの（ci_waiting）・バージョンを出すものは数えない）。--wait: 流している Issue の数"},
@@ -82,6 +82,13 @@
         "taken_back": {"type": "array", "items": {"type": "integer"}, "description": "--take-back: 取り戻した番号（#7593）"},
         "cleared": {"type": "array", "items": {"type": "integer"}, "description": "--clear-queue: キューから外す番号（blocked by が閉じると判断を待たずにキューへ戻るものを含む。#6986）"},
         "asking": {"type": "integer", "description": "--wait: 人の回答を待つ質問の数"},
+        "told": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["running", "asks"],
+          "properties": {"running": {"type": "array", "items": {"type": "string"}}, "asks": {"type": "array", "items": {"type": "string"}}},
+          "description": "--wait: この結果が伝えた、流している Issue と回答を待つ質問の識別子。窓口の記録に残し、次の待ちが変わった分だけを出すために比べる（#8003）"
+        },
         "verifying": {"type": "integer", "description": "--status: AI のステップを流している ndf verify の数（running に含む）"},
         "verify_waiting": {"type": "integer", "description": "--status: 待つステップで止めている ndf verify の数（running に数えない）"},
         "verify_slots": {"type": "integer", "description": "--status: 廃止の予定。確かめのスロット（verify.slots）はやめたので、いつも 0。状態の形のバージョン 1 を保つために残す"},
@@ -205,7 +212,7 @@
           "used": {"$ref": "../../schemas/usage.schema.json#/$defs/used"},
           "last_error": {"type": ["string", "null"], "description": "process: 最後の失敗の理由の 1 行。失敗の理由を持たない run.<工程> は null（工程の失敗は ndf run --status <番号> で読む）"},
           "reason": {"type": ["string", "null"], "description": "停止理由か、人に問うている内容か、確かめ待ちの残りの受け入れ条件か、着手の条件のうち揃っていないものか、人がすることと済んだことの書き方か、同じ失敗の種類か、認証が切れた理由と直し方か、--wait の事象の内容"},
-          "title": {"type": ["string", "null"], "description": "--status の issue と --wait の運用の Issue の事象（handed・operation_answered）: Issue の題（--status は metrics.repos の facts_at の時点）。まだ読めていなければ null"},
+          "title": {"type": ["string", "null"], "description": "--status の issue と、--wait の流し終えた Issue（done・verifying・continues・stuck）と運用の Issue の事象（handed・operation_answered）: Issue の題（--status は metrics.repos の facts_at の時点）。まだ読めていなければ null"},
           "transfer": {
             "type": "object",
             "description": "--status の transferred: 引き渡しの先頭の Issue lead（本文に渡した内容の章がある）・状態 state（stopping は流している実行が止まるのを待つ、given は渡し終えた）・渡すと決めた時刻 at・受け取り received（マシンの名前 machine と時刻 at。まだなら null）・今ロックを持つマシン lock（無ければ null）。received と lock は、管理先かロックを読めなければ持たず、warnings に理由が出る（#7593）",
@@ -348,6 +355,7 @@
           "server": {"type": "string"},
           "session": {"type": "string"},
           "attach": {"type": ["string", "null"], "description": "セッションにつなぐコマンド。auth は計画を回している tmux の画面へ入るコマンド（--detach で回していなければ null）"},
+          "not_resumed": {"type": "integer", "minimum": 0, "description": "--wait の connection_back: 続けられなかった Issue の数。0 なら急がない知らせとしてためる（#8003）"},
           "fixed": {"type": "integer", "description": "stocktake: 本文を直した Issue の数"},
           "closed": {"type": "integer", "description": "stocktake: 閉じた Issue の数"},
           "pending": {"type": "array", "description": "stocktake: 人の判断待ち（承認の要る反映。issue・action（やらない・前倒し・後ろ倒し・そのほか）・reason・depth）。1 件ずつ ndf ask の質問にする"},

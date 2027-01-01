@@ -1,9 +1,9 @@
 {
-  "summary": "hook の予算（Stop のバックグラウンドの起床の hook。Claude Code）。timeout は起床の時点の最大 3,000 秒（1 時間の寿命 − cache.wake の余白）+ 確かめる間隔 60 秒 + 余り（margin）240 秒。p95_ms は待つ子でない Stop で終わるまでの時間",
+  "summary": "hook の予算（Stop のバックグラウンドの起床の hook。Claude Code）。deadline はキャッシュの起床の時点の最大 3,000 秒（1 時間の寿命 − cache.wake の余白）+ 確かめる間隔 60 秒 + 余り（margin）240 秒。timeout は 7 日で、計画の見張りは知らせるものが無い間は会話を起床させずに待ち続けるので、途中で止められて見張りが消えないようにする（#8003）。p95_ms は待つ子でない Stop で終わるまでの時間",
   "p95_ms": 500,
   "deadline": 3300,
   "margin": 240,
-  "timeout": 3300,
+  "timeout": 604800,
   "inject_chars": 1000,
   "read_by": [
     "ndf.domains.hooks.budget"

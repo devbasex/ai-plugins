@@ -209,7 +209,8 @@ def test_戻ったら切れていた長さと続けた_Issue_と続けられな�
     got = wait.wait_result("supervisor", wait.Seen(state, events.events_of(state), 0, events.last_number(state), wait.EVENT))
     spec_model.result_validator("supervisor").validate(got)
     assert reason in got["summary"]
-    assert [i["result"] for i in got["items"] if i["kind"] == connections.KIND] == [events.CONNECTION_BACK]
+    back = [(i["result"], i["not_resumed"]) for i in got["items"] if i["kind"] == connections.KIND]
+    assert back == [(events.CONNECTION_BACK, 1)]  # 続けられなかった #2 の数
 
 
 def test_まだ待っている_ndf_run_があれば続きを待ってから知らせる(world: Fake) -> None:

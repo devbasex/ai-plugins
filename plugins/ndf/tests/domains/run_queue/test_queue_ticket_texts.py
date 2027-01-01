@@ -87,7 +87,7 @@ def test_待ちの要約は_済んで計画から外れた_PR_を番号だけで
     events.add_event(state, events.WISH_REFUSED, str(main), "#5", "断った")  # 要望の文は書き換えない
     state["repos"][str(main)]["running"] = [3]
     got = wait.wait_result("supervisor", wait.Seen(state, events.events_of(state), 0, events.last_number(state), wait.EVENT))
-    assert f"終わった: {mark}1 #70。" in got["summary"] and "断った要望（理由は reason）: #5" in got["summary"]
+    assert f"終わった: {mark}1（題 1） #70。" in got["summary"] and "断った要望（理由は reason）: #5" in got["summary"]
     assert [i["name"] for i in got["items"] if i["result"] in ("done", "running")] == ["#1", "#70", "#3"]
 
 

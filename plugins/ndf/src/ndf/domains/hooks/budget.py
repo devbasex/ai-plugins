@@ -75,7 +75,7 @@ def rewake_budget(runtime: str, event: str) -> Optional[Budget]:
 
 
 def rewake_reach(found: Budget) -> Optional[str]:
-    """`cache.wake` の起床の時点と確かめる間隔が、バックグラウンドの登録の timeout の内に届かなければ理由の文。届けば None。"""
+    """`cache.wake` の起床の時点と確かめる間隔が、バックグラウンドの登録の締め切りの内に届かなければ理由の文。届けば None。"""
     margin = tables.policy_value("cache.wake", "seconds")
     interval = tables.policy_value("cache.wake", "interval")
     if interval <= 0 or checks_per_sleep(margin, interval) > MAX_CHECKS:
@@ -83,8 +83,8 @@ def rewake_reach(found: Budget) -> Optional[str]:
     if not wake_margin_in_range(margin):
         return f"cache.wake の余白 {margin} 秒が 0 以上 {TTL_SECONDS['1h']} 秒未満でない"
     need = TTL_SECONDS["1h"] - margin + interval + found.margin
-    if need > found.timeout:
-        return f"起床の時点と確かめる間隔と余りの {need} 秒が、バックグラウンドの登録の timeout {found.timeout} 秒を {need - found.timeout} 秒越える"
+    if need > found.deadline:
+        return f"起床の時点と確かめる間隔と余りの {need} 秒が、バックグラウンドの登録の締め切り {found.deadline} 秒を {need - found.deadline} 秒越える"
     return None
 
 
