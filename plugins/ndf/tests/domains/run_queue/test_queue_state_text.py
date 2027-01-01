@@ -45,6 +45,7 @@ def _metrics(**extra: Any) -> dict[str, Any]:
         status.NEWER_VERSION: None,
         "runner": None,
         status.LAUNCH_WAIT: None,
+        status.DECISIONS_FAULT: None,
         **extra,
     }
 

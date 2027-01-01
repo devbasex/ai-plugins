@@ -7,12 +7,11 @@ import json
 import multiprocessing
 import os
 import socket
-from collections.abc import Iterator
-from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
 import pytest
+from broken_records import break_body, break_head, files_in, held_by_other
 from ndf import process_start
 from ndf.core import durable_locks, places
 from ndf.core.json_files import write_json
@@ -32,53 +31,11 @@ def store(repo: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return repo / ".ndf/run"
 
 
-def _break_head(folder: Path) -> None:
-    """DB の先頭を壊す。1 日 1 回の検査は済んだばかりなので、読むまで見つからない。"""
-    with open(folder / record.FILE, "r+b") as db:
-        db.write(b"\0" * 100)
-
-
-def _break_body(folder: Path) -> None:
-    """DB の最後のページを壊し、検査を前の日に済ませたことにする。開いただけでは例外にならず、検査で見つかる。"""
-    path = folder / record.FILE
-    size = path.stat().st_size
-    with open(path, "r+b") as db:
-        db.seek(size - 4096)
-        db.write(b"\xff" * 4096)
-    os.utime(path.with_suffix(".checked"), (0, 0))
-
-
 def _last(capsys: pytest.CaptureFixture[str]) -> dict[str, Any]:
     return dict(json.loads(capsys.readouterr().out.strip().splitlines()[-1]))
 
 
-def _files(folder: Path) -> dict[str, bytes]:
-    """保存先のファイルの中身（使用中のロックは除く）。"""
-    return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file() and p.name != durable_locks.USE_LOCK}
-
-
-def _hold(folder: Path, ready: Any, done: Any) -> None:
-    record.hold_store(folder, "tmux -L ndf-run-main-1 attach")
-    ready.set()
-    done.wait(60)
-
-
-@contextmanager
-def _held_by_other(folder: Path) -> Iterator[int]:
-    """別のプロセスが `folder` の記録を開いている間。そのプロセスの番号を渡す。"""
-    context = multiprocessing.get_context("fork")
-    ready, done = context.Event(), context.Event()
-    child = context.Process(target=_hold, args=(folder, ready, done))
-    child.start()
-    assert ready.wait(60)
-    try:
-        yield int(child.pid or 0)
-    finally:
-        done.set()
-        child.join(60)
-
-
-@pytest.mark.parametrize("breaks", [_break_head, _break_body], ids=["先頭", "中身"])
+@pytest.mark.parametrize("breaks", [break_head, break_body], ids=["先頭", "中身"])
 def test_壊れた実行の記録は_rebuild_を打つまで何度打っても同じ文で止まり_1_回で作り直せる(
     store: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch, breaks: Any
 ) -> None:
@@ -109,23 +66,23 @@ def test_壊れた実行の記録は_rebuild_を打つまで何度打っても�
 def test_記録を使うプロセスが動いていれば_rebuild_は何も変えずに_番号と画面への入り方を出して断る(
     store: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _break_head(store)
+    break_head(store)
     assert cli.main(["--status"]) != 0
-    before = _files(store)
-    with _held_by_other(store) as pid:
+    before = files_in(store)
+    with held_by_other(store) as pid:
         capsys.readouterr()
         assert cli.main(["--rebuild"]) != 0
         got = _last(capsys)
         assert got["cause"]["kind"] == "store_in_use"
         assert f"pid {pid}" in got["summary"] and "tmux -L ndf-run-main-1 attach" in got["summary"]
-        assert _files(store) == before
+        assert files_in(store) == before
     assert cli.main(["--rebuild"]) == 0
 
 
 def test_supervisor_が動いていれば_実行の記録を開いていなくても_rebuild_は断る(store: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    _break_head(store)
+    break_head(store)
     assert cli.main(["--status"]) != 0
-    before = _files(store)
+    before = files_in(store)
     pid = os.getppid()
     attach = "tmux -L ndf-run-main-9 attach"
     queue = places.prepare("ndf-queue", store.parents[1])
@@ -135,7 +92,7 @@ def test_supervisor_が動いていれば_実行の記録を開いていなく�
     assert cli.main(["--rebuild"]) != 0
     got = _last(capsys)
     assert f"ndf supervisor（pid {pid}" in got["summary"] and attach in got["summary"]
-    assert _files(store) == before
+    assert files_in(store) == before
 
 
 def test_壊れていなければ_rebuild_は作り直す必要が無いと出し_記録も退避したファイルも変えない(
@@ -143,22 +100,22 @@ def test_壊れていなければ_rebuild_は作り直す必要が無いと出�
 ) -> None:
     (store / "broken").mkdir()
     (store / "broken/dbos-old.sqlite").write_bytes(b"old")
-    before = _files(store)
+    before = files_in(store)
     assert cli.main(["--rebuild"]) == 0
     assert "作り直す必要が無い" in _last(capsys)["summary"]
-    assert _files(store) == before
+    assert files_in(store) == before
 
 
-def test_計画の記録は_壊れて退避した後_次の起動が空から始まる(tmp_path: Path) -> None:
+def test_確かめの記録は_壊れて退避した後_次の起動が空から始まる(tmp_path: Path) -> None:
     folder = tmp_path / "queue"
-    record.launch_for(folder, rebuilds=False)
+    record.launch_for(folder, told=None)
     record.stop_dbos()
-    _break_body(folder)
+    break_body(folder)
     with pytest.raises(durable_locks.StoreBroken) as got:
-        record.launch_for(folder, rebuilds=False)
+        record.launch_for(folder, told=None)
     assert not isinstance(got.value, durable_locks.RebuildNeeded)
     assert len(list((folder / "broken").glob("*.sqlite"))) == 1 and not (folder / "rebuild.json").exists()
-    record.launch_for(folder, rebuilds=False)
+    record.launch_for(folder, told=None)
     assert (folder / record.FILE).exists()
 
 
@@ -178,16 +135,16 @@ def _other_can_take(path: Path) -> bool:
 
 def test_計画の記録を開いている間は_別のプロセスが使用中のロックを排他で取れず_閉じると取れる(tmp_path: Path) -> None:
     folder = tmp_path / "queue"
-    record.launch_for(folder, rebuilds=False)
+    record.launch_for(folder, told=None)
     assert not _other_can_take(folder / durable_locks.USE_LOCK)
     record.stop_dbos()
     assert _other_can_take(folder / durable_locks.USE_LOCK)
 
 
 def test_実行の記録が壊れていても_計画を止められるよう_動いている_ndf_run_をロックで見分ける(store: Path) -> None:
-    _break_head(store)
+    break_head(store)
     main = str(store.parents[1])
-    with _held_by_other(store):
+    with held_by_other(store):
         assert status.stopping_runs(main, {"running": [7]}) == 1
     assert status.stopping_runs(main, {"running": [7]}) == 0
 
@@ -195,7 +152,7 @@ def test_実行の記録が壊れていても_計画を止められるよう_動
 def test_計画が読む実行の記録が壊れていれば_supervisor_も作り直し方を出して止まる(
     store: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _break_head(store)
+    break_head(store)
     monkeypatch.setattr(queue_cli, "_dispatch", lambda _argv: record.read_all(store))
     assert queue_cli.main(["--status"]) != 0
     assert "ndf run --rebuild" in _last(capsys)["summary"]

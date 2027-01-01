@@ -40,6 +40,50 @@
         "judgments": {"type": "array", "description": "--status: 直近の判断（それより前の判断は --report が数える。理由・測った値・回答・実行の失敗・届いた要望ごとの結果 wishes（text・at・result は reflected か refused・reasons は断った理由）。nothing_to_judge が真の行は、AI に問うことが無いので AI を呼ばなかった判断で、回答を持たない）。すべての判断は DBOS のステップの出力に残る"},
         "talks": {"$ref": "../../schemas/talks.schema.json#/$defs/talks", "description": "--status: 直近の判断（judgments）の会話の一覧（talks.schema.json。会話を残さない形の判断だけなら空）"},
         "usage": {"type": ["object", "null"], "description": "--status: アカウントの使用率で同時に流す数を絞っている間の値（state は limited＝すべてのアカウントが上限で新しい ndf run を始めない・near＝すべてが ndf run の呼び出しの見込みの量を残りに入れられず減らす、slots は同時に流す数、reset_at は limited のときのいちばん早いリセットの時刻（ISO 8601。分からなければ null））。絞っていなければ null"},
+        "decisions_fault": {
+          "type": [
+            "string",
+            "null"
+          ],
+          "description": "--status: 人が決めたことのファイル（plan-decisions.json）を書けなかった理由。書けていれば null（#8065）"
+        },
+        "rebuild": {
+          "type": "object",
+          "description": "--rebuild: 計画の記録を作り直せるようにした結果（#8065）。moved は退避した先（DB だけが無かったなら null）、carried は引き継ぐものの件数、untaken は引き継がなかった要望と回答の文、gone_repos はディレクトリが無いので計画へ入れないリポジトリ",
+          "additionalProperties": false,
+          "required": [
+            "moved",
+            "carried",
+            "untaken",
+            "gone_repos"
+          ],
+          "properties": {
+            "moved": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "carried": {
+              "type": "object",
+              "additionalProperties": {
+                "type": "integer"
+              }
+            },
+            "untaken": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "gone_repos": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          }
+        },
         "newer_version": {
           "type": ["object", "null"],
           "description": "流した ndf run が NDF の新しいバージョンのために止まり、計画を終えたとき（--status はその後に起動し直すまでの間。ほかは null）: 動いていたバージョン from・今有効な導入のバージョン to・その bin/ndf の entrypoint",

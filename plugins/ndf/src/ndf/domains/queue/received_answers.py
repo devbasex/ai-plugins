@@ -19,7 +19,7 @@ from typing import Any
 from ndf import identity
 from ndf.contracts import limits
 from ndf.core import durable
-from ndf.domains.queue import answers, plan
+from ndf.domains.queue import answers, plan, plan_decisions
 from ndf.domains.run import record, status_signal
 
 
@@ -29,7 +29,9 @@ def with_unread(folder: Path, workflow_id: str, state: Mapping[str, Any]) -> dic
     shown = copy.deepcopy(dict(state))
     if not durable.schema_of(folder / record.FILE):
         return shown
-    for message in durable.unread_messages(record.database_url(folder), workflow_id, plan.TOPIC):
+    with plan_decisions.guard_plan(folder):
+        unread = durable.unread_messages(record.database_url(folder), workflow_id, plan.TOPIC)
+    for message in unread:
         if not isinstance(message, dict) or message.get("kind") != answers.ANSWER or answers.REFUSED in message:
             continue
         entry = shown["repos"].get(str(message["repo"]))

@@ -33,6 +33,7 @@
 from __future__ import annotations
 
 import copy
+import functools
 import os
 import re
 import sys
@@ -45,7 +46,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 from ndf.contracts import limits
-from ndf.core import durable, durable_calls, tracker
+from ndf.core import durable, durable_calls, durable_rebuild, tracker
 from ndf.domains.hooks import out_of_scope
 from ndf.domains.queue import (
     acceptance,
@@ -78,10 +79,12 @@ from ndf.domains.queue import (
     patrol_times,
     person_holds,
     plain_wishes,
+    plan_decisions,
     planned_pulls,
     priority,
     proposals,
     queue_order,
+    rebuilt_start,
     referee,
     release_answer,
     replies,
@@ -114,6 +117,7 @@ from ndf.domains.queue.pause import paused
 from ndf.domains.queue.scope import ASSIGNEE, ASSIGNEE_UNREAD, AUTHORS, INSIDE, NAMED, SCOPE, limits_of, tells_out_of_scope
 from ndf.domains.queue.settle import named_with, settle_answer
 from ndf.domains.queue.shape import (
+    DECISIONS_FAULT,
     AGAIN,
     DISCOVER_RANKS,
     DISK,
@@ -196,7 +200,13 @@ _ctx: dict[str, Any] = {}
 def last_cycle(folder: Path) -> Optional[Cycle]:
     """最後の周。記録の DB が無いか、起動中でまだ表が無ければ None。DBOS を起動せず、書き込みの排他も取らない。
 
-    周ができて最初の計画を書くまでの間は、計画（`data`）に前の周の最後の計画を返す（その周の入力と同じ。事象の番号を戻さない。#6235）。"""
+    周ができて最初の計画を書くまでの間は、計画（`data`）に前の周の最後の計画を返す（その周の入力と同じ。事象の番号を戻さない。#6235）。
+    記録が壊れていれば、作り直すまで同じ文で止まる（`plan_decisions.guard_plan`。#8065）。"""
+    with plan_decisions.guard_plan(folder):
+        return _last_cycle(folder)
+
+
+def _last_cycle(folder: Path) -> Optional[Cycle]:
     if not durable.schema_of(folder / record.FILE):
         return None
     with durable.records_reader(record.database_url(folder)) as client:
@@ -232,8 +242,19 @@ def send_message(folder: Path, message: dict[str, Any], tries: int = 10) -> Opti
 def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any]:
     """周を 1 つ流し、最後の計画を返す。途中で落ちた周は同じ ID で流し直し、済んだステップを繰り返さない。
 
-    `repos` は計画へ加えるリポジトリ（次に始める周から入る）。"""
-    record.launch_for(folder, rebuilds=False)
+    `repos` は計画へ加えるリポジトリ（次に始める周から入る）。
+    記録が壊れていれば、退避して止まる。作り直しを許した後なら、人が決めたことを入れた計画から始める（`plan_decisions`。#8065）。"""
+    with plan_decisions.guard_plan(folder):
+        try:
+            return _run_turn(folder, world, repos)
+        except Exception as exc:
+            if durable_rebuild.is_unreadable(exc):  # 退避した後に、開いたままの DBOS が空の記録を作らないよう先に閉じる
+                record.stop_dbos()
+            raise
+
+
+def _run_turn(folder: Path, world: World, repos: Sequence[str]) -> dict[str, Any]:
+    record.launch_for(folder, told=functools.partial(plan_decisions.plan_lost_text, folder))
     _ctx.update(world=world, folder=folder)
     found = last_cycle(folder)
     if found is not None and found.status in durable.WAITING:
@@ -242,6 +263,8 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
     state[queue_window.KEY] = queue_window.read_window(folder)  # 窓口の会話（#6162）を計画の記録に残す
     for main in repos:
         state["repos"].setdefault(main, new_entry())
+    if found is None or not found.data:
+        plan_decisions.restore_plan(folder, state)
     for main, entry in state["repos"].items():  # 前の形の計画に、後から足した項目を補う
         state["repos"][main] = {**new_entry(), **entry}
     if found is not None:  # 前の周が最後に読んだ後、終わるまでに届いたメッセージを捨てない（#6235）
@@ -270,9 +293,11 @@ def forget_cycles(folder: Path, n: int, kept: Optional[int] = None) -> list[str]
     return gone
 
 
-def _publish(state: Mapping[str, Any]) -> None:
-    """今の計画を周のイベントへ書き、見える状態が変わっていれば状態の合図を置く（#7710）。"""
+def _publish(state: dict[str, Any]) -> None:
+    """今の計画を周のイベントへ書き、見える状態が変わっていれば状態の合図を置く（#7710）。人が決めたことが変わっていれば、ファイルにも残す（#8065）。"""
+    state[DECISIONS_FAULT] = plan_decisions.save_decisions(_ctx["folder"], state)
     durable_calls.set_event(record.EVENT, dict(state))
+    plan_decisions.finish_rebuild(_ctx["folder"])
     _guard_releases(state)
     status_signal.tell_change(status_signal.PLAN, _ctx["folder"], state)
 
@@ -528,6 +553,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         before, escalated, pulls = list(entry["running"]), escalated_rows(entry), open_pulls.planned(entry)
         replies.begin_cycle(state, main, entry)  # 回答を反映する前に呼ぶ（#7633）
         happened[main] = _observe_with_holds(world, main, entry, pause)
+        rebuilt_start.queue_unfinished(world, main, entry)  # 作り直した計画の 1 周目（#8065）
         connections.note_waiting(world, state, main, entry)
         quiet = pause is not None or connections.is_cut(state, main)  # 巡回を新しく始めない間
         operations.observe_operations(world, state, main, entry)  # 渡している運用の Issue と、届いた回答（#7175）
@@ -611,6 +637,7 @@ def _arrange_queues(state: Mapping[str, Any]) -> None:
     ranks, now = pairs.front_ranks(state), datetime.now(timezone.utc)
     for main, entry in state["repos"].items():
         theme_order.arrange_themes(entry, now, ranks[main], watch_health.behind_issues(entry))
+        rebuilt_start.put_first(entry)
 
 
 def judge_gap() -> float:

@@ -65,9 +65,12 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `queue-pause` | `ndf-queue` state:queue | `pause.json` | exchange | — | ndf supervisor --pause・--stop（RN2。中断の指示と時間の上限。--resume と、止め終えた --stop が消す。#5880・#6254） | run | 内部（予告なく変えてよい） |
 | `queue-person-holds` | `ndf-queue` state:queue | `person-holds.json` | exchange | — | ndf supervisor --hold・--unhold（RN2。人が保留した Issue と保留した時刻。計画が起動の直前と周ごとに読み、閉じた・流し終えた Issue の行を消す。#6986） | kept | 内部（予告なく変えてよい） |
 | `queue-person-holds-lock` | `ndf-queue` state:queue | `person-holds.lock` | exchange | — | ndf supervisor（RN2。保留の書き込みと Issue の起動の排他。保留した後に起動しない。#6986） | kept | 内部（予告なく変えてよい） |
+| `queue-plan-decisions` | `ndf-queue` state:queue | `plan-decisions.json` | exchange | — | ndf supervisor（RN2。人が決めたこと: リポジトリの一覧・待たせている Issue・「まだ出さない」の回答・名指しした Issue・まだ扱っていない要望と回答。計画の記録の写しで、壊れたときに引き継ぐ。所有者だけが読める。#8065） | kept | 内部（予告なく変えてよい） |
 | `queue-plan-identity` | `ndf-queue` state:queue | `plan-identity.json` | exchange | — | ndf supervisor・ndf run・ndf verify（RN2。計画の識別値の元の UUID。初めて使うときに作り、Issue の受け持ちとロックを計画ごとに見分ける。--export と --import が別の PC へ運ぶ。#7877） | kept | 内部（予告なく変えてよい） |
 | `queue-priority` | `ndf-queue` state:queue | `priority.json` | exchange | — | ndf supervisor --priority（RN2。このマシンでのリポジトリの優先。#5947） | kept | 内部（予告なく変えてよい） |
 | `queue-record` | `ndf-queue` state:queue | `dbos.sqlite` | record | — | ndf supervisor（RN2。マシンに 1 本の並行開発計画の判断と起動の耐久ワークフローの記録。#5880） | kept | 内部（予告なく変えてよい） |
+| `queue-record-broken` | `ndf-queue` state:queue | `broken/dbos-<時刻>.sqlite` | record | — | ndf supervisor（RN2。壊れて退避した計画の記録。上限の設定 durable.keep の count の日数で消す。#8065） | cleanup | 内部（予告なく変えてよい） |
+| `queue-record-rebuild` | `ndf-queue` state:queue | `rebuild.json` | exchange | — | ndf supervisor（RN2。壊れた目印。壊れた時刻と退避した先を持つ。ndf supervisor --rebuild が作り直しを許したフラグ allowed を足し、作り直した計画の最初の書き込みの後に消える。#8065） | run | 内部（予告なく変えてよい） |
 | `queue-record-use` | `ndf-queue` state:queue | `use.lock` | exchange | — | ndf supervisor（RN2。計画の記録の使用中のロック。開いている間は共有で持つ。#8064） | kept | 内部（予告なく変えてよい） |
 | `queue-runner` | `ndf-queue` state:queue | `runner.json` | exchange | — | ndf supervisor（RN2。計画を回しているプロセスの番号・開始時刻・ホスト名。#5880） | run | 内部（予告なく変えてよい） |
 | `queue-scope` | `ndf-queue` state:queue | `scope.json` | exchange | — | ndf supervisor --scope（RN2。このマシンでのリポジトリの流してよい範囲。#5958） | kept | 内部（予告なく変えてよい） |

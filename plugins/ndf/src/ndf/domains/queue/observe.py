@@ -239,6 +239,11 @@ def _sort_run(
     return True, None
 
 
+def _lost_without_record(state: tuple[Any, ...]) -> tuple[Any, ...]:
+    """流していたのに記録の無い `ndf run` は、実行の記録を失った（作り直した）か、残す前に落ちたので、落ちたものと同じに続きから流す（#8065）。"""
+    return (report.LOST, None, None) if state[0] == flow.STOPPED and state[2] == run_progress.NO_RECORD else state
+
+
 def _set_aside(entry: dict[str, Any], number: int, got: Optional[str], reason: Optional[str]) -> bool:
     """止まりにも失敗にも数えず、判断も回さずに、計画の別の所で待たせるか: 人が保留した（#6986）・足された着手の条件を待つ（揃ったら
     止まった工程の続きから流す。#6617）・ロックの取り合いに負けた（キューの先頭へ戻す）・
@@ -785,6 +790,7 @@ def _put_continues(entry: dict[str, Any], lefts: Mapping[int, int]) -> list[str]
 def _settle_runs(world: World, main: str, entry: dict[str, Any], states: Mapping[int, tuple[Any, ...]]) -> list[str]:
     """流している `ndf run` の状態 `states` から、終わったもの・止まったものを計画へ写し、判断へ渡す出来事を返す。"""
     running = entry["running"]
+    states = {**states, **{n: _lost_without_record(states[n]) for n in running}}
     retries = int(world.limits(main)["same_failures"]) if any(states[n][0] in _LIMITED for n in running) else 0
     kept: list[int] = []
     failed: dict[int, str] = {}

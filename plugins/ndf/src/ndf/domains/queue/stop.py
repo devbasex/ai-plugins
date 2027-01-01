@@ -33,12 +33,19 @@ from ndf.domains.run import detach, halt
 def end_pause(folder: Path) -> None:
     """中断の求めを消し、最後の周の休みを終わらせる。回すプロセスが無くても記録に残り、起動し直した周がすぐに読む（#5974）。"""
     (folder / pause.PAUSE).unlink(missing_ok=True)
-    plan.send_message(folder, {"kind": "resume"}, tries=1)
+    try:
+        plan.send_message(folder, {"kind": "resume"}, tries=1)
+    except RebuildNeeded:  # noqa: NDF401 ファイル: 休んでいる周が無い。次に回したときに、作り直し方を出して止まる（#8065）
+        return
 
 
 def _running_issues(folder: Path) -> dict[str, list[int]]:
-    """最後の周の計画で、リポジトリごとに流している Issue の番号。"""
-    found = plan.last_cycle(folder)
+    """最後の周の計画で、リポジトリごとに流している Issue の番号。計画の記録が壊れていれば読めないので、空とみなす。"""
+    try:
+        found = plan.last_cycle(folder)
+    except RebuildNeeded as exc:  # 作り直す前に止められるよう、スーパーバイザーは止める（#8065）
+        print(f"流している ndf run を止める求めを書けない: {exc}", file=sys.stderr, flush=True)
+        return {}
     repos = found.data["repos"] if found is not None and found.data else {}
     return {main: list(entry["running"]) for main, entry in repos.items()}
 

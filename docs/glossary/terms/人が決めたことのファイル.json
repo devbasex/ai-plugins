@@ -1,0 +1,7 @@
+{
+  "term": "人が決めたことのファイル",
+  "context": "ndf-parallel",
+  "meaning": "計画のうち、外から読み直せない人が決めたこと（リポジトリの一覧・待たせている Issue・「まだ出さない」の回答・名指しした Issue・まだ扱っていない要望と回答）の写し `plan-decisions.json`。計画の記録の DB の隣に置き、DB を失ったときだけ読む。普段の正は計画の記録である（#8065）",
+  "code": "plan decisions",
+  "source": "docs/ndf/detail/queue.md"
+}

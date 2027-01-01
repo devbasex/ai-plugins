@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from ndf.core import durable, durable_locks, durable_rebuild
 
-TOLD = "退避した: {moved}"
+TOLD = "退避した: {}".format
 
 
 def test_PostgreSQL_の_URL_では_目印を作らず_例外もそのまま出す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
