@@ -164,16 +164,20 @@ def _state_mismatches(given: Given, values: Mapping[str, Any], looked: Collectio
     """規則ごとの食い違い。今の跡を前提にして今の値に決めてあるキーは、人か AI が知ったうえで決めたので出さない。"""
     table = _survey_table()
     for rule in table["mismatches"]:
-        if not _applies(rule, given, looked):
-            continue
-        hits = {name: found for name in rule["facts"] if (found := tuple(_traces(table["facts"][name], given.facts)))}
-        open_facts = {key: [name for name in hits if not _known_when_decided(given, key, name, values)] for key in rule["keys"]}
-        keys = tuple(key for key, names in open_facts.items() if names)
-        if keys:
-            shown = set().union(*open_facts.values())
-            traces = tuple(trace for name in hits if name in shown for trace in hits[name])
-            # もう前提にある事実も渡す。決め直すと、決定の行ごと置き換わるため
-            yield Finding(MISMATCH, keys, rule["text"], traces, {name: values[name] for name in hits if name in values})
+        if _applies(rule, given, looked):
+            yield from _mismatch(rule, table["facts"], given, values)
+
+
+def _mismatch(rule: Mapping[str, Any], sources: Mapping[str, Any], given: Given, values: Mapping[str, Any]) -> Iterator[Finding]:
+    """値の条件に当たる規則 `rule` の食い違い。`sources` は事実の名前 → 読む元。知らずに決めた跡が無ければ、何も出さない。"""
+    hits = {name: found for name in rule["facts"] if (found := tuple(_traces(sources[name], given.facts)))}
+    open_facts = {key: [name for name in hits if not _known_when_decided(given, key, name, values)] for key in rule["keys"]}
+    keys = tuple(key for key, names in open_facts.items() if names)
+    if keys:
+        shown = set().union(*open_facts.values())
+        traces = tuple(trace for name in hits if name in shown for trace in hits[name])
+        # もう前提にある事実も渡す。決め直すと、決定の行ごと置き換わるため
+        yield Finding(MISMATCH, keys, rule["text"], traces, {name: values[name] for name in hits if name in values})
 
 
 def _applies(rule: Mapping[str, Any], given: Given, looked: Collection[str]) -> bool:
