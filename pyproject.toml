@@ -30,7 +30,6 @@ pathmatch = ["pathspec==1.1.1"]
 textparse = ["unidiff==1.0.1"]
 yamlio = ["ruamel-yaml==0.19.1"]
 waits = ["tenacity==9.2.1"]
-notify = ["python-dotenv==1.2.4", "httpx==0.28.1"]
 terminal = ["ptyprocess==0.7.0"]
 # 耐久の記録（#1142 の決定 34。DBOS と実行の鍵の排他の filelock）。11.0.0 の入れ替えの後、根の scripts/ で import する包みは無い
 durable = ["dbos==3.1.0", "filelock==4.7.0; python_version >= '3.11'", "filelock==4.0.3; python_version < '3.11'"]

@@ -27,6 +27,9 @@ import pytest
 import yaml
 
 REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "scripts" / "lib"))
+from ndf_wrappers import GROUPS  # noqa: E402
+
 WORKFLOW = REPO / ".github" / "workflows" / "script-structure.yml"
 JOB = "script-structure-check"
 # uv のプロジェクトのディレクトリ（リポジトリの根から）と、その lock の検査を起動する scope の出力
@@ -158,6 +161,12 @@ def test_i6_every_uv_project_has_the_same_exclude_newer(directory):
     want = read_toml(REPO / SOURCE_OF_TRUTH / "pyproject.toml")["tool"]["uv"]["exclude-newer"]
     assert read_toml(REPO / rel(directory, "pyproject.toml"))["tool"]["uv"]["exclude-newer"] == want
     assert read_toml(REPO / rel(directory, "uv.lock"))["options"]["exclude-newer-span"] == "P7D"
+
+
+def test_8029_root_extras_match_the_groups_of_ndf_wrappers():
+    """根の pyproject.toml のグループと `GROUPS` の名前が同じ（片方だけを外すと、使えないグループが残る）。"""
+    extras = read_toml(REPO / "pyproject.toml")["project"]["optional-dependencies"]
+    assert set(extras) == set(GROUPS)
 
 
 def test_ig5_every_uv_project_has_its_own_lock_check():

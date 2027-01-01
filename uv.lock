@@ -43,10 +43,6 @@ md = [
 mdtable = [
     { name = "tabulate" },
 ]
-notify = [
-    { name = "httpx" },
-    { name = "python-dotenv" },
-]
 pathmatch = [
     { name = "pathspec" },
 ]
@@ -91,7 +87,6 @@ requires-dist = [
     { name = "filelock", marker = "python_full_version < '3.11' and extra == 'durable'", specifier = "==4.0.3" },
     { name = "filelock", marker = "python_full_version < '3.11' and extra == 'locks'", specifier = "==4.0.3" },
     { name = "githubkit", marker = "extra == 'github'", specifier = "==0.18.1" },
-    { name = "httpx", marker = "extra == 'notify'", specifier = "==0.28.1" },
     { name = "jsonschema", marker = "extra == 'jsonschema'", specifier = "==4.26.0" },
     { name = "markdown-it-py", marker = "extra == 'md'", specifier = "==4.4.0" },
     { name = "pathspec", marker = "extra == 'pathmatch'", specifier = "==1.1.1" },
@@ -101,7 +96,6 @@ requires-dist = [
     { name = "pydantic", marker = "extra == 'schema'", specifier = "==2.14.3" },
     { name = "pytest", specifier = "==9.2.0" },
     { name = "pytest-xdist", specifier = "==3.9.0" },
-    { name = "python-dotenv", marker = "extra == 'notify'", specifier = "==1.2.4" },
     { name = "ruamel-yaml", marker = "extra == 'yamlio'", specifier = "==0.19.1" },
     { name = "semver", marker = "extra == 'versions'", specifier = "==3.2.2" },
     { name = "tabulate", marker = "extra == 'mdtable'", specifier = "==0.10.0" },
@@ -110,7 +104,7 @@ requires-dist = [
     { name = "tree-sitter-bash", marker = "extra == 'shparse'", specifier = "==0.25.1" },
     { name = "unidiff", marker = "extra == 'textparse'", specifier = "==1.0.1" },
 ]
-provides-extras = ["github", "md", "mdtable", "schema", "jsonschema", "procs", "locks", "shparse", "versions", "bump", "pathmatch", "textparse", "yamlio", "waits", "notify", "terminal", "durable"]
+provides-extras = ["github", "md", "mdtable", "schema", "jsonschema", "procs", "locks", "shparse", "versions", "bump", "pathmatch", "textparse", "yamlio", "waits", "terminal", "durable"]
 
 [package.metadata.requires-dev]
 lint = [
