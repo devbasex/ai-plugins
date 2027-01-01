@@ -399,6 +399,10 @@ class Outside:
         """Issue が閉じているか。"""
         return self.tracker().is_closed(number)
 
+    def reopened_since(self, number: int, since: str) -> bool:
+        """時刻 `since` より後に、Issue が開き直されたか（#8046）。"""
+        return self.tracker().reopened_since(number, since)
+
     def is_operation(self, number: int) -> bool:
         """運用の Issue か（#7174）。"""
         return self.tracker().is_operation(number)

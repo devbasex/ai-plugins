@@ -107,6 +107,11 @@ def with_closed(ctx: TicketsContext, raw: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def is_closed_status(ctx: TicketsContext, number: int, status_id: int) -> bool:
+    """チケット `number` の履歴にある状態 `status_id` が完了の扱いか。状態の一覧に無い ID は `unknown_status`（#8046）。"""
+    return bool(with_closed(ctx, {"number": number, "status_id": status_id})["is_closed"])
+
+
 # --- コピー ---
 
 

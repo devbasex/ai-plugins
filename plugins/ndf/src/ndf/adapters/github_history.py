@@ -6,9 +6,10 @@ REST は編集した人も前のバージョンも返さないので、GraphQL �
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, Optional
 
 from ndf.adapters.github import GitHub, GitHubError
+from ndf.adapters.github_pulls import CREATED_AT
 from ndf.contracts import limits
 
 # 書いた人。退会した人は節点が null になる
@@ -55,6 +56,13 @@ def read_history(hub: GitHub, number: int, texts: bool) -> dict[str, Any]:
     fields = f"createdAt updatedAt title body lastEditedAt author {_WHO} titles: {_TITLES % ''} edits: {edits % ''}"
     found = _issue_node(hub, number, fields)
     return {**found, "titles": _all_nodes(hub, number, found["titles"], _TITLES), "edits": _all_nodes(hub, number, found["edits"], edits)}
+
+
+def last_reopened_at(hub: GitHub, number: int) -> Optional[str]:
+    """Issue が最後に開き直された時刻（ISO 8601）。一度も開き直されていなければ None。"""
+    fields = "reopened: timelineItems(last: 1, itemTypes: [REOPENED_EVENT]) { nodes { ... on ReopenedEvent { createdAt } } }"
+    nodes = _issue_node(hub, number, fields)["reopened"]["nodes"]
+    return str(nodes[0][CREATED_AT]) if nodes else None
 
 
 def read_newest_issue(hub: GitHub) -> None:

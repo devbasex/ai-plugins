@@ -179,7 +179,16 @@ class RedmineIssues(ReusedFiling):
         return issue_history.comments_from_redmine(self._live(number))
 
     def is_closed(self, number: int) -> bool:
-        return bool(read.ticket(self.ctx, number).is_closed)
+        """チケットが完了の扱いの状態か。今の状態を読めなければ、前に読んだコピーで決めずに `RedmineError`（#8046）。"""
+        return bool(self._live(number).is_closed)
+
+    def reopened_since(self, number: int, since: str) -> bool:
+        """時刻 `since`（ISO 8601）より後に、完了の扱いの状態からほかの状態へ変わったか（#8046）。
+        どの状態が完了の扱いかは Redmine の状態の一覧で決め、一覧に無い状態があれば `RedmineError`。"""
+        changes = issue_history.id_changes(self._live(number), "status_id", since)
+        return any(
+            read.is_closed_status(self.ctx, number, old) and not read.is_closed_status(self.ctx, number, new) for old, new in changes
+        )
 
     def start_settled(self, number: int, body: Optional[str] = None) -> bool:
         """本文の `## 着手の条件` が揃った後か（条件があり、条件待ちのマーカーが外れている）。

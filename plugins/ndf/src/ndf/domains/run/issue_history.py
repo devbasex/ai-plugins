@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from datetime import datetime
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.redmine import Kind, RedmineError, lf
@@ -150,14 +151,29 @@ def from_redmine(ticket: Ticket, view: Callable[[str], str]) -> Authorship:
     return Authorship(ticket.subject, body, titles, bodies, titles[-1].text == ticket.subject and bodies[-1].text == body)
 
 
-def _ticket_versions(ticket: Ticket, name: str, now: str, view: Callable[[str], str]) -> tuple[Version, ...]:
-    """項目 `name` の古い順のバージョン。履歴（`notes` と `journals` は同じ並び）の、変える前と後の値から作る。"""
-    changes = [
+def _ticket_changes(ticket: Ticket, name: str) -> list[tuple[Note, Mapping[str, Any], Mapping[str, Any]]]:
+    """項目 `name` を変えた履歴（`notes` と `journals` は同じ並び）と、その変更。古い順。"""
+    return [
         (note, row, change)
         for note, row in zip(ticket.notes, ticket.journals, strict=True)
         for change in note.details
         if change["property"] == "attr" and change["name"] == name
     ]
+
+
+def id_changes(ticket: Ticket, name: str, since: str) -> list[tuple[int, int]]:
+    """時刻 `since`（ISO 8601）より後に変わった項目 `name`（状態など、値が ID のもの）の、変える前と後の ID。古い順（#8046）。"""
+    start = datetime.fromisoformat(since)
+    return [
+        (int(change["old_value"]), int(change["new_value"]))
+        for note, _, change in _ticket_changes(ticket, name)
+        if datetime.fromisoformat(str(note.created_on)) > start
+    ]
+
+
+def _ticket_versions(ticket: Ticket, name: str, now: str, view: Callable[[str], str]) -> tuple[Version, ...]:
+    """項目 `name` の古い順のバージョン。履歴の、変える前と後の値から作る。"""
+    changes = _ticket_changes(ticket, name)
     author = None if ticket.author_id == 0 else ticket.author_id
     made = Version(author, ticket.author_name, ticket.created_on, view(lf(changes[0][2]["old_value"]) if changes else now))
     return (made, *(Version(n.user_id, r["user_name"], str(n.created_on), view(lf(c["new_value"]))) for n, r, c in changes))

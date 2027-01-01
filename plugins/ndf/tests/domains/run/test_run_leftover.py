@@ -111,7 +111,10 @@ def test_受け入れ条件が書き換えられてコードの作業が増え�
     assert "ask" in outside.calls and len(merged) == 2
 
 
-def test_done_の記録がある開いた_Issue_は_新しい実行として最初の工程から新しいブランチで流す(machines: Any) -> None:
+def test_done_の記録がある開き直した_Issue_は_新しい実行として最初の工程から新しいブランチで流す(
+    machines: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Outside, "reopened_since", lambda self, number, since: True)
     merged: list[Pull] = []
     first = Shared(machines.places["a"], merged)
     first.unmet = ()
