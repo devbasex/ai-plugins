@@ -64,6 +64,13 @@ def test_nd_app_is_used_when_it_exists(nd_app: Path, command: Command) -> None:
     assert nd_app.read_text(encoding="utf-8").splitlines() == ["up", "status --json"]
 
 
+@pytest.fixture
+def without_nd_app(monkeypatch: pytest.MonkeyPatch) -> None:
+    """PATH に本物の `nd-app` があっても、無い PC と同じ道を通す。PATH を削ると同じ場所の docker まで消えるので、探す名前を変える。"""
+    monkeypatch.setattr("ndf.domains.local_env.nd_app.COMMAND", "nd-app-not-installed")
+
+
+@pytest.mark.usefixtures("without_nd_app")
 def test_up_without_a_definition_points_to_the_skill(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: Command) -> None:
     docker = tmp_path / "docker"
     docker.write_text("#!/bin/sh\n", encoding="utf-8")
@@ -77,7 +84,7 @@ def test_up_without_a_definition_points_to_the_skill(tmp_path: Path, monkeypatch
 
 
 @pytest.fixture
-def sample(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: Command) -> Iterator[Path]:
+def sample(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: Command, without_nd_app: None) -> Iterator[Path]:
     """環境の無いリポジトリに写した見本。終わりに必ず消す。名前とポートは、並列の実行で重ならないものにする。"""
     if shutil.which("docker") is None or subprocess.run(["docker", "info"], capture_output=True, check=False).returncode != 0:
         assert "CI" not in os.environ, "CI で Docker が使えない"
