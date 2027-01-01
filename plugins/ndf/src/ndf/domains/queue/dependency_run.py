@@ -166,9 +166,9 @@ def _owned_by(record: Record, key: str) -> tuple[str, Sequence[str]]:
 
 
 def _put_decision(turn: Turn, key: str, row: Mapping[str, Any]) -> None:
-    """判断の行を先頭に置く。同じ判断の行があれば置き換える。"""
+    """判断の行を先頭に置く。同じ判断の行があれば置き換える。待てば直る失敗の行は回数に数えないので、残る件数を使わないよう最新だけを持つ。"""
     rows = turn.now.decisions[key] if key in turn.now.decisions else []
-    kept = [r for r in rows if (r["version"], r["at"]) != (row["version"], row["at"])]
+    kept = [r for r in rows if r["choice"] != Decision.WAIT and (r["version"], r["at"]) != (row["version"], row["at"])]
     turn.now.decisions[key] = [dict(row), *kept][:KEPT_DECISIONS]
 
 
@@ -374,7 +374,7 @@ def _is_settled(turn: Turn, found: Found) -> bool:
 
 
 def _has_given_up(record: Record, key: str) -> bool:
-    """直近のバージョンの判断が、決まらないまま上限の回数に達したか。達していれば、次のバージョンが出るまで判断しない。"""
+    """直近のバージョンの判断が、決まらないまま上限の回数に達したか。達していれば、次のバージョンが出るまで判断しない。待てば直る失敗は数えない。"""
     version = record.decisions[key][0]["version"]
     rows = [r for r in record.decisions[key] if r["version"] == version and r["choice"] == Decision.NONE]
     return len(rows) >= limits.value(dependency_judge.LIMIT, "attempts")
@@ -408,8 +408,10 @@ def _judge_one(turn: Turn, found: Found) -> Judged:
     judged = dependency_judge.judge_upgrade(found, turn.environment, turn.hub)
     turn.spent += judged.spent
     _put_decision(turn, found.key, _decision_row(judged, turn.asked.at))
-    if judged.decision is Decision.NONE:
+    if judged.decision in dependency_judge.UNDECIDED:
         _retry(turn, found)
+    if judged.decision is Decision.WAIT:
+        turn.unread[found.key] = f"{judged.version} へ上げるかを決められなかったので、次の回でやり直す: {judged.reason}"
     return judged
 
 

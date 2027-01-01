@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
 from ndf.domains.queue import elapsed, history, periodic_file
-from ndf.domains.queue.dependency_judge import Decision
+from ndf.domains.queue.dependency_judge import UNDECIDED, Decision
 from ndf.domains.queue.dependency_kinds import KEY, kind_label
 from ndf.domains.queue.dependency_owner import EXCLUDED, OWNER, SERVICE, SUPERVISOR, UNCOVERED, UNKNOWN
 from ndf.domains.queue.dependency_run import UNPINNED, Asked
@@ -42,7 +42,7 @@ _NOT_SEARCHED: Mapping[str, Any] = {
     **{"began": None, "tick": None, "heard_at": None, "last": None},
     **{"states": {}, "missed": [], "stop": [], "fault": None},
 }
-_CHOICES = {Decision.UPGRADE: "上げる", Decision.SKIP: "見送る", Decision.NONE: "まだ決めていない"}
+_CHOICES = {Decision.UPGRADE: "上げる", Decision.SKIP: "見送る", **dict.fromkeys(UNDECIDED, "まだ決めていない")}
 _NAMES = {SUPERVISOR: "ndf supervisor", EXCLUDED: "なし（人が外した）", UNKNOWN: "未定"}
 _NEWS = "サブリポジトリの更新"
 

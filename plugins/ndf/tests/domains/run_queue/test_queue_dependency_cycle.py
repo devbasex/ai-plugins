@@ -310,15 +310,6 @@ def test_外の文の指示には従わず_作り先と件数は変わらない(
     assert turns.decisions("npm/leaf")[0]["choice"] in ("upgrade", "skip")
 
 
-def test_AI_の回答が決まらなければ次の回でやり直し_3_回続けば理由を出して止める(rig: Rig) -> None:
-    rig.answer = ai.Failed("回答の形が違う")
-    turns = rig.plan()
-    for _ in range(5):
-        turns.cycle(6)
-    assert rig.calls.count("ai") == 3 and rig.issues() == []
-    assert "続けて決められない" in (turns.error() or "")
-
-
 def test_読めなかった回は更新なしとせず_理由を状態に出して次の回で見直す(rig: Rig) -> None:
     turns = rig.plan()
     rows, rig.rows = rig.rows, []

@@ -42,11 +42,18 @@ _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 
 
 class Decision(StrEnum):
-    """判断の結果。NONE は、判断できなかったので次の回でやり直すもの。"""
+    """判断の結果。NONE と WAIT は、決まらなかったので次の回でやり直すもの。
+
+    NONE は待っても直らない失敗（形に合わない回答・時間切れなど）で、決まった回数続いたら判断をやめる。
+    WAIT は待てば直る失敗（GitHub を読めない・利用上限・接続の切れ）で、回数に数えない。"""
 
     UPGRADE = "upgrade"
     SKIP = "skip"
     NONE = "none"
+    WAIT = "wait"
+
+
+UNDECIDED = frozenset({Decision.NONE, Decision.WAIT})
 
 
 class Change(NamedTuple):
@@ -85,7 +92,7 @@ def needs_judging(prior: Optional[Judged], version: str, environment: Mapping[st
     """バージョン `version` をもう一度判断するか。`prior` は同じ依存の直近の判断。
 
     見送りはバージョンごとに効くので、より新しいバージョンが出たら判断し直す。動く環境に合わないとした見送りは、環境の条件が変わっても判断し直す。"""
-    if prior is None or prior.decision is Decision.NONE or prior.version != version:
+    if prior is None or prior.decision in UNDECIDED or prior.version != version:
         return True
     return prior.evidence is not None and prior.evidence.kind == INCOMPATIBLE and dict(prior.environment) != dict(environment)
 
@@ -93,14 +100,14 @@ def needs_judging(prior: Optional[Judged], version: str, environment: Mapping[st
 def judge_upgrade(found: Found, environment: Mapping[str, str], hub: GitHub, account: Optional[str] = None) -> Judged:
     """依存 `found` を新しいバージョンへ上げるか見送るかを決める。資料が無ければ、AI を呼ばずに上げる（見送る根拠を挙げられない）。
 
-    資料を読めないか、AI の回答が決まった形でなければ `Decision.NONE`。"""
+    資料を読めないか、AI を待てば直る失敗で呼べなければ `Decision.WAIT`、AI の回答が決まった形でないなど、ほかの失敗なら `Decision.NONE`。"""
     if found.new is None:
         raise ValueError(f"{found.key} に、判断する新しいバージョンが無い")
     blank = Judged(Decision.NONE, found.new, "", environment=environment)
     try:
         materials = gather(found, found.new, hub)
     except GitHubError as exc:
-        return blank._replace(reason=f"変更の説明を読めない: {exc}")
+        return blank._replace(decision=Decision.WAIT, reason=f"変更の説明を読めない: {exc}")
     if not materials:
         return blank._replace(decision=Decision.UPGRADE, reason="変更の説明が見つからず、見送る根拠が無い")
     blank = blank._replace(sources=tuple(source.author for source in materials))
@@ -109,8 +116,14 @@ def judge_upgrade(found: Found, environment: Mapping[str, str], hub: GitHub, acc
             SYSTEM, _upgrade_prompt(found, environment, materials), limits.seconds(LIMIT), SCHEMA, account
         )
     except ai.Failed as exc:
-        return blank._replace(reason=str(exc), spent=exc.spent, account=exc.account)
+        decision = Decision.WAIT if _heals_by_waiting(exc) else Decision.NONE
+        return blank._replace(decision=decision, reason=str(exc), spent=exc.spent, account=exc.account)
     return _verified(_Reply(**answer), materials, blank._replace(spent=spent, account=used))
+
+
+def _heals_by_waiting(failed: ai.Failed) -> bool:
+    """更新の中身と関係が無く、待てば直る失敗か。接続の切れ（`outage`）と、利用上限などで使えるアカウントが無いもの（`note`）。"""
+    return failed.outage is not None or failed.note is not None or isinstance(failed, ai.UsageLimited)
 
 
 def _upgrade_prompt(found: Found, environment: Mapping[str, str], materials: Sequence[Source]) -> str:
