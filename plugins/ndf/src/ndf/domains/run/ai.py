@@ -492,13 +492,22 @@ def _talk_kept(
 def _talk_beat(env: Mapping[str, Optional[str]], cwd: Path, paused: Optional[Callable[[], float]] = None) -> Optional[claude.Beat]:
     """子の回答を待つ間に、子の会話の記録の大きさと、子のテストがスロットを待った秒を読んで `pulse` へ渡す処理
     （伸びていれば動いている。#6211。テストのスロットの待機の間も止まりと誤らない。#6374）。
+    子のテストがスロットの下で流れている間は、会話の記録も CPU 時間も伸びないことがあるので、流れていると最後に見た時刻も渡す（#8087）。
 
     `ndf run` の工程の外（`ndf supervisor` の判断など）では None。"""
     if not pulse.watched():
         return None
     folder = observe.transcripts_dir(child_process_env(env), cwd.resolve())
     waited = (lambda: 0) if paused is None else (lambda: int(paused()))
-    return claude.Beat(limits.value(pulse.LIMIT, "interval"), lambda: pulse.seen(("ai", *_activity(folder, cwd), waited())))
+    tested = 0.0  # 流れているテストを最後に見た時刻。テストが終わるか落ちた後は変わらず、動きに数えない
+
+    def look() -> None:
+        nonlocal tested
+        if test_waits.is_testing():
+            tested = pulse.clock()
+        pulse.seen(("ai", *_activity(folder, cwd), waited(), tested))
+
+    return claude.Beat(limits.value(pulse.LIMIT, "interval"), look)
 
 
 def _activity(folder: Path, cwd: Path) -> tuple[int, Optional[tuple[int, int]]]:

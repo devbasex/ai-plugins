@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
+import sys
+from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
+import ndf
 from ndf.adapters import claude
 from ndf.contracts import limits
 from ndf.domains.queue import run_progress
-from ndf.domains.run import ai, children, order, test_waits
+from ndf.domains.run import ai, children, order, pulse, test_waits
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.outside import Outside
 from ndf.testing import command as slot_command
@@ -129,6 +133,78 @@ def test_folder_test_waiting_for_the_slot_is_not_judged_stalled(project, tmp_pat
 
     assert judged == [None]
     assert run_progress.stalled_reason({**row, "waiting": None}, now)  # 待っていなければ固まっている
+
+
+class _AiStep:
+    """AI の工程の見張りと偽の時計。`idle_for` は時計を進めながら AI の動きを読み、`ndf supervisor` が見る止まりの理由を返す。"""
+
+    START = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    beat: claude.Beat
+
+    def __init__(self) -> None:
+        self.elapsed = self.recorded = 0.0
+
+    def moved(self) -> None:
+        self.recorded = self.elapsed
+
+    def idle_for(self, seconds: float) -> str | None:
+        until = self.elapsed + seconds
+        while self.elapsed < until:
+            self.elapsed += self.beat.every
+            self.beat.call()
+        updated = self.START + timedelta(seconds=self.recorded)
+        row = {"result": "running", "step": "build", "updated_at": updated.isoformat()}
+        return run_progress.stalled_reason(row, self.START + timedelta(seconds=self.elapsed))
+
+
+@pytest.fixture
+def ai_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_AiStep]:
+    step = _AiStep()
+    monkeypatch.setattr(pulse, "clock", lambda: step.elapsed)
+    with children.owned_by_issue(tmp_path / "records", NUMBER), test_waits.call_marks() as (env, _), pulse.watch_step(step.moved):
+        monkeypatch.setenv(wait_marks.ENV, env[wait_marks.ENV])
+        beat = ai._talk_beat({"CLAUDE_CONFIG_DIR": str(tmp_path / "config")}, tmp_path)
+        assert beat is not None
+        step.beat = beat
+        yield step
+
+
+def test_ai_running_a_test_longer_than_the_stall_limit_is_not_judged_stalled(project, ai_step, monkeypatch):
+    # AI が打つテストは Bash の終わりまで会話の記録を伸ばさない。子は動かさず、CPU 時間の進まないテストにする（#8087）
+    judged, stall = [], limits.seconds(run_progress.STALL)
+
+    def long_test(*_args):
+        judged.append(ai_step.idle_for(stall * 2))
+        return 0
+
+    monkeypatch.setattr(slot_command, "_run_child", long_test)
+    monkeypatch.chdir(project)
+
+    assert slot_command.main(["run", "--", "fakerun tests/unit"]) == 0
+    assert judged == [None]
+    assert ai_step.idle_for(stall + 60)  # テストが終わった後に何も動かなければ、固まっている
+
+
+def test_ai_without_a_test_or_a_talk_is_judged_stalled_at_the_limit(ai_step):
+    stall = limits.seconds(run_progress.STALL)
+
+    assert ai_step.idle_for(stall - ai_step.beat.every) is None
+    assert ai_step.idle_for(ai_step.beat.every)
+
+
+def test_a_test_whose_slot_owner_died_is_not_counted_as_movement(ai_step):
+    # スロットを取って流している途中のプロセスを SIGKILL で落とす（待ち終わりは書いてあり、後始末は動かない）
+    code = "from ndf.testing import wait_marks\nwith wait_marks.marking() as m:\n m.done(0)\n print('up', flush=True)\n input()"
+    stall = limits.seconds(run_progress.STALL)
+    env = {**os.environ, "PYTHONPATH": str(Path(ndf.__file__).parents[1])}
+    with subprocess.Popen([sys.executable, "-c", code], env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as owner:
+        assert owner.stdout is not None and owner.stdout.readline() == "up\n"
+        assert ai_step.idle_for(stall * 2) is None
+        owner.send_signal(signal.SIGKILL)
+    died = ai_step.elapsed
+
+    assert ai_step.idle_for(stall)
+    assert ai_step.recorded <= died
 
 
 def test_a_mark_left_by_a_dead_process_is_neither_waiting_nor_paused(tmp_path):

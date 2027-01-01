@@ -4,6 +4,7 @@
 
 - `call_marks`: AI の呼び出しの間だけ保存先を子へ渡し、待った秒を返す関数を渡す（AI の時間の上限に数えない）
 - `marks_env`: 検査のコマンドが同じ保存先へマーカーを置くための環境
+- `is_testing`: 今の工程の子のテストがスロットの下で流れているか（AI の動きに数える。#8087）
 - `waiting`: 今まさに待っていれば、記録の `waiting` と同じ形の待ち（`ndf run --status` の「テストのスロットの待機」）
 """
 
@@ -51,6 +52,12 @@ def call_marks() -> Iterator[tuple[dict[str, str], Optional[Callable[[], float]]
         yield {wait_marks.ENV: str(path)}, lambda: wait_marks.paused_seconds(path)
     finally:
         shutil.rmtree(path, ignore_errors=True)
+
+
+def is_testing() -> bool:
+    """今の工程の子のテストが、スロットの下で流れているか。Issue の工程の外なら偽。"""
+    place = children.issue_place()
+    return place is not None and wait_marks.has_running(marks_folder(*place))
 
 
 def waiting(folder: Path, number: int) -> Optional[dict[str, Any]]:

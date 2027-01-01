@@ -3,10 +3,12 @@
 `ndf run` は AI と検査のコマンドへ、Issue ごとのマーカーの保存先を環境変数 `NDF_TEST_SLOT_WAITS` で渡す。スロットを待つ実行は、待ち始めに
 マーカー（`wait-<pid>-<乱数>.json` の `start`）を置き、待ち終わりに `end` を書く。待つ間はマーカーの隣のカーネルのロック（`.lock`）を持つので、
 待っているプロセスが落ちればロックが解け、読み手はその待ちを数えない（マーカーが残っても待ちを数え続けない）。
+ロックは待ち終わった後も実行が終わるまで持つので、`end` のあるマーカーのロックが持たれていれば、その実行は流れている（#8087）。
 
 - `marking`: 待ちの間のマーカーを置く（書く側。置けなくても実行は止めない）
 - `paused_seconds`: 保存先の待ちの秒の合計（AI の呼び出しの時間の上限に数えない分）
 - `waiting_since`: 今まさに待っている実行の、いちばん早い待ち始め（`ndf run --status` の「テストのスロットの待機」）
+- `has_running`: 待ち終わってスロットの下で流れている実行があるか（`ndf run` が AI の動きに数える）
 """
 
 from __future__ import annotations
@@ -100,7 +102,7 @@ def _rows(folder: Path) -> Iterator[tuple[Path, float, float | None]]:
 
 
 def _held(path: Path) -> bool:
-    """マーカーのロックを待っているプロセスが持っているか（待ちの途中か）。"""
+    """マーカーを置いたプロセスがロックを持っているか（待ちの途中か、待ち終わって流れているか）。"""
     probe = slot_pool.try_lock(path.with_suffix(".lock"))
     if probe is None:
         return True
@@ -124,3 +126,8 @@ def waiting_since(folder: Path) -> float | None:
     """保存先で今まさにスロットを待っている実行の、いちばん早い待ち始め（UNIX 時刻）。待っている実行が無ければ None。"""
     starts = [start for path, start, end in _rows(folder) if end is None and _held(path)]
     return min(starts, default=None)
+
+
+def has_running(folder: Path) -> bool:
+    """保存先に、待ち終わってスロットの下で流れている実行があるか。終わった・プロセスの落ちた実行は数えない。"""
+    return any(end is not None and _held(path) for path, _start, end in _rows(folder))
