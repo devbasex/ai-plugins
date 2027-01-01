@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 from ndf.domains.queue import events
-from ndf.domains.queue.shape import APPROVALS, CONTINUES, CUT, KNOWN, OUTAGE, PERSON_HOLDS, VERIFYING, WAITS, initial, new_entry
+from ndf.domains.queue.shape import APPROVALS, CONTINUES, CUT, FACTS, KNOWN, OUTAGE, PERSON_HOLDS, VERIFYING, WAITS, initial, new_entry
 
 from .test_queue_plan import MAIN
 
@@ -61,6 +61,12 @@ def test_現状固定_接続が切れている間は_切れで止まった止ま
 
 def test_現状固定_計画で流す_PR_は番号が_PR_であることを残す() -> None:
     assert _ended({}, pulls=(1,)) == [("done", "#1", None, True)]
+
+
+def test_現状固定_題の分かる_Issue_だけ_事象に題を添える() -> None:
+    state = {**initial(), "repos": {MAIN: {**new_entry(), FACTS: [{"issue": 1, "title": "直す"}]}}}
+    events.note_ended(state, MAIN, [1, 2])
+    assert [(e["name"], e.get("title")) for e in events.events_of(state)] == [("#1", "直す"), ("#2", None)]
 
 
 def test_現状固定_続きの項目が無い前の形の計画にも足せる() -> None:
