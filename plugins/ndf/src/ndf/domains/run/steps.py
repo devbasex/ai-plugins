@@ -381,7 +381,7 @@ def pr(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     job.save(pr=number)
     if _name_design(job, number):
         job.outside.update_pr(number, *_pull_text(job))
-    if gate.approval_asked(job):  # 承認の前にマージしない指定の Issue は下書きで出す。外すのは承認の工程（#6300）
+    if gate.held_before_merge(job):  # 承認の前にマージしない PR は下書きで出す。外すのは承認の工程（#6300）
         gate.hold_draft(job)
     job.say(f"PR #{data['pr']} を出した")
 
@@ -920,6 +920,7 @@ def wrap_up(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
     承認の後に流す（#6551）。設計の PR へのリンクの無い設計の承認の行は、この PR の URL で埋める。
     設計の承認を求める PR なら、条件待ちにする前に、承認の後の残りを本文に書く（`design_only`。#7400）。
     Issue への書き込みは、接続できずに届かなければ工程の失敗にし、接続が戻った後に届いていないものだけを行う（`after_merge`。#7801）。"""
+    after_merge.drop_decided(job, lambda: _pull_text(job))
     done = criteria_marks.tested_criteria(material.answered_criteria(job.data))
     if done:  # PR の本文で確かめたと書いた受け入れ条件の行にチェックを付ける。付けられなくても片付けは続ける（#6457）
         after_merge.deliver(job, "確かめた受け入れ条件の行にチェックを付ける", lambda: job.outside.check_criteria(job.number, done))

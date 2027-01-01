@@ -92,7 +92,12 @@ def record_personal(root: Path, settled: Settled, materials: Sequence[Source]) -
     `root` はリポジトリのフォルダ。書く前の検査（値の形・人が選んだ値か・人が決めた値を変えないか）は `ndf settings set` と同じである。
     決定を残せない所（作り直すと消えるコンテナの中）では、値も書かず、AI も呼ばない。"""
     personal = [key for key in (*settled.decided, *settled.for_ai) if record_home(settings.definition(key)) != settings.REPO]
-    here = {key for key in personal if decide.keeps_record(settings.definition(key), os.environ)}
+    refused = {
+        key: "コンテナの中には決定を残せない。PC で残す"
+        for key in personal
+        if not decide.keeps_record(settings.definition(key), os.environ)
+    }
+    here = set(personal) - refused.keys()
     decided = {key: one for key, one in settled.decided.items() if key in here}
     for_ai = {key: one for key, one in settled.for_ai.items() if key in here}
     done = {key: _record_value(root, key, one.value, gate.Asked(choice=one.grounds["answer"]["id"])) for key, one in decided.items()}
@@ -101,8 +106,7 @@ def record_personal(root: Path, settled: Settled, materials: Sequence[Source]) -
         key: _record_value(root, key, value, gate.Asked(by=DECIDER, reason=reason, by_ai=True))
         for key, (value, reason) in values.chosen.items()
     }
-    refused = {key: "コンテナの中には決定を残せない。PC で残す" for key in personal if key not in here} | values.refused
-    refused |= {key: got["summary"] for key, got in done.items() if got["status"] != result.OK}
+    refused |= values.refused | {key: got["summary"] for key, got in done.items() if got["status"] != result.OK}
     return Recorded([key for key in done if key not in refused], refused, values.spent)
 
 

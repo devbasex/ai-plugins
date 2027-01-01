@@ -1,0 +1,7 @@
+{
+  "term": "承認の要る所",
+  "context": "ndf-branch-strategy",
+  "meaning": "差分が触れたら、承認の対象やフェーズによらず、Issue の PR のマージの前に人の承認を待つファイルのパターンの並び。ブランチ戦略の設定の approval.required_paths が決める",
+  "code": "approval_paths",
+  "source": "docs/ndf/detail/approval.md"
+}

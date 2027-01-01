@@ -395,7 +395,7 @@
     },
     {
       "name": "setting-answer",
-      "summary": "端末の会話の AskUserQuestion で、区分 ndf-ask:setting の質問に人が選んだ値を tool_response から読み、設定の選択の記録に残す。残すのは ndf ask open が返した入力のまま聞いた質問だけで、残せなければ人が ndf ask answer を打つ道を伝える。AI が入力の answers に回答を書いた呼び出しは、聞く前に止める。人のいない実行では記録しない（#7665）",
+      "summary": "端末の会話の AskUserQuestion で、区分 ndf-ask:setting の質問に人が選んだ値を tool_response から読み、設定の選択の記録に残す。残すのは ndf ask open が返した入力のまま聞いた質問だけで、残せなければ人が ndf ask answer を打つ道を伝える。AI が入力の answers に回答を書いた呼び出しは、聞く前に止める。人のいない実行では記録しない（#7665）。提案を選ぶ質問（ndf-ask:proposal）の回答も同じに記録し、1 件でも足りなければ記録しない（#7895）",
       "module": "ndf.domains.hooks.guards.setting_answer",
       "events": ["PreToolUse", "PostToolUse"],
       "tools": ["AskUserQuestion"],

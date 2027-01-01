@@ -125,7 +125,7 @@
           "at": {"$ref": "#/$defs/At"},
           "ndf_version": {"$ref": "#/$defs/NdfVersion"},
           "definition": {"type": "string", "pattern": "^[0-9a-f]{12}$", "description": "決めたときの、キーの定義のダイジェスト（規則 settings-upgrades と同じ値）"},
-          "premises": {"type": "object", "description": "決めるときに使った前提の名前 → そのときの値。ほかの設定は setting:<キー>"}
+          "premises": {"type": "object", "description": "決めるときに使った前提の名前 → そのときの値。ほかの設定は setting:<キー>。決めたときに当たるファイルがあった値のパスは files:<パス> で、値は some"}
         }
       }
     },

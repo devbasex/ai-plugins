@@ -1044,6 +1044,16 @@
                 "type": "string",
                 "pattern": "^[a-z0-9-]+\\[bot\\]$"
               }
+            },
+            "required_paths": {
+              "type": "array",
+              "description": "承認の要る所（リポジトリのルートからの相対パスのパターン。git の :(glob) の書式。例 AGENTS.md・.github/**）。差分がどれかに当たる Issue の PR は、target・phase・工程のモードによらず、マージの前に承認を待つ。受ける所は NDF の承認ゲートで、target と via がこの PR の承認を GitHub のレビューで取る設定なら、人のレビューを待つ（bots の承認は数えない）。PR の宛て先のブランチの設定から読む。無ければ、どの PR も当たらない",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "minLength": 1
+              }
             }
           },
           "dependentSchemas": {

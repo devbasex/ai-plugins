@@ -211,19 +211,24 @@ def _tightened(row: _Row, base: Any, other: Any) -> Any:
     fields = row.comparing["fields"]
     if any(k not in fields and (k not in before or before[k] != v) for k, v in other.items()):
         raise _IncomparableError
-    known = row.found.schema["properties"] if "properties" in row.found.schema else {}
+    defaults = _field_defaults(row.found.schema, fields)
+    ours, others = {**defaults, **before}, {**defaults, **other}
     out = dict(before)
     for name, comparing in fields.items():
-        default = known[name].get("default") if name in known else None
-        mine, theirs = (one[name] if name in one else default for one in (before, other))
-        value = _stricter(comparing, mine, theirs)
-        if value == mine:
+        value = _stricter(comparing, ours[name], others[name])
+        if value == ours[name]:
             continue
         if name in other:
             out[name] = value
         else:
             del out[name]
     return base if out == before else out
+
+
+def _field_defaults(schema: Mapping[str, Any], names: Iterable[str]) -> dict[str, Any]:
+    """項目 `names` ごとの、書いていないときに効く値。スキーマに既定が無ければ None。"""
+    known = schema["properties"] if "properties" in schema else {}
+    return {name: known[name].get("default") if name in known else None for name in names}
 
 
 def _stricter(comparing: Any, base: Any, other: Any) -> Any:

@@ -18,6 +18,7 @@ allowed-tools:
 | 承認をリリースのときだけにしたい | `project.branch_strategy.approval.target` |
 | 承認する所を変えたい（GitHub で承認したい） | `project.branch_strategy.approval.via` |
 | 1 件の Issue だけ、マージの前に確かめたい | `project.branch_strategy.approval.target`（下の「1 件だけ確かめる」） |
+| 決まったファイルを変えるときだけ、マージの前に確かめたい | `project.branch_strategy.approval.required_paths`（`approval.target` が `release_pr` でも効く） |
 | 作る前の要求の承認・設計の承認で毎回止まる | `ndf settings schema features.design_first` |
 
 - `approval.via` は承認する所を変えるだけで、承認の回数は減らない

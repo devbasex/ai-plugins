@@ -20,12 +20,13 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import github
-from ndf.adapters.git import Git
+from ndf.adapters.git import END_OF_OPTIONS, Git
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import approval_route
 from ndf.domains.ask import brief
 from ndf.domains.release.checks_decide import Tally
 from ndf.domains.run import (
+    approval_hold,
     design_ahead,
     design_docs,
     design_rows,
@@ -365,11 +366,13 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
     待つ材料の `asked_by` に指定の出どころを出す（#6359）。
     ただし承認を版上げの PR で取る設定で、マージ先が `branches.base` のIssue の PR は、指定があっても問わない（承認は版上げの PR で取る。#6434）。
     指定が効かないことは、出力と Issue に出す（`_tell_unheeded`。#6587）。
+    差分が設定の承認の要る所に触れるか、残りの `decide:` の行がマージの前の判断を求めていれば（`approval_hold`）、承認を版上げの PR で
+    取る設定でも、指定と同じに待つ（#7958）。承認を GitHub のレビューで取る PR なら、回答で済ませず、理由を添えて人のレビューを待つ。
     承認を求める前に、先頭の必須のチェックが落ちていれば `Failed` で直す工程へ渡す（`_refuse_fallen`）。承認の後にマージを CI で
     断られて直した先頭（記録の `KEPT_APPROVAL`）は、聞き直さずに承認を移す（#7024）。
     人が PR を GitHub で直接マージしていれば、待たずに次の工程へ進み、マージせずに閉じていれば止まる（`merged_outside`。#7180）。
     却下の回答があれば、そちらを先に扱う。"""
-    held = approval_asked(job)
+    held = _held(job)
     waits_for = _setting_wait(job, step)
     needed = bool(held) or waits_for is not None
     if merged_outside.passed_at_approval(job, step, needed):
@@ -383,40 +386,44 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
         return
     git = Git(job.tree)
     prior.catch_up(job, git)  # 承認を待つ間に PR へ足されたコミットを含む先頭で問う（#6590）
-    head = git.rev_parse("HEAD")
+    head, held = git.rev_parse("HEAD"), _held(job) or held  # 早送りで入ったファイルも理由に出す
     if job.data.get("merge_approved_head") == head or _carry_kept(job, head):
         return
     _note_moved(job, head)
     targets, what = destination.verify_targets(job), _merge_what(job, step)
-    route = approval_route.asked_route(held) if held else _setting_route(job, step)
-    if not held and waits_for == approval_route.REVIEW:
-        _await_review(job, what, head, route)
+    route = held.route if held else _setting_route(job, step)
+    source = held.source if held else None
+    if waits_for == approval_route.REVIEW and (not held or held.of_pull):
+        _await_review(job, what, head, route, source)
         return
     if held:  # 指定が PR を出した後に付いたときも、待つ間は下書きにしておく
         hold_draft(job)
     try:
         answered = take_answer(job, step)
     except Rejected as rejected:  # 指定で求めた承認の却下は、工程の `reject` が無くても実装の工程へ戻す
-        raise Rejected(rejected.reason, held) from rejected
+        raise Rejected(rejected.reason, source) from rejected
     if not answered:
         _refuse_fallen(job, head)
-        raise _merge_waiting(job, what, head, targets, route, held)
+        raise _merge_waiting(job, what, head, targets, route, source)
     shown = job.data["approval"]["head"]
     moved = None if shown == head else _changed_since(job, shown, head)
     if moved is not None:
         job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）{moved}")
         _refuse_fallen(job, head)
-        raise _merge_waiting(job, what, head, targets, route, held)
+        raise _merge_waiting(job, what, head, targets, route, source)
     _release_draft(job)
     job.save(merge_approved_head=head, reask=None)
 
 
-def _await_review(job: Job, what: str, head: str, route: Mapping[str, Any]) -> None:
-    """先頭 `head` を承認したレビューがあれば承認にし、無ければ待つ。PR の宛て先を変えた後は、変えた時刻より後の承認だけを数える（#7022）。"""
-    since = destination.moved_at(job)
-    if not job.outside.reviewed(job.data["pr"], head, since, destination.approval_bots(job)):
+def _await_review(job: Job, what: str, head: str, route: Mapping[str, Any], asked_by: Optional[str]) -> None:
+    """先頭 `head` を承認したレビューがあれば承認にし、無ければ待つ。PR の宛て先を変えた後は、変えた時刻より後の承認だけを数える（#7022）。
+    この PR の中身から決まる理由 `asked_by` で待つなら、人の承認が必要なので、設定の bot の承認は数えない（#7958）。"""
+    if asked_by:  # 下書きのままではレビューを受けにくい
+        _release_draft(job)
+    counted = Counted(destination.moved_at(job), () if asked_by else destination.approval_bots(job), asked_by)
+    if not job.outside.reviewed(job.data["pr"], head, counted.since, counted.bots):
         _refuse_fallen(job, head)
-        raise _waiting_on_github(job, what, job.data["pr"], head, route, since)
+        raise _waiting_on_github(job, what, job.data["pr"], head, {**route, "waits_for": on_github.REVIEW}, counted)
     job.save(merge_approved_head=head, reask=None)
 
 
@@ -443,9 +450,21 @@ def _carry_kept(job: Job, head: str) -> bool:
     kept = job.data.get(KEPT_APPROVAL)
     if kept is None:
         return False
+    if not _kept_guarded(job, kept, head):
+        job.save(**{KEPT_APPROVAL: None})
+        return False
     job.save(merge_approved_head=head, reask=None, **{KEPT_APPROVAL: None})
     job.say(f"承認した {kept[:12]} の後は CI の失敗を直しただけなので、承認を {head[:12]} へ引き継ぐ")
     return True
+
+
+def _kept_guarded(job: Job, kept: str, head: str) -> bool:
+    """承認した `kept` と直した `head` で、承認の要る所の差分が同じか。違えば、CI の失敗の直しでも承認を移さない（#7958）。"""
+    files = approval_hold.guarded_files(job, kept, head)
+    if not files:
+        return True
+    git, base = Git(job.tree), f"{job.data['remote']}/{job.data['base']}"
+    return _change_lines(git, base, kept, files) == _change_lines(git, base, head, files)
 
 
 def _note_moved(job: Job, head: str) -> None:
@@ -460,6 +479,19 @@ def _merge_what(job: Job, step: Mapping[str, Any]) -> str:
     """承認の材料の `what`。本番でないブランチへのマージを「本番へのマージ」と書かず、マージ先を書く（#6434）。"""
     base = job.data["base"]
     return step["what"] if base == destination.production(job) else f"{base} へのマージ"
+
+
+def _held(job: Job) -> Optional[approval_hold.Hold]:
+    """設定とフェーズの承認のほかに、承認の前にマージしない理由: この PR の中身（`approval_hold`）と Issue の指定。無ければ None。"""
+    own, asked = approval_hold.hold_of(job), approval_asked(job)
+    if own is None:
+        return approval_hold.Hold(asked, approval_route.asked_route(asked), of_pull=False) if asked else None
+    return own._replace(source=f"{own.source}。{asked}") if asked else own
+
+
+def held_before_merge(job: Job) -> bool:
+    """設定とフェーズの承認のほかに、承認の前にマージしない理由があるか。"""
+    return _held(job) is not None
 
 
 def approval_asked(job: Job) -> Optional[str]:
@@ -514,6 +546,8 @@ def hold_to_approved(job: Job, head: str) -> None:
     approved = job.data.get("merge_approved_head")
     if approved is None and job.data.get("reask"):
         raise Unapproved(job.data["reask"])
+    if approved is None and (hold := approval_hold.hold_of(job)) is not None:  # 承認の工程を通った後に触れた（#7958）
+        raise Unapproved(hold.source)
     if approved is None or approved == head:
         return
     if _changed_since(job, approved, head) is None:
@@ -525,11 +559,13 @@ def hold_to_approved(job: Job, head: str) -> None:
     raise Unapproved(job.data["reask"])
 
 
-def _change_lines(git: Git, base: str, commit: str) -> list[str]:
-    """`commit` がマージ先 `base` から変えた中身: 分岐点からの差分の、ファイル名と足した・消した行。
+def _change_lines(git: Git, base: str, commit: str, files: Sequence[str] = ()) -> list[str]:
+    """`commit` がマージ先 `base` から変えた中身: 分岐点からの差分の、ファイル名と足した・消した行。`files` を渡せば、そのファイルだけ。
 
+    文字でないファイルの中身の変更も違いに数える（`--binary`）。
     行番号と前後の行は除くので、マージ先をマージして位置がずれても同じになる。"""
-    diff = git.diff_between(git.merge_base(base, commit), commit, "-U0", "--no-color", "--no-ext-diff")
+    options = ("-U0", "--binary", "--no-color", "--no-ext-diff")
+    diff = git.run("--literal-pathspecs", "diff", *options, END_OF_OPTIONS, git.merge_base(base, commit), commit, "--", *files)
     return [line for line in diff.splitlines() if not line.startswith(("@@", "index "))]
 
 
@@ -543,19 +579,27 @@ def _changed_since(job: Job, approved: str, head: str) -> Optional[str]:
     return "。承認した差分から変わった所:\n" + design_docs.shown_lines(moved)
 
 
-def _waiting_on_github(job: Job, what: str, pr: int, head: str, route: Mapping[str, Any], since: Optional[str] = None) -> Waiting:
+class Counted(NamedTuple):
+    """数えるレビューの承認: 下限の時刻・数える bot と、この PR の中身から決まる承認の理由。"""
+
+    since: Optional[str] = None
+    bots: Sequence[str] = ()
+    asked_by: Optional[str] = None
+
+
+def _waiting_on_github(job: Job, what: str, pr: int, head: str, route: Mapping[str, Any], counted: Optional[Counted] = None) -> Waiting:
     """GitHub の上の承認かマージを待つ。Issue の PR なら承認の材料も見せ、検証ブランチへの PR なら PR だけを見せる。
-    `route` は、待つものと停止理由の道筋（`approval_route`）、`since` は、数えるレビューの承認の下限の時刻。"""
+    `route` は、待つものと停止理由の道筋（`approval_route`）、`counted` は、数えるレビューの承認（省けば、設定の bot を含めて時刻を問わない）。"""
     wait = route["waits_for"]
-    bots = destination.approval_bots(job) if wait == on_github.REVIEW else ()
-    note = on_github.wait_note(wait, job.outside.repo, pr, head, since, bots)
+    counted = counted or Counted(bots=destination.approval_bots(job) if wait == on_github.REVIEW else ())
+    note = on_github.wait_note(wait, job.outside.repo, pr, head, counted.since, counted.bots)
     if pr != job.data["pr"]:
         into = "検証環境のブランチへ入り、ndf run が続きを流す"
         waiting = {"what": what, "pulls": [note["url"]], "head": head, "into": into, on_github.KEY: note, approval_route.KEY: route}
         target = {**gate_brief.pull_target(note["url"], "", head), "title": f"PR #{pr}（検証環境のブランチへの PR）"}
         landing = gate_brief.Landing(_issue_named(job), "検証環境のブランチへの PR", "本番の前に検証環境で確かめるために")
         return Waiting(gate_brief.merge_briefed(waiting, target, landing, job.data, []))
-    found = _merge_waiting(job, what, head, destination.verify_targets(job), route).approval
+    found = _merge_waiting(job, what, head, destination.verify_targets(job), route, counted.asked_by).approval
     return Waiting({**found, on_github.KEY: note})
 
 

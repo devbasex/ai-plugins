@@ -11,15 +11,14 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters.git import Git, GitError
-from ndf.adapters.git_untracked import indexed_files, untracked_files
+from ndf.adapters.git import Git
 from ndf.contracts import settings_renames
 from ndf.core import setting_decisions as core
 from ndf.core import setting_questions, settings, upgrades
 from ndf.domains.project import phase_facts
 from ndf.domains.project.measure_ci import Gh, GhUnavailable
 from ndf.domains.settings import scopes
-from ndf.domains.settings.decisions import Survey
+from ndf.domains.settings.decisions import Survey, files_in
 from ndf.domains.settings.survey import Finding, Given, survey_settings
 
 # リポジトリが無いか、この認証では見えないときの、`gh` の標準エラーの文
@@ -94,7 +93,7 @@ def _repo_materials(
         "files": {name: data for name in sorted(names) if (data := place.read(name)) is not None},
         "facts": facts if facts is not None else _facts_at(survey, deadline, github, repo),
         "open_items": upgrades.open_items(place),
-        "tracked": _files_in(survey.top, deadline),
+        "tracked": files_in(survey.top, deadline),
         "repo_exists": partial(_repo_exists, github),
     }
 
@@ -105,15 +104,6 @@ def _facts_at(survey: Survey, deadline: float, read: phase_facts.Read, repo: Opt
     if commit is None:
         return phase_facts.published_facts(survey.main, deadline, read, repo)
     return phase_facts.collect_setting_facts(survey.main, commit, deadline, read, repo)
-
-
-def _files_in(top: Path, deadline: float) -> Optional[list[str]]:
-    """作業場所のファイル（無視の対象を除き、まだコミットしていないものも含む）。読めなければ None。"""
-    git = Git(top, deadline=deadline)
-    try:
-        return [*indexed_files(git), *untracked_files(git)]
-    except GitError:  # noqa: NDF401 外部コマンド: 読めなければ、当たるファイルが無いとは言わない（調べが None を「分からない」と扱う）
-        return None
 
 
 def _repo_exists(read: phase_facts.Read, name: str) -> Optional[bool]:

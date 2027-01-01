@@ -313,3 +313,14 @@ def test_コンテナの中では_PC_の決定を残せないので_AI_も呼ば
     left = {OPERATIONS: asks.Left(_now(OPERATIONS), "no_rule", "任せる", ())}
     got = patrol.record_personal(repo, patrol.Settled({}, {}, left), ())
     assert got.keys == [] and list(got.refused) == [OPERATIONS] and fake.prompts == []
+
+
+def test_コンテナの中では_人が決めた_PC_の値も書かず_リポジトリのキーは挙げない(
+    fake: FakeAi, repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("NDF_IN_CONTAINER", "1")
+    decided = {key: patrol.Decided(Value(True, "all"), {}) for key in (ASSIGNEE, DOCUMENT)}
+    left = {OPERATIONS: asks.Left(_now(OPERATIONS), "no_rule", "任せる", ())}
+    got = patrol.record_personal(repo, patrol.Settled(decided, {}, left), ())
+    assert got.keys == [] and list(got.refused) == [ASSIGNEE, OPERATIONS] and fake.prompts == []
+    assert not Survey(repo).now(settings.definition(ASSIGNEE)).value.set

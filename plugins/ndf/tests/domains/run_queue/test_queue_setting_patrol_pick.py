@@ -213,6 +213,20 @@ def test_gaps_are_asked_together_after_other_questions_settle() -> None:
     assert pick.pick_round(replace(given, asks=[pick.OpenAsk("checks", ())])) == pick.Picked()
 
 
+def test_personal_leftovers_wait_while_repository_gaps_wait_for_personal_question() -> None:
+    """追加の質問が個人の質問の回答を待つ間も、PC と個人の決め忘れはリポジトリのキーが残っているものとして出さない。"""
+    given = undecided([POLICY, "kids.kanji"], gaps=[POLICY], asks=[pick.OpenAsk("workload", ())])
+    assert pick.pick_round(given).asks == ()
+    assert [ask.question for ask in pick.pick_round(replace(given, asks=[])).asks] == [GAPS]
+    assert [ask.keys for ask in pick.pick_round(replace(given, asks=[], answered=[POLICY])).asks] == [("kids.kanji",)]
+
+
+def test_resting_holds_back_personal_keys_even_when_ai_decides() -> None:
+    given = undecided(["queue.assignee", "kids.kanji"], resting=["queue.assignee"])
+    assert [(ask.keys, ask.decider) for ask in pick.pick_round(given).asks] == [(("kids.kanji",), core.AI)]
+    assert pick.pick_round(replace(given, resting=["queue.assignee", "kids.kanji"])) == pick.Picked()
+
+
 def test_personal_questions_follow_repository_questions() -> None:
     personal = ["queue.assignee", "kids.kanji"]
     assert pick.pick_round(undecided([*personal, PURPOSE])).asks[0].question == "purpose"
