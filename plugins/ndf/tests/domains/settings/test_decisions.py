@@ -227,6 +227,44 @@ def test_前提の設定が変わると_それを持つキーだけがまだ決�
     assert place.shown(WRITTEN)["state"] == "decided"
 
 
+PATHS = "run.review_paths"
+
+
+def _with_paths(place: Place, *names: str) -> None:
+    """`login.py` だけがあるリポジトリに、パスの設定を書く。"""
+    place.put("settings.json", {"version": 1, "run": {"review_paths": list(names)}})
+    (place.root / "login.py").write_text("x\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("name", ["login.py", "**/login.py"])
+def test_決めたときに当たったパスに_1_つも当たらなくなると見直しになる(place: Place, name: str) -> None:
+    _with_paths(place, name)
+    assert place.decide(PATHS)["items"][0]["state"] == "decided"
+    (place.root / "login.py").rename(place.root / "signin.py")
+    shown = place.shown(PATHS)
+    assert (shown["state"], shown["review"]) == ("undecided", [f"premise:files:{name}"])
+    (review,) = [one for one in shown["findings"] if one["kind"] == "changed_premise"]
+    assert f"{name} に当たるファイル" in review["text"]
+    assert place.decide(PATHS)["items"][0]["state"] == "decided"  # 当たらないと知って決め直せば、繰り返さない
+
+
+def test_決めたときから当たらないパスと除外のパスは見直しにならない(place: Place) -> None:
+    _with_paths(place, "gone/**", "login.py", "!login_test.py")
+    place.decide(PATHS)
+    assert place.record()["decisions"][PATHS]["premises"] == {"files:login.py": "some"}
+    assert place.shown(PATHS)["state"] == "decided"
+
+
+def test_パスの前提を持たない前の形の記録は_そのまま読め_見直しにならない(place: Place) -> None:
+    _with_paths(place, "login.py")
+    place.decide(PATHS)
+    record = place.record()
+    record["decisions"][PATHS]["premises"] = {}
+    place.put(RECORD, record)
+    (place.root / "login.py").unlink()
+    assert place.shown(PATHS)["state"] == "decided" and "review" not in place.shown(PATHS)
+
+
 # --- 見つけたこと（#7911） ---
 
 

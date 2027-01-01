@@ -86,7 +86,8 @@ class Given:
 
 def survey_settings(given: Given) -> list[Finding]:
     """見つけたことの全部（種類の順）。"""
-    values = {**premise_values(given.facts), **_setting_values(given)}
+    recorded = [name for row in given.rows.values() for name in row[core.PREMISES]]
+    values = {**premise_values(given.facts), **_setting_values(given), **path_premises(recorded, given.tracked)}
     judged = _states_of_keys(given, values)
     looked = {one.key for one in judged}
     old = list(_old_keys(given))
@@ -129,6 +130,21 @@ def _coarse_value(source: Mapping[str, Any], facts: Mapping[str, Fact]) -> Any:
 def _setting_values(given: Given) -> dict[str, Any]:
     """前提に使う、ほかの設定の今の値。"""
     return {f"{core.SETTING_PREMISE}{key}": now.value.value for key, now in given.now.items()}
+
+
+def path_premise_names(key: str, value: core.Value) -> list[str]:
+    """キー `key` を `value` に決めるときの、値のパスごとの前提の名前。ファイルに当てるキーでないか、書いていなければ空。"""
+    if not value.set or key not in _survey_table()["matched_paths"]:
+        return []
+    return [f"{core.FILES_PREMISE}{pattern}" for pattern in _names_in({key: value.value}, key) if not pattern.startswith("!")]
+
+
+def path_premises(names: Iterable[str], tracked: Optional[Collection[str]]) -> dict[str, str]:
+    """前提 `names` のうちパスのものの、今の値（当たるファイルがあれば `some`）。ファイルを読めなければ（`tracked` が None）空。"""
+    if tracked is None:
+        return {}
+    patterns = {name: name.removeprefix(core.FILES_PREMISE) for name in names if name.startswith(core.FILES_PREMISE)}
+    return {name: SOME if paths.matching(tracked, [pattern]) else NONE for name, pattern in patterns.items()}
 
 
 def _states_of_keys(given: Given, values: Mapping[str, Any]) -> list[core.Judged]:
@@ -304,6 +320,8 @@ def _changed_decisions(judged: Iterable[core.Judged], values: Mapping[str, Any])
 
 
 def _premise_name(name: str) -> str:
+    if name.startswith(core.FILES_PREMISE):
+        return f"{name.removeprefix(core.FILES_PREMISE)} に当たるファイル"
     facts = _survey_table()["facts"]
     return facts[name]["name"] if name in facts else name.removeprefix(core.SETTING_PREMISE)
 

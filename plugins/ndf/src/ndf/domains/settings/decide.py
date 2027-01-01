@@ -26,6 +26,7 @@ from ndf.domains.records import jsonl
 from ndf.domains.settings import decisions, scopes, setup_record, write
 from ndf.domains.settings.decisions import SCHEMA, Survey, decision_item, personal_path, read_personal
 from ndf.domains.settings.default_branch import committed_repo
+from ndf.domains.settings.survey import SOME, path_premise_names
 from ndf.domains.settings.upgrades import change_record, with_fresh
 
 # 設計の承認を根拠にした決定の、質問の名前
@@ -158,7 +159,7 @@ class Recorder:
             **{"set": now.value.set, "value": now.value.value, **part},
             **({core.EXISTING: True} if existing else {}),
             **{"at": jsonl.now(), scopes.NDF_VERSION: identity.version_of(identity.ROOT), core.DEFINITION: now.definition},
-            "premises": self._premises(found, asked.premises),
+            core.PREMISES: {**self._premises(found, asked.premises), **self._matched_paths(found, now.value)},
         }
 
     def refusal(self, found: settings.Definition, new: core.Value, priors: Iterable[core.Prior]) -> Optional[str]:
@@ -198,6 +199,11 @@ class Recorder:
         if personal and core.record_home(found) == settings.REPO:
             raise write.Refused("refused", f"{found.key} の前提 {'・'.join(personal)} は PC か個人の設定なので、リポジトリの記録に入れない")
         return got
+
+    def _matched_paths(self, found: settings.Definition, value: core.Value) -> dict[str, str]:
+        """今、当たるファイルがある値のパス。後で当たらなくなると見直すために、前提に残す。初めから当たらないパスは残さない。"""
+        now = self.survey.path_premises(path_premise_names(found.key, value))
+        return {name: seen for name, seen in now.items() if seen == SOME}
 
 
 def _put_shared(survey: Survey, rows: Mapping[str, Any]) -> None:
