@@ -40,7 +40,8 @@ def display_width(text: str) -> int:
     return sum(0 if unicodedata.combining(ch) else 2 if unicodedata.east_asian_width(ch) in _WIDE else 1 for ch in text)
 
 
-def _clip(text: str, limit: int = CELL_WIDTH) -> str:
+def clip(text: str, limit: int = CELL_WIDTH) -> str:
+    """表示の幅を `limit` までに切る（切った所は省略記号）。"""
     if display_width(text) <= limit:
         return text
     out, used = "", display_width(ELLIPSIS)
@@ -53,7 +54,7 @@ def _clip(text: str, limit: int = CELL_WIDTH) -> str:
 
 def cell_text(value: Any) -> str:
     """1 つのセルの文字列（無い値は `-`、真偽は はい/いいえ、入れ子は短い文字列。改行は空白にする）。"""
-    return _clip(" ".join(_cell_source(value).split()))
+    return clip(" ".join(_cell_source(value).split()))
 
 
 def _cell_source(value: Any) -> str:
@@ -97,21 +98,21 @@ def _padded(text: str, size: int) -> str:
     return text + " " * (size - display_width(text))
 
 
-def table_lines(rows: list[dict[str, Any]], given: Sequence[Column] | None = None) -> list[str]:
-    """辞書の並びを表の行にする（見出しの行と区切りの行を先頭に置く）。"""
+def table_lines(rows: list[dict[str, Any]], given: Sequence[Column] | None = None, gap: str = COLUMN_GAP) -> list[str]:
+    """辞書の並びを表の行にする（見出しの行と区切りの行を先頭に置く）。区切りの行の幅が表の幅になる。"""
     cols = _columns_of(rows, given)
     grid = [[cell_text(_column_value(row, how)) for _, how in cols] for row in rows]
     heads = [head for head, _ in cols]
     sizes = [max([display_width(h)] + [display_width(line[i]) for line in grid]) for i, h in enumerate(heads)]
-    out = [COLUMN_GAP.join(_padded(h, s) for h, s in zip(heads, sizes)).rstrip()]
-    out.append(COLUMN_GAP.join("-" * s for s in sizes))
-    out += [COLUMN_GAP.join(_padded(c, s) for c, s in zip(line, sizes)).rstrip() for line in grid]
+    out = [gap.join(_padded(h, s) for h, s in zip(heads, sizes)).rstrip()]
+    out.append(gap.join("-" * s for s in sizes))
+    out += [gap.join(_padded(c, s) for c, s in zip(line, sizes)).rstrip() for line in grid]
     return out
 
 
-def _item_lines(items: list[Any], given: Sequence[Column] | None) -> list[str]:
+def _item_lines(items: list[Any], given: Sequence[Column] | None, gap: str) -> list[str]:
     rows = [i for i in items if isinstance(i, dict)]
-    lines = table_lines(rows, given) if rows else []
+    lines = table_lines(rows, given, gap) if rows else []
     return lines + [f"- {cell_text(i)}" for i in items if not isinstance(i, dict)]
 
 
@@ -129,11 +130,11 @@ def _tail_lines(obj: dict[str, Any]) -> list[str]:
     return lines
 
 
-def render_text(obj: dict[str, Any], columns: Sequence[Column] | None = None) -> str:
+def render_text(obj: dict[str, Any], columns: Sequence[Column] | None = None, gap: str = COLUMN_GAP) -> str:
     """形を確かめた結果を人が読む文にする（末尾の改行を含まない）。"""
     lines = [obj["summary"]]
     if obj["items"]:
-        lines += ["", *_item_lines(obj["items"], columns)]
+        lines += ["", *_item_lines(obj["items"], columns, gap)]
     if obj["metrics"]:
         lines += ["", "計数: " + ", ".join(f"{k}={cell_text(v)}" for k, v in obj["metrics"].items() if _for_people(k))]
     return "\n".join(lines + _tail_lines(obj))
