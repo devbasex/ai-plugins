@@ -20,12 +20,13 @@ from ndf.domains.settings.decisions import NAME, Survey
 
 
 class Asked(NamedTuple):
-    """書き込みと一緒に渡されたもの: 比べるハッシュ・書いた人・決めた理由・人が値を選んだ質問の ID。"""
+    """書き込みと一緒に渡されたもの: 比べるハッシュ・書いた人・決めた理由・人が値を選んだ質問の ID・AI の会話の外でも AI が決めた値として扱うか。"""
 
     if_revision: Optional[str] = None
     by: Optional[str] = None
     reason: Optional[str] = None
     choice: Optional[str] = None
+    by_ai: bool = False
 
 
 class _Gate:
@@ -38,11 +39,11 @@ class _Gate:
         self.picks: list[chosen.Picked] = []
 
     def __call__(self, opened: settings.Settings, edits: Sequence[write.Edit]) -> dict[str, chosen.Picked]:
-        ai = window_kind.ai_session(opened.env)
+        ai = self.asked.by_ai or window_kind.ai_session(opened.env)
         if not ai and self.asked.reason is None and self.asked.choice is None:
             return {}
         try:
-            recorder = decide.Recorder(Survey(self.root), self.asked.by)
+            recorder = decide.Recorder(Survey(self.root), self.asked.by, ai)
             picks = {e.found.key: self._checked(recorder, opened, e, edits) for e in edits}
         except decide.STOPS as exc:
             raise write.Refused("invalid", str(exc)) from exc

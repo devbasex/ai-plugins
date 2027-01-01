@@ -5,6 +5,7 @@
     {
       "id": "autonomy", "kind": "policy", "title": "任せる範囲",
       "text": "AI が人に聞かずに進めてよいのは、どこまでですか",
+      "recommend": "段階が initial か early なら「標準」、production か未設定なら「慎重に」。「任せる」は推さない",
       "options": [
         {"id": "careful", "label": "慎重に"},
         {"id": "standard", "label": "標準"},
@@ -65,6 +66,7 @@
     {
       "id": "protected", "kind": "policy", "title": "守る所",
       "text": "人の承認やレビューなしに変えてはいけないのは、どこですか",
+      "recommend": "当たるパスがあれば「要点だけ守る」、段階が production なら「広く守る」、当たるパスが無ければ「決めない」",
       "options": [
         {"id": "wide", "label": "広く守る"},
         {"id": "core", "label": "要点だけ守る"},
@@ -101,6 +103,7 @@
     {
       "id": "checks", "kind": "policy", "title": "確かめ",
       "text": "マージと完了の前に、どこまで確かめますか",
+      "recommend": "段階が production なら「念入りに」、ほかは「標準」",
       "options": [
         {"id": "thorough", "label": "念入りに"},
         {"id": "standard", "label": "標準"},
@@ -169,6 +172,7 @@
     {
       "id": "exposure", "kind": "policy", "title": "環境と公開",
       "text": "AI が使ってよい環境と、外から見えてよい範囲は、どこまでですか",
+      "recommend": "検証環境の跡（デプロイの設定・Compose のファイル）があれば「検証環境まで」、無ければ「手元だけ」。「検証環境と、外への公開」は推さない",
       "options": [
         {"id": "local", "label": "手元だけ"},
         {"id": "staging", "label": "検証環境まで"},
@@ -213,6 +217,7 @@
     {
       "id": "phase", "kind": "phase", "title": "段階",
       "text": "このリポジトリは、だれが使っていますか",
+      "recommend": "リポジトリの事実から ndf.domains.project.phase_judge が推す値に従う",
       "options": [
         {"id": "initial", "label": "作る人だけ", "loosens": true},
         {"id": "early", "label": "作る人のほかに、使う人が出てきた", "loosens": true},
@@ -233,6 +238,7 @@
     {
       "id": "purpose", "kind": "operation", "title": "目指す姿",
       "text": "このリポジトリは、だれのために、何を目指しますか",
+      "recommend": "README に目的の記述があれば「案のとおりに書く」、無ければ「置かない」",
       "options": [
         {"id": "full", "label": "案のとおりに書く"},
         {"id": "brief", "label": "要点だけ書く"},
@@ -269,6 +275,7 @@
     {
       "id": "delivery", "kind": "operation", "title": "届け方",
       "text": "変更を、どう利用者へ届けますか",
+      "recommend": "今あるブランチとリリースの跡に、いちばん近いもの",
       "options": [
         {"id": "direct", "label": "そのまま届ける", "loosens": true},
         {"id": "release", "label": "リリースにまとめる", "loosens": true},
@@ -289,6 +296,7 @@
     {
       "id": "docs", "kind": "operation", "title": "文書と見張り",
       "text": "文書の更新と健全さの見張りを、どこまで NDF に任せますか",
+      "recommend": "「任せる」。段階が production で文書の承認の決まりがあれば「見張りだけ」",
       "options": [
         {"id": "delegate", "label": "任せる"},
         {"id": "watch", "label": "見張りだけ", "loosens": true},
@@ -341,6 +349,7 @@
     {
       "id": "intake", "kind": "operation", "title": "仕事の受け方",
       "text": "何を、どこから集めて仕事にしますか",
+      "recommend": "今の値に、いちばん近いもの",
       "options": [
         {"id": "human", "label": "人が書いた Issue だけ"},
         {"id": "improvements", "label": "AI が見つけた改善も"},
@@ -352,6 +361,7 @@
     {
       "id": "workshop", "kind": "operation", "title": "開発とテスト",
       "text": "何で作り、何で確かめますか",
+      "recommend": "今の値に、いちばん近いもの",
       "options": [
         {"id": "ci", "label": "今ある CI に合わせる"},
         {"id": "local", "label": "手元の手順に合わせる"},
@@ -363,6 +373,7 @@
     {
       "id": "speed", "kind": "operation", "title": "費用と速さ",
       "text": "費用と速さの、どちらを優先しますか",
+      "recommend": "今の値に、いちばん近いもの",
       "options": [
         {"id": "cost", "label": "費用を抑える"},
         {"id": "balanced", "label": "釣り合い"},
@@ -374,6 +385,7 @@
     {
       "id": "user", "kind": "personal", "title": "使う人",
       "text": "この PC で NDF を使うのは、だれですか",
+      "recommend": "今の値に合うもの。書いていなければ「開発に慣れた人」",
       "options": [
         {"id": "experienced", "label": "開発に慣れた人", "loosens": true},
         {"id": "beginner", "label": "初めての人", "loosens": true},
@@ -410,6 +422,7 @@
     {
       "id": "workload", "kind": "personal", "title": "受ける Issue",
       "text": "この PC に、どの Issue を任せますか",
+      "recommend": "「自分の担当だけ」",
       "options": [
         {"id": "mine", "label": "自分の担当だけ"},
         {"id": "scoped", "label": "自分の担当のうち、決めた範囲だけ"},
