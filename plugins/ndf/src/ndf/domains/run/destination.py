@@ -175,6 +175,12 @@ def approval_bots(job: Job) -> tuple[str, ...]:
     return () if found is None else found.approval_bots
 
 
+def approval_paths(job: Job) -> tuple[str, ...]:
+    """承認の要る所のパターン（`approval.required_paths`）。宛て先のブランチから読むので、PR の中で外しても効かない。設定が無ければ空（#7958）。"""
+    found = base_strategy(job)
+    return () if found is None else found.approval_paths
+
+
 def approved_at_release(job: Job) -> bool:
     """本番へ入れる承認を版上げの PR で取る設定（`approval.target` が `release_pr`）か。設定が無ければ偽（Issue の PR で取る）。"""
     return approval_route.approves_at_bump(base_strategy(job))

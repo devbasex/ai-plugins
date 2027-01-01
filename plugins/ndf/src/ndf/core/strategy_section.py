@@ -105,6 +105,12 @@ class Strategy:
         return tuple(approval["bots"]) if "bots" in approval else ()
 
     @property
+    def approval_paths(self) -> tuple[str, ...]:
+        """承認の要る所のパターン（`approval.required_paths`。無ければ空で、どの PR も当たらない。#7958）。"""
+        approval = self.section["approval"]
+        return tuple(approval["required_paths"]) if "required_paths" in approval else ()
+
+    @property
     def version_store(self) -> dict:
         """版数の保存先（`release.version_store`。書き換えない）。"""
         return self.section["release"]["version_store"]

@@ -40,6 +40,12 @@ _ASKS = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 
+# マージの前に決めることを求める `decide:` の行。「マージ前の値」のような、判断の時期でない言い方は当てない
+_BEFORE_MERGE = re.compile(
+    r"マージ(?:する|の|より)?前(?:に|まで|の(?:判断|承認|確認))|\bbefore\b[^\n]{0,30}\bmerg",
+    re.IGNORECASE,
+)
+
 # 番号の名指し: `#12` と、Issue か PR の URL の末尾の番号
 _NUMBERS = re.compile(r"#(\d+)|/(?:pull|issues)/(\d+)")
 # 前の求めを打ち消す文（例「この Issue への指示ではない。無効とする」）
@@ -53,6 +59,11 @@ _ANNULS = re.compile(
 def _names_other(line: str, number: int) -> bool:
     """行が、この Issue `number` と別の番号を名指ししているか。"""
     return any(int(a or b) != number for a, b in _NUMBERS.findall(line))
+
+
+def asks_before_merge(row: str) -> bool:
+    """作った AI が残した `decide:` の行の文 `row` が、マージの前の判断を求めているか（#7958）。"""
+    return bool(_BEFORE_MERGE.search(row) or _ASKS.search(row))
 
 
 def without_asks(text: str, number: int) -> str:

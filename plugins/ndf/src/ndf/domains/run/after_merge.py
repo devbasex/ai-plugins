@@ -11,7 +11,7 @@ from collections.abc import Callable
 from datetime import datetime, timezone
 from typing import Any
 
-from ndf.domains.run import outage, remeasure
+from ndf.domains.run import approval_hold, outage, prior, remeasure
 from ndf.domains.run.flow import Job
 
 # 記録の項目: 済ませた書き込みの名前（クリーンアップが終われば消す）と、書けなかった書き込み（`what`・`reason`）
@@ -42,6 +42,23 @@ def _write_or_note(job: Job, what: str, write: Callable[[], Any], required: bool
         return
     if left != noted:  # 前の回に書けなかったものが書けた
         job.data[UNWRITTEN] = left
+
+
+def drop_decided(job: Job, pull_text: Callable[[], tuple[str, str]]) -> None:
+    """マージの前の判断を求めた `decide:` の行を、マージした後の残りから外し、PR の本文にも映す。済んだ質問を着手の条件に出さない。
+    `pull_text` は、今の記録から PR の題と本文を組む。"""
+    before = job.data.get("unmet")
+    left = [row for row in before if not approval_hold.needs_decision(row)] if before else before
+    if left == before:
+        return
+    job.data["unmet"] = left
+    if not prior.is_authors_pull(job.data):  # 作者が書いた本文は書き換えない（#7119）
+        try:
+            deliver(job, "マージの前の判断の済んだ行を PR の本文から外す", lambda: job.outside.update_pr(job.data["pr"], *pull_text()))
+        except Exception:
+            job.data["unmet"] = before  # 接続が戻った後に、ここからやり直す
+            raise
+    job.save()
 
 
 def wait_on(job: Job, unmet: list[str]) -> None:

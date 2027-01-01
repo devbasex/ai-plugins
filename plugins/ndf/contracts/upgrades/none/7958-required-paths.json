@@ -1,0 +1,7 @@
+{
+  "since": "13.0.1",
+  "reason": "承認の要る所を approval.required_paths に書けるようにした。書かなければ今までどおり、どの PR も当たらない。今の設定はそのまま通り、直さなくてよい（#7958）",
+  "keys": {
+    "project.branch_strategy": "3365060e989b"
+  }
+}
