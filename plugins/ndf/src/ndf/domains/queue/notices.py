@@ -20,6 +20,7 @@ from ndf.core import tracker
 from ndf.domains.queue import (
     dependency_patrol,
     earlier_asks,
+    proposals,
     setting_patrol,
     start_waits,
     ticket_target,
@@ -125,6 +126,7 @@ def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, s
         out.append((f"{main}|ticket-scan", main, HUMAN_WORK, tracker.FILTER_KEY, hint))
     out += [(key, main, HUMAN_WORK, kind, text) for key, kind, text in dependency_patrol.left_out_notices(main, entry)]
     out += [(key, main, "question", name, text) for key, name, text in setting_patrol.settings_notices(main, entry)]
+    out += [(key, main, "question", name, text) for key, name, text in proposals.proposal_notices(main, entry)]
     return out + _stopped_notices(main, entry)
 
 

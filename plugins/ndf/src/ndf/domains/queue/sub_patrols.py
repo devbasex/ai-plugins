@@ -10,7 +10,7 @@
 | サブリポジトリを書いていない | 棚卸しと文書の巡回だけを動かす | サブリポジトリの今の既定 |
 
 依存の巡回だけは、サブリポジトリ自身の `queue.dependencies` が偽なら、どう選んでいても動かさない（#7779）。頻度はどのリポジトリでも同じで、設定に
-書く項目は無い。
+書く項目は無い。Vision への提案も、サブリポジトリ自身のトグルが Off か、間隔が 0 なら動かさない（#7961）。
 
 計画に設定を持つメインが 2 つ以上あれば、どれか 1 つでも動かすなら動かし、頻度は動かすメインの短い方にする。
 設定を持つメインが無いか、リポジトリ自身がメイン（自分の `queue.sub_patrols` を持ち、ほかのメインに書かれていない）なら、この設定では
@@ -26,7 +26,7 @@ from typing import Any, NamedTuple, Optional
 from ndf.contracts import limits
 from ndf.core import settings, sub_repository
 from ndf.core.setting_decisions import value_errors
-from ndf.domains.queue import debt_run, discover_run, doc_patrol_run, health, judge_materials, stocktake_run
+from ndf.domains.queue import debt_run, discover_run, doc_patrol_run, health, judge_materials, proposal_run, stocktake_run
 from ndf.domains.queue.dependency_kinds import KEY as DEPENDENCIES
 from ndf.domains.queue.dependency_kinds import SETTING as DEPENDENCIES_SETTING
 from ndf.domains.queue.dependency_services import POLICY
@@ -37,6 +37,7 @@ KEY = sub_repository.PATROLS_KEY
 SAME_AS_MAIN = "same_as_main"
 # 巡回の種類（設定に書く語）
 DISCOVER, DEBT, HEALTH, STOCKTAKE, DOCS = "discover", "debt", "health", sub_repository.STOCKTAKE, sub_repository.DOCS
+PROPOSALS = proposal_run.KEY
 # 種類の、人が読む名前
 LABELS = {
     DISCOVER: "課題発見",
@@ -45,6 +46,7 @@ LABELS = {
     STOCKTAKE: "棚卸し",
     DOCS: "文書の巡回",
     DEPENDENCIES: "依存の巡回",
+    PROPOSALS: "Vision への提案",
 }
 KINDS = tuple(LABELS)
 # 設定に書いていないサブリポジトリでも、今と同じく動かす種類
@@ -115,6 +117,15 @@ def _dependencies_default(_root: Path, _env: Mapping[str, str]) -> Frequency:
     return {INTERVAL: limits.value(POLICY, "interval")}
 
 
+def _proposals_default(root: Path, env: Mapping[str, str]) -> Frequency:
+    return {INTERVAL: proposal_run.proposal_interval(root, env)}
+
+
+def _allows_proposals(root: Path, env: Mapping[str, str]) -> bool:
+    """リポジトリ `root` 自身の設定が、自動の提案を使い（トグル）、止めていないか。"""
+    return settings.Settings(root, root, env).feature(proposal_run.FEATURE) and proposal_run.proposal_interval(root, env) > 0
+
+
 def allows_dependencies(root: Path, env: Mapping[str, str]) -> bool:
     """リポジトリ `root` 自身の設定が、依存の巡回を止めていないか。"""
     return bool(settings.Settings(root, root, env).resolve(DEPENDENCIES_SETTING).value)
@@ -128,13 +139,20 @@ _DEFAULTS: dict[str, Callable[[Path, Mapping[str, str]], Frequency]] = {
     STOCKTAKE: _stocktake_default,
     DOCS: _docs_default,
     DEPENDENCIES: _dependencies_default,
+    PROPOSALS: _proposals_default,
 }
+# 種類 → リポジトリ自身の設定が、その巡回を許すか（無い種類は、いつも許す）
+_ALLOWS: dict[str, Callable[[Path, Mapping[str, str]], bool]] = {DEPENDENCIES: allows_dependencies, PROPOSALS: _allows_proposals}
+
+
+def _allows(root: Path, kind: str, env: Mapping[str, str]) -> bool:
+    return kind not in _ALLOWS or _ALLOWS[kind](root, env)
 
 
 def _same_as(main: Path, sub: Path, kind: str, env: Mapping[str, str]) -> Patrol:
     if kind == DOCS and doc_patrol_run.base_setting(main) is None:  # メインが文書を巡回していない
         return OFF
-    if kind == DEPENDENCIES and not allows_dependencies(main, env):
+    if not _allows(main, kind, env):
         return OFF
     # 棚卸しの間隔は所有PC の設定なのでメインと同じ値になり、リリースごとに流すかだけがサブリポジトリの形で決まる
     return Patrol(True, True, True, _DEFAULTS[kind](sub if kind == STOCKTAKE else main, env))
@@ -144,7 +162,7 @@ def _patrol_of(main: Path, listed: Mapping[str, Any], name: str, sub: Path, kind
     """1 つのメインの設定 `listed` から見た、サブリポジトリ `name` の種類 `kind` の決まり。"""
     if name not in listed:
         return Patrol(True, frequency=_DEFAULTS[kind](sub, env)) if kind in UNLISTED else OFF
-    if kind == DEPENDENCIES and not allows_dependencies(sub, env):  # 止めたリポジトリの依存は、外へ送らない
+    if not _allows(sub, kind, env):  # 止めたリポジトリの依存は外へ送らず、提案も作らない
         return OFF
     if listed[name] == SAME_AS_MAIN:
         return _same_as(main, sub, kind, env)

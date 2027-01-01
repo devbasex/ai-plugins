@@ -1,0 +1,7 @@
+{
+  "term": "提案の回",
+  "context": "ndf-parallel",
+  "meaning": "Vision への提案を 1 回作る、`ndf discover --aspect vision` の 1 回の実行。`ndf supervisor` が決めた間隔で流した回だけが、残った提案を質問にして人に聞く。課題発見の回とは別で、同時には流さない",
+  "source": "docs/ndf/detail/queue-discover.md",
+  "code": "proposal_run"
+}

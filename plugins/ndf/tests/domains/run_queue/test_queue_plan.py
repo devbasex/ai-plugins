@@ -46,6 +46,8 @@ class Fake:
     # サブリポジトリの設定は無く（`test_queue_sub_patrol_runs`・`test_queue_sub_patrol_kinds`。#7270・#7271）、文書の巡回の設定（#7224）も無い
     health_measure = doc_setting = sub_patrol = finish_patrol = note_sub_rule = lambda *_: None
     restore_design_rows = lambda *_: None  # noqa: E731 失われた設計の承認の行は無い（`test_queue_lost_design`。#7801）
+    # Vision への提案は使わない（`test_queue_proposals`。#7961）
+    proposals_on = lambda *_: False  # noqa: E731
     # 依存の更新の担当は見ない（`test_queue_dependency_patrol`。#7705）
     watches_dependencies = lambda *_: False  # noqa: E731
     # 健全さの測りは始まらず（`test_queue_health`。#7198）、設定の調べ（`test_queue_setting_patrol_cycle`。#7953）は終わらない

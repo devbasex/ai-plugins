@@ -33,6 +33,12 @@ def note_sub_rule(world: World, state: Mapping[str, Any], main: str, entry: Mapp
         print(f"{main} をサブリポジトリとして扱うかを決められない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
 
 
+def begin_shared(world: World, main: str, kind: str, commit: str) -> bool:
+    """共有する記録が、時期を決めるのに読んだコミット `commit`（まだ無ければ空）のままなら、巡回を始めると書く。ほかの計画が先なら偽。"""
+    seen = world.patrol_record(main, kind)
+    return ("" if seen is None else seen.sha) == commit and world.begin_patrol(main, kind, seen)
+
+
 def finish_shared(world: World, main: str, kind: str, commit: Optional[str] = None) -> None:
     """終わった巡回を、共有する記録に書く。書けなくても計画は続ける（期限が過ぎれば、流していないとみなされる）。"""
     try:

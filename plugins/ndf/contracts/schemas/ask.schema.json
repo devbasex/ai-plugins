@@ -1243,6 +1243,24 @@
           "minimum": 1,
           "description": "棚卸しの質問（ndf-ask:stocktake）のとき、承認を渡す Issue の番号。渡す形には無く、直せない。題を直しても、承認はこの Issue へ渡す（#7824）"
         },
+        "about_proposals": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 3,
+          "description": "提案を選ぶ質問（ndf-ask:proposal）のとき、items と同じ並びの、回答を反映する提案。渡す形には無く、直せない（#7961）",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "asked_at", "title", "body"],
+            "description": "提案 1 件",
+            "properties": {
+              "id": {"type": "string", "pattern": "\\S", "description": "提案の台帳の ID"},
+              "asked_at": {"type": "string", "format": "date-time", "description": "この質問のために、提案の台帳に「回答待ち」で載せた時刻"},
+              "title": {"type": "string", "pattern": "\\S", "description": "「作る」を選んだときに起票する Issue の題"},
+              "body": {"type": "string", "pattern": "\\S", "description": "起票する Issue の本文"}
+            }
+          }
+        },
         "reason_of": {
           "type": "object",
           "additionalProperties": false,

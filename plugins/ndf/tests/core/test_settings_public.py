@@ -146,6 +146,7 @@ CHOICE = [
     "queue.judge_talk",
     "queue.max_operations",
     "queue.priority",
+    "queue.proposal_interval_seconds",
     "queue.scope",
     "queue.stocktake_interval_seconds",
     "relay.context_decide_from",

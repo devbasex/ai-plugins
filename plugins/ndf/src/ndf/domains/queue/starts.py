@@ -34,6 +34,7 @@ from ndf.domains.queue import (
     operations,
     pairs,
     priority,
+    proposals,
     release_run,
     split_places,
     stocktake,
@@ -88,7 +89,7 @@ FOREIGN = "queue.foreign"
 # ほかの種類は `shape` の `AGAIN`・`START` と、バージョンの幅の `ndf run --release`
 APPROVE, REJECT = "approve", "reject"
 # AI の API に接続できない間は始めない起動の種類（#7642）
-AI_KINDS = frozenset({START, AGAIN, REJECT, stocktake.KIND, discover.KIND, verify_cycle.KIND})
+AI_KINDS = frozenset({START, AGAIN, REJECT, stocktake.KIND, discover.KIND, proposals.KIND, verify_cycle.KIND})
 # 人が承認した版上げの PR の続きを起動する種類（`ndf run --release <幅> --approve`。#6010）
 APPROVE_RELEASE = "approve_release"
 # マージの前に落ちて AI の工程へ戻る `ndf run` に、返したスロットを渡す種類（プロセスは動いたままなので起動しない。#6641）
@@ -115,6 +116,7 @@ PULLS_FULL = open_pulls.KEY
 _CHILDREN: dict[str, Callable[[dict[str, Any], str, int, Optional[str]], None]] = {
     stocktake.KIND: lambda state, main, _number, failed: stocktake.settle_launch(state, main, failed),
     discover.KIND: lambda state, main, _number, failed: discover.settle_discover_launch(state, main, failed),
+    proposals.KIND: lambda state, main, _number, failed: proposals.settle_proposals_launch(state, main, failed),
     verify_cycle.KIND: verify_cycle.settle_verify_launch,
     GIVE_SLOT: _settle_slot,
 }
@@ -227,10 +229,15 @@ def _hand_starts(
 
 
 def _discover_starts(roomy: Mapping[str, Any], world: World, free: int) -> list[tuple[str, int, str]]:
-    """課題発見は、新しい Issue で埋まらなかった空き（`free`）だけを、リポジトリごとに 1 本使う（#6576）。"""
+    """課題発見と Vision への提案は、新しい Issue で埋まらなかった空き（`free`）だけを、リポジトリごとに合わせて 1 本使う（#6576・#7961）。"""
     out: list[tuple[str, int, str]] = []
     for main, entry in roomy.items():
-        if free > 0 and discover.discover_startable(main, entry, world, len(ready_queue(entry))):
+        if free <= 0:
+            break
+        if proposals.proposals_startable(main, entry, world):  # 2 週間に 1 回なので、時期が来たら課題発見より先に流す
+            out.append((main, 0, proposals.KIND))
+            free -= 1
+        elif discover.discover_startable(main, entry, world, len(ready_queue(entry))):
             out.append((main, 0, discover.KIND))
             free -= 1
     return out

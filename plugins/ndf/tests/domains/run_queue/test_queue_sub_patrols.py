@@ -15,7 +15,7 @@ from ndf.contracts import limits, result
 from ndf.core.settings import SettingsError
 from ndf.domains.queue import filed, shape, sub_patrols
 from ndf.domains.queue.scope import INSIDE, SCOPE
-from ndf.domains.queue.sub_patrols import DEBT, DEPENDENCIES, DISCOVER, DOCS, HEALTH, KINDS, OFF, SAME_AS_MAIN, STOCKTAKE, Patrol
+from ndf.domains.queue.sub_patrols import DEBT, DEPENDENCIES, DISCOVER, DOCS, HEALTH, KINDS, OFF, PROPOSALS, SAME_AS_MAIN, STOCKTAKE, Patrol
 from ndf.domains.run import need_reason
 from ndf.domains.settings import write
 
@@ -24,6 +24,8 @@ from .test_queue_sub_reason import LABEL, Sub
 
 TOOL = "example/tool"
 WEEK = 604800
+# Vision への提案は、トグルが On のリポジトリだけが動かす（#7961）
+SWITCHED = {"NDF_FEATURE_VISION_PROPOSALS": "true"}
 
 
 class Places:
@@ -56,7 +58,7 @@ def places(tmp_path: Path) -> Places:
 
 
 def _all(mains: list[Path], sub: Path, name: str = TOOL) -> dict[str, Optional[Patrol]]:
-    return {kind: sub_patrols.patrol_for(mains, name, sub, kind, {}) for kind in KINDS}
+    return {kind: sub_patrols.patrol_for(mains, name, sub, kind, SWITCHED) for kind in KINDS}
 
 
 def _running(found: Mapping[str, Optional[Patrol]]) -> list[str]:
@@ -82,6 +84,7 @@ def test_1_つだけ選んだ種類だけが動き_頻度はサブリポジト�
         STOCKTAKE: {"interval_seconds": WEEK},
         DOCS: {"changed_lines": limits.value("queue.doc-patrol", "changed")},
         DEPENDENCIES: {"interval_seconds": limits.value("queue.dependency-owner", "interval")},
+        PROPOSALS: {"interval_seconds": 2 * WEEK},
     }
     assert found[kind].frequency == expected[kind]
 

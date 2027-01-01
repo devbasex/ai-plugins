@@ -80,6 +80,7 @@ from ndf.domains.queue import (
     plain_wishes,
     planned_pulls,
     priority,
+    proposals,
     queue_order,
     referee,
     release_answer,
@@ -367,6 +368,8 @@ def _start_reason(entry: Mapping[str, Any], number: int, kind: str) -> Any:
         return entry[STOCKTAKE_RUN][stocktake.SINCE]
     if kind == discover.KIND:
         return discover.seen_commit(entry)
+    if kind == proposals.KIND:
+        return proposals.record_commit(entry)
     return open_pulls.PLANNED if kind in (START, AGAIN) and number in open_pulls.planned(entry) else None
 
 
@@ -562,6 +565,7 @@ def _observe_patrols(world: World, state: dict[str, Any], main: str, entry: dict
         *watch_health.observe_health(world, state, main, entry, quiet),  # 測って直すか起票する（#7198）
         *doc_patrol.observe_docs(world, state, main, entry, quiet),  # 利用者向けの文書を巡回する（#7224）
         *dependency_patrol.observe_updates(world, state, main, entry, quiet),  # 依存の更新を探して起票する（#7778）
+        *proposals.observe_proposals(world, state, main, entry),  # Vision への提案を人に聞き、「作る」を起票する（#7961）
         *discover.observe_discover(world, state, main, entry),  # 起票した Issue は判断が待機へ入れるかを決める（#6576）
     ]
 
@@ -924,7 +928,8 @@ def _launch(main: str, number: int, kind: str, told: Optional[str], ranks: Seque
         failed = _start(main, number, kind, told, ranks)
     if failed == person_holds.NOT_STARTED:
         return failed
-    process = kind if kind in CHILDREN else history.RUN if kind in (START, AGAIN, APPROVE, REJECT, GIVE_SLOT) else history.RELEASE
+    run = history.RUN if kind in (START, AGAIN, APPROVE, REJECT, GIVE_SLOT) else history.RELEASE
+    process = discover.KIND if kind == proposals.KIND else kind if kind in CHILDREN else run  # 提案の回も `ndf discover` が流す
     name = f"#{number}" if number else None
     history.write(_ctx["folder"], main, history.Row(process, history.LAUNCH, name, time.monotonic() - clock, kind, failed))
     return failed
@@ -942,6 +947,8 @@ def _start(main: str, number: int, kind: str, told: Optional[str], ranks: Sequen
     try:
         if kind == discover.KIND:
             return discover.launch_discover(world, main, told)  # ほかの計画が先に始めていれば起動しない（#7270）
+        if kind == proposals.KIND:
+            return proposals.launch_proposals(world, main, str(told))
         if kind in children:
             children[kind]()
         elif kind in (START, AGAIN):

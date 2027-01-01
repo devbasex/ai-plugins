@@ -160,6 +160,8 @@ STOCKTAKE_PENDING = "stocktake_pending"
 # 計画のリポジトリの、課題発見（`discover`。#6576）の項目: 流している課題発見（状態と起動の時刻。無ければ None）・最後に終わった回の結果・
 # 次の棚卸しで順位を付けさせる、課題発見と負債の巡回の測り（#6685）が起票した Issue
 DISCOVER_RUN, DISCOVER_LAST, DISCOVER_RANKS = "discover_run", "discover_last", "discover_ranks"
+# 課題発見と同じスロットで Vision への提案の回を流しているときだけ、流しているものの記録（`DISCOVER_RUN`）が持つ観点（#7961）
+ASPECT = "aspect"
 # 計画が自分で流し直す子プロセス（課題発見・棚卸し）の最後の回の記録に足す、記録を書いた NDF のバージョンと続けて失敗した回数の項目（#6633）
 LAST_VERSION, FAILED_TIMES = "version", "failed_times"
 # 最後の回の失敗を `--status` に出す結果: 計画が次の時期に流し直す（止まりでない）。続けて `RETRY_LIMIT` 回失敗したときだけ止まり（stuck）にする
@@ -254,7 +256,7 @@ def new_entry() -> dict[str, Any]:
     `stocktake_pending` は棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（#6505）。
     `discover_run` は流している課題発見、`discover_last` は最後に終わった回の結果、`discover_ranks` は次の棚卸しで順位を付けさせる、
     課題発見が起票した Issue（`discover`。#6576）。
-    `talk_calls` は判断の AI の会話の呼び出しの記録（会話を残す形と、前の会話を終えた呼び出し。#6565）。
+    `talk_calls` は判断の AI の会話の呼び出しの記録（会話を残す形と、前の会話を終えた呼び出し。#6565）。`proposals` は Vision への提案の時期と結果（使わなければ None。#7961）。
     `ab_stops` は A/B テストで途中でやめた群と理由（#6567）。`comparisons` は A/B テストの形ごとの数（#7865）。
     `order` は人が決めた待機中の並び順（#6624）。`urgent` は人が急ぎと指定した、始まるまでの Issue（#6820）。
     `ci_waiting` はマージを待つ間スロットを返している Issue、`slot_wanted` はそのうちスロットを求めている Issue（#6641）。
@@ -271,7 +273,7 @@ def new_entry() -> dict[str, Any]:
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [], LOST_RUNS: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], OWNED: [], TAKEABLE: [], OWNERS_UNREAD: False, NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
-        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "setting_patrol": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, dependency_kinds.KEY: None,
+        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "setting_patrol": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, "proposals": None, dependency_kinds.KEY: None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], COMPARISONS: {}, ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, GONE_KEYS: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [], ADMISSION: [],
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [], SPLIT_PLACES: [],
@@ -514,9 +516,14 @@ def stocktaking(entry: Mapping[str, Any]) -> bool:
 
 
 def discovering(entry: Mapping[str, Any]) -> bool:
-    """課題発見を流しているか（#6576）。"""
+    """課題発見か、同じスロットを使う Vision への提案の回を流しているか（#6576・#7961）。"""
     run = entry.get(DISCOVER_RUN)  # 前の形の計画の途中の周には項目が無い
     return run is not None and run["state"] == RUNNING
+
+
+def proposing(entry: Mapping[str, Any]) -> bool:
+    """流しているのが、課題発見でなく Vision への提案の回か（#7961）。"""
+    return discovering(entry) and ASPECT in entry[DISCOVER_RUN]
 
 
 def verifying(entry: Mapping[str, Any]) -> int:

@@ -51,7 +51,7 @@ from ndf.domains.queue import (
     person_holds,
     admission_rows, admission_world, approval_world,
     account_state, arrival_world, ask_overlap, asked_issue, authors, base_rerun, base_span, ci_jobs, closed_themes, connection_world, debt_run, debt_world, decisions, dependency_world, design_world, discover_run, doc_patrol_run, doc_patrol_world, doc_split_world, health, holds,
-    judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, queue_order, release_ask_world, release_run, release_world, run_progress, setting_patrol_world, shared_asks, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
+    judge_compare, judge_materials, judge_needs, ndf_bug, open_list, open_pulls, operation_world, pair_world, pairs, pause, proposal_world, queue_order, release_ask_world, release_run, release_world, run_progress, setting_patrol_world, shared_asks, slot_world, sub_patrol_world, start_waits, stocktake_asks, stocktake_run, theme_files, ticket_target, tidy_world, transfer_settle, trigger,
     verifications, verify_plan, verify_results, verify_run, verify_usage, watch_health_world,
 )  # fmt: skip
 from ndf.domains.queue.own_locks import LockOps, move_issue_first
@@ -178,6 +178,7 @@ class World(
     open_pulls.OpenPullsOps,
     pair_world.PairOps,
     operation_world.OperationOps,
+    proposal_world.ProposalOps,
     slot_world.SlotOps,
     sub_patrol_world.SubPatrolOps,
     ticket_target.TargetOps,
@@ -833,14 +834,14 @@ class World(
         """このマシンで課題発見が動いているか（#6576）。"""
         return self._alive(main, DISCOVER_KEY)
 
-    def discover(self, main: str) -> None:
-        """課題発見（`ndf discover --plan`）を起動する。動いていれば 2 本目を起動しない。"""
+    def discover(self, main: str, *more: str) -> None:
+        """課題発見（`ndf discover --plan`）を起動する。動いていれば 2 本目を起動しない。`more` は足す引数。"""
         if self.discovering(main):
             return
         folder = self._run_folder(main)
         folder.mkdir(parents=True, exist_ok=True)
         with (folder / discover_run.OUT).open("wb") as out, (folder / discover_run.ERR).open("wb") as err:
-            self._start(main, DISCOVER_KEY, *DISCOVER_ARGS[1:], out=out, err=err, command=DISCOVER_ARGS[:1])
+            self._start(main, DISCOVER_KEY, *DISCOVER_ARGS[1:], *more, out=out, err=err, command=DISCOVER_ARGS[:1])
 
     def discover_result(self, main: str) -> dict[str, Any]:
         """終わった課題発見の結果（`discover_run.discover_ended`）。"""

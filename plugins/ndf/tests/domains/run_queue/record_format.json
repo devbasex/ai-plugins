@@ -121,6 +121,7 @@
     "計画のリポジトリ/policy_order": "list",
     "計画のリポジトリ/postponed": "list",
     "計画のリポジトリ/priority": "NoneType",
+    "計画のリポジトリ/proposals": "NoneType",
     "計画のリポジトリ/queue": "list",
     "計画のリポジトリ/referee_tries": "dict",
     "計画のリポジトリ/release": "NoneType",

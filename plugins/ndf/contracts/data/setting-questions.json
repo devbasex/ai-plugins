@@ -365,7 +365,7 @@
           }
         }
       },
-      "ai_keys": ["backlog.*", "issue-items.*", "project.issues", "project.materials", "organizer.commands", "estimate.*", "queue.discover_*", "queue.dependencies", "queue.sub_patrols", "queue.judge_out_of_scope"]
+      "ai_keys": ["backlog.*", "issue-items.*", "project.issues", "project.materials", "organizer.commands", "estimate.*", "queue.discover_*", "queue.proposal_interval_seconds", "queue.dependencies", "queue.sub_patrols", "queue.judge_out_of_scope"]
     },
     {
       "id": "workshop", "kind": "operation", "title": "開発とテスト",
