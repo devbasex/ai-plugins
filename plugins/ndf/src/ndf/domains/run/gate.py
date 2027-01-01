@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import difflib
 from collections.abc import Callable, Collection, Mapping, Sequence
+from functools import partial
 from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import github
@@ -398,21 +399,25 @@ def approve_merge(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> 
         return
     if held:  # 指定が PR を出した後に付いたときも、待つ間は下書きにしておく
         hold_draft(job)
+    _await_answer(job, step, head, source, partial(_merge_waiting, job, what, head, targets, route, source))
+    _release_draft(job)
+    job.save(merge_approved_head=head, reask=None)
+
+
+def _await_answer(job: Job, step: Mapping[str, Any], head: str, asked_by: Optional[str], waiting: Callable[[], Waiting]) -> None:
+    """先頭 `head` を承認した回答を受ける。回答が無いか、見せた先頭から中身が変わっていれば `waiting` の材料で待つ。却下なら `Rejected`。"""
     try:
         answered = take_answer(job, step)
     except Rejected as rejected:  # 指定で求めた承認の却下は、工程の `reject` が無くても実装の工程へ戻す
-        raise Rejected(rejected.reason, source) from rejected
-    if not answered:
-        _refuse_fallen(job, head)
-        raise _merge_waiting(job, what, head, targets, route, source)
-    shown = job.data["approval"]["head"]
-    moved = None if shown == head else _changed_since(job, shown, head)
-    if moved is not None:
+        raise Rejected(rejected.reason, asked_by) from rejected
+    if answered:
+        shown = job.data["approval"]["head"]
+        moved = None if shown == head else _changed_since(job, shown, head)
+        if moved is None:
+            return
         job.save(reask=f"承認した {shown[:12]} の後に作業ブランチへコミットが足された（今の先頭は {head[:12]}）{moved}")
-        _refuse_fallen(job, head)
-        raise _merge_waiting(job, what, head, targets, route, source)
-    _release_draft(job)
-    job.save(merge_approved_head=head, reask=None)
+    _refuse_fallen(job, head)
+    raise waiting()
 
 
 def _await_review(job: Job, what: str, head: str, route: Mapping[str, Any], asked_by: Optional[str]) -> None:
