@@ -355,7 +355,16 @@
         {"id": "improvements", "label": "AI が見つけた改善も"},
         {"id": "dependencies", "label": "依存の更新も"}
       ],
-      "values": {},
+      "values": {
+        "features.vision_proposals": {
+          "stricter": {"order": [true, false]},
+          "options": {
+            "human": {"use": "default"},
+            "improvements": {"use": "default"},
+            "dependencies": {"use": "default"}
+          }
+        }
+      },
       "ai_keys": ["backlog.*", "issue-items.*", "project.issues", "project.materials", "organizer.commands", "estimate.*", "queue.discover_*", "queue.dependencies", "queue.sub_patrols", "queue.judge_out_of_scope"]
     },
     {

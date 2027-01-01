@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/discover/propose.schema.json",
+  "title": "Vision への提案を作る AI の回答",
+  "description": "ndf discover --aspect vision が呼ぶ AI の、Vision の文ごとの差と提案（#7960）。差の行がそろわない回答は受けず、項目の欠けた提案は ndf discover が理由を付けて落とす",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["gaps", "proposals"],
+  "properties": {
+    "gaps": {
+      "type": "array",
+      "description": "Vision の文ごとの差。どの文にも 1 行",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sentence", "actual", "source", "gap"],
+        "properties": {
+          "sentence": {"type": "integer", "description": "Vision の文の番号"},
+          "actual": {"type": "string", "description": "今の実績。無ければ空"},
+          "source": {"type": "string", "description": "実績の出所。無ければ空"},
+          "gap": {"type": "string", "enum": ["large", "medium", "small", "unknown"], "description": "差: 大・中・小・分からない"}
+        }
+      }
+    },
+    "proposals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "kind", "target", "vision", "grounds", "expected_change", "measure", "size", "replaces", "origin", "later"],
+        "properties": {
+          "title": {"type": "string", "description": "提案の題"},
+          "kind": {"type": "string", "enum": ["add", "change", "reduce", "remove"], "description": "足す・変える・減らす・消す"},
+          "target": {"type": "string", "description": "対象の機能の名前"},
+          "vision": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["sentence", "how"],
+            "properties": {
+              "sentence": {"type": ["integer", "null"], "description": "効く Vision の文の番号"},
+              "how": {"type": "string", "description": "どう効くかの 1 文"}
+            }
+          },
+          "grounds": {
+            "type": "array",
+            "description": "根拠。1 つ以上",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["kind", "source", "text"],
+              "properties": {
+                "kind": {"type": "string", "enum": ["file_line", "value", "url"], "description": "path:行・材料の値・出典の URL"},
+                "source": {"type": "string", "description": "value のとき、材料の数値か利用の記録の名前。ほかは空"},
+                "text": {"type": "string", "description": "根拠の中身（path:行・値・URL）"}
+              }
+            }
+          },
+          "expected_change": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["now", "to"],
+            "properties": {
+              "now": {"type": "string", "description": "今の値"},
+              "to": {"type": "string", "description": "いくつになるか"}
+            }
+          },
+          "measure": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["metric", "environment", "how"],
+            "properties": {
+              "metric": {"type": ["string", "null"], "description": "測る材料の数値の名前"},
+              "environment": {"type": ["string", "null"], "description": "材料の数値で測れないときの、確かめる環境の名前"},
+              "how": {"type": "string", "description": "環境で確かめる手順。材料の数値で測るなら空でよい"}
+            }
+          },
+          "size": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["added", "removed", "issues"],
+            "properties": {
+              "added": {"type": ["integer", "null"], "minimum": 0, "description": "増える行"},
+              "removed": {"type": ["integer", "null"], "minimum": 0, "description": "減る行"},
+              "issues": {"type": ["integer", "null"], "minimum": 0, "description": "Issue の数"}
+            }
+          },
+          "replaces": {
+            "type": "array",
+            "description": "代わりにやめるもの。1 つ以上",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["what", "place"],
+              "properties": {
+                "what": {"type": "string", "description": "やめる機能・手順・設定"},
+                "place": {"type": "string", "description": "その場所（リポジトリにあるパス）"}
+              }
+            }
+          },
+          "origin": {"type": ["integer", "null"], "description": "期待した変化が出なかった元の Issue の番号。直すか消す提案のときだけ"},
+          "later": {"type": ["string", "null"], "description": "後での提案を見直したものなら、その id"}
+        }
+      }
+    }
+  }
+}

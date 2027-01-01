@@ -117,13 +117,13 @@ def test_決めなくてよいキーは理由を返し_状態で絞っても数�
     assert _kind(place.decide("project.analysis")) == "refused"
 
 
-def test_人が決めるキーは守りの区分と_注釈を付けた_15_個である() -> None:
+def test_人が決めるキーは守りの区分と_注釈を付けた_16_個である() -> None:
     definitions = settings.definitions()
     marked = {key for key, d in definitions.items() if d.rules.decider is not None}
     assert marked == {
         "backlog.auto_threshold", "features.design_first", "features.safety_check", "review.profile.waive_kinds", "run.review_paths",
         "verify.environments", "verify.settled_at", "worktree.testenv", "worktree.testenv.expose",
-        "beginner.stage", "features.beginner_mode", "features.issue_approval", "kids.stage", "queue.assignee", "queue.scope",
+        "beginner.stage", "features.beginner_mode", "features.issue_approval", "features.vision_proposals", "kids.stage", "queue.assignee", "queue.scope",
     }  # fmt: skip
     human = {key for key, d in definitions.items() if setting_decisions.decider_of(d) == setting_decisions.HUMAN}
     assert human == marked | {key for key, d in definitions.items() if d.rules.class_ == settings.GUARD}

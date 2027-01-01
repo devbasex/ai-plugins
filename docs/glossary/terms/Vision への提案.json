@@ -1,0 +1,6 @@
+{
+  "term": "Vision への提案",
+  "context": "ndf-parallel",
+  "meaning": "Vision の文と今の実績の差から AI が作り、根拠・期待する変化・作る量・代わりにやめるものがそろった、足す・変える・減らす・消すのどれかの案。人が「作る・後で・作らない」を選ぶまで Issue にしない。cross-refactoring の提案とは別のもの",
+  "source": "issues/7895/design.md"
+}

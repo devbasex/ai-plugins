@@ -1,0 +1,7 @@
+{
+  "since": "13.0.3",
+  "reason": "Vision に近づく提案を作れるようにするフィーチャートグル（features.vision_proposals）。既定は Off で、設定に何も書かなくてよい",
+  "keys": {
+    "features.vision_proposals": "b84cab500c92"
+  }
+}

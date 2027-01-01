@@ -1097,6 +1097,22 @@
             "issue": 6737,
             "description_en": "Whether ndf safety check inspects the destinations, volume, cost and forbidden methods of what is being built, in every mode"
           }
+        },
+        "vision_proposals": {
+          "type": "boolean",
+          "default": false,
+          "description": "Vision（.ndf/mvv.md）に近づく提案を作れるようにするか。On なら ndf discover --aspect vision が、実績との差から根拠のそろった提案を 3 件まで作って返す。Issue は作らない。Off なら --aspect vision は使えず、ほかの動きは変わらない",
+          "x-ndf": {
+            "public": "choice",
+            "decider": "human",
+            "scopes": ["user", "pc", "repo", "local", "launch"],
+            "merge": "min",
+            "applies": "now",
+            "since": "13.0.3",
+            "on_since": null,
+            "issue": 7960,
+            "description_en": "Whether ndf discover --aspect vision may draft up to three evidence-backed proposals that close the gap to the product vision; it files no issue"
+          }
         }
       }
     }

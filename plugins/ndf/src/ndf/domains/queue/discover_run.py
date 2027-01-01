@@ -26,7 +26,6 @@
 
 from __future__ import annotations
 
-import argparse
 import fnmatch
 import json
 import subprocess
@@ -42,7 +41,7 @@ from pathlib import Path
 from typing import Any, Optional, Protocol
 
 from ndf import cli, contracts
-from ndf.adapters import github, github_actions
+from ndf.adapters import github, github_actions, run_log
 from ndf.adapters.git import Git, GitError
 from ndf.adapters.git_untracked import indexed_files, tracked_files
 from ndf.contracts import limits, result
@@ -57,7 +56,7 @@ from ndf.domains.run import (
 from ndf.domains.run.ai import Failed, Launch, call_ai
 from ndf.domains.run.spend import Spend
 
-TOOL = cli.tool_of(__name__)
+TOOL = cli.tool_of(f"{__package__}.discover_cli")
 # 計画が子プロセスで起動するときの引数（順に回す観点を 1 つだけ調べる）
 PLAN = "--plan"
 # 観点 → 名前（Skill の `references/<観点>.md` が観点ごとの基準を持つ。`ndf run --report` と同じ表）
@@ -112,7 +111,13 @@ _VALUE = re.compile(r"^\s*(\d+)\.\s+\*\*", re.MULTILINE)
 _FILE_LINE = re.compile(r"^(?P<path>[^:\s]+):(?P<line>\d+)")
 
 
-class Outside(Protocol):
+class HasLine(Protocol):
+    """ファイルの行があるかを返す口。"""
+
+    def has_line(self, path: str, line: int) -> bool: ...
+
+
+class Outside(HasLine, Protocol):
     """`ndf discover` の外の口。テストは差し替える。"""
 
     def ref(self, number: int) -> str: ...
@@ -122,8 +127,6 @@ class Outside(Protocol):
     def head(self) -> str: ...
 
     def changed(self, place: str, since: Optional[str]) -> list[str]: ...
-
-    def has_line(self, path: str, line: int) -> bool: ...
 
     def mvv_items(self) -> Optional[set[str]]: ...
 
@@ -317,7 +320,7 @@ def _evidence_lack(grounds: Sequence[Mapping[str, Any]], outside: Outside) -> Op
     if not evidence:
         return NO_EVIDENCE
     lines = (e["text"].strip() for e in evidence if e["kind"] == "file_line")
-    missing = next((text for text in lines if not _line_exists(text, outside)), None)
+    missing = next((text for text in lines if not line_exists(text, outside)), None)
     return None if missing is None else f"{NO_EVIDENCE}（{missing} が無い）"
 
 
@@ -327,7 +330,7 @@ def _mvv_lacks(rows: Sequence[Mapping[str, Any]], mvv: Optional[set[str]]) -> bo
     return not items or (mvv is not None and not set(items) <= mvv)
 
 
-def _line_exists(text: str, outside: Outside) -> bool:
+def line_exists(text: str, outside: HasLine) -> bool:
     """根拠の `パス:行` の行が、外のファイルにあるか。形が合わなければ偽。"""
     found = _FILE_LINE.match(text)
     return found is not None and outside.has_line(found["path"], int(found["line"]))
@@ -826,7 +829,7 @@ class RealOutside:
         return discover_materials.hot_files_text(pulls, compared_files("development", self._tracked()))
 
     def _measured(self, measures: Sequence[Mapping[str, Any]], seconds: float) -> list[dict[str, Any]]:
-        """設定にある計測のコマンドだけを作業場所で打った結果。全部で `seconds` 秒までにし、残りが無ければ打たない。"""
+        """設定にあるコマンド（`name`・`command`・あれば環境へ足す `env`）だけを作業場所で打った結果。全部で `seconds` 秒までにし、残りが無ければ打たない。"""
         out: list[dict[str, Any]] = []
         end = time.monotonic() + seconds
         for measure in measures:  # noqa: NDF201 上限: 設定にある計測のコマンドの数まで、全部で観点 1 つ分の秒まで
@@ -837,7 +840,8 @@ class RealOutside:
             try:
                 done = subprocess.run(
                     str(measure["command"]),
-                    shell=True,  # 外部コマンド: `.ndf/project.json` の `materials.code_measures` に人が書いた計測のコマンドだけを打つ（実行の境界）
+                    shell=True,  # 外部コマンド: `.ndf/project.json` の `materials` に人が書いた計測のコマンドと利用統計を出すコマンドだけを打つ（実行の境界）
+                    env=run_log.child_process_env(measure["env"]) if "env" in measure else None,
                     cwd=self.main, capture_output=True, text=True, errors="replace", timeout=left, check=False,
                 )  # fmt: skip
                 out.append({"name": measure["name"], "code": done.returncode, "output": f"{done.stdout}{done.stderr}"})
@@ -933,24 +937,3 @@ def discover_ended(folder: Path) -> dict[str, Any]:
         reason = f"課題発見が結果を出さずに終わった: {release_run.written_last(folder / ERR) or '標準エラーも空'}"
         return {"filed": [], "dropped": [], "private": 0, "error": reason}
     return {**body, "summary": got["summary"], "error": None if got["status"] == result.OK else got["summary"]}
-
-
-def _arguments() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(
-        prog=f"ndf {TOOL}", description="開発中のシステムを MVV に照らして 4 つの観点で調べ、根拠のそろった問題だけを起票する"
-    )
-    p.add_argument("--aspect", choices=list(ASPECTS), help="調べる観点を 1 つに絞る（既定は 4 つ全部）")
-    p.add_argument("--place", help="調べる場所（詳細設計書の名前かディレクトリ）を絞る（既定は観点ごとに前回からの差分の最も大きい場所）")
-    p.add_argument(PLAN, action="store_true", help="ndf supervisor が呼ぶ（順に回す観点を 1 つだけ調べる）")
-    return p
-
-
-def main(argv: list[str]) -> int:
-    args = _arguments().parse_args(argv)
-    main_dir = places.main_dir(Path.cwd())
-    folder = discover_folder(main_dir)
-    if args.plan:
-        aspects = [plan_aspect(read_discover_record(folder))]
-    else:
-        aspects = [args.aspect] if args.aspect else list(ASPECTS)
-    return result.emit(discover(folder, RealOutside(main_dir), aspects, args.place, "plan" if args.plan else "human", discover_budget()))

@@ -14,9 +14,10 @@
             "design",
             "bug",
             "nonfunctional",
-            "development"
+            "development",
+            "vision"
           ],
-          "description": "調べる観点を 1 つに絞る（既定は 4 つ全部）"
+          "description": "調べる観点を 1 つに絞る（既定は 4 つ全部）。vision は Vision に近づく提案を作る（features.vision_proposals が On のときだけ）"
         },
         "--place": {
           "type": "string",
