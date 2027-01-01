@@ -66,3 +66,19 @@ def test_作業場所の_ndf_は_同じバージョンの導入済みの_ndf_と
     # 依存が同じ作業場所どうしは共用し、違えば分ける
     assert venv(_plugin(tmp_path / "b" / "ndf")) == first
     assert venv(_plugin(tmp_path / "c" / "ndf", lock="other")) not in (first, VERSION)
+
+
+def test_同期の失敗の理由は_後ろに長い出力が続いても_error_の行だけを載せる(tmp_path: Path) -> None:
+    # #7999: grep が先に読み終えると、パイプで渡す側が SIGPIPE で落ち、最終行まで理由に混ざっていた
+    plugin, tools = _plugin(tmp_path / VERSION), tmp_path / "tools"
+    tools.mkdir()
+    (tools / "uv").write_text(
+        "#!/usr/bin/env python3\nimport sys\n"
+        "sys.stderr.write('error: Failed to download\\n' + 'detail of the failure\\n' * 50000 + 'hint: last line\\n')\nsys.exit(1)\n"
+    )
+    (tools / "uv").chmod(0o755)
+    env = {"PATH": f"{tools}:{os.environ['PATH']}", "HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    done = subprocess.run([str(plugin / "bin" / "ndf"), "check"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    cause = json.loads(done.stdout)["cause"]
+    assert cause["kind"] == "deps_missing"
+    assert cause["detail"].endswith(": error: Failed to download")

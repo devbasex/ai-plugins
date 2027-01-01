@@ -50,7 +50,7 @@ playwright_kit = { path = "plugins/playwright-kit/skills/playwright-kit-ops", ed
 [dependency-groups]
 lint = [
     "ruff==0.17.8",
-    "shellcheck-py==0.11.0.1",
+    "shellcheck-py==0.12.0.1",
 ]
 
 # Ruff の設定（#1323）。このリポジトリの開発の検査だけが読む。
