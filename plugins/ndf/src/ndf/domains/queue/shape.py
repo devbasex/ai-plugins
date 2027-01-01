@@ -449,6 +449,11 @@ def requeue_unblocked(entry: dict[str, Any]) -> None:
     entry["queue"] = [*(n for n in freed if n not in held), *entry["queue"]]
 
 
+def own_names(entries: Mapping[str, Any]) -> frozenset[str]:
+    """このマシンの計画のリポジトリの名前。名前を読めていないリポジトリは含めない。"""
+    return frozenset(e["name"] for e in entries.values() if e["name"])
+
+
 def fix_of(entry: Mapping[str, Any]) -> Optional[int]:
     """デフォルトブランチを直す Issue の番号。CI が通っている・まだ起票できていなければ None。"""
     return None if entry[BASE_RED] is None else entry[BASE_RED]["issue"]

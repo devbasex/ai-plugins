@@ -129,6 +129,7 @@ from ndf.domains.queue.shape import (
     issue_name,
     locked_issues,
     new_entry,
+    own_names,
     release_changes,
     run_slot,
     slots_used,
@@ -232,7 +233,7 @@ def _waiting_kinds(entry: Mapping[str, Any], number: int, common: list[str], own
     kinds = [kind for kind in common if kind not in skipped]
     kinds += [AUTH] if entry["auth"] else []
     kinds += [OTHER_MACHINE] if number in locked_issues(entry) else []
-    kinds += starts.queue_holds(entry, number, set(own))
+    kinds += starts.queue_holds(entry, number, own)
     kinds += [POSTPONED_WAIT] if number in operations.postponed_issues(entry) else []
     return kinds
 
@@ -810,7 +811,7 @@ def _all_items(
     requests: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
     """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・メインディレクトリの遅れ・検証リクエスト（`requests`）・設定の質問の項目。"""
-    own = frozenset(e["name"] for e in entries.values() if e["name"])
+    own = own_names(entries)
     items = [
         item for main, entry in entries.items() for item in _repo_items(main, entry, common + connections.wait_kinds(state, main), own)
     ]

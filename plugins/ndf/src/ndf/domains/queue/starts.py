@@ -70,6 +70,7 @@ from ndf.domains.queue.shape import (
     fix_of,
     kept_approval,
     outside_scope,
+    own_names,
     owned_issues,
     person_held,
     release_row,
@@ -215,7 +216,7 @@ def _hand_starts(
 
     順番が来たのは、キューの前にある Issue がこの周に始まる `begun` か、空きスロットがあっても始められないものだけになったとき。"""
     room = operations.hand_room(state)
-    own = {e["name"] for e in state["repos"].values() if e["name"]}
+    own = own_names(state["repos"])
     out: list[tuple[str, int, str]] = []
     for main, entry in ready.items():
         if entry.get(FILTER_FAULT):  # 対象かを確かめられない Issue は渡さない（#7178）
@@ -298,7 +299,7 @@ def _queued_starts(
     order: list[tuple[str, int]] = []
     fixes: set[tuple[str, int]] = set()
     later: list[tuple[str, int, str]] = []
-    own = {e["name"] for e in state["repos"].values() if e["name"]}
+    own = own_names(state["repos"])
     for main, entry in ready.items():
         if entry["leaving"]:
             continue
@@ -345,7 +346,7 @@ def merge_full(state: Mapping[str, Any], limit: int) -> bool:
     return slots_used(state) + ci_waiting(state) >= concurrency.merge_limit(limit)
 
 
-def queue_holds(entry: Mapping[str, Any], number: int, own: set[str]) -> list[str]:
+def queue_holds(entry: Mapping[str, Any], number: int, own: Collection[str]) -> list[str]:
     """キューの Issue `number` を、空きスロットがあっても `plan_starts` が始めない、リポジトリと Issue の理由の種類（#6795）。
     計画の全体にかかる理由（中断・アカウントの上限・`merge_full`）は含まない。`own` はこのマシンの計画のリポジトリの名前。"""
     kinds = [LEAVING] if entry["leaving"] else []
@@ -373,7 +374,7 @@ def _release_start(entry: Mapping[str, Any]) -> Optional[str]:
     return APPROVE_RELEASE if running == APPROVED else str(entry["release"])
 
 
-def _first_in_queue(entry: Mapping[str, Any], own: set[str], taken: list[int]) -> tuple[list[int], list[int]]:
+def _first_in_queue(entry: Mapping[str, Any], own: Collection[str], taken: list[int]) -> tuple[list[int], list[int]]:
     """リポジトリ 1 つのキューから、今起動する Issue の順と、空きが余ったときだけ起動する Issue（ほかのリポジトリが起票したもの）。
     先頭のデフォルトブランチを直す Issue を最初に置く。環境の `parallel` に達した確かめの Issue は飛ばして後ろを流す（#6624）。
     `taken` はこの周に起動すると決めた `ndf verify` の続き。"""
@@ -387,7 +388,7 @@ def _first_in_queue(entry: Mapping[str, Any], own: set[str], taken: list[int]) -
     return started + picked, others
 
 
-def _by_origin(entry: Mapping[str, Any], own: set[str], queue: list[int]) -> tuple[list[int], list[int]]:
+def _by_origin(entry: Mapping[str, Any], own: Collection[str], queue: list[int]) -> tuple[list[int], list[int]]:
     """始められる Issue `queue` を、このマシンの計画のリポジトリが起票したものを前へ出した順と、ほかのリポジトリが起票したものに分ける。"""
     mine, others = foreign_split(entry, own)
     debts = debt_first.leading(entry)
@@ -452,7 +453,7 @@ def _resumed_starts(entry: Mapping[str, Any], free: int) -> list[tuple[int, str]
     return out
 
 
-def foreign_split(entry: Mapping[str, Any], own: set[str]) -> tuple[set[int], set[int]]:
+def foreign_split(entry: Mapping[str, Any], own: Collection[str]) -> tuple[set[int], set[int]]:
     """起票元のラベルのある Issue を、このマシンの計画のリポジトリが起票したもの（先頭へ出す）と、ほかのリポジトリが起票して
     `queue.foreign` の秒を過ぎていないもの（後ろに置く）に分ける（#5897）。"""
     mine: set[int] = set()
