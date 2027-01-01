@@ -47,12 +47,8 @@ def issue_text(load: Load, at: str) -> tuple[str, str]:
     values = [*human.items(), *([(PHASE, load.phase)] if load.phase is not None else [])]
     values.sort(key=lambda one: one[1].digest is None)  # 差分のハッシュは、ほかの値を書くと合わなくなるので、先に打たせる
     ai = [key for key in load.keys if key not in human]
-    table = setting_questions.question_table()
-    owners = [setting_questions.owning_questions(key, table.values()) for key in load.keys if key in settings.definitions()]
-    about = list(dict.fromkeys(table[one[0]]["title"] for one in owners)) or ["残っている対応"]
-    title = f"{TITLE_HEAD}: {'・'.join(about[:2])}{' など' if len(about) > 2 else ''}（{at[:16].replace('T', ' ')} UTC の調べ）"
     notes = [finding_line(one) for one in load.findings if one.kind != sv.UNDECIDED]
-    return title, contracts.load_text(BODY).format(
+    return _title(load.keys, at), contracts.load_text(BODY).format(
         version=identity.version_of(identity.ROOT),
         human="\n".join(_decided_line(key, answer, load.now) for key, answer in values) or _NONE,
         ai="\n".join(_key_line(key, load.now) for key in ai) or _NONE,
@@ -60,6 +56,14 @@ def issue_text(load: Load, at: str) -> tuple[str, str]:
         findings=_listed(notes),
         items=_listed(f"`{one}`" for one in load.items),
     )
+
+
+def _title(keys: Iterable[str], at: str) -> str:
+    """Issue の題。キーの質問の題を 2 つまで並べる。"""
+    table = setting_questions.question_table()
+    owners = [setting_questions.owning_questions(key, table.values()) for key in keys if key in settings.definitions()]
+    about = list(dict.fromkeys(table[one[0]]["title"] for one in owners)) or ["残っている対応"]
+    return f"{TITLE_HEAD}: {'・'.join(about[:2])}{' など' if len(about) > 2 else ''}（{at[:16].replace('T', ' ')} UTC の調べ）"
 
 
 def _listed(lines: Iterable[str]) -> str:
