@@ -255,6 +255,25 @@ def test_report_は履歴と_ndf_run_の全部の回を期間で絞って出す(
     assert (got["metrics"]["days"], [k["name"] for k in got["metrics"]["by_kind"]]) == (7, ["judge", "run.pr"])
 
 
+def test_report_は提案と課題発見の回数と費用を分け_前の形の提案の行は課題発見に数える(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setattr(cli.places, "main_dir", lambda _cwd: tmp_path)
+    folder = places.prepare("ndf-queue", tmp_path)
+    for kind, reason, usd in [
+        ("discover", "discover", 0.25),
+        ("discover", "proposals", 0.5),  # 前の形の提案の回: 課題発見と同じ種類で、名前が空
+        ("proposals", "proposals", 2.0),
+    ]:
+        history.write(folder, str(tmp_path), history.Row(kind, history.LAUNCH, None, 1.0, reason))
+        history.write(folder, str(tmp_path), history.Row(kind, history.END, None, 60.0, usage=spend.Spend(usd).fields()))
+    assert cli.main(["--report", "--days", "7"]) == 0
+    got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    want = [("discover", 2, 0.75), ("proposals", 1, 2.0)]
+    assert [(r["name"], r["count"], r["usd"]) for r in got["items"]] == want
+    assert [(r["name"], r["count"], r["usd"]) for r in got["metrics"]["by_kind"]] == want
+
+
 def test_工程の使用量は記録の工程にも残る(tmp_path: Path) -> None:
     job = flow.Job(3, tmp_path, tmp_path, None, {**flow.first_record(3), "times": [_time("build", 0)]})  # type: ignore[arg-type]
     job.charge(spend.Spend(0.5))

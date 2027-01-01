@@ -17,7 +17,7 @@ from typing import NamedTuple, Optional
 
 from ndf.contracts import limits
 from ndf.domains.hooks import queue_watch
-from ndf.domains.queue import discover_run, events, history, history_report, token_talks, verify_run
+from ndf.domains.queue import discover_run, events, history, history_report, proposal_run, token_talks, verify_run
 from ndf.domains.relay import observe
 from ndf.domains.run import spend
 
@@ -39,7 +39,7 @@ NAMES = {
     history.DEPENDENCY: "依存の巡回",
 }
 # 使った先 → 人が読む名前（使った記録があるときだけ並べる先）
-_NAMES_IF_USED = {history.ASK_FIRST_READ: "初見の確かめ"}
+_NAMES_IF_USED = {history.ASK_FIRST_READ: "初見の確かめ", proposal_run.KEY: "Vision への提案"}
 # 計画の履歴の処理の種類のうち、使った先と名前の違うもの
 _KINDS = {verify_run.TOOL: VERIFY, history.USAGE: VERIFY, history.DOC_PATROL: DOCS, history.ASK_DRAFT: token_talks.BUTLER}
 # 本筋の工程: コードかテストか文書を書く AI と、工程に分けて残していない分
