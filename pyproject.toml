@@ -49,7 +49,7 @@ playwright_kit = { path = "plugins/playwright-kit/skills/playwright-kit-ops", ed
 # cross-refactoring の指標の測定（codemetrics.py）が固定する ruff の版とは共有しない（決定 8）。
 [dependency-groups]
 lint = [
-    "ruff==0.17.5",
+    "ruff==0.17.8",
     "shellcheck-py==0.11.0.1",
 ]
 
