@@ -21,8 +21,8 @@ import httpx
 import pytest
 
 from ndf.adapters import claude_usage, training
-from ndf.contracts import internal
-from ndf.domains.relay import account_fresh, account_training, accounts, cli, cli_account, launch_target
+from ndf.contracts import internal, result, text_view
+from ndf.domains.relay import account_fresh, account_training, accounts, cli, cli_account, launch_target, wrapper_winsize
 from ndf.domains.relay import account_registry as reg
 
 NOW = 1_795_000_000.0
@@ -330,6 +330,25 @@ def test_6586_list_shows_the_login_expiry_of_each_account_and_no_token(world, mo
         "work4": None,
     }
     assert "tok-" not in out and REFRESH not in out
+
+
+@pytest.mark.parametrize(
+    ("size", "limit", "all_columns"),
+    [((24, 120), 120, True), ((24, 60), 60, False), (None, 80, False)],
+    ids=["wide", "narrow", "pipe"],
+)
+def test_8078_the_table_follows_the_terminal_and_a_pipe_gets_a_fixed_width(world, monkeypatch, capsys, size, limit, all_columns):
+    """表は出すときの端末の幅に合わせる。端末でない出力は、環境変数 COLUMNS があっても 80 桁で出す。"""
+    _add(world, "a-very-long-account-name-of-32ch")
+    _install(monkeypatch, _Api(), _Clock(NOW), _Clock(1000.0))
+    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setattr(wrapper_winsize, "dims", lambda: size)
+    monkeypatch.setattr(result, "_chosen", result.TEXT)
+    capsys.readouterr()
+    assert cli.main(["account", "list"]) == 0
+    head, line, row = capsys.readouterr().out.splitlines()[2:5]
+    assert row.startswith("a-very-long-account-name-of-32ch") and text_view.display_width(line) <= limit
+    assert ("取得" in head) is all_columns and "状態" in head
 
 
 def test_no_oauth_account_still_lists_the_key_rows_and_calls_nothing(world, monkeypatch, capsys, last_result):

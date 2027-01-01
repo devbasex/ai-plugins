@@ -39,6 +39,7 @@ from ndf.domains.relay import (
     key_helper,
     launch_target,
     login_expiry,
+    wrapper_winsize,
 )
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
@@ -489,7 +490,8 @@ def _acc_list(store: Path, a: argparse.Namespace) -> int:
     metrics = {"accounts": sum(r["kind"] == "oauth" for r in rows), "keys": sum(r["kind"] == "api_key" for r in rows)}
     summary = f"登録: アカウント {metrics['accounts']} 件・API キー {metrics['keys']} 件" if rows else "登録済みのアカウントは無い"
     obj = result.result(TOOL, result.OK, summary, items=rows, metrics=metrics, warnings=warnings)
-    return result.emit(obj, text=account_table.list_text(obj))
+    size = wrapper_winsize.dims()
+    return result.emit(obj, text=account_table.list_text(obj, size[1] if size else None))
 
 
 def _acc_capacity(store: Path, a: argparse.Namespace) -> int:

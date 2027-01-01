@@ -49,9 +49,9 @@ def test_the_table_shows_both_resets_and_the_fetch_time_in_the_user_zone(jst):
     """5 時間の窓のリセットと取得時刻は時分、7 日の窓のリセットは月日時分（利用者の時間帯）で別の列に出す。"""
     rows = [_oauth("free"), _oauth("weekly", seven=100.0, state="上限", training=True)]
     lines = account_table.list_text(result.result("relay", "ok", "登録", items=rows)).splitlines()
-    assert lines[2].split() == ["名前", "5h", "7d", "月の額", "状態", "学習", "5hリセット", "7dリセット", "取得"]
-    assert lines[4].split() == ["free", "10%", "60%", "-", "使える", "Off", "00:44", "12-18", "12:00", "21:01"]
-    assert lines[5].split() == ["weekly", "10%", "100%", "-", "上限", "On", "00:44", "12-18", "12:00", "21:01"]
+    assert lines[2].split() == "名前 5h 7d 状態 学習 5h reset 7d reset login limit 取得".split()
+    assert lines[4].split() == ["free", "10%", "60%", "使える", "Off", "00:44", "12-18", "12:00", "-", "21:01"]
+    assert lines[5].split() == ["weekly", "10%", "100%", "上限", "On", "00:44", "12-18", "12:00", "-", "21:01"]
 
 
 def _usage(name: str, seven: float, resets: float | None, limited: bool = False) -> account_decide.Usage:
@@ -121,14 +121,62 @@ def test_six_accounts_and_two_keys_fit_in_80_columns(jst):
     assert "example.com" not in text
     assert "work-sub2: timeout" in lines and "personal1: 401" in lines and lines[-1] == "personal2: HTTP 500"
     assert any(line.startswith("work-sub2") and "取れない" in line for line in lines)
-    assert any(line.split()[:4] == ["gmail-api", "-", "-", "$200"] for line in lines)
+    assert any(line.split()[:4] == ["gmail-api", "-", "-", "使える"] for line in lines) and "$" not in text
 
 
-def test_6586_the_login_expiry_is_listed_below_the_table(jst):
-    """ログインの期限は表の下に、利用者の時間帯で 1 件 1 行。読めないアカウントは `-`。"""
-    rows = [_oauth("work1", login_expires_at=WEEK), _oauth("work2", login_expires_at=None, error="timeout")]
-    lines = account_table.list_text(result.result("relay", "ok", "登録", items=rows)).splitlines()
-    assert lines[-7:] == ["", "ログインの期限:", "work1: 12-18 12:00", "work2: -", "", "取れなかった理由:", "work2: timeout"]
+def test_6586_the_login_expiry_is_in_the_row_of_the_account(jst):
+    """ログインの期限は行の列に、利用者の時間帯で出す。切れたログイン（状態で見分ける）・期限の無い API キーは `-` で、表の下には出さない。"""
+    rows = [
+        _oauth("work1", login_expires_at="2027-01-12T18:11:00+00:00"),
+        _oauth("work2", login_expires_at=None, state=account_registry.RELOGIN_STATE),
+        {"name": "key", "kind": "api_key", "monthly_usd": 200.0, "state": "使える", "training": False},
+    ]
+    lines = account_table.list_text(result.result("relay", "ok", "登録", items=rows), 120).splitlines()
+    assert [line.split() for line in lines[4:]] == [
+        ["work1", "10%", "60%", "使える", "Off", "00:44", "12-18", "12:00", "01-13", "03:11", "21:01"],
+        ["work2", "10%", "60%", "要再登録", "Off", "00:44", "12-18", "12:00", "-", "21:01"],
+        ["key", "-", "-", "使える", "Off", "-", "-", "-", "-"],
+    ]
+
+
+HEADS = ["名前", "5h", "7d", "状態", "学習", "5h reset", "7d reset", "login limit", "取得"]
+
+
+def _table(name: str, width: int) -> list[str]:
+    """1 件の表の行（見出し・区切り・1 件）。"""
+    rows = [_oauth(name, state=account_registry.RELOGIN_STATE, login_expires_at=WEEK)]
+    return account_table.list_text(result.result("relay", "ok", "登録", items=rows), width).splitlines()[2:]
+
+
+def _words(heads: list[str]) -> list[str]:
+    return " ".join(heads).split()
+
+
+@pytest.mark.parametrize("name", ["a1", "work-main", "仕事用の長い名前のアカウント"])
+@pytest.mark.parametrize("width", [80, 120, 200])
+def test_8078_each_account_is_one_line_within_the_terminal(jst, name, width):
+    """端末の幅に 1 件 1 行で収まる。幅があれば、どの列も省かず、列の間も詰めない。"""
+    lines = _table(name, width)
+    assert len(lines) == 3 and max(text_view.display_width(line) for line in lines) <= width
+    assert lines[2].startswith(name)
+    assert width == 80 or (lines[0].split() == _words(HEADS) and "5h reset  7d reset" in lines[0])
+
+
+@pytest.mark.parametrize(("width", "dropped"), [(65, 0), (64, 1), (59, 1), (58, 2), (53, 3), (44, 4), (32, 5), (21, 5)])
+def test_8078_a_narrow_terminal_drops_columns_in_the_fixed_order(jst, width, dropped):
+    """幅が足りないほど、取得・学習・5h reset・7d reset・login limit の順に省く。名前・使用率・状態は残る。"""
+    lines = _table("a1", width)
+    gone = ["取得", "学習", "5h reset", "7d reset", "login limit"][:dropped]
+    assert lines[0].split() == _words([h for h in HEADS if h not in gone])
+    assert lines[2].split()[:4] == ["a1", "10%", "60%", "要再登録"]
+    assert max(text_view.display_width(line) for line in lines) <= width
+
+
+def test_8078_a_long_name_is_cut_only_after_every_droppable_column(jst):
+    """省ける列をすべて省いても入らなければ、名前の末尾を切って 1 行に収める。"""
+    lines = _table("a-very-long-account-name", 30)
+    assert lines[2].split() == ["a-very-long-…", "10%", "60%", "要再登録"]
+    assert max(text_view.display_width(line) for line in lines) <= 30
 
 
 def test_the_usage_row_keeps_each_window_reset():
