@@ -32,7 +32,6 @@
       "/kind",
       "/release/form",
       "/sprint/integrate",
-      "/sprint/doc_prs",
       "/approval/target",
       "/approval/via",
       "/merge/actor",
@@ -56,8 +55,7 @@
         },
         "sprint": {
           "start": "base",
-          "integrate": "check",
-          "doc_prs": "base"
+          "integrate": "check"
         },
         "release": {
           "form": "service",
@@ -104,8 +102,7 @@
         },
         "sprint": {
           "start": "production",
-          "integrate": "release",
-          "doc_prs": "sprint"
+          "integrate": "release"
         },
         "release": {
           "form": "service",
@@ -151,8 +148,7 @@
         },
         "sprint": {
           "start": "production",
-          "integrate": "check",
-          "doc_prs": "sprint"
+          "integrate": "check"
         },
         "release": {
           "form": "mobile",
@@ -199,8 +195,7 @@
         },
         "sprint": {
           "start": "production",
-          "integrate": "release",
-          "doc_prs": "sprint"
+          "integrate": "release"
         },
         "release": {
           "form": "document",
@@ -245,8 +240,7 @@
         },
         "sprint": {
           "start": "production",
-          "integrate": "check",
-          "doc_prs": "sprint"
+          "integrate": "check"
         },
         "release": {
           "form": "package-plugin",

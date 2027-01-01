@@ -9,13 +9,16 @@ from typing import Any, Optional
 
 import git_sandbox
 import pytest
+from given_question import THIS_VALUE, given_question
 from ndf import contracts
 from ndf.contracts import result
 from ndf.core import setting_decisions, settings
 from ndf.core.setting_decisions import Now, Value
 from ndf.domains.ask import cli as ask_cli
+from ndf.domains.project import check as project_check
 from ndf.domains.project import setting_questions as sq
 from ndf.domains.settings import cli, write
+from strategy_fixture import section
 
 LIMIT, PATHS, PLAIN, WRITTEN = "backlog.auto_threshold", "pace.boundary_paths", "backlog.quality.min", "backlog.capacity"
 WHY = "使われ方に合うため"
@@ -78,10 +81,10 @@ class Place:
 
     def given(self, key: str, value: Value, *answer: str) -> str:
         """会話で人が指定した値の質問に、人が回答したもの。省けば「この値にする」。"""
-        return self.ask(self.draft(key, value), *(answer or ("--option", sq.THIS_VALUE)))
+        return self.ask(self.draft(key, value), *(answer or ("--option", THIS_VALUE)))
 
     def draft(self, key: str, value: Value) -> dict[str, Any]:
-        return sq.given_draft(key, "repo", self.now(key), [value], WHY)
+        return given_question(key, "repo", self.now(key).value, value)
 
     def now(self, key: str) -> Now:
         """リポジトリの今の値。"""
@@ -149,12 +152,12 @@ def test_断る文に_質問の出し方と_回答の後に打つコマンドが
 
 
 def test_会話で人が選んだ値を書くと_人が決めた決定が一度に残る(place: Place) -> None:
-    ident = place.given(LIMIT, Value(True, 5), "--option", sq.THIS_VALUE, "--note", "急ぎだけ先に", "--by", "owner")
+    ident = place.given(LIMIT, Value(True, 5), "--option", THIS_VALUE, "--note", "急ぎだけ先に", "--by", "owner")
     got = place.ai("set", LIMIT, "5", "--scope", "repo", "--choice", ident)
     row = place.row(LIMIT)
     assert got["status"] == "ok" and place.now(LIMIT).value == (True, 5)
     assert (row["set"], row["value"], row["by"]) == (True, 5, {"kind": "human", "name": "owner"})
-    assert row["answer"] == {"question": "given", "option": sq.THIS_VALUE, "id": ident} and "急ぎだけ先に" in row["reason"]
+    assert row["answer"] == {"question": "given", "option": THIS_VALUE, "id": ident} and "急ぎだけ先に" in row["reason"]
     assert [i["state"] for i in got["items"] if i["kind"] == "setting-decision"] == ["decided"]
 
 
@@ -263,7 +266,7 @@ def test_所有PC_の値も_AI_が決めた値だけを決め直せる(place: Pl
 def test_個人の上書きには決定を残せず_reason_は断り_人の選択なら値だけを書いて知らせる(place: Place) -> None:
     key, local = "features.safety_check", ("--scope", "local")
     _refused(place.human("set", key, "true", *local, "--reason", "自分だけ"))
-    ident = place.ask(sq.given_draft(key, "local", place.now(key), [Value(True, True)], WHY), "--option", sq.THIS_VALUE)
+    ident = place.ask(given_question(key, "local", place.now(key).value, Value(True, True)), "--option", THIS_VALUE)
     got = place.ai("set", key, "true", *local, "--choice", ident)
     assert got["status"] == "ok" and "決定を残せない" in got["summary"] and place.row(key) == {}
     assert place.now(key).value == (True, True)
@@ -285,6 +288,15 @@ def test_書いてあるコマンドは_人が今の値を選んだときだけ_
 
 
 # --- `--reason` と人の端末 ---
+
+
+def test_消した_doc_prs_が残る設定でも_ほかのキーを書けて_残った値は変えない(place: Place) -> None:
+    """前のバージョンが必須にしていたキーなので、残る間も設定の書き込みと解析の検査を止めない（#8026）。"""
+    kept = {"branch_strategy": section("plugin")}
+    kept["branch_strategy"]["sprint"]["doc_prs"] = "sprint"
+    place.put("project.json", kept)
+    assert place.human("set", "project.phase", "early", "--scope", "repo")["status"] == "ok"
+    assert project_check.load(place.root) == {"version": 1, **kept, "phase": "early"}
 
 
 def test_reason_を付けると_値の変更と決定が一度に残り_複数のキーと消すときも残る(place: Place) -> None:
@@ -338,12 +350,12 @@ PHASE = "project.phase"
 
 def _phase_draft(place: Place) -> dict[str, Any]:
     """段階を `early` にするかを選ぶ質問。"""
-    return {**place.draft(LIMIT, Value(True, 5)), "setting": {"key": PHASE, "writes": [{"option": sq.THIS_VALUE, "value": "early"}]}}
+    return {**place.draft(LIMIT, Value(True, 5)), "setting": {"key": PHASE, "writes": [{"option": THIS_VALUE, "value": "early"}]}}
 
 
 def test_段階も_質問で選んだ値を書くと決定が残り_使った選択で記録し直せる(place: Place) -> None:
     key = PHASE
-    ident = place.ask(_phase_draft(place), "--option", sq.THIS_VALUE)
+    ident = place.ask(_phase_draft(place), "--option", THIS_VALUE)
     assert place.ai("set", key, "early", "--scope", "repo", "--choice", ident)["status"] == "ok"
     row = place.row(key)
     assert (row["value"], row["by"]["kind"], row["answer"]["question"]) == ("early", "human", "phase")
@@ -353,7 +365,7 @@ def test_段階も_質問で選んだ値を書くと決定が残り_使った選
 
 
 def test_人の端末でも_質問を渡して段階を書くと_質問の_ID_を持つ決定が残り_2_回目は断る(place: Place) -> None:
-    ident = place.ask(_phase_draft(place), "--option", sq.THIS_VALUE)
+    ident = place.ask(_phase_draft(place), "--option", THIS_VALUE)
     argv = ("set", PHASE, "early", "--scope", "repo", "--choice", ident)
     assert place.human(*argv)["status"] == "ok"
     row = place.row(PHASE)
@@ -364,7 +376,7 @@ def test_人の端末でも_質問を渡して段階を書くと_質問の_ID_�
 @pytest.mark.parametrize("ai", [True, False], ids=["AI の会話", "人の端末"])
 def test_無い質問か_未回答か_選んだ値と違う質問を渡すと_段階を書かずに理由が出る(place: Place, ai: bool) -> None:
     run = place.ai if ai else place.human
-    waiting, chosen = place.ask(_phase_draft(place)), place.ask(_phase_draft(place), "--option", sq.THIS_VALUE)
+    waiting, chosen = place.ask(_phase_draft(place)), place.ask(_phase_draft(place), "--option", THIS_VALUE)
     for value, ident, why in (
         ("early", "0" * 32, "1 つに決まらない"),
         ("early", waiting, "まだ回答していない"),

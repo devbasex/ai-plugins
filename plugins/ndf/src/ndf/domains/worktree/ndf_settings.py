@@ -9,7 +9,7 @@
   個人設定が読めない・形が違えば、ほかの設定と同じく既定へ倒さずに `NdfSettingsError` で止まる
 
 スプリントの起点と PR のマージ先は、worktree の設定ではなくブランチ戦略の設定（`.ndf/project.json` の `branch_strategy`）
-から読む（`strategy`。`Strategy.sprint_start_ref`・`Strategy.pr_target`）。スプリントの開始時にはセクションの全体を
+から読む（`strategy`。`Strategy.sprint_start_ref`）。スプリントの開始時にはセクションの全体を
 状態の保存先へスナップショットを書き（`write_start_snapshot`）、スプリントの中の部品はスナップショットを読む（`read_snapshot`）。
 """
 
@@ -21,6 +21,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Optional
 
+from ndf.contracts import settings_renames
 from ndf.core import branch_strategy as bs
 from ndf.core import places, settings
 from ndf.domains.worktree import atomic, guard_decide
@@ -148,14 +149,15 @@ def snapshot_file(state_dir: Path) -> Path:
 
 
 def _checked_snapshot(path: Path) -> dict[str, Any]:
+    """形を確かめたスナップショット。前のバージョンが書いた、消した項目の残るスナップショットも、その項目を除いて読む（#8026）。"""
     snap = read_object(path)
-    section = snap.get("section")
+    section = settings_renames.without_dropped("project", {bs.SECTION: snap.get("section")})[bs.SECTION]
     failed = bs.validate(section)
     if not isinstance(section, dict) or failed:
         where = "、".join(f"{f['rule']} `{f['pointer'] or '/'}`" for f in failed)
         detail = f"（{where}）" if where else ""
         raise NdfSettingsError(f"{path} はスプリントの開始時のスナップショットの形でない{detail}。スプリントを始め直す")
-    return snap
+    return {**snap, "section": section}
 
 
 def read_snapshot(path: Path) -> bs.Strategy:

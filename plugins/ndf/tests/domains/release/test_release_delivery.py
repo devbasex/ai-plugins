@@ -79,6 +79,13 @@ def test_deliveries_at_reads_the_push_time_setting_once_and_classifies_it() -> N
     assert shape.kind == delivery_confirm.BROKEN and "/release/deliveries/0/paths" in shape.reason
 
 
+def test_8026_deliveries_at_は消した_doc_prs_がコミット済みの設定に残っていても届け先を読む() -> None:
+    project = json.loads(_project([_row(WEB)]))
+    project["branch_strategy"].setdefault("sprint", {})["doc_prs"] = "sprint"
+    got = delivery_confirm.deliveries_at(_git(json.dumps(project).encode()), AFTER)
+    assert (got.kind, [d["target"] for d in got.deliveries]) == (delivery_confirm.FOUND, [WEB]), got.reason
+
+
 def test_deliveries_at_reads_through_reserved_env_names_and_marks_the_delivery() -> None:
     """予約した名前（GH_TOKEN など）だけの誤りは止まらずに読み、その届け先をコマンドを実行しない届け先にする。"""
     rows = [

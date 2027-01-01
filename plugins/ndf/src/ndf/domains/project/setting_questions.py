@@ -1,4 +1,4 @@
-"""設定の質問の下書き（#7910。設計は issues/7718/design.md の「質問」）: 守りの方針と運用・足りない点・「NDF の設定を行うか」・会話で指定した値。
+"""設定の質問の下書き（#7910。設計は issues/7718/design.md の「質問」）: 守りの方針と運用・足りない点・「NDF の設定を行うか」。
 
 `ndf ask open --file` へそのまま渡せる形で返す。今の値・事実・案は呼び手が渡し、回答ごとの値は `ndf.domains.settings.answers` が決める。
 関わるキーは質問 1 件にまとめ、選択肢ごとに、消える守りと緩む守りを先頭に並べる。段階（`phase`）は `phase_question` が組む。
@@ -21,7 +21,7 @@ from ndf.domains.ask.summary import ASKS_FOR, HAPPENS_NEXT, PREMISE, PROBLEM, TA
 from ndf.domains.settings import answers, decisions
 
 KEPT = "今のままにする"
-AS_DRAFTED, THIS_VALUE = "案のとおりにする", "この値にする"
+AS_DRAFTED = "案のとおりにする"
 # 質問の本文に書く、回答の残る所
 IN_REPO = f"選んだ回答と理由は、リポジトリの `{settings.SETTINGS_DIR}/{upgrades.RECORD}` に残る。公開のリポジトリでは、だれでも読める"
 ON_THIS_PC = "選んだ回答と理由は、この PC にだけ残り、リポジトリには入らない"
@@ -127,26 +127,6 @@ def gaps_draft(gaps: Mapping[str, Gap], reason: str) -> dict[str, Any]:
     }
 
 
-def given_draft(key: str, scope: str, now: Now, wanted: Sequence[Value], reason: str) -> dict[str, Any]:
-    """会話で人が指定した値の質問。`now` はスコープ `scope` の今の値、`wanted` は値の候補（1 つ目を推す）。"""
-    labels = [THIS_VALUE] if len(wanted) == 1 else [f"値の案 {n} にする" for n in range(1, len(wanted) + 1)]
-    choices = [
-        _choice(label, answers.Answered({key: value}, {}, answers.value_changes(key, now.value, value)), scope=scope)
-        for label, value in zip(labels, wanted)
-    ]
-    choices.append(_choice(KEPT, _as_now({key: now}), scope=scope))
-    return {
-        TARGET: _question_target(key),
-        PREMISE: f"会話で頼まれた値を、NDF（この開発の自動化の道具）の設定 {key} に書く前に、書く値そのものを確かめる",
-        "question": f"設定 {key} を、会話で頼まれた値に変えるか",
-        PROBLEM: _NOTHING_WAITS,
-        TO_DECIDE: f"設定 {key} に書く値。決まると、AI がその値を 1 回だけ書ける",
-        "findings": [f"今の値: {chosen.value_text(key, *now.value)}", f"{key} の意味: {settings.definition(key).schema['description']}"],
-        **_chosen_part(chosen.GIVEN, choices, labels[0], reason),
-        HAPPENS_NEXT: _next_text([key]),
-    }
-
-
 def setup_draft(undecided: int, questions: int, issues: int, reason: str) -> dict[str, Any]:
     """「NDF の設定を行うか」の質問。`undecided` はまだ決めていない数、`questions` と `issues` は、行うと聞く質問と流れる Issue の見込みの件数。"""
     options = {
@@ -209,13 +189,13 @@ def _as_now(now: Mapping[str, Now]) -> answers.Answered:
     return answers.Answered({key: one.value for key, one in now.items() if key not in broken}, broken, [])
 
 
-def _choice(label: str, got: answers.Answered, digest: Optional[str] = None, scope: Optional[str] = None) -> _Choice:
+def _choice(label: str, got: answers.Answered, digest: Optional[str] = None) -> _Choice:
     """選択肢の説明は、消える守り・緩む守り・変わる設定・変わらない設定・決まらない設定の順に並べる。"""
     changed = {one.key for one in got.changes}
     writes = {
         key: {
             chosen.KEY: key,
-            chosen.SCOPE: scope or record_home(settings.definition(key)),
+            chosen.SCOPE: record_home(settings.definition(key)),
             **_value_part(key, value, digest, key in changed),
         }
         for key, value in got.values.items()

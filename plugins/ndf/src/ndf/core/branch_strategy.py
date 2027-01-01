@@ -3,7 +3,8 @@
 設定は `.ndf/project.json` のセクション `branch_strategy` の 1 か所にあり、解析の `ndf project branch-strategy` だけが
 作る・更新する・消す。工程の部品（worktree の用意・スプリント・リリース・マージ）はこの部品だけを読む。
 
-- `.ndf/project.json` に無くした項目が残れば止まり、位置と `ndf settings migrate` を理由に出す（#4882。`contracts.settings_renames`）
+- `.ndf/project.json` に無くした項目が残れば止まり、位置と `ndf settings migrate` を理由に出す（#4882。`contracts.settings_renames`）。
+  前のバージョンが必須にしていた項目だけは、止めずに除いて読む（#8026）
 - セクションが無い・スキーマ（`$defs/BranchStrategy`）に落ちるときは止まる。既定値へ倒さない（I3）
 - 組み合わせの規則 R3〜R15 はスキーマの `allOf` が持つ。値の等しさを比べる R1 と、環境の名前の参照を比べる R11（#5465）は
   JSON Schema で書けないので `validate` が同じ番号で確かめる
@@ -29,7 +30,6 @@ from ndf.core.canonical_digest import canonical_json as canonical_json
 from ndf.core.canonical_digest import sha256_of
 from ndf.core import json_pointer
 from ndf.core.strategy_section import ENVIRONMENTS as ENVIRONMENTS
-from ndf.core.strategy_section import PR_KINDS as PR_KINDS
 from ndf.core.strategy_section import PRODUCTION_PR as PRODUCTION_PR
 from ndf.core.strategy_section import RELEASE_STRATEGY
 from ndf.core.strategy_section import SECTION as SECTION
@@ -150,7 +150,7 @@ def _check_files(files: dict[str, dict], root: Path, committed: bool = False) ->
 
     `committed` はコミット済みの設定（マージ先のブランチなど）を読むとき真にする。その場で消す項目（読み手が無い）だけは
     止めずに除いて読む。項目を消す変更の Pull Request の検査が、まだ項目を持つマージ先の設定を読めずに落ちないため（#3881）。
-    作業場所の設定は従来どおり止め、`ndf settings migrate` へ案内する。"""
+    作業場所の設定は従来どおり止め、`ndf settings migrate` へ案内する。前のバージョンが必須にしていた項目だけは除いて読む（#8026）。"""
     project = files.get("project")
     if not isinstance(project, dict) or SECTION not in project:
         command = COMMAND
@@ -158,8 +158,8 @@ def _check_files(files: dict[str, dict], root: Path, committed: bool = False) ->
             f"`{PROJECT}` にセクション `{SECTION}` がありません。`{command} init --kind <種類>`"
             f"（既存のリポジトリは `{command} measure`）で作ってください"
         )
-    if committed:
-        project = settings_renames.without_dropped("project", project)
+    drop = settings_renames.without_dropped if committed else settings_renames.without_skipped
+    project = drop("project", project)
     removed = settings_renames.old_keys_detail("project", project, root)
     if removed:  # スキーマの検証の前に見る（何を打てばよいかを理由にする）
         raise StrategyError(removed)

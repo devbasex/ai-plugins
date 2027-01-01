@@ -21,7 +21,7 @@ from jsonschema import Draft202012Validator
 
 from ndf import contracts, identity
 from ndf.adapters import secret_lines
-from ndf.contracts import internal, limits, result
+from ndf.contracts import internal, limits, result, settings_renames
 from ndf.core import places
 from ndf.core import settings as core
 from ndf.core.setting_decisions import value_errors
@@ -298,11 +298,12 @@ def _edited(data: dict[str, Any], edit: Edit) -> dict[str, Any]:
 def _check_whole(path: Path, whole: dict[str, Any], after: dict[str, Any], edits: Sequence[Edit]) -> None:
     """書いた後の中身 `after` がファイルの全体のスキーマに合わなければ `Refused`。必須のキーが足りなければ、その名前と打ち方を添える。"""
     validator = Draft202012Validator(whole)
-    errors = contracts.validator_errors(validator, after)
+    file = edits[0].found.file
+    errors = contracts.validator_errors(validator, settings_renames.without_skipped(Path(file).stem, after))
     if not errors:
         return
     detail = f"書いた後の {path} がスキーマに合わないので、何も書いていない: {'; '.join(errors)}"
-    lacking = _lacking_keys(validator, after, edits[0].found.file)
+    lacking = _lacking_keys(validator, after, file)
     if lacking and all(e.value is not UNSET for e in edits):
         pairs = " ".join(f"{key} <値>" for key in [*(e.found.key for e in edits), *lacking])
         detail += f"。足りないキー: {'・'.join(lacking)}。まとめて渡す: ndf settings set {pairs} --scope {edits[0].place.scope}"

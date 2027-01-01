@@ -1,0 +1,7 @@
+{
+  "since": "13.0.6",
+  "reason": "ブランチ戦略の設定から、読む所の無い sprint.doc_prs（設計 PR と確定仕様化の PR のマージ先）を外した。残っていても止めずに除いて読む。前のバージョンはこのキーが無いと止まるので、使う人の NDF がみな新しくなってから ndf settings migrate で消す（#8026）",
+  "keys": {
+    "project.branch_strategy": "378ff8404de3"
+  }
+}

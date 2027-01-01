@@ -29,7 +29,7 @@ def test_five_kinds_route_and_landing(kind: str) -> None:
     """受け入れ条件 1（#3681）: 5 種の設定から、リリースの PR とマージの主体と方式を 10 系と同じ値で返す。"""
     s = strategy(kind)
     sprint_to, source, target, sync, actor, method = EXPECT[kind]
-    assert s.pr_target("sprint") == sprint_to and s.pr_target("release") == "main"
+    assert s.base == sprint_to and s.production == "main"
     r = route_decide.route_of(s)
     assert (r.source if r.release_pr else None) == source and r.target == target and r.sync is sync
     assert (s.merge_actor, s.merge_method) == (actor, method)

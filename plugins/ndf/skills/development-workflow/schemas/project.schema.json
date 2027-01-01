@@ -691,8 +691,7 @@
           "additionalProperties": false,
           "required": [
             "start",
-            "integrate",
-            "doc_prs"
+            "integrate"
           ],
           "properties": {
             "start": {
@@ -705,12 +704,6 @@
               "enum": [
                 "check",
                 "release"
-              ]
-            },
-            "doc_prs": {
-              "enum": [
-                "base",
-                "sprint"
               ]
             }
           }
@@ -1459,9 +1452,6 @@
                 "properties": {
                   "start": {
                     "const": "base"
-                  },
-                  "doc_prs": {
-                    "const": "base"
                   }
                 }
               }
@@ -1489,9 +1479,6 @@
                 "properties": {
                   "start": {
                     "const": "production"
-                  },
-                  "doc_prs": {
-                    "const": "sprint"
                   }
                 }
               }

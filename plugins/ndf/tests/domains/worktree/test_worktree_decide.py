@@ -91,11 +91,10 @@ def test_ndf_settings_absent_broken_and_local_overrides(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("kind", strategy_fixture.KINDS)
 def test_ndf_settings_reads_start_and_target_from_the_section(tmp_path: Path, kind: str) -> None:
-    """5 種の設定で、スプリントの起点と PR の種類ごとのマージ先が 10 系と同じ値（#3681 の受け入れ条件 1）。"""
+    """5 種の設定で、スプリントの起点・ベースブランチ・本番ブランチが 10 系と同じ値（#3681 の受け入れ条件 1）。"""
     strategy_fixture.write(tmp_path, kind)
     got = ndf_settings.strategy(tmp_path)
-    targets = (got.pr_target("sprint"), got.pr_target("doc", strategy_fixture.SPRINT_BRANCH), got.pr_target("release"))
-    assert (ndf_settings.sprint_start(tmp_path), *targets) == strategy_fixture.EXPECTED[kind]
+    assert (ndf_settings.sprint_start(tmp_path), got.base, got.production) == strategy_fixture.EXPECTED[kind]
 
 
 def test_ndf_settings_strategy_stops_without_section(tmp_path: Path) -> None:

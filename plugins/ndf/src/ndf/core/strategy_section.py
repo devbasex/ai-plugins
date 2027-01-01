@@ -11,7 +11,6 @@ from typing import Any, Optional
 from ndf import identity
 
 SECTION = identity.BRANCH_STRATEGY_SECTION
-PR_KINDS = ("sprint", "doc", "release")
 # 承認の対象（`approval.target`）のうち、本番ブランチへ入れる変更の PR そのもの。ほかは版上げの PR
 PRODUCTION_PR = "production_pr"
 # 環境の定義を持つキー（#5465）
@@ -151,24 +150,3 @@ class Strategy:
     def sprint_start_ref(self) -> str:
         """スプリントブランチを切る元のブランチの名前（スプリントの起点）。"""
         return self.base if self.section["sprint"]["start"] == "base" else self.production
-
-    def pr_target(self, kind: str, sprint_branch: Optional[str] = None, integrated: bool = False) -> str:
-        """PR の種類（`sprint`・`doc`・`release`）ごとのマージ先のブランチ名。
-
-        `sprint` はスプリントの PR（ベースブランチ。`trunk` ではベースブランチと本番ブランチが同じ）、`release` は
-        版上げの PR（本番ブランチ）。`doc` は設計 PR と確定仕様化の PR で、`sprint.doc_prs` が `base` ならベースブランチ、
-        `sprint` ならスプリントブランチ（`sprint_branch` に渡す。渡さなければ ValueError）。
-        `integrated` はスプリントのマージを終えた後の PR（確定仕様化）。`trunk` ではスプリントブランチが本番へ入った後
-        なので、スプリントの PR と同じマージ先にする。
-        """
-        if kind not in PR_KINDS:
-            raise ValueError(f"PR の種類は {'・'.join(PR_KINDS)} のどれか: {kind!r}")
-        if kind == "release":
-            return self.production
-        if integrated and self.release_strategy == "trunk":
-            return self.base
-        if kind == "doc" and self.section["sprint"]["doc_prs"] == "sprint":
-            if not sprint_branch:
-                raise ValueError("doc_prs が sprint の設定では、設計 PR のマージ先にスプリントブランチを渡す")
-            return sprint_branch
-        return self.base

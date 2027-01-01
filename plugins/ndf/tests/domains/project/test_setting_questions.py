@@ -8,6 +8,7 @@ from typing import Any, Optional
 
 import git_sandbox
 import pytest
+from given_question import THIS_VALUE, given_question
 from ndf.core import setting_questions, settings
 from ndf.core.setting_decisions import Now, Value
 from ndf.domains.ask import cli as ask_cli
@@ -69,8 +70,6 @@ GAPS = {
 DRAFTS = {
     "gaps": sq.gaps_draft(GAPS, WHY),
     "setup": SETUP,
-    "given": sq.given_draft("pace.boundary_paths", "repo", _now("pace.boundary_paths"), [Value(True, PATHS)], WHY),
-    "given-many": sq.given_draft("queue.assignee", "local", _now("queue.assignee"), [Value(True, "all"), Value(True, "me")], WHY),
 }
 
 
@@ -136,10 +135,10 @@ def test_回答がリポジトリに残る質問の本文に_公開されるこ�
     assert sq.IN_REPO in _asked(question)["happens_next"]
 
 
-def test_足りない点と行うかと会話の値の質問の本文に_残る所を書き_PC_だけの質問には公開と書かない() -> None:
-    assert all(sq.IN_REPO in DRAFTS[name]["happens_next"] for name in ("gaps", "setup", "given"))
+def test_足りない点と行うかの質問の本文に_残る所を書き_PC_だけの質問には公開と書かない() -> None:
+    assert all(sq.IN_REPO in DRAFTS[name]["happens_next"] for name in ("gaps", "setup"))
     assert ".ndf/upgrades.json" in sq.IN_REPO and "公開" in sq.IN_REPO
-    assert all(sq.ON_THIS_PC in d["happens_next"] for d in (_asked("user"), _asked("workload"), DRAFTS["given-many"]))
+    assert all(sq.ON_THIS_PC in d["happens_next"] for d in (_asked("user"), _asked("workload")))
 
 
 def test_緩い側の選択肢は_消える守りと緩む守りを今の値から新しい値の形で先頭に並べる() -> None:
@@ -202,9 +201,10 @@ def test_足りない点は_案のあるキーだけを書き_案が_1_つも無
 
 def _given(*writes: dict[str, Any], name: str = "given") -> dict[str, Any]:
     """AI が選択肢の説明に値を書かずに作った質問。"""
-    options = [{"label": label, "changes": "頼まれたとおりにする"} for label in (sq.THIS_VALUE, sq.KEPT)]
-    choices = [{"option": sq.THIS_VALUE, "writes": list(writes)}]
-    return {**DRAFTS["given"], "options": options, "setting": {"question": name, "choices": choices}}
+    options = [{"label": label, "changes": "頼まれたとおりにする"} for label in (THIS_VALUE, sq.KEPT)]
+    choices = [{"option": THIS_VALUE, "writes": list(writes)}]
+    asked = given_question("pace.boundary_paths", "repo", _now("pace.boundary_paths").value, Value(True, PATHS))
+    return {**asked, "options": options, "setting": {"question": name, "choices": choices}}
 
 
 PATHS_ROW = {"key": "pace.boundary_paths", "scope": "repo", "value": PATHS}
@@ -244,7 +244,7 @@ def _claim(place: Place, ident: str, row: dict[str, Any]) -> setting_choice.Pick
 
 
 def test_選んだ値はキーごとに_1_回ずつ使え_同じキーの_2_回目は断る(place: Place) -> None:
-    ident = place.answered(_given(PATHS_ROW, LIMIT_ROW), "--option", sq.THIS_VALUE)
+    ident = place.answered(_given(PATHS_ROW, LIMIT_ROW), "--option", THIS_VALUE)
     for row in (PATHS_ROW, LIMIT_ROW):
         first, second = _claim(place, ident, row), _claim(place, ident, row)
         first.spend()
@@ -257,7 +257,7 @@ def test_選んだ値はキーごとに_1_回ずつ使え_同じキーの_2_回�
 @pytest.mark.parametrize("changed", [{"value": 6}, {"value": True}, {"scope": "local"}, {"key": "ask.mode"}], ids=str)
 def test_選んだ値かスコープかキーと違えば断る(place: Place, changed: dict[str, Any]) -> None:
     row = {**LIMIT_ROW, "value": 1}
-    ident = place.answered(_given(row), "--option", sq.THIS_VALUE)
+    ident = place.answered(_given(row), "--option", THIS_VALUE)
     with pytest.raises(setting_choice.Refused):
         _claim(place, ident, {**row, **changed})
 
@@ -285,7 +285,7 @@ def test_AI_の中では_人の選択なしに断り_何も記録しない(place
     assert place.settings("setup", "yes", ai=True)["cause"]["kind"] == "refused"
     waiting = place.open(SETUP)["items"][0]["id"]
     other = place.answered(SETUP, "--option", "行わない")
-    unrelated = place.answered(_given(LIMIT_ROW), "--option", sq.THIS_VALUE)
+    unrelated = place.answered(_given(LIMIT_ROW), "--option", THIS_VALUE)
     for ident in (waiting, other, unrelated):
         assert place.settings("setup", "yes", "--choice", ident, ai=True)["cause"]["kind"] == "refused"
     assert place.record() is None

@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf import contracts
-from ndf.contracts import facts
+from ndf.contracts import facts, settings_renames
 from ndf.adapters import git
 from ndf.core import branch_strategy as bs
 from ndf.core import places
@@ -158,7 +158,8 @@ def load(main: Path) -> Optional[dict[str, Any]]:
     読めない・取り除いてもスキーマに合わなければ `JsonFileError`。"""
     decl = _read(files.path(main, "project"))
     if decl is not None:
-        errs = contracts.schema_errors(analysis_record.strip_legacy(decl)[0], SCHEMA)
+        shaped = settings_renames.without_skipped("project", analysis_record.strip_legacy(decl)[0])
+        errs = contracts.schema_errors(shaped, SCHEMA)
         if errs:
             # 誤りの文は値を写すので、秘密の形の誤りは伏せる（人の書いた issues など、取り除かない項目の値。#3780）
             raise jsonfile.JsonFileError(f"{files.relpath('project')} が形に合わない: {'; '.join(redact(e) for e in errs[:5])}")
