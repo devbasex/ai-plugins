@@ -9,18 +9,20 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
+from ndf import cli
 from ndf.contracts import result
 from ndf.core import places
 from ndf.domains.queue import discover_run, proposal_run
 from ndf.domains.run import step_settings
 
+TOOL = cli.tool_of(__name__)
 # 4 つの観点のほかに `--aspect` へ渡せる値と、そのトグル（`features.<名前>`）
 VISION, VISION_FEATURE = "vision", "vision_proposals"
 
 
 def _arguments() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
-        prog=f"ndf {discover_run.TOOL}", description="開発中のシステムを MVV に照らして 4 つの観点で調べ、根拠のそろった問題だけを起票する"
+        prog=f"ndf {TOOL}", description="開発中のシステムを MVV に照らして 4 つの観点で調べ、根拠のそろった問題だけを起票する"
     )
     p.add_argument(
         "--aspect",
