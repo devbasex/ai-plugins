@@ -6,7 +6,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterable, Sequence
+from collections.abc import Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from enum import Enum, auto
 from functools import cached_property
@@ -277,16 +277,18 @@ def _pick_issue(given: Given, spots: Sequence[_Spot], asked: Collection[str]) ->
     """`asked` は、回答待ちの質問とこの回に出す質問。属するキーは、回答を材料に決めるので、まだ載せない。"""
     if given.issue_keys is not None:
         return None
-    # 段階の値は段階の質問の仕組み（#7714）が書き、PC と個人の値は PR を使わない
-    answered = [key for key in given.answered if key != PHASE and not _is_personal(key)]
-    free = [
-        spot
-        for spot in spots
-        if not spot.asked and spot.key not in given.waiting_keys and spot.key not in given.answered and spot.question not in asked
-    ]
-    keys = _keys_up_to_limit([answered, *([spot.key for spot in rows] for _, rows in groupby(free, key=_pick_order))])
+    keys = _keys_up_to_limit(_issue_chunks(given, spots, asked))
     findings = (*_findings_of(spot for spot in spots if spot.key in keys), *_keyless(given))
     return Issue(tuple(keys), findings) if keys or findings else None
+
+
+def _issue_chunks(given: Given, spots: Sequence[_Spot], asked: Collection[str]) -> Iterator[list[str]]:
+    """Issue に載せるキーのまとまり（載せる順）。回答で値が決まったキーが先で、AI が決めるキーは選ぶ順の同じものを 1 つにまとめる。"""
+    # 段階の値は段階の質問の仕組み（#7714）が書き、PC と個人の値は PR を使わない
+    yield [key for key in given.answered if key != PHASE and not _is_personal(key)]
+    free = [spot for spot in spots if not spot.asked and spot.key not in given.taken and spot.question not in asked]
+    for _, rows in groupby(free, key=_pick_order):
+        yield [spot.key for spot in rows]
 
 
 def _keys_up_to_limit(chunks: Iterable[Sequence[str]]) -> list[str]:
