@@ -34,10 +34,7 @@ def renewable(store: Path, name: str, environ: Mapping[str, str], at: float) -> 
     """ログインの期限が近いが、まだ切れていない登録か（#6586）。真なら、使用中でも資格情報だけを差し替える登録し直しを通す。
 
     期限を読めない・当てられない保留が残る登録は偽（`account_dir.refresh_until`）。登録の排他の中で呼ぶ。"""
-    try:
-        old = reg.load(store, name)
-    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は差し替えず、呼び手の登録し直しの判定に任せる
-        return False
+    old = account_dir.load_or_none(store, name)  # 壊れた登録は差し替えず、呼び手の登録し直しの判定に任せる
     return old is not None and not old.needs_relogin and login_expiry.near(account_dir.refresh_until(store, name, environ), at)
 
 

@@ -625,10 +625,11 @@ def _where(store: Path, name: str, environ: Mapping[str, str]) -> _Where:
     return _Where(store, name, Path(target.config_dir), reg.shared_config_dir(environ), shared_config_file(environ), target)
 
 
-def _registered(store: Path, name: str) -> Optional[reg.Account]:
+def load_or_none(store: Path, name: str) -> Optional[reg.Account]:
+    """登録を読む。壊れた登録は、登録が無いとして None を返す（理由の符号 not_registered）。"""
     try:
         return reg.load(store, name)
-    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は登録が無いとして飛ばす（理由の符号 not_registered）
+    except reg.AccountError:  # noqa: NDF401 ファイル: 壊れた登録は登録が無いとして飛ばす
         return None
 
 
@@ -659,7 +660,7 @@ def ready(store: Path, name: str, environ: Mapping[str, str], launch: Launch, ke
     `keychain_file` はスタンプに使う既定の Keychain のファイル（`credential_stamps`）。"""
     w = _where(store, name, environ)
     stamps = _probe_stamps(w.account, keychain_file)
-    registered = _registered(store, name)
+    registered = load_or_none(store, name)
     if registered is None:
         return Probe(name, "not_registered", stamps)
     ends: list[float] = []
@@ -740,7 +741,7 @@ def _prepare_once(w: _Where, launch: Launch, found: Optional[float]) -> Optional
 
 def _prepare_locked(w: _Where, launch: Launch) -> Prepared:
     reg.live_leases(w.store, w.name)  # 残骸の届けを消して進む
-    registered = _registered(w.store, w.name)
+    registered = load_or_none(w.store, w.name)
     if registered is None:
         return _refused(w, "not_registered")
     if registered.needs_relogin:  # 固定先の起動（同じ会話の再起動・引継ぎ）も、登録し直しの途中で止まった登録を起動しない
@@ -801,7 +802,7 @@ def relink(store: Path, name: str, environ: Mapping[str, str]) -> Optional[str]:
 
 
 def _settle_locked(w: _Where, generation: str) -> Optional[str]:
-    registered = _registered(w.store, w.name)
+    registered = load_or_none(w.store, w.name)
     if registered is None or registered.generation != generation:
         return "reregistered"
     local = check_local(w.store, w.account, w.shared_file)

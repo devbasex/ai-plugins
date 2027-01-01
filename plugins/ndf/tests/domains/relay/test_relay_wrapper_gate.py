@@ -260,8 +260,8 @@ def test_a_limited_candidate_in_the_generation_records_is_not_picked_after_the_l
 def test_launch_inputs_read_the_registry_and_the_holds_only_when_they_change(tmp_path, monkeypatch):
     store = register(tmp_path, "work1", "work2")
     loads, holds = [], []
-    real_load, real_held = account_choice._load, accounts.held
-    monkeypatch.setattr(account_choice, "_load", lambda st, n: (loads.append(n), real_load(st, n))[1])
+    real_loaded, real_held = account_choice.loaded, accounts.held
+    monkeypatch.setattr(account_choice, "loaded", lambda st: (got := real_loaded(st), loads.extend(got))[0])
     # 外した間だけを読む呼び出し（`-inf` まで）を数える。使用率の読み直しの呼び出しは数えない
     monkeypatch.setattr(accounts, "held", lambda st, now, g: (holds.append(1) if now == -math.inf else None, real_held(st, now, g))[1])
     s = make_settings(tmp_path)
