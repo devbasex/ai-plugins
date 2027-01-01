@@ -127,6 +127,49 @@ def test_files_from_the_template_are_not_counted(world: World) -> None:
     assert world.judged().verdict == pj.EXISTING
 
 
+@pytest.mark.parametrize(
+    "gone",
+    [[".github/workflows/ci.yml"], ["Dockerfile"], [f"{i}.py" for i in range(6)], [f"{i}.txt" for i in range(51)]],
+    ids=["workflow", "package", "programs", "files"],
+)
+def test_template_files_deleted_without_staging_are_not_counted(world: World, gone: list[str]) -> None:
+    world.commit(*gone)
+    world.push()
+    blob = sh(world.top, "rev-parse", f"HEAD:{gone[0]}").strip()
+    world.hub.answers["repos/o/r"]["template_repository"] = {"full_name": "o/t"}
+    world.hub.answers["repos/o/t"] = {"tree": [{"path": n, "type": "blob", "sha": blob} for n in gone]}
+    assert world.judged().verdict == pj.NEW
+    _delete(world, *gone)
+    facts = world.facts()
+    assert (facts[pf.FILES].value, facts[pf.PROGRAM_FILES].value) == (0, 0)
+    assert (facts[pf.DEPLOY_FILES].value, facts[pf.PACKAGE_FILES].value) == ([], [])
+    assert world.judged().verdict == pj.NEW
+
+
+def test_staged_files_deleted_before_a_commit_are_not_counted(world: World) -> None:
+    world.commit("README.md")
+    names = ["a.py", ".github/workflows/ci.yml", "Dockerfile"]
+    world.put(*names)
+    sh(world.top, "add", "-A")
+    _delete(world, *names)
+    facts = world.facts()
+    assert (facts[pf.FILES].value, facts[pf.PROGRAM_FILES].value) == (1, 0)
+    assert [facts[name].value for name in (pf.DEPLOY_FILES, pf.PACKAGE_FILES, pf.ANY_PACKAGE_FILES)] == [[], [], []]
+
+
+def test_a_deleted_workflow_still_on_a_branch_is_counted(world: World) -> None:
+    world.commit(".github/workflows/ci.yml")
+    world.push()
+    _delete(world, ".github/workflows/ci.yml")
+    assert world.judged().verdict == pj.EXISTING
+
+
+def _delete(world: World, *paths: str) -> None:
+    """作業中の木から消す（stage しない）。"""
+    for path in paths:
+        (world.top / path).unlink()
+
+
 def test_moved_history_is_counted(world: World) -> None:
     sh(world.base, "init", "-q", "-b", "main", "old")
     for _ in range(11):
