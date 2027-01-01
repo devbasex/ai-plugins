@@ -155,7 +155,7 @@ def test_AI_を呼べなければ_出さずに理由を返す(fake: FakeAi) -> N
 def test_人の選択が必要な_AI_のキーは_選択肢ごとの案を見せて聞く(fake: FakeAi) -> None:
     subject = _subject(**{DEBT: _now(DEBT, 3)})._replace(ai_keys=[DEBT])
     ask = _asked(fake, "workshop", subject, _row("workshop", "ci", ("ci", DEBT, 7)))
-    got = patrol.settle_answers([patrol.Answered(_said(ask.question, "今ある CI に合わせる"), ask.material)], ())
+    got = patrol.settle_answers([patrol.Answered(_said(ask.question, "今ある CI に合わせる"), ask.material)])
     assert got.decided[DEBT].value == Value(True, 7)
 
 
@@ -164,18 +164,18 @@ def test_人の選択が必要な_AI_のキーは_選択肢ごとの案を見せ
 
 def test_選んだ選択肢と対応表から決まる値と_人を決めた者とする決定を返す(fake: FakeAi) -> None:
     ask = _asked(fake, "autonomy", _subject(THRESHOLD), _row("autonomy", "standard"))
-    got = patrol.settle_answers([patrol.Answered(_said(ask.question, "任せる", "急ぎたい"), ask.material)], ())
+    got = patrol.settle_answers([patrol.Answered(_said(ask.question, "任せる", "急ぎたい"), ask.material)])
     decided = got.decided[THRESHOLD]
     assert decided.value == Value(True, 5)
     assert decided.grounds["by"] == {"kind": "human", "name": "owner"}
     assert decided.grounds["answer"] == {"question": "autonomy", "option": "任せる", "id": "a" * 32}
     assert "任せる" in decided.grounds["reason"] and "急ぎたい" in decided.grounds["reason"]
-    assert (got.kept, got.for_ai, got.more) == ({}, {}, None)
+    assert (got.kept, got.for_ai) == ({}, {})
 
 
 def test_今のままにするを選ぶと_今の値に決め_推した回答と理由を根拠に残す(fake: FakeAi) -> None:
     ask = _asked(fake, "autonomy", _subject(**{THRESHOLD: _now(THRESHOLD, 12)}), _row("autonomy", "standard"))
-    got = patrol.settle_answers([patrol.Answered(_said(ask.question, sq.KEPT, "様子を見たい"), ask.material)], ())
+    got = patrol.settle_answers([patrol.Answered(_said(ask.question, sq.KEPT, "様子を見たい"), ask.material)])
     decided = got.decided[THRESHOLD]
     assert decided.value == Value(True, 12)
     assert decided.grounds["rejected"] == "標準" and "様子を見たい" in decided.grounds["reason"]
@@ -193,12 +193,13 @@ def _without_drafts(fake: FakeAi) -> list[patrol.Answered]:
 def test_決まらない守りのキーは今の値で残し_1_件の追加の質問にまとめ_ほかは_AI_へ渡す(fake: FakeAi) -> None:
     answered = _without_drafts(fake)
     fake.drafts(_row("gaps", "drafted", ("drafted", PATHS, ["billing/**", "auth/**"])))
-    got = patrol.settle_answers(answered, ())
+    got = patrol.settle_answers(answered)
+    more = asks.draft_gaps(got.kept, ()).ask
     assert {key: one.now.value for key, one in got.kept.items()} == {DUTIES: _now(DUTIES).value, PATHS: Value(True, ["billing/**"])}
     assert got.decided == {} and list(got.for_ai) == [DOCUMENT]
     assert "認証だけ守りたい" in got.for_ai[DOCUMENT].said and got.for_ai[DOCUMENT].found == ["段階は initial"]
-    assert got.more is not None and "認証だけ守りたい" in fake.prompts[-1]
-    text = _changes(got.more.question, sq.AS_DRAFTED)
+    assert more is not None and "認証だけ守りたい" in fake.prompts[-1]
+    text = _changes(more.question, sq.AS_DRAFTED)
     assert '["billing/**", "auth/**"]' in text and f"{DUTIES}（値の案が無い）" in text
 
 
@@ -211,21 +212,21 @@ def test_追加の質問でも決まらないキーは_今の値のまま理由�
 ) -> None:
     answered = _without_drafts(fake)
     fake.drafts(_row("gaps", "drafted", ("drafted", PATHS, ["auth/**"])))
-    more = patrol.settle_answers(answered, ()).more
+    more = asks.draft_gaps(patrol.settle_answers(answered).kept, ()).ask
     assert more is not None
     calls = len(fake.prompts)
     got = patrol.settle_gaps(_said(more.question, option, "まだ決められない"), more.gaps)
     assert {key: one.value.value for key, one in got.decided.items()} == decided
     assert {key: one.why for key, one in got.kept.items()} == kept
     assert got.kept[DUTIES].now == _now(DUTIES)
-    assert got.more is None and len(fake.prompts) == calls
+    assert len(fake.prompts) == calls
 
 
 def test_追加の質問の案を書かせられなければ_やり直せるように理由を返す(fake: FakeAi) -> None:
     answered = _without_drafts(fake)
     fake.answers.append(ai.Failed("接続できない"))
-    got = patrol.settle_answers(answered, ())
-    assert got.more is None and "接続できない" in str(got.failed) and PATHS in got.kept
+    got = asks.draft_gaps(patrol.settle_answers(answered).kept, ())
+    assert got.ask is None and "接続できない" in str(got.failed)
 
 
 def test_ブランチ戦略だけが決まらなければ_AI_に案を書かせない(fake: FakeAi) -> None:
@@ -235,9 +236,8 @@ def test_ブランチ戦略だけが決まらなければ_AI_に案を書かせ�
 
 def test_行わないの回答から_断った理由とまだ決めていない数を返す() -> None:
     ask = sq.setup_draft(188, 8, 5, "まとめて決めると早い")
-    got = patrol.settle_setup(_said(ask, "行わない", "試作なので後にする"), 188)
-    assert got == {"choice": "no", "by": {"kind": "human", "name": "owner"}, "undecided": 188, "reason": "試作なので後にする"}
-    assert patrol.settle_setup(_said(ask, None, "相談したい"), 188) is None
+    assert patrol.setup_choice(_said(ask, "行わない", "試作なので後にする")) == "no"
+    assert patrol.setup_choice(_said(ask, None, "相談したい")) is None
 
 
 # --- PC と個人の設定 ---
@@ -276,7 +276,7 @@ def test_PC_と個人の設定は_人の回答と_AI_の_1_回の回答から決
     fake: FakeAi, repo: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     ask = _asked(fake, "workload", _subject(ASSIGNEE, SCOPE, APPROVAL, OPERATIONS, PRIORITY), _row("workload", "mine"))
-    settled = patrol.settle_answers([_answer(ask, "担当者で絞らない", repo.parent, capsys)], ())
+    settled = patrol.settle_answers([_answer(ask, "担当者で絞らない", repo.parent, capsys)])
     fake.values({OPERATIONS: ("3", "PC の余裕に合う"), PRIORITY: ('"形の違う値"', "急ぐ")})
     calls = len(fake.prompts)
     got = patrol.record_personal(repo, settled, ())

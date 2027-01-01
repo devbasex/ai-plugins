@@ -138,7 +138,7 @@
     "計画のリポジトリ/retried": "list",
     "計画のリポジトリ/running": "list",
     "計画のリポジトリ/scope": "NoneType",
-    "計画のリポジトリ/settings_upgrades": "NoneType",
+    "計画のリポジトリ/setting_patrol": "NoneType",
     "計画のリポジトリ/slot_wanted": "list",
     "計画のリポジトリ/split_places": "list",
     "計画のリポジトリ/stocktake_at": "NoneType",

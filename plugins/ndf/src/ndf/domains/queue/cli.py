@@ -135,6 +135,7 @@ from ndf.domains.queue import (
     reflect_answers,
     runner,
     scope,
+    setting_patrol_round,
     status,
     stocktake_pulls,
     stocktake_run,
@@ -297,7 +298,7 @@ def _add_draft_options(p: argparse.ArgumentParser, one: Any) -> None:
 
 
 def _add_child_options(one: Any) -> None:
-    """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）と健全さの測り（`health`。#7198）と減らし方を AI に聞く 1 回（`health_advice`。#7275）と文書の巡回（`doc_patrol_run`。#7224）と、`ndf ask answer` が起動する回答の反映（`reflect_answers`。#7247）のオプション。人は打たない。"""
+    """計画が子プロセスで起動する棚卸し（`stocktake_run`。#6439）と負債の巡回の測り（`debt_run`。#6685）と健全さの測り（`health`。#7198）と減らし方を AI に聞く 1 回（`health_advice`。#7275）と文書の巡回（`doc_patrol_run`。#7224）と設定の調べ（`setting_patrol_round`。#7953）と、`ndf ask answer` が起動する回答の反映（`reflect_answers`。#7247）のオプション。人は打たない。"""
     for child in (
         stocktake_run.OPTION,
         debt_run.OPTION,
@@ -305,6 +306,7 @@ def _add_child_options(one: Any) -> None:
         health_advice.OPTION,
         doc_patrol_run.OPTION,
         dependency_run.OPTION,
+        setting_patrol_round.OPTION,
         reflect_answers.OPTION,
     ):
         one.add_argument(child, action="store_true", help=argparse.SUPPRESS)
@@ -899,6 +901,7 @@ def _run_alone(args: argparse.Namespace, main_dir: Path) -> Optional[dict[str, A
         (args.doc_patrol, doc_patrol_run.main),
         (args.health_advice, health_advice.main),
         (args.dependencies, dependency_run.main),
+        (args.setting_patrol, setting_patrol_round.main),
     )
     child = next((run for on, run in children if on), None)
     if child is not None:

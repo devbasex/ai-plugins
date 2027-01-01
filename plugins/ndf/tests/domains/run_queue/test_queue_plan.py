@@ -48,8 +48,10 @@ class Fake:
     restore_design_rows = lambda *_: None  # noqa: E731 失われた設計の承認の行は無い（`test_queue_lost_design`。#7801）
     # 依存の更新の担当は見ない（`test_queue_dependency_patrol`。#7705）
     watches_dependencies = lambda *_: False  # noqa: E731
-    # 健全さの測りは始まらず（`test_queue_health`。#7198）、新しいバージョンに合わせていない設定（`test_queue_upgrades`。#6855）は無い
-    health_running, health_intervals, upgrades_left = (lambda *_: True), (lambda *_: {}), (lambda *_: [])
+    # 健全さの測りは始まらず（`test_queue_health`。#7198）、設定の調べ（`test_queue_setting_patrol_cycle`。#7953）は終わらない
+    health_running, health_intervals, settings_running = (lambda *_: True), (lambda *_: {}), (lambda *_: True)
+    settings_start = settings_setup = lambda *_: None
+    settings_issues = lambda *_: []  # noqa: E731
 
     # 題と本文の検証は `test_queue_admission` が確かめる（#7597）
     stopped_content = lambda *_: None  # noqa: E731

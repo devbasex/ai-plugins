@@ -75,13 +75,13 @@ from ndf.domains.queue import (
     release_run,
     run_progress,
     scope,
+    setting_patrol,
     start_forecast,
     start_waits,
     starts,
     stocktake,
     theme_files,
     token_use,
-    upgrade_issue,
     verifications,
     verify_cycle,
 )
@@ -536,6 +536,15 @@ def _request_items() -> list[dict[str, Any]]:
     ]
 
 
+def _setting_items(entries: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """設定の見回りが出し、回答を待つ質問の項目。name は質問の ID、reason は質問と回答の仕方（#7953）。"""
+    return [
+        {"kind": "setting", "name": one["id"], "repo": main, "result": "asking", "title": None, "reason": one["text"], "asks": [one["id"]]}
+        for main, entry in entries.items()
+        for one in setting_patrol.waiting_asks(entry)
+    ]
+
+
 def _intake_count() -> int:
     """オーガナイザーの受け付けで、捌くのを待つ質問の数（#6518）。"""
     folder = places.resolve("ndf-ask", Path.cwd())
@@ -591,7 +600,8 @@ def _repo_metrics(main: str, entry: Mapping[str, Any], state: Mapping[str, Any])
         FACTS_AT: entry[FACTS_AT],
         "next_release": release_outlook(state, main),
         open_pulls.KEY: entry[open_pulls.KEY],  # 数えた開いている PR と上限（#6979）
-        **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, upgrade_issue.UPGRADES, health.KEY)},
+        **{key: kept["said"] if (kept := entry.get(key)) else None for key in (doc_split.DOC_SPLIT, health.KEY)},
+        setting_patrol.KEY: setting_patrol.settings_status(entry),  # 設定の決定の数と、その移り変わり（#7953）
         token_use.KEY: _token_use(entry.get(health.KEY)),
         doc_patrol.DOC_LAST: _doc_patrol(entry.get(doc_patrol.DOC_LAST)),
         dependency_patrol.KEY: dependency_patrol.dependencies_status(entry),  # 依存の種類ごとの更新の担当と理由（#7705）
@@ -674,6 +684,13 @@ def _dependencies_said(metrics: Mapping[str, Any]) -> list[str]:
     ]
 
 
+def _settings_said(metrics: Mapping[str, Any]) -> list[str]:
+    """リポジトリごとの、設定の決定の数・待ち先・調べに失敗した理由（#7953）。"""
+    return [
+        f"。{row['repo']} の設定: {setting_patrol.patrol_text(found)}" for row in metrics["repos"] if (found := row[setting_patrol.KEY])
+    ]
+
+
 def _pulls_full_said(metrics: Mapping[str, Any]) -> list[str]:
     """開いている PR が上限に達したリポジトリごとの 1 文（#6979）。"""
     said = []
@@ -737,6 +754,7 @@ _STATE_CLAUSES = (
     _newer_said,
     _patrols_said,
     _dependencies_said,
+    _settings_said,
     issue_notes.notes_said,
 )
 
@@ -766,13 +784,13 @@ def _with_audience(item: dict[str, Any]) -> dict[str, Any]:
 def _all_items(
     state: Mapping[str, Any], entries: Mapping[str, Any], common: list[str], runner: Optional[Mapping[str, Any]]
 ) -> list[dict[str, Any]]:
-    """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・メインディレクトリの遅れ・リクエストの項目。"""
+    """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・メインディレクトリの遅れ・リクエスト・設定の質問の項目。"""
     own = frozenset(e["name"] for e in entries.values() if e["name"])
     items = [
         item for main, entry in entries.items() for item in _repo_items(main, entry, common + connections.wait_kinds(state, main), own)
     ]
     stopped = _auth_items(entries, runner) + _disk_items(entries) + _filter_items(entries) + _gone_items(entries)
-    return [_with_audience(item) for item in items + stopped + _behind_items(entries) + _request_items()]
+    return [_with_audience(item) for item in items + stopped + _behind_items(entries) + _request_items() + _setting_items(entries)]
 
 
 def _with_person_holds(folder: Path, entries: Mapping[str, Any], items: list[dict[str, Any]]) -> list[dict[str, Any]]:

@@ -30,6 +30,7 @@ def phase_draft(project: Mapping[str, Any], facts: Facts, judged: Judged) -> dic
         for value, meaning in choices_of(approval_route.PHASE).items()
     ]
     now = approval_route.said_of(project)
+    kept = {setting_choice.VALUE: project["phase"]} if "phase" in project else {setting_choice.UNSET: True}
     current = f"今の値は {project['phase']}" if "phase" in project else "今は設定が無く、運用中と同じに扱う"
     return {
         "source": setting_choice.SOURCE,
@@ -45,7 +46,8 @@ def phase_draft(project: Mapping[str, Any], facts: Facts, judged: Judged) -> dic
         shape.RECOMMENDATION: {"option": KEPT if judged.recommended is None else labels[judged.recommended], "reason": judged.why},
         setting_choice.FIELD: {
             "key": setting_choice.PHASE,
-            "writes": [{"option": label, setting_choice.VALUE: value} for value, label in labels.items()],
+            # 「今のままにする」も、今の値に決めた記録（`ndf settings decide --choice`）の根拠にできるようにする
+            "writes": [*({"option": label, setting_choice.VALUE: value} for value, label in labels.items()), {"option": KEPT, **kept}],
         },
     }
 

@@ -21,6 +21,8 @@ KEEP = "keep"
 # キーの値が決まらない理由: 選択肢でない文の回答・表に決め方が無い（AI が決めるキー）・事実を読めない・案が無い・今の値と比べられない・
 # 今の値か決めた値がスキーマに合わない
 FREE_TEXT, NO_RULE, NO_FACT, NO_DRAFT, INCOMPARABLE, INVALID = "free_text", "no_rule", "fact", "draft", "incomparable", "invalid"
+# 回答のほかの、値が決まらない理由: 決めるはずの Issue が、記録せずに閉じた
+UNRECORDED = "issue_unrecorded"
 # 変わり方（一覧に並べる順）: 守りが消える・緩む（比べられない変更を含む）・ほか
 REMOVED, LOOSENED, CHANGED = "removed", "loosened", "changed"
 KINDS = (REMOVED, LOOSENED, CHANGED)

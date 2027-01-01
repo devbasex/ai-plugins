@@ -126,7 +126,13 @@
           "required": ["use", "note"],
           "properties": {
             "use": {"const": "draft"},
-            "note": {"type": "string", "minLength": 1, "description": "質問を出す前に AI が作る案の中身"}
+            "note": {"type": "string", "minLength": 1, "description": "質問を出す前に AI が作る案の中身"},
+            "kinds": {
+              "type": "array",
+              "minItems": 1,
+              "items": {"type": "string", "pattern": "^[a-z]+(-[a-z]+)*$"},
+              "description": "ブランチ戦略の案を作る元にする、リポジトリの種類（branch-strategy-presets.json）。始めから順に試し、書ける形になったものを使う"
+            }
           }
         }
       ]
