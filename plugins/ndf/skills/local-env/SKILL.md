@@ -1,6 +1,6 @@
 ---
 name: local-env
-description: "Build and run a local verification environment on the user's own PC for a web app, mobile app, or Google Apps Script, before any cloud. Use when a project has no environment to check its product in, or before the first release（検証環境が無い・検証環境を作る・手元でアプリを動かす・動かして確かめたい）."
+description: "Build and run a local test environment on the user's own PC for a web app, mobile app, or Google Apps Script, before any cloud. Use when a project has no environment to check its product in, or before the first release（動かして確かめる環境が無い・ローカル検証環境を作る・手元でアプリを動かす・動かして確かめたい）."
 allowed-tools:
   - Bash
   - Read
@@ -12,7 +12,7 @@ allowed-tools:
 
 所有PC の中でプロダクトを動かし、利用者と AI が同じ画面を開いて確かめられるようにする。
 
-**検証環境が必要なときの第一の選択肢である。** 確かめる手段が無い・リリースの前に確かめる所が無いと分かったら、クラウドの検証環境を提案する前に、この Skill で作る。クラウドの利用の許可も費用も使わない。クラウドの検証環境は、所有PC では確かめられないもの（クラウドだけのサービスとのつながり・大人数の負荷など）が残ったときに、その理由を添えて提案する。
+**動かして確かめる環境が必要なときの第一の選択肢である。** 確かめる手段が無い・リリースの前に確かめる所が無いと分かったら、クラウド検証環境を提案する前に、この Skill で作る。クラウドの利用の許可も費用も使わない。クラウド検証環境は、所有PC では確かめられないもの（クラウドだけのサービスとのつながり・大人数の負荷など）が残ったときに、その理由を添えて提案する。
 
 **使わない場面:** もう動いている手元の環境に、作業場所の変更を載せるとき（Skill `worktree` の [local-environment.md](../worktree/references/local-environment.md)）。単体テストだけで確かめられるとき。
 

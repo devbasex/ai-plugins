@@ -1,5 +1,5 @@
 {
-  "summary": "ndf run の工程の定義（ゲームを短く回して作る game。設計: docs/ndf/detail/beginner-mode.md の「ゲームの開発の流れ」。#6702）。段階の行（contracts/beginner/stages.json）の workflow がこの名前のときだけ、モードを選ばずにこの定義で進める。steps を上から順に進める。項目の意味は prototype.json の summary と同じ。preview は作業場所の検証環境（設定の worktree.testenv）を起動し、test_kinds の kind の run で画面の読み込みを確かめ、落ちれば repair の AI が直す。play は遊ぶ所の URL を links の kind: preview で渡して ask を質問し、回答を待つ。待つ間は ndf run を終え、回答の後にもう一度実行すると続きから進む。回答が pass なら次へ進み、ほかなら where を続けて質問し、回答を理由に持って、実装の名前が back の工程へ戻る。戻るのは plays 回までで、超えたら止まる。質問の文は AI に書かせず、ここに持つ。小学 2 年までの漢字だけを使う。approve_merge は explicit を持たないので、承認が必要なリポジトリでだけ待ち、初期開発では素通りする",
+  "summary": "ndf run の工程の定義（ゲームを短く回して作る game。設計: docs/ndf/detail/beginner-mode.md の「ゲームの開発の流れ」。#6702）。段階の行（contracts/beginner/stages.json）の workflow がこの名前のときだけ、モードを選ばずにこの定義で進める。steps を上から順に進める。項目の意味は prototype.json の summary と同じ。preview は作業場所のローカル検証環境（設定の worktree.testenv）を起動し、test_kinds の kind の run で画面の読み込みを確かめ、落ちれば repair の AI が直す。play は遊ぶ所の URL を links の kind: preview で渡して ask を質問し、回答を待つ。待つ間は ndf run を終え、回答の後にもう一度実行すると続きから進む。回答が pass なら次へ進み、ほかなら where を続けて質問し、回答を理由に持って、実装の名前が back の工程へ戻る。戻るのは plays 回までで、超えたら止まる。質問の文は AI に書かせず、ここに持つ。小学 2 年までの漢字だけを使う。approve_merge は explicit を持たないので、承認が必要なリポジトリでだけ待ち、初期開発では素通りする",
   "concurrency": 5,
   "tools": "Read,Edit,Write,Bash,Grep,Glob",
   "repairs": 3,

@@ -171,7 +171,7 @@
         "reason": "外部のランナーと同じ文字列に保つ見出し（## 区間の報告。contracts/hooks/unattended-report.json）を応答の例に書く"
       },
       "tests/checks/test_words.py": {
-        "words": ["副命令", "版", "問い", "実行計画"],
+        "words": ["副命令", "版", "問い", "実行計画", "検証環境"],
         "reason": "禁止語の規則のテストが、廃止した語を書いた入力として挙げる"
       },
       "docs/field-test-records.md": {

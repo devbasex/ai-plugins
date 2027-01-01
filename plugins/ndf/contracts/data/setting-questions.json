@@ -172,11 +172,11 @@
     {
       "id": "exposure", "kind": "policy", "title": "環境と公開",
       "text": "AI が使ってよい環境と、外から見えてよい範囲は、どこまでですか",
-      "recommend": "検証環境の跡（デプロイの設定・Compose のファイル）があれば「検証環境まで」、無ければ「手元だけ」。「検証環境と、外への公開」は推さない",
+      "recommend": "クラウド検証環境の跡（デプロイの設定）かローカル検証環境の跡（Compose のファイル）があれば「ローカル検証環境とクラウド検証環境まで」、無ければ「手元だけ」。「外への公開まで」は推さない",
       "options": [
         {"id": "local", "label": "手元だけ"},
-        {"id": "staging", "label": "検証環境まで"},
-        {"id": "public", "label": "検証環境と、外への公開", "loosens": true}
+        {"id": "staging", "label": "ローカル検証環境とクラウド検証環境まで"},
+        {"id": "public", "label": "外への公開まで", "loosens": true}
       ],
       "values": {
         "verify.environments": {
@@ -279,7 +279,7 @@
       "options": [
         {"id": "direct", "label": "そのまま届ける", "loosens": true},
         {"id": "release", "label": "リリースにまとめる", "loosens": true},
-        {"id": "staging", "label": "検証環境を通す", "loosens": true}
+        {"id": "staging", "label": "クラウド検証環境を通す", "loosens": true}
       ],
       "values": {
         "project.branch_strategy": {

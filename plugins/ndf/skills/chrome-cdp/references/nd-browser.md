@@ -8,7 +8,7 @@ nd-factory のセッションのコンテナにあるコマンド `nd-browser` �
 
 ```bash
 nd-browser status    # 既につながっていれば URL が出る
-nd-browser connect --purpose "検証環境の管理画面の表示を確かめる"
+nd-browser connect --purpose "クラウド検証環境の管理画面の表示を確かめる"
 ```
 
 - 開くサイトを利用者に見せるときは `--origin https://staging.example.com` を足す（複数なら繰り返す）。省いても、どのサイトも開ける

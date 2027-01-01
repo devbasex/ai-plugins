@@ -1,5 +1,5 @@
 {
-  "summary": "守りの検査（ndf safety check）の決まりと上限。作るものがほかのサービスへの攻撃と間違われないか、資源の制約で難しくないかを、この表と数だけで決める（設計: docs/ndf/detail/beginner-mode.md の「守りの検査」）。値は nd-factory の設計 docs/nd-factory/beginner-mode.md の「守り」の始めの案で、検証環境で試して決め直す。care は「気をつける」、stop は「止める」の線で、compare が above なら線を超えたとき、below なら線より小さいときに当たる。stop_from は、線の値を設計の表のその欄から読む（欄が null なら stop を使い、stop も null なら当てない）。say は結果の 4 つの欄の型で、{where}（宛て先・ファイル）・{value}（作るものの値）・{limit}（当たった線）を埋める",
+  "summary": "守りの検査（ndf safety check）の決まりと上限。作るものがほかのサービスへの攻撃と間違われないか、資源の制約で難しくないかを、この表と数だけで決める（設計: docs/ndf/detail/beginner-mode.md の「守りの検査」）。値は nd-factory の設計 docs/nd-factory/beginner-mode.md の「守り」の始めの案で、クラウド検証環境で試して決め直す。care は「気をつける」、stop は「止める」の線で、compare が above なら線を超えたとき、below なら線より小さいときに当たる。stop_from は、線の値を設計の表のその欄から読む（欄が null なら stop を使い、stop も null なら当てない）。say は結果の 4 つの欄の型で、{where}（宛て先・ファイル）・{value}（作るものの値）・{limit}（当たった線）を埋める",
   "owner": "#6737（守りの検査の表と ndf safety check）",
   "local_hosts": ["localhost", "127.0.0.1", "::1"],
   "days_per_month": 30,

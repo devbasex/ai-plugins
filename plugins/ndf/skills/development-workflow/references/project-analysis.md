@@ -18,7 +18,7 @@
    書いた後に `ndf project protect` を打ち、NDF が前提にする GitHub の保護（ruleset）を作る（下の「GitHub の保護を作る」）
 7. measure の結果の `release_candidates` は環境（`deploy_environments`）と配る対象（`release.deliveries`。種類 `type` は web・worker・daemon・batch・migration・iac）の候補である。
    配る対象はワークフローのほかに compose のサービスからも拾う。compose から拾った行は配り方（`trigger`）を持たないので、回答で決める。
-   検証環境（role `verify`）へのマージは承認に数えない。採る候補はブランチ戦略の設定へ書く
+   クラウド検証環境（role `verify`）へのマージは承認に数えない。採る候補はブランチ戦略の設定へ書く
 
 ## 解析を始めるとき
 

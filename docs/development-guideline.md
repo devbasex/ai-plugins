@@ -71,7 +71,7 @@
 | --- | --- | --- | --- |
 | nd-factory | 初期開発 | NDF を Web から使うサービス（TypeScript・PostgreSQL）。起点は `develop` | `ndf run` の `prototype` |
 | carul | 初期開発 | Web アプリケーション（Python・MySQL・Docker Compose）。起点は `develop` | `ndf run` の `prototype` |
-| carte | 初期開発 | Web アプリケーション（TypeScript・MySQL・Docker Compose）。`develop` から検証環境へ自動でデプロイする | `ndf run` の `prototype` |
+| carte | 初期開発 | Web アプリケーション（TypeScript・MySQL・Docker Compose）。`develop` からクラウド検証環境へ自動でデプロイする | `ndf run` の `prototype` |
 | carmo-system-console | 運用中 | 業務システム（PHP）。`main` のほかに検証ブランチ（`qa/*`）へ出す | モード・承認・レビュー・検証ブランチ |
 | carmo-cdk | 運用中 | AWS の IaC（CDK）。本番へのデプロイは人が承認を取って打つ。Redmine も使う | モード・承認・IaC のデプロイ・Redmine |
 

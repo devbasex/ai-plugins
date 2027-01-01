@@ -1,4 +1,4 @@
-# GAS（Google Apps Script）の検証環境
+# GAS（Google Apps Script）の検証用のスプレッドシートとスクリプト
 
 **検証用のスプレッドシートとスクリプトを、本番とは別に作る。** GAS は Google のサーバーで動くので、コンテナは立てない。Google の公式の道具 [clasp](https://github.com/google/clasp)（3 系）を使う。
 
