@@ -761,14 +761,15 @@ def test_8020_unused_slack_sdk_is_not_declared(path):
     [
         ("bump", "bump-my-version"),
         ("github", "githubkit"),
-        ("locks", None),  # filelock は durable のグループが使うので、lock に残る
+        ("locks", "filelock"),
+        ("durable", "dbos"),
         ("waits", "tenacity"),
         ("textparse", "unidiff"),
         ("terminal", "ptyprocess"),
     ],
 )
 def test_8051_unused_root_groups_are_not_declared(group, package):
-    """#8051: 使う所の無いグループを、根の依存の宣言・グループの表・lock・import しない依存の表に戻さない。"""
+    """#8051 #8075: 使う所の無いグループを、根の依存の宣言・グループの表・lock・import しない依存の表に戻さない。"""
     lock = read_toml(REPO / "uv.lock")
     [root] = [p for p in lock["package"] if p["source"] == {"virtual": "."}]
     assert group not in read_toml(REPO / "pyproject.toml")["project"]["optional-dependencies"]

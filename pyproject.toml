@@ -25,8 +25,6 @@ shparse = ["tree-sitter==0.27.0", "tree-sitter-bash==0.25.1"]
 versions = ["semver==3.2.2"]
 pathmatch = ["pathspec==1.1.1"]
 yamlio = ["ruamel-yaml==0.19.1"]
-# 耐久の記録（#1142 の決定 34。DBOS と実行の鍵の排他の filelock）。11.0.0 の入れ替えの後、根の scripts/ で import する包みは無い
-durable = ["dbos==3.1.0", "filelock==4.7.0; python_version >= '3.11'", "filelock==4.0.3; python_version < '3.11'"]
 
 [tool.uv]
 package = false

@@ -41,7 +41,6 @@ GROUPS = {
     "versions": ["semver"],
     "pathmatch": ["pathspec"],
     "yamlio": ["ruamel.yaml"],
-    "durable": ["dbos", "filelock"],
 }
 # 起動し直した回の印（値は起動し直したスクリプトのパス）
 REEXEC_ENV = "NDF_ROOT_DEPS_REEXEC"
