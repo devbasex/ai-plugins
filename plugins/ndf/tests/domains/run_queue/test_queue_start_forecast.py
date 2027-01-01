@@ -170,3 +170,11 @@ def test_確かめの_Issue_は上限が空くのを待つ実装の_Issue_より
     assert order([11, 12, 201], 2) == [201, 11, 12]  # 実装は上限が空いてから
     assert order([201, 11, 12, 13], 1) == [201, 11, 12, 13]
     assert order([11, 12, 201], 1) == [11, 201, 12]  # 残りの 1 件は実装が使う
+
+
+def test_確かめの_Issue_はマージ待ちの上限が空くのを待つ実装の_Issue_より前の見込みになる() -> None:
+    state = _state(2, {}, {})
+    full = {"running": [50, 51, 52, 53], "ci_waiting": [50, 51, 52, 53]}
+    state["repos"][MAIN] = {**_verify_entry([11, 12, 201], [201]), "priority": 1, **full}
+    got = start_forecast.start_positions(state, False)
+    assert sorted(got, key=lambda key: got[key]) == [(MAIN, 201), (MAIN, 11), (MAIN, 12)]

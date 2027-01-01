@@ -6,10 +6,11 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from ndf.domains.queue import plan, settle, shape, starts, status
+from ndf.domains.queue import plan, settle, shape, starts, status, verify_cycle
 from ndf.domains.queue.world import World
 from ndf.domains.run import queue_slot, record
 
+from .test_queue_order import _verify_entry
 from .test_queue_plan import MAIN, OTHER, Fake, _entry, _quick_rest, answer  # noqa: F401 fixture
 from .test_queue_waits import _items
 
@@ -40,6 +41,26 @@ def test_急ぎと指定した_Issue_は_マージ待ちが満杯でも空きス
     assert _starts(2, **full, urgent=[5, 8]) == [(MAIN, 5, "start"), (MAIN, 8, "start")]
     assert _starts(1, **full, urgent=[5, 8]) == [(MAIN, 5, "start")]
     assert _starts(2, **{**full, "running": [1, 2, 3, 7, 9, 10]}, urgent=[5]) == []  # 空きスロットが無い
+
+
+def _verify_starts(concurrency: int, queue: list[int], waiting: int, held: int = 0) -> list[tuple[str, int, str]]:
+    """同じ環境の確かめの Issue 201・202 を持つ計画で、マージを待つものが `waiting` 件、スロットを使うものが `held` 件のときに始まるもの。"""
+    numbers = list(range(50, 50 + waiting + held))
+    entry = {**_verify_entry(queue, [201, 202]), "running": numbers, "ci_waiting": numbers[:waiting]}
+    return starts.plan_starts({**shape.initial(), "repos": {MAIN: entry}}, Fake([], concurrency=concurrency), False)
+
+
+def test_マージ待ちが満杯でも_確かめの_Issue_はキューの順で始まり_実装の_Issue_は始まらない() -> None:
+    verify = (MAIN, 201, verify_cycle.KIND)
+    assert _verify_starts(2, [4, 201, 5, 202], 4) == [verify]  # 202 は同じ環境が空くのを待つ
+    assert _verify_starts(2, [4, 201, 5], 3) == [(MAIN, 4, "start"), verify]  # 合計の残りの 1 本は、先に並ぶ実装が使う
+    assert _verify_starts(2, [4, 201], 4, held=2) == []  # 空きスロットが無い
+
+
+def test_status_はマージ待ちが満杯でも_確かめの_Issue_の待つ理由にその上限を出さない() -> None:
+    entry = _verify_entry([4, 201], [201])
+    waits = {n: [w["kind"] for w in status._waiting_reasons(entry, n, [starts.MERGE_FULL])] for n in (4, 201)}
+    assert waits == {4: ["merge_full"], 201: ["slot"]}
 
 
 @pytest.mark.parametrize(
