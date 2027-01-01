@@ -66,6 +66,15 @@ def test_メンバーの文でも_決めきれないか危険なら_閉じずに
     assert len(case.questions()) == 1 and case.issues.closed == set() and len(case.checked) == 1
 
 
+def test_ほかの計画が受け持つ_Issue_は_承認を頼まず_受け持てた周に頼む(case: Case, monkeypatch: pytest.MonkeyPatch) -> None:
+    case.issues.put(1, MATE)
+    monkeypatch.setattr(admission_world, "not_owned_reason", lambda _main, number: "pc-b の計画が受け持っている")
+    case.pick(1)
+    assert case.cycle() == [] and case.questions() == []
+    monkeypatch.setattr(admission_world, "not_owned_reason", lambda _main, number: None)
+    assert case.cycle() == [] and len(case.questions()) == 1 and len(case.checked) == 1
+
+
 def test_確かめるのは_本人が担当者のものと選ばれたものだけで_ほかの開いた_Issue_では_AI_を起動しない(case: Case) -> None:
     case.issues.put(1, GUEST, is_mine=True)
     for number in (2, 3, 4):

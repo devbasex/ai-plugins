@@ -18,6 +18,7 @@ from ndf.contracts import limits
 from ndf.domains.ask import brief, files, issue_ask
 from ndf.domains.hooks import queue_watch
 from ndf.domains.queue import authors, check_notes, history
+from ndf.domains.queue.owner_world import not_owned_reason
 from ndf.domains.queue.scope import is_issue
 from ndf.domains.run import ai, issue_admission, issue_approval, issue_gate, issue_trail, outage, record, stops
 from ndf.domains.run.issue_admission import Admission
@@ -95,7 +96,9 @@ class AdmissionOps:
         elif (why := _failure_hold(kept, issue.content)) is not None:
             return Tried(self._keep_look(main, issue, _admission_row(issue, authors.WAITS_CHECK, why)))
         tell = partial(issue_gate.tell_person, Path(main), _say)
-        desk = issue_admission.Desk(issues, Path(main), tell, since=self._guarded_since(main, number))
+        desk = issue_admission.Desk(
+            issues, Path(main), tell, since=self._guarded_since(main, number), may_ask=partial(not_owned_reason, Path(main))
+        )
         got = issue_admission.admit(desk, number, kept, is_named)
         why = _count_failure(got, kept, issue, issues, tell)
         check_notes.write_checks(folder, number, kept)

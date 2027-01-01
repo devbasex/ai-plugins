@@ -21,6 +21,7 @@ from ndf.domains.ask import cli as ask_cli
 from ndf.domains.project import cli as project_cli
 from ndf.domains.project import strategy_measure
 from ndf.domains.queue import setting_patrol_round as rounds
+from ndf.domains.records import jsonl
 from ndf.domains.run import ai
 from ndf.domains.run.spend import Spend
 from ndf.domains.settings import cli as settings_cli
@@ -117,13 +118,18 @@ class Patrol:
         self.run(settings_cli.main, "decide", "--file", str(path))
 
     def decide_all_but(self, *left: str) -> None:
-        """`left` のほかの、すべての設定と対応の項目を決めてある状態にする。"""
+        """`left` のほかの、すべての設定と対応の項目を、前の日に決めてある状態にする。
+
+        決定の記録は秒までなので、今の時刻で決めると、同じ秒に届いた回答より後の決定とみなされる。"""
         survey = Survey(self.world.top)
         states = [*survey.judged_in(True), *survey.judged_in(False)]
-        self.decide(*(one.key for one in states if one.state == UNDECIDED and one.key not in left))
-        for item in upgrades.open_items(upgrades.folder_repo(self.world.top)):
-            if item.id not in left:
-                self.run(settings_cli.main, "upgrades", "--decline", item.id, "--reason", "使わない")
+        before = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat(timespec="seconds")
+        with self.env.context() as env:
+            env.setattr(jsonl, "now", lambda: before)
+            self.decide(*(one.key for one in states if one.state == UNDECIDED and one.key not in left))
+            for item in upgrades.open_items(upgrades.folder_repo(self.world.top)):
+                if item.id not in left:
+                    self.run(settings_cli.main, "upgrades", "--decline", item.id, "--reason", "使わない")
         self.world.commit(message="決める")
         self.world.push()
 

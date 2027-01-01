@@ -9,6 +9,7 @@
   戻った前の `ndf run` がそれを延ばして続けられるためである
 - 戻る: 期限を過ぎた自分の受け持ちは、書き直せたときだけ続ける。書き直せなければ、ほかの計画が引き継いでいる
 - 終わる: Issue が閉じたら消す
+- 前のバージョンの計画が流しているか人へ聞いている（`old_asks`）Issue は、だれも受け持っていなくても受け持たない（#7902）
 
 ref は公開されることがあるので、マシンの名前と識別値だけを書く。読めない形の記録は、期限の切れたものとして扱う。
 """
@@ -24,7 +25,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import git
 from ndf.contracts import limits
-from ndf.domains.run import lock, ref_notes
+from ndf.domains.run import lock, old_asks, ref_notes
 from ndf.domains.run.plan_identity import Plan
 
 PREFIX = f"refs/{ref_notes.NAMESPACE}/owner/"
@@ -66,12 +67,26 @@ class Right(Enum):
     HELD = "held"
 
 
+class Holder(NamedTuple):
+    """ほかの計画が受け持つ（か、前のバージョンの計画が人へ聞いている）Issue の、その計画のマシンの名前と、人へ見せる 1 文。"""
+
+    machine: str
+    text: str
+
+
+class OldUse(NamedTuple):
+    """自分が受け持つ Issue を使っている、前のバージョンの計画のマシンの名前と、人へ聞いているか（偽なら流している）。"""
+
+    machine: str
+    asking: bool
+
+
 class Claim(NamedTuple):
     """受け持ちを取った結果。`mine` が偽なら、`holder` が受け持つ計画か、`running` が今流している実行のロック。
     `took_over` は引き継いだ前の受け持ち、`took_lock` は一緒に消した前の計画の切れたロック。"""
 
     mine: bool
-    holder: Optional[Owner] = None
+    holder: Optional[Holder] = None
     running: Optional[lock.Lock] = None
     took_over: Optional[Owner] = None
     took_lock: Optional[lock.Lock] = None
@@ -81,23 +96,48 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _time_up(since: str, key: str) -> datetime:
+    """時刻 `since` から、上限の設定 `key` の秒の後。"""
+    return lock.instant(since) + timedelta(seconds=limits.value(LIMIT, key))
+
+
 def _is_past(since: str, key: str, now: datetime) -> bool:
-    """時刻 `since` から、上限の設定 `key` の秒が過ぎたか。"""
-    return now >= lock.instant(since) + timedelta(seconds=limits.value(LIMIT, key))
+    return now >= _time_up(since, key)
 
 
 @dataclass(frozen=True)
 class Book:
-    """1 回で読んだ、リポジトリのロック・受け持ち（どちらも Issue の番号 → 記録）・計画の生存（識別値 → 記録）。"""
+    """1 回で読んだ、リポジトリのロック・受け持ち（どちらも Issue の番号 → 記録）・計画の生存（識別値 → 記録）・前のバージョンの計画が
+    人へ聞いている行の記録（無ければ None）。"""
 
     locks: Mapping[int, lock.Lock]
     owners: Mapping[int, Owner]
     plans: Mapping[str, Life]
+    asks: Optional[old_asks.OldAsks] = None
 
     def running(self, number: int, now: datetime) -> Optional[lock.Lock]:
         """Issue `number` を今流している、期限の切れていないロック。"""
         held = self.locks.get(number)
         return None if held is None or held.expired(now) else held
+
+    def asked_by_old(self, number: int, plan: Plan, now: datetime) -> Optional[str]:
+        """Issue `number` の行を人へ聞いている、前のバージョンの計画のマシンの名前。"""
+        return None if self.asks is None else self.asks.machine_asking(number, plan.machine, now)
+
+    def old_use(self, number: int, plan: Plan, now: datetime) -> Optional[OldUse]:
+        """`plan` が受け持つ Issue `number` を、マシンの名前が違う前のバージョンの計画が流しているか、人へ聞いているか。"""
+        running, asking = self.running(number, now), self.asked_by_old(number, plan, now)
+        if running is not None and running.plan is None and running.machine != plan.machine:
+            return OldUse(running.machine, asking=False)
+        return None if asking is None else OldUse(asking, asking=True)
+
+    def holder(self, number: int, plan: Plan, now: datetime) -> Optional[Holder]:
+        """`plan` が進められない Issue `number` を持つ計画。今流しているロックだけが理由なら None。"""
+        owner = self.owners.get(number)
+        if owner is not None:
+            return Holder(owner.machine, _holding_text(owner, plan, is_running=self.running(number, now) is not None))
+        asking = self.asked_by_old(number, plan, now)
+        return None if asking is None else Holder(asking, f"{asking} の前のバージョンの計画が人へ聞いている")
 
     def is_gone(self, owner: Owner, now: datetime) -> bool:
         """受け持つ計画が止まったとみなしてよいか。生存を知らせない `ndf run` だけの実行は、受け持った時刻から数える。"""
@@ -105,14 +145,16 @@ class Book:
         return _is_past(owner.at, "seconds", now) and (life is None or _is_past(life.seen, "seconds", now))
 
     def right(self, number: int, plan: Plan, now: datetime) -> Right:
-        """計画 `plan` が Issue `number` を進めてよいか。期限の切れていないロックのある Issue は引き継がない。"""
-        owner, running = self.owners.get(number), self.running(number, now)
+        """計画 `plan` が Issue `number` を進めてよいか。期限の切れていないロックのある Issue と、前のバージョンの計画が人へ聞いている
+        Issue は、新しく受け持たない。"""
+        owner, running, asked = self.owners.get(number), self.running(number, now), self.asked_by_old(number, plan, now) is not None
         if owner is None:
-            return Right.FREE if running is None or running.held_by(plan.machine, plan.id) else Right.HELD
+            is_free = running is None or running.held_by(plan.machine, plan.id)
+            return Right.FREE if is_free and not asked else Right.HELD
         lapsed = self.is_gone(owner, now) or (owner.idle_since is not None and _is_past(owner.idle_since, "idle_seconds", now))
         if owner.plan == plan.id:
             return Right.LAPSED if lapsed else Right.MINE
-        return Right.TAKEABLE if lapsed and running is None else Right.HELD
+        return Right.TAKEABLE if lapsed and running is None and not asked else Right.HELD
 
 
 # --- 読む -----------------------------------------------------------------------------------
@@ -146,15 +188,16 @@ def _parse_life(note: ref_notes.Note) -> Life:
 
 
 def read_owners(g: git.Git, remote: str) -> Book:
-    """ロック・受け持ち・計画の生存を、リモートへの 1 回の要求で読む。読めなければ `LockError`。"""
+    """ロック・受け持ち・計画の生存・前のバージョンの質問の記録を、リモートへの 1 回の要求で読む。読めなければ `LockError`。"""
     try:
-        notes = ref_notes.fetch_all(g, remote, [lock.PREFIX, PREFIX, PLANS])
+        notes = ref_notes.fetch_all(g, remote, [lock.PREFIX, PREFIX, PLANS, old_asks.REF])
     except ref_notes.NoteError as exc:
         raise lock.LockError(f"受け持ちを読めない: {exc}") from exc
     return Book(
         lock.issue_locks(notes[lock.PREFIX]),
         {int(name): _parse_owner(int(name), note) for name, note in notes[PREFIX].items() if name.isdigit()},
         {name: _parse_life(note) for name, note in notes[PLANS].items()},
+        old_asks.parse_asks(notes[old_asks.REF].get("")),
     )
 
 
@@ -197,7 +240,7 @@ def _try_claim(g: git.Git, remote: str, number: int, plan: Plan, now: datetime) 
     book = read_owners(g, remote)
     right, owner, held = book.right(number, plan, now), book.owners.get(number), book.locks.get(number)
     if right in (Right.MINE, Right.HELD):
-        return _claim_left(book, number, right, now)
+        return _claim_left(book, number, right, plan, now)
     taking = right is Right.TAKEABLE
     # 期限を過ぎた自分の分は、止まった工程を終えるまで時計（`idle_since`）を戻さない
     fresh = replace(owner, at=lock.iso(now)) if owner is not None and not taking else Owner(number, "", *plan, lock.iso(now))
@@ -212,11 +255,11 @@ def _try_claim(g: git.Git, remote: str, number: int, plan: Plan, now: datetime) 
     right = after.right(number, plan, now)
     if right not in (Right.MINE, Right.HELD):  # ほかの計画に負けたのでなく、書けなかった
         raise lock.LockError(f"{PREFIX}{number} を書けない（{_push_output(done)}）")
-    return _claim_left(after, number, right, now)
+    return _claim_left(after, number, right, plan, now)
 
 
-def _claim_left(book: Book, number: int, right: Right, now: datetime) -> Claim:
-    return Claim(True) if right is Right.MINE else Claim(False, book.owners.get(number), book.running(number, now))
+def _claim_left(book: Book, number: int, right: Right, plan: Plan, now: datetime) -> Claim:
+    return Claim(True) if right is Right.MINE else Claim(False, book.holder(number, plan, now), book.running(number, now))
 
 
 def reclaim_lapsed(g: git.Git, remote: str, book: Book, plan: Plan, now: datetime) -> Book:
@@ -286,12 +329,37 @@ def drop_plans(g: git.Git, remote: str, book: Book, plan: Plan, dropped: Collect
         ref_notes.push_changes(g, remote, changes, atomic=False)
 
 
+def drop_old_asks(g: git.Git, remote: str, book: Book, now: datetime) -> None:
+    """前のバージョンの計画が人へ聞いている行の記録を、期限内の行が無くなれば消す。消せなければ次の周でやり直す。"""
+    if book.asks is not None and book.asks.is_over(now):
+        ref_notes.push_note(g, remote, old_asks.REF, "", book.asks.sha)
+
+
 # --- 人が読む文 -----------------------------------------------------------------------------
 
 
 def held_text(machine: str) -> str:
     """ほかの計画が受け持っているので進めないことの 1 文。"""
     return f"{machine} の計画が受け持っている"
+
+
+def _clock(at: datetime) -> str:
+    return f"{at.astimezone(timezone.utc):%H:%M} UTC"
+
+
+def _holding_text(owner: Owner, me: Plan, is_running: bool) -> str:
+    """`held_text` に、マシンの名前が自分と同じなら識別値の先頭 4 桁を、理由なく止まっていれば引き継げる時刻を添えた文。"""
+    text = held_text(f"{owner.machine}（識別値 {owner.plan[:4]}）" if owner.machine == me.machine else owner.machine)
+    if owner.idle_since is None or is_running:
+        return text
+    since, until = lock.instant(owner.idle_since), _time_up(owner.idle_since, "idle_seconds")
+    return f"{text}（{_clock(since)} から進んでいない。{_clock(until)} の後に引き継げる）"
+
+
+def old_use_text(use: OldUse, name: str) -> str:
+    """自分が受け持つ Issue `name` を前のバージョンの計画が使っていることを知らせ、更新を促す文。"""
+    doing = "聞いている" if use.asking else "流している"
+    return f"{use.machine} の前のバージョンの計画が {name} を{doing}。{use.machine} の NDF を更新する"
 
 
 def taken_text(old: Owner, plan: Plan) -> str:

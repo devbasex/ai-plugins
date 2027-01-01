@@ -25,7 +25,7 @@ from ndf.adapters.github_pulls import issue_link
 from ndf.core import places, tracker
 from ndf.domains.ask import files
 from ndf.domains.queue import acceptance_rows, arrival, start_waits, verifications, verify_cycle, verify_plan
-from ndf.domains.queue.shape import ACCEPTANCE, FACTS, WAITS
+from ndf.domains.queue.shape import ACCEPTANCE, FACTS, WAITS, may_ask
 from ndf.domains.run import release_checks
 from ndf.domains.run.start_conditions import AFTER, CHECK, COUNT
 
@@ -59,7 +59,7 @@ def observe_acceptance(world: World, main: str, entry: dict[str, Any]) -> None:
     PR を読めなければ `built` は前の値のまま続ける。"""
     if entry["leaving"]:
         return
-    found = [w for w in entry[WAITS] if start_waits.human_work_of(w) and not start_waits.before_build(w)]
+    found = [w for w in entry[WAITS] if start_waits.human_work_of(w) and may_ask(entry, w["issue"]) and not start_waits.before_build(w)]
     built = _read_built(world, main, entry, found)
     rows = [{"issue": w["issue"], "text": c["text"]} for w in found if w["issue"] in built for c in start_waits.human_work_of(w)]
     unarrived = verify_cycle.unarrived(world, main, rows) if rows else {}

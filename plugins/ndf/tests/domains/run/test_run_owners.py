@@ -13,7 +13,7 @@ import pytest
 from ndf.adapters import git as git_adapter
 from ndf.contracts import limits
 from ndf.core import places
-from ndf.domains.run import lock, owners, plan_identity, ref_notes
+from ndf.domains.run import lock, old_asks, owners, plan_identity, ref_notes
 from ndf.domains.run.owners import Right
 from ndf.domains.run.plan_identity import Plan
 
@@ -111,7 +111,7 @@ def test_引き継ぐと前の計画の切れたロックも消え_戻った前�
     assert got.took_lock == old and lock.read_locks(b, "origin") == {}
     assert lock.renew(a, "origin", old, T0 + SILENT) is None
     back = owners.claim_issue(a, "origin", 7, A, T0 + SILENT + SECOND)
-    assert not back.mine and back.holder is not None and back.holder.plan == B.id
+    assert not back.mine and back.holder is not None and back.holder.machine == B.machine
 
 
 def test_atomic_な_push_は_1_つでも断られると_受け持ちもロックも変えない(a: git_adapter.Git) -> None:
@@ -210,6 +210,23 @@ def test_使われなくなった計画の記録だけを片付ける(a: git_ada
     now = T0 + SILENT
     owners.drop_plans(a, "origin", owners.read_owners(a, "origin"), A, [], now)
     assert set(owners.read_owners(a, "origin").plans) == {A.id, B.id}  # 自分のと、受け持ちが残る計画のは残す
+
+
+@pytest.mark.parametrize(
+    ("rows", "mine"),
+    [
+        ('{"7:ab": ["x", "pc-old", "2026-12-14T00:10:00+00:00"]}', False),
+        ('{"8:ab": ["x", "pc-old", "2026-12-14T00:10:00+00:00"]}', True),
+        ('{"7:ab": ["x", "pc-old", "2026-12-14T00:00:00+00:00"]}', True),
+        ('{"7:ab": ["x", "pc-a", "2026-12-14T00:10:00+00:00"]}', True),
+        ("壊れた", True),
+        ('{"7:ab": "x"}', True),
+    ],
+)
+def test_前のバージョンの計画が人へ聞いている_Issue_だけは_受け持たない(a: git_adapter.Git, rows: str, mine: bool) -> None:
+    sha = ref_notes.commit_note(a, f"ndf asks x\n{rows}", None)
+    assert ref_notes.push_note(a, "origin", old_asks.REF, sha, "").returncode == 0
+    assert owners.claim_issue(a, "origin", 7, A, T0).mine is mine
 
 
 @pytest.mark.parametrize("text", ["壊れた", '{"plan": 1}', "[]"])

@@ -100,11 +100,6 @@ def is_answered(ask: Mapping[str, Any]) -> bool:
     return REPLY in ask and ask[REPLY]["option"] is not None
 
 
-def drop_unanswered(entry: dict[str, Any], number: int) -> None:
-    """ほかの計画が人へ聞いている Issue `number` の承認の質問を消す（#7853）。Issue へ写す回答が届いているものは残す。"""
-    entry["asks"] = [a for a in entry["asks"] if not asks_approval(a, number) or is_answered(a)]
-
-
 def drop_answered(entry: dict[str, Any], number: int) -> None:
     """回答を Issue `number` へ写し終えた、承認の質問を消す。"""
     entry["asks"] = [a for a in entry["asks"] if not asks_approval(a, number)]

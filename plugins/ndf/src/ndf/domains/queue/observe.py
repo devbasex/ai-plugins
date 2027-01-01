@@ -59,8 +59,7 @@ from __future__ import annotations
 
 import os
 import sys
-from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
@@ -112,6 +111,7 @@ from ndf.domains.queue.failures import (
     release_version_stops,
     same_failure_key,
 )
+from ndf.domains.queue.owned import keep_previous as _keep_previous
 from ndf.domains.queue.pause import overdue
 from ndf.domains.queue.scope import INSIDE, SCOPE
 from ndf.domains.queue.settle_release import AUTO_LEVEL
@@ -146,6 +146,7 @@ from ndf.domains.queue.shape import (
     NEWER_VERSION,
     NOT_ADMITTED,
     NOTICED,
+    OWNERS_UNREAD,
     PAIR_RELEASES,
     PARENTS,
     PATROL,
@@ -172,6 +173,7 @@ from ndf.domains.queue.shape import (
     issue_name,
     kept_approval,
     locked_issues,
+    may_ask,
     owned_issues,
     person_held,
     release_row,
@@ -336,15 +338,6 @@ def _keep_settled(world: World, main: str, entry: dict[str, Any], number: Option
     replies.keep_settled(entry, number, note["how"], said)
 
 
-@contextmanager
-def _keep_previous(failure: str) -> Iterator[None]:
-    """外の読み取り 1 件の失敗を `failure` と理由にして標準エラーへ出し、計画を前の値のまま続ける（次の周で読み直す）。"""
-    try:
-        yield
-    except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、計画は止めずに次の周で読み直す
-        print(f"{failure}: {exc}", file=sys.stderr, flush=True)
-
-
 def _read_shared(world: World, main: str, entry: dict[str, Any]) -> None:
     """計画の間で共有するもの（受け持ち・ほかの計画のロック・blocked by・流してよい範囲の中の Issue）を読んで計画へ写し、このマシンの動いている `ndf run` と渡している運用の Issue のロックを延ばす。
     読めなければ前の値のまま続ける（`ndf run` が掛けるロックが取り合いを防ぐ）。"""
@@ -451,15 +444,14 @@ def ask_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
     （引き渡しの元が終わらせる Issue を、受け取った側でもう一度問わない。#7593）。
     同じ承認の質問が先に人へ出ていれば、その回答で行が決まるので質問にしない（`earlier_asks`。#7730）。それで決まらない先の質問は、
     質問を出した後に引き継ぐ（`referee.hand_over_asks`。#7639）。
-    ほかの計画が人へ聞いている行は質問にせず、その回答を待つ（`shared_asks`・`shared_rows`。#7853）。聞いてよい行は `owned.askable` が絞る（#7877）。"""
+    質問にする前に Issue を受け持ち、取れた Issue の行だけを出す（`owned.take_asked`。#7902）。受け持ちを読めない周は出さない。"""
     referee.prune_decisions(entry)
     covered = earlier_asks.rows_left_to_asks(entry)
     referee.escalate_gates(entry, covered)
     up, held = referee.decision_reasons(entry), person_held(entry)
     new = [k for k in decisions.to_ask(entry[WAITS], decisions.asked(main)) if k in up and k not in covered and k[0] not in held]
-    mine: list[decisions.Key] = []
-    with _keep_previous("ほかの計画が人へ聞いている行を読めないので、決めることを質問にしない"):
-        mine = shared_rows.claimed_rows(world, main, entry, owned.askable(world, main, entry, new), covered, _keep_previous)
+    owned.take_asked(world, main, entry, _keep_previous, {number for number, _ in new})
+    mine = [] if entry.get(OWNERS_UNREAD) else [k for k in new if may_ask(entry, k[0])]
     for number, condition in mine:
         with _keep_previous(f"{issue_name(entry, number)} の決めることを質問にできない"):
             world.ask_decision(main, number, condition, up[(number, condition)])
@@ -495,6 +487,7 @@ def read_waits(world: World, main: str, entry: dict[str, Any]) -> None:
         _read_conditions(world, main, entry, waits)
         entry[WAITS] = waits
         start_waits.keep_people(entry)
+        shared_rows.follow_rows(world, main, entry, [r for r in rows if r["number"] in others], _keep_previous)
     freed: list[int] = []
     closed: set[int] = set()
     for row in [w for w in entry[WAITS] if not start_waits.unmet_of(w)]:

@@ -28,18 +28,22 @@ SILENT = timedelta(seconds=limits.value(owners.LIMIT, "seconds"))
 ROWS = ("queue", "running", shape.AGAIN, "stuck", "asks", shape.APPROVALS, shape.ANSWERS, shape.CONTINUES, shape.WAITS)
 
 
+def _shared(others: dict[int, str]) -> owner_world.Shared:
+    return owner_world.Shared({n: owners.Holder(machine, owners.held_text(machine)) for n, machine in others.items()})
+
+
 class Owned(Fake):
-    """`others` はほかの計画が受け持つ Issue → マシンの名前、`takeable` は引き継げる Issue。`unread` なら受け持ちを読めない。"""
+    """`others` はほかの計画が受け持つ Issue → マシンの名前。`unread` なら受け持ちを読めない。"""
 
     def __init__(self, answers: list[dict[str, Any]], others: Optional[dict[int, str]] = None) -> None:
         super().__init__(answers)
-        self.others, self.takeable, self.unread = others or {}, set[int](), False
+        self.others, self.unread = others or {}, False
         self.notes: list[tuple[int, str]] = []
 
     def owners(self, main: str) -> owner_world.Shared:
         if self.unread:
             raise lock.LockError("保存先に届かない")
-        return owner_world.Shared(self.others, self.takeable)
+        return _shared(self.others)
 
     def note_progress(self, main: str, number: int, line: str) -> None:
         self.notes.append((number, line))
@@ -109,7 +113,7 @@ def _full_entry() -> dict[str, Any]:
     entry[shape.APPROVALS] = [{"issue": 1, "material": MATERIAL}]
     entry[shape.ANSWERS] = [{"issue": 1, "approved": False, "reason": "表を直す"}]
     entry[shape.CONTINUES] = [{"issue": 1, "reason": "残り 1 件"}]
-    entry[shape.WAITS] = [{"issue": 1, "conditions": []}]
+    entry[shape.WAITS] = [{"issue": 1, "awaiting": []}]
     return entry
 
 
@@ -162,15 +166,15 @@ class Asking(DecisionWorld):
 
     def __init__(self) -> None:
         super().__init__(BODY)
-        self.others, self.takeable, self.taken = dict[int, str](), set[int](), list[int]()
+        self.others, self.taken = dict[int, str](), list[int]()
         self.can_take = True
 
     def owners(self, main: str) -> owner_world.Shared:
-        return owner_world.Shared(self.others, self.takeable)
+        return _shared(self.others)
 
-    def take_owner(self, main: str, number: int) -> bool:
+    def take_owner(self, main: str, number: int) -> owner_world.Taken:
         self.taken.append(number)
-        return self.can_take
+        return owner_world.Taken(self.can_take)
 
     def note_progress(self, main: str, number: int, line: str) -> None: ...
 
@@ -218,9 +222,9 @@ def test_引き継がれる前に届いた回答は_取り下げずに_Issue_に
 
 
 @pytest.mark.parametrize("can_take", [True, False])
-def test_前の計画が止まった_Issue_は_引き継げたときだけ人へ聞く(tmp_path: Path, entry: dict[str, Any], can_take: bool) -> None:
+def test_Issue_は_受け持てたときだけ人へ聞く(tmp_path: Path, entry: dict[str, Any], can_take: bool) -> None:
     world = Asking()
-    world.takeable, world.can_take = {123}, can_take
+    world.can_take = can_take
     _asking(world, tmp_path, entry)
     assert world.taken == [123] and _states(tmp_path) == ([files.WAITING] if can_take else [])
 
@@ -328,11 +332,11 @@ def _me(ops: Ops) -> plan_identity.Plan:
     return plan_identity.current(Path(ops.main))
 
 
-def test_ほかの計画の_Issue_を_受け持ち中と引き継げるものに分ける(ops: Ops) -> None:
+def test_受け持つ_Issue_を_ほかの計画が進めるものと自分のものに分け_引き継げるものはどちらにも入れない(ops: Ops) -> None:
     ops.take(7, OTHER)
     ops.take(8, OTHER, SILENT)
     ops.take(9, _me(ops))
-    assert ops.cycle() == owner_world.Shared({7: "pc-b"}, {8})
+    assert ops.cycle() == owner_world.Shared({7: owners.Holder("pc-b", "pc-b の計画が受け持っている")}, {9})
 
 
 def test_周ごとに_動いていることを知らせ_書き込みは受け持つ_Issue_の数で増えない(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -402,7 +406,7 @@ def test_前の計画が止まった_Issue_を引き継ぐと_本文に書き_�
     ops.issues.bodies[7] = "本文"
     ops.take(7, OTHER, SILENT)
     ops.take(8, OTHER)
-    assert ops.take_owner(ops.main, 7) and not ops.take_owner(ops.main, 8)
+    assert ops.take_owner(ops.main, 7).mine and not ops.take_owner(ops.main, 8).mine
     assert ops.book().owners[7].plan == _me(ops).id and "pc-b" in ops.issues.bodies[7]
 
 
