@@ -12,7 +12,7 @@ requires-python = ">=3.11"
 dependencies = [
     "playwright_kit",
     "pytest==9.2.0",
-    "pytest-xdist==3.8.0",
+    "pytest-xdist==3.9.0",
 ]
 
 [project.optional-dependencies]
