@@ -458,16 +458,18 @@ class _Round:
         """この回に作る Issue か、開いている前の Issue か。"""
         return issue is not self.told.issue or bool(issue["open"])
 
+    def _asking(self, every: set[str]) -> set[str]:
+        """回答を待つキー。設定を始めるかの質問を待つ間は、決めていないキーのすべて（`every`）。"""
+        waits = self._open_asks()
+        asked = {key for one in waits for key in one.keys}
+        return asked | every if any(one.question == setting_choice.SETUP for one in waits) else asked
+
     def _held(self, issue: Optional[Mapping[str, Any]]) -> dict[counts.Reason, set[str]]:
         """決めていないキーが減らない理由 → 当たるキー。"""
         every = {found.key for found in settings.definitions().values() if core.record_home(found) == settings.REPO}
-        waits = self._open_asks()
-        asking = {key for one in waits for key in one.keys} | (
-            every if any(one.question == setting_choice.SETUP for one in waits) else set()
-        )
         resting = {why: {key for key, one in self.book.resting.items() if one.why == why} for why in Rest}
         return {
-            counts.Reason.ANSWER: asking,
+            counts.Reason.ANSWER: self._asking(every),
             counts.Reason.ISSUE: {key for one in (self.told.issue, issue) if one is not None and self._is_open(one) for key in one["keys"]},
             counts.Reason.WITHDRAWN: resting[Rest.WITHDRAWN] | (every if self.book.setup == WITHDRAWN else set()),
             counts.Reason.DECLINED: every if self.book.setup == setting_choice.NO else set(),
