@@ -6,7 +6,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf import contracts
-from ndf.adapters.claude import ClaudeReply
+from ndf.adapters.claude import ClaudeReply, Failure
 from ndf.adapters.github import GitHubError
 from ndf.domains.queue import dependency_judge
 from ndf.domains.queue.dependency_judge import Decision, Evidence, Judged
@@ -127,8 +127,26 @@ def test_no_materials_means_upgrade_without_asking(asked: Asked) -> None:
 
 
 def test_unreadable_materials_give_no_decision(asked: Asked) -> None:
-    assert judge(hub=Hub(GitHubError("届かない", status=503))).decision is Decision.NONE
+    assert judge(hub=Hub(GitHubError("届かない", status=503))).decision is Decision.WAIT
     assert asked.prompts == []
+
+
+@pytest.mark.parametrize(
+    ("reply", "decision"),
+    [
+        (ClaudeReply.failed("", "上限", failure=Failure.USAGE_LIMIT), Decision.WAIT),
+        (ClaudeReply.failed("", "届かない")._replace(unreached=True), Decision.WAIT),
+        (ClaudeReply.failed("", "時間切れ", failure=Failure.TIMEOUT), Decision.NONE),
+        (ClaudeReply.failed("", "誤りで終えた"), Decision.NONE),
+    ],
+    ids=["usage-limit", "unreached", "timeout", "other-failure"],
+)
+def test_only_failures_that_heal_by_waiting_are_not_counted(
+    monkeypatch: pytest.MonkeyPatch, reply: ClaudeReply, decision: Decision
+) -> None:
+    monkeypatch.setattr(ai, "_call_usable", lambda *_args, **_kwargs: ai._Usable(reply, Spend(turns=1), None, {}))
+    judged = judge()
+    assert (judged.decision, judged.spent.turns) == (decision, 1) and str(reply.error) in judged.reason
 
 
 def test_commits_between_are_the_materials_of_a_git_reference(asked: Asked) -> None:
@@ -187,4 +205,5 @@ def test_skipped_version_is_judged_again_when_something_changed(kind: str, versi
 
 def test_missing_decision_is_judged_again() -> None:
     assert dependency_judge.needs_judging(None, "2.1.0", ENVIRONMENT)
-    assert dependency_judge.needs_judging(Judged(Decision.NONE, "2.1.0", "形が違う"), "2.1.0", ENVIRONMENT)
+    for decision in (Decision.NONE, Decision.WAIT):
+        assert dependency_judge.needs_judging(Judged(decision, "2.1.0", "決まらない"), "2.1.0", ENVIRONMENT)

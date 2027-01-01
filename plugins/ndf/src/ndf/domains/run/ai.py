@@ -100,6 +100,10 @@ class TimedOut(Failed):
     """AI の 1 回の呼び出しが、上限の秒を超えた（`ndf verify` が次の回の組み方を決める。#7188）。"""
 
 
+class UsageLimited(Failed):
+    """AI の 1 回の呼び出しが利用上限で終わり、替え先も無い。登録済みアカウントの無い起動では `note` が付かないので、この型で見分ける。"""
+
+
 class Unreceived(Failed):
     """セクレタリーに指示を渡せないまま失敗した（判断の比べ方は、比べた判断に数えない。#7810）。"""
 
@@ -308,7 +312,8 @@ def call_talk(prompt: str, cwd: Path, seconds: float, schema_name: str, launch: 
 def _require_answer(reply: claude.ClaudeReply, schema_name: str, spent: Spend, used: Optional[str]) -> None:
     """回答が無いか、形 `schema_name` に合わなければ `Failed`。"""
     if not reply.ok:
-        kind = TimedOut if reply.failure is claude.Failure.TIMEOUT else Failed
+        kinds = {claude.Failure.TIMEOUT: TimedOut, claude.Failure.USAGE_LIMIT: UsageLimited}
+        kind = kinds[reply.failure] if reply.failure in kinds else Failed
         failed = kind(f"AI の呼び出しに失敗した: {reply.error}", spent=spent, account=used)
         failed.outage = outage.AI if reply.unreached else None
         raise failed
