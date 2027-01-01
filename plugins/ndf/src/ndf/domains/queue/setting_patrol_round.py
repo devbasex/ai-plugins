@@ -271,19 +271,27 @@ class _Round:
         """見つけたことから、もう扱ったものを除く: 記録なしで閉じた Issue に載せた対応の項目・決めたときから前提の変わっていない食い違い・
         人が今のままにすると回答したか、聞き直しても決まらないもの（取り下げた質問のキーは、選ぶ側が分ける）。"""
         rows = {key: row for key, one in settings.definitions().items() if (row := self.survey.row(one)) is not None}
-        known = self.book.seen
-        self.book.seen = {
-            key: known[key] if key in known and known[key][0] == row["at"] else (row["at"], self.place.coarse) for key, row in rows.items()
-        }
+        self._see(rows)
         closed = {key for key, one in self.book.resting.items() if one.why != Rest.WITHDRAWN}
         out = []
         for one in found:
             if (item := _open_item(one)) is not None and item in self.book.items:
                 continue
-            done = {key for key in one.keys if key in closed or (one.kind == sv.MISMATCH and self._accepted(key, rows))}
+            done = self._done_keys(one, closed, rows)
             if not done or len(done) < len(one.keys):
                 out.append(one._replace(keys=tuple(key for key in one.keys if key not in done)))
         return out
+
+    def _done_keys(self, one: sv.Finding, closed: Collection[str], rows: Mapping[str, Any]) -> set[str]:
+        """見つけたことのキーのうち、もう扱ったもの。`closed` は聞き直さないキー、`rows` はキー → 決定の記録。"""
+        return {key for key in one.keys if key in closed or (one.kind == sv.MISMATCH and self._accepted(key, rows))}
+
+    def _see(self, rows: Mapping[str, Any]) -> None:
+        """決定の記録ごとに、初めて見たときの前提を覚え書きに残す。記録が新しくなったら、今の前提で残し直す。"""
+        known = self.book.seen
+        self.book.seen = {
+            key: known[key] if key in known and known[key][0] == row["at"] else (row["at"], self.place.coarse) for key, row in rows.items()
+        }
 
     def _accepted(self, key: str, rows: Mapping[str, Any]) -> bool:
         """今の値に決めてあり、決めたときから前提が変わっていないか。"""
