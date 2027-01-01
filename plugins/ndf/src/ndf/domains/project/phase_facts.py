@@ -302,11 +302,13 @@ def _tree_rows(rows: Iterable[str], at: int) -> dict[str, Optional[str]]:
 
 
 def _work_files(git: Git, at: Path, template: Mapping[str, str]) -> dict[str, Optional[str]]:
-    """作業中の木のファイル。中身を変えたものと追跡していないものは、ひな型と比べる必要があるときだけ blob の id を求める。"""
-    loose = {*_nul_items(git, "diff-files", "--name-only", "-z"), *git_untracked.untracked_files(git)}
+    """作業中の木に実在するファイル。中身を変えたものと追跡していないものは、ひな型と比べる必要があるときだけ blob の id を求める。"""
+    gone = set(_nul_items(git, "diff-files", "--name-only", "--diff-filter=D", "-z"))
+    loose = {*_nul_items(git, "diff-files", "--name-only", "-z"), *git_untracked.untracked_files(git)} - gone
     compared = sorted(p for p in loose if p in template and (at / p).is_file())
     hashed = dict(zip(compared, git.hash_files(*compared), strict=True))
-    return {**_tree_rows(_nul_items(git, "ls-files", "-s", "-z"), 1), **dict.fromkeys(loose), **hashed}
+    tracked = {p: blob for p, blob in _tree_rows(_nul_items(git, "ls-files", "-s", "-z"), 1).items() if p not in gone}
+    return {**tracked, **dict.fromkeys(loose), **hashed}
 
 
 def _matches_name(path: str, patterns: Iterable[str]) -> bool:
