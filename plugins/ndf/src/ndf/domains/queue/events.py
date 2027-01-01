@@ -131,6 +131,18 @@ def note_stocktake(state: dict[str, Any], main: str, done: bool, name: str, reas
     state[EVENTS][-1].update(found)
 
 
+def _silent_issues(state: Mapping[str, Any], entry: Mapping[str, Any]) -> dict[str, set[int]]:
+    """流し終えた種類ごとの、変化としない Issue。"""
+    known = {s["issue"] for s in entry[STUCK] if s.get(KNOWN)}
+    return {
+        STUCK: known.union(entry[CUT] if state.get(OUTAGE) is not None else ()),
+        VERIFYING: set(),
+        CONTINUES: set(),
+        # 終わっていない: 足された着手の条件を待つ（#6617）・人が保留して止まった（#6986）。流し終えたなら、先に保留を外してある
+        DONE: waiting_issues(entry) | person_held(entry),
+    }
+
+
 def note_ended(state: dict[str, Any], main: str, before: Sequence[int], pulls: Collection[int] = ()) -> None:
     """流していた Issue（`before`）のうち流し終えたものを、終わった・確かめ待ち・続きがある（#6608）・止まったに分けて足す。
     `pulls` は、流していたもののうち計画で流す PR（済むと計画から外れるので、外れる前に読んだもの）。
@@ -142,14 +154,7 @@ def note_ended(state: dict[str, Any], main: str, before: Sequence[int], pulls: C
     entry.setdefault(CONTINUES, [])  # 前の形の計画の途中の周には項目が無い
     reasons = {kind: {row["issue"]: row["reason"] for row in entry[kind]} for kind in (STUCK, VERIFYING, CONTINUES)}
     elsewhere = {*entry["running"], *entry["queue"], *(a["issue"] for a in entry[APPROVALS]), *unapproved_issues(entry)}
-    known = {s["issue"] for s in entry["stuck"] if s.get(KNOWN)}
-    silent = {  # その種類のうち、変化としないもの
-        STUCK: known.union(entry[CUT] if state.get(OUTAGE) is not None else ()),
-        VERIFYING: set[int](),
-        CONTINUES: set[int](),
-        # 終わっていない: 足された着手の条件を待つ（#6617）・人が保留して止まった（#6986）。流し終えたなら、先に保留を外してある
-        DONE: waiting_issues(entry) | person_held(entry),
-    }
+    silent = _silent_issues(state, entry)
     titles = {f["issue"]: f["title"] for f in entry[FACTS]} if FACTS in entry else {}
     for number in before:
         kind = next((k for k, found in reasons.items() if number in found), DONE)
