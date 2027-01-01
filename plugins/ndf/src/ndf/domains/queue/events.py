@@ -1,7 +1,7 @@
 """`ndf supervisor` の計画の事象: 計画に起きた変化を番号の順に計画の `events` へ残す（#5980）。
 
-`ndf supervisor --wait` が、渡された番号より後の事象を読んで前の待ちからの変化を組む。待ちを終えるのは `WAKE` の事象だけで、
-ほか（終わった Issue・確かめ待ち・判断の費用）は次に戻るときの報告に載る。番号は 1 から増え、直近の `KEPT` 件だけを残す。
+`ndf supervisor --wait` が、渡された番号より後の事象を読んで前の待ちからの変化を組む。待ちをすぐに終えるかは
+`is_urgent` が決め、急がない事象（終わった Issue・確かめ待ちなど）はためて、次に戻るときの報告に載せる（#8003）。番号は 1 から増え、直近の `KEPT` 件だけを残す。
 計画の前と後を比べるだけの純粋な関数で、外の操作は持たない。耐久ワークフローの流し直しで変わらないよう、時刻は持たない。
 """
 
@@ -18,6 +18,7 @@ from ndf.domains.queue.shape import (
     CONTINUES,
     CUT,
     ESCALATED,
+    FACTS,
     KNOWN,
     MAIN_BEHIND,
     OUTAGE,
@@ -67,9 +68,11 @@ OUT_OF_SCOPE = out_of_scope.KEY
 EFFECT_MEASURED = "effect_measured"
 # 切れていた接続が戻った。止まった Issue と続けた Issue をまとめて 1 回だけ知らせる（`connections`。#7642）
 CONNECTION_BACK = "connection_back"
+# `CONNECTION_BACK` の事象が持つ、続けられなかった Issue の数（#8003）
+NOT_RESUMED = "not_resumed"
 # レフェリーの判断が見つけた事象の `name`（ワーカーの分は、流していた Issue の番号）
 JUDGE_NAME = "judge"
-# 待ちを終える事象
+# 待ちをすぐに終える事象の種類。中身で決まる種類は `is_urgent` が分ける
 WAKE = frozenset(
     {
         *(ASKING, HUMAN_WORK, STUCK, REPEATED, NDF_BUG, RELEASED, IDLE, PAUSED, STOCKTAKE, DISCOVERED, FILED_OUTSIDE, WISH_REFUSED),
@@ -85,6 +88,17 @@ _OF_NOTICE = {"question": ASKING, "approval": ASKING, HUMAN_WORK: HUMAN_WORK, "f
 def events_of(state: Mapping[str, Any]) -> list[dict[str, Any]]:
     """計画に残る事象（番号の順）。前の形の計画には `events` が無いので空。"""
     return list(state[EVENTS]) if EVENTS in state else []
+
+
+def is_urgent(event: Mapping[str, Any]) -> bool:
+    """待ちをすぐに終える事象か。反映した要望は理由があるとき、棚卸しは人の判断待ちがあるとき、接続の回復は続けられなかった Issue が
+    あるときだけ急ぐ（#8003）。値を持たない前のバージョンの事象は急ぐとみなす。"""
+    if event["kind"] == WISH_REFLECTED:
+        return event["reason"] is not None
+    needs = {STOCKTAKE: "pending", CONNECTION_BACK: NOT_RESUMED}.get(event["kind"])
+    if needs is not None and needs in event:
+        return bool(event[needs])
+    return event["kind"] in WAKE
 
 
 def last_number(state: Mapping[str, Any]) -> int:
@@ -136,11 +150,14 @@ def note_ended(state: dict[str, Any], main: str, before: Sequence[int], pulls: C
         # 終わっていない: 足された着手の条件を待つ（#6617）・人が保留して止まった（#6986）。流し終えたなら、先に保留を外してある
         DONE: waiting_issues(entry) | person_held(entry),
     }
+    titles = {f["issue"]: f["title"] for f in entry[FACTS]} if FACTS in entry else {}
     for number in before:
         kind = next((k for k, found in reasons.items() if number in found), DONE)
         if number in elsewhere or number in silent[kind]:
             continue
         add_event(state, kind, main, f"#{number}", reasons[kind][number] if kind in reasons else None)
+        if number in titles:
+            state[EVENTS][-1]["title"] = titles[number]
         if number in pulls:
             mark_pull(state)
 

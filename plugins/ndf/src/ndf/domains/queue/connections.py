@@ -126,11 +126,14 @@ def tell_restored(world: World, state: dict[str, Any]) -> None:
         return
     if any(n in entry[CUT] for main, entry in state["repos"].items() for n in world.outage_waits(main)):
         return
-    events.add_event(state, events.CONNECTION_BACK, None, KIND, _restored_text(state, found["places"]))
+    text, not_resumed = _restored_notice(state, found["places"])
+    events.add_event(state, events.CONNECTION_BACK, None, KIND, text)
+    state[events.EVENTS][-1][events.NOT_RESUMED] = not_resumed
     state[OUTAGE] = None
 
 
-def _restored_text(state: Mapping[str, Any], places: Sequence[Mapping[str, Any]]) -> str:
+def _restored_notice(state: Mapping[str, Any], places: Sequence[Mapping[str, Any]]) -> tuple[str, int]:
+    """接続が戻った知らせの文と、続けられなかった Issue の数。"""
     spans = []
     for place in dict.fromkeys(row["place"] for row in places):
         rows = [row for row in places if row["place"] == place]
@@ -143,7 +146,7 @@ def _restored_text(state: Mapping[str, Any], places: Sequence[Mapping[str, Any]]
             why = _why_not_resumed(entry, number)
             (resumed if why is None else failed).append(issue_name(entry, number) + ("" if why is None else f"（{why}）"))
     lines = [f"切れていた接続が戻った: {'・'.join(spans)}", f"続きから動かした Issue: {' '.join(resumed) or '無し'}"]
-    return "。".join([*lines, f"続けられなかった Issue: {'・'.join(failed) or '無し'}"])
+    return "。".join([*lines, f"続けられなかった Issue: {'・'.join(failed) or '無し'}"]), len(failed)
 
 
 def _why_not_resumed(entry: Mapping[str, Any], number: int) -> Optional[str]:

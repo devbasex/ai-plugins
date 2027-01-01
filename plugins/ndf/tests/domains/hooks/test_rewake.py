@@ -498,7 +498,7 @@ def test_budget_checks_hold_for_the_shipped_values():
     assert budget.check_budget(budget.registrations_of(tables.PLUGIN_ROOT)) == []
     assert registration.rewake_unreachable() is None
     assert [r for r in budget.registrations_of(tables.PLUGIN_ROOT) if r.get("async_rewake")] == [
-        {"runtime": "claude", "event": "Stop", "timeout": 3300, "async_rewake": True}
+        {"runtime": "claude", "event": "Stop", "timeout": 604800, "async_rewake": True}
     ]
 
 

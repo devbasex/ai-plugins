@@ -104,6 +104,21 @@ def test_after_continues_from_the_previous_wait(world, monkeypatch, tmp_path):
     assert window.read_window(world["folder"])["after"] == 8
 
 
+def test_wake_keeps_what_was_told_and_hands_only_report_material(world, monkeypatch, tmp_path):
+    """伝えたものは窓口の記録に残し、起床の文には判断の使用量・次のコマンド・識別子を載せない（#8003）。"""
+    window.claim(world["folder"], SID, tmp_path, 4)
+    got = json.loads(result_of(7))
+    told = {"running": ["/r#5"], "asks": ["ask|/r#1"]}
+    got["metrics"] |= {"told": told, "usd": 0.5, "output_tokens": 10}
+    use_wait(monkeypatch, FakeWait(json.dumps({**got, "next": {"argv": ["ndf", "supervisor", "--wait", "--after", "7"]}})))
+    code, err = stop(world)
+    handed = json.loads(err.splitlines()[1])
+    assert code == 2 and "next" not in handed and handed["metrics"] == {"woke_by": "event", "last_seq": 7}
+    kept = window.told_at(world["folder"], 7)
+    assert {k: kept[k] for k in told} == told and "at" in kept
+    assert window.told_at(world["folder"], 6) is None
+
+
 def test_unreadable_result_does_not_wake_nor_advance(world, monkeypatch, tmp_path):
     window.claim(world["folder"], SID, tmp_path, 4)
     use_wait(monkeypatch, FakeWait("壊れた出力"))

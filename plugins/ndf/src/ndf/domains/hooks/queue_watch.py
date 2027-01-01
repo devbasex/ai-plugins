@@ -6,7 +6,8 @@
 
 見張りを付けるのは、自分の会話が窓口で、AI が自分で張った背景の待ちが無く、同じ会話の見張りがまだ居ないときだけ。`--wait` は窓口の
 記録の `after`（前に会話へ渡した結果の最後の番号）から待ち、戻ったら結果を起床の文として標準エラーへ書いて 2 を返す。渡した結果の
-最後の番号を記録へ書き、次の見張りはその続きから待つ（取りこぼさず重ねない）。結果に出来事（承認ゲート・レフェリーの対処の頼み・
+最後の番号と伝えたものを記録へ書き、次の見張りはその続きから待つ（取りこぼさず重ねない）。急がない知らせは `--wait` がためるので、
+その間は会話を起床させない。起床の文には、報告に使う値だけを載せる（#8003）。結果に出来事（承認ゲート・レフェリーの対処の頼み・
 人の作業・新しいバージョン）があれば、オーガナイザーの目録から使うコマンドを出来事ごとに 1 行で添える（#6510。`organizer`）。
 
 キャッシュの寿命の起床（`rewake._handle_stop`）は別のスレッドで同時に動かし、先に起床させるほうの文を書く。待つ間に窓口が外れた・
@@ -41,8 +42,13 @@ _OWN_WAIT = re.compile(r"\b(?:supervisor|queue)\s+--wait\b")
 # 起床の文（`result` に `--wait` の結果 JSON を埋める）
 WAKE_TEXT = (
     "【ndf-queue】計画の見張りの hook が張った ndf supervisor --wait が戻った。要約を利用者へ短く報告する。"
+    "質問の件数が要約に無ければ、承認待ちは前の報告から変わっていないので繰り返さない。"
     "次の待ちは hook が張るので、自分では張らない。\n{result}"
 )
+
+
+# 起床の文に載せる `metrics` の項目。件数は要約にあり、判断の使用量と次のコマンドは報告に使わない（#8003）
+_HANDED_METRICS = ("woke_by", "last_seq")
 
 
 class Watch(NamedTuple):
@@ -159,7 +165,8 @@ def _hand_result(w: Watch, out: str, stderr: TextIO) -> int:
     last = metrics.get("last_seq") if isinstance(metrics, Mapping) else None
     if not isinstance(last, int) or not _same_launch(w):
         return 0
-    queue_window.move_after(w.folder, w.session, last)
+    queue_window.move_after(w.folder, w.session, last, metrics[queue_window.TOLD] if queue_window.TOLD in metrics else None)
     hints = organizer.hint_lines(got, organizer.catalog_rows(Path(w.cwd), os.environ))
-    stderr.write(WAKE_TEXT.format(result=json.dumps(got, ensure_ascii=False)) + "\n" + (hints + "\n" if hints else ""))
+    handed = {k: v for k, v in got.items() if k != "next"} | {"metrics": {k: metrics[k] for k in _HANDED_METRICS if k in metrics}}
+    stderr.write(WAKE_TEXT.format(result=json.dumps(handed, ensure_ascii=False)) + "\n" + (hints + "\n" if hints else ""))
     return 2

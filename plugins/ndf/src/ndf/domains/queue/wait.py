@@ -1,8 +1,9 @@
-"""`ndf supervisor --wait`: 計画を見守る会話（オーガナイザー）が背景で打ち、知らせる事象か上限の秒で戻る待ち（#5980）。
+"""`ndf supervisor --wait`: 計画を見守る会話（オーガナイザー）が背景で打ち、急ぐ事象か、ためた急がない事象で戻る待ち（#5980・#8003）。
 
-計画の記録を `queue.wait` の間隔で読み直し、番号 `--after` より後に待ちを終える事象（`events.WAKE`）が出るか、スーパーバイザーが
-居なくなれば、すぐに戻る。何も起きなければ上限の秒で戻る。上限は、会話がプロンプトのキャッシュの寿命（1 時間）の内で報告するための値で、
-戻るたびに前の待ちからの変化（番号より後のすべての事象）と、次に打つ待ち（`next`）を返す。何も進めず、外の口も読まない。
+計画の記録を `queue.wait` の間隔で読み直し、番号 `--after` より後に急ぐ事象（`events.is_urgent`）が出るか、スーパーバイザーが
+居なくなれば、すぐに戻る。急がない事象だけなら、前に会話へ渡してから `queue.wait` の秒を過ぎるまでためて、1 回で返す。1 件もたまって
+いなければ、秒を過ぎても戻らない（会話を起床させない）。戻るたびに前の待ちからの変化（番号より後のすべての事象）と、次に打つ待ち（`next`）を
+返し、流している Issue と回答を待つ質問は、前に渡したもの（`queue_window.TOLD`）から変わった分だけを出す。何も進めず、外の口も読まない。
 """
 
 from __future__ import annotations
@@ -20,12 +21,23 @@ from ndf.domains.ask.files import REPORT
 from ndf.domains.queue import events, operations, plan
 from ndf.domains.relay import queue_window
 from ndf.domains.run import spend
-from ndf.domains.queue.shape import APPROVALS, CONTINUES, RELEASE_ASK, REPEATED, VERIFYING, WAITING, initial, open_asks, release_state
+from ndf.domains.queue.shape import (
+    APPROVALS,
+    CONTINUES,
+    RELEASE_ASK,
+    RELEASE_RUN,
+    REPEATED,
+    VERIFYING,
+    WAITING,
+    initial,
+    open_asks,
+    release_state,
+)
 
 LIMIT = "queue.wait"
 # 次の待ちを打つサブコマンドの名前（`ndf supervisor`。SSOT は `cli.COMMANDS`）
 TOOL_NAME = cli.tool_of("ndf.domains.queue.cli")
-# 戻った理由: 知らせる事象・上限の秒・スーパーバイザーが居ない
+# 戻った理由: 急ぐ事象・ためた急がない事象をまとめる間隔・スーパーバイザーが居ない
 EVENT, TIMEOUT, GONE = "event", "timeout", "gone"
 # 棚卸しの事象が持つ結果の値（直した件数・閉じた件数・人の判断待ち。#6439）
 STOCKTAKE_KEYS = frozenset({"fixed", "closed", "pending"})
@@ -57,13 +69,15 @@ _LABELS = (
 
 
 class Seen(NamedTuple):
-    """待ちの終わりに読んだ計画。`found` は番号 `after` より後の事象、`last` は最後の番号。"""
+    """待ちの終わりに読んだ計画。`found` は番号 `after` より後の事象、`last` は最後の番号、`told` は `after` までを渡したときに伝えたもの
+    （`queue_window.told_at`。分からなければ None）。"""
 
     state: dict[str, Any]
     found: list[dict[str, Any]]
     after: int
     last: int
     why: str
+    told: Optional[Mapping[str, Any]] = None
 
 
 def _read(folder: Path) -> dict[str, Any]:
@@ -92,23 +106,48 @@ def first_wait(folder: Path) -> dict[str, Any]:
 
 
 def wait_events(folder: Path, after: Optional[int], alive: Callable[[], bool]) -> Seen:
-    """知らせる事象が出る・スーパーバイザーが居なくなる・上限の秒を過ぎるのどれかまで読み直す。
+    """急ぐ事象が出る・スーパーバイザーが居なくなる・急がない事象がたまったまま、前に渡してからまとめる間隔を過ぎる、のどれかまで読み直す。
 
     `after` を省けば今の最後の番号から待つ。計画の記録が作り直されて番号が戻っていれば、今の最後の番号から待つ。"""
-    end = time.monotonic() + limits.seconds(LIMIT)
+    started, seconds, told = time.monotonic(), limits.seconds(LIMIT), None
+    first = True
     while True:
         running = alive()  # 先に確かめる。居なくなる直前に書いた事象を読み落とさない
         state = _read(folder)
         last = events.last_number(state)
         after = last if after is None else min(after, last)
+        if first:  # 会話が話している間に待ちが張り直されても、まとめる間隔は前に渡した時刻から数える
+            told, first = queue_window.told_at(folder, after), False
+            seconds -= 0 if told is None else max(0, time.time() - told["at"])
         found = [e for e in events.events_of(state) if e["seq"] > after]
         if not running:
-            return Seen(state, found, after, last, GONE)
-        if any(e["kind"] in events.WAKE for e in found):
-            return Seen(state, found, after, last, EVENT)
-        if (left := end - time.monotonic()) <= 0:
-            return Seen(state, found, after, last, TIMEOUT)
-        time.sleep(min(limits.value(LIMIT, "interval"), left))
+            return Seen(state, found, after, last, GONE, told)
+        if any(events.is_urgent(e) for e in found):
+            return Seen(state, found, after, last, EVENT, told)
+        left = started + seconds - time.monotonic()
+        if left <= 0 and any(e["kind"] != events.JUDGED for e in found):
+            return Seen(state, found, after, last, TIMEOUT, told)
+        interval = limits.value(LIMIT, "interval")
+        time.sleep(min(interval, left) if left > 0 else interval)
+
+
+def _issue_key(main: str, number: int) -> str:
+    return f"{main}#{number}"
+
+
+def told_of(state: Mapping[str, Any]) -> dict[str, list[str]]:
+    """待ちの結果が会話へ伝える、流している Issue と回答を待つ質問の識別子。次の待ちが、変わった分だけを出すために比べる（#8003）。"""
+    running, asks = [], []
+    for main, entry in state["repos"].items():
+        running += [_issue_key(main, n) for n in entry["running"]]
+        asks += [
+            f"{kind}|{_issue_key(main, a['issue'])}"
+            for kind, rows in (("ask", open_asks(entry)), (APPROVALS, entry[APPROVALS]))
+            for a in rows
+        ]
+        asks += [f"{RELEASE_ASK}|{main}"] if entry[RELEASE_ASK] is not None else []
+        asks += [f"{RELEASE_RUN}|{main}"] if release_state(entry) == WAITING else []
+    return {"running": running, "asks": asks}
 
 
 def _item(event: Mapping[str, Any]) -> dict[str, Any]:
@@ -121,12 +160,13 @@ def _item(event: Mapping[str, Any]) -> dict[str, Any]:
         placed = {events.POSITIONS: event[events.POSITIONS]} if events.POSITIONS in event else {}  # 前のバージョンの事象は持たない
         return {"kind": "wish", "name": event["name"], **repo, "result": events.WISHES[event["kind"]], "reason": event["reason"], **placed}
     if event["kind"] == events.CONNECTION_BACK:
-        return {"kind": event["name"], "name": event["name"], "result": event["kind"], "reason": event["reason"]}
+        count = {k: event[k] for k in (events.NOT_RESUMED,) if k in event}  # 前のバージョンの事象は持たない
+        return {"kind": event["name"], "name": event["name"], "result": event["kind"], "reason": event["reason"], **count}
     if event["kind"] == events.MAIN_DIR_BEHIND:
         return {"kind": events.MAIN_DIR, "name": event["repo"], **repo, "result": event["kind"], "reason": event["reason"]}
     released = event["kind"] in (events.RELEASED, events.ASKING, events.STUCK)
     kind = "issue" if event["name"].startswith("#") else "release" if released else "queue"
-    more = {k: event[k] for k in ("title", operations.KEY)} if operations.KEY in event else {}  # 運用の Issue の題と次の手順（#7175）
+    more = {k: event[k] for k in ("title", operations.KEY) if k in event}  # Issue の題と、運用の Issue の次の手順（#7175）
     return {"kind": kind, "name": event["name"], **repo, "result": event["kind"], "reason": event["reason"], **more}
 
 
@@ -142,29 +182,31 @@ def _summary(seen: Seen, metrics: Mapping[str, Any]) -> str:
     """利用者への短い報告にそのまま使える要約。"""
     parts = []
     for kind, label in _LABELS:
-        names = [_shown_name(e) for e in seen.found if e["kind"] == kind]
+        names = [_shown_name(e) + (f"（{e['title']}）" if "title" in e else "") for e in seen.found if e["kind"] == kind]
         if names:
             parts.append(f"{label}: {' '.join(dict.fromkeys(names))}")
     told = (events.CONNECTION_BACK, events.IDLE, events.PAUSED, events.STOCKTAKE, events.DISCOVERED, events.EFFECT_MEASURED)
     parts += [e["reason"] for e in seen.found if e["kind"] in told]
     changed = "。".join(parts) if parts else "前の待ちから変化は無い"
-    now = f"流している {metrics['running']} 件・キュー {metrics['queued']} 件・回答を待つ質問 {metrics['asking']} 件"
+    now = f"流している {metrics['running']} 件・キュー {metrics['queued']} 件"
+    if seen.told is None or set(seen.told["asks"]) != set(metrics[queue_window.TOLD]["asks"]):  # 前と同じ質問は繰り返さない
+        now += f"・回答を待つ質問 {metrics['asking']} 件"
     gone = "計画を回しているプロセスが居ない（ndf supervisor --detach で回し直す）。" if seen.why == GONE else ""
-    return f"{gone}{changed}。今は{now}。この間の判断の使用量 {metrics[spend.USED]}"
+    return f"{gone}{changed}。今は{now}"
 
 
 def wait_result(tool: str, seen: Seen) -> dict[str, Any]:
     """状況報告の結果 JSON。スーパーバイザーが居なければ、待っても何も起きないので `next` は null。"""
     entries = list(seen.state["repos"].values())
+    told = told_of(seen.state)
     metrics = {
         "woke_by": seen.why,
         "after": seen.after,
         "last_seq": seen.last,
         "running": sum(len(e["running"]) for e in entries),
         "queued": sum(len(e["queue"]) for e in entries),
-        "asking": sum(
-            len(open_asks(e)) + len(e[APPROVALS]) + (e[RELEASE_ASK] is not None) + (release_state(e) == WAITING) for e in entries
-        ),
+        "asking": len(told["asks"]),
+        queue_window.TOLD: told,
         # 前のバージョンが書いた事象には、従量の額とトークンの量が無いので 0 と数える（#6351）
         **spend.total({**spend.charged(None, spend.Spend()), **e} for e in seen.found),
     }
@@ -173,6 +215,7 @@ def wait_result(tool: str, seen: Seen) -> dict[str, Any]:
         {"kind": "issue", "name": f"#{n}", "repo": main, "result": "running", "reason": None}
         for main, entry in seen.state["repos"].items()
         for n in entry["running"]
+        if seen.told is None or _issue_key(main, n) not in seen.told["running"]  # 前に渡した後に加わったものだけ（#8003）
     ]
     following = None if seen.why == GONE else following_wait(seen.last)
     return result.result(tool, result.OK, _summary(seen, metrics), items=items, metrics=metrics, next=following)
