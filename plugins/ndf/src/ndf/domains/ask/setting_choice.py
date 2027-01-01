@@ -3,7 +3,7 @@
 記録は区分 `ndf-ask:setting` の質問と、その回答である。質問は、選択肢ごとに書く値（`setting.writes`）を持つ。回答は人だけが記録し
 （`ndf ask answer` が AI の中からの回答を断り、`AskUserQuestion` の回答は hook が読む）、書き込むコマンドは `--choice <質問の ID>` で受けて、選ばれた値を 1 回だけ書く。
 書ける値を載せた設計の承認の質問も同じ `--choice` で受け、`design_choice` が照らす（#7711）。
-人の端末からの書き込みは照らさない。
+人の端末からの書き込みは、`--choice` を付けたときだけ同じように照らす。
 
 質問の形は 2 つある。1 つの設定を選ぶ形（`setting.key`）と、質問の名前と、選択肢ごとに書く複数のキー・値・スコープを持つ形（`setting.choices`。
 #7910）である。後の形の選択は `claim_write`・`claim_setup` が照らし、質問とキーの組ごとに 1 回だけ使える。今の値を人が選んだ値として記録する
@@ -211,11 +211,11 @@ def how_to_choose(question: Mapping[str, Any]) -> str:
 def claim_choice(
     root: Path, key: str, wanted: Mapping[str, Any], ident: Optional[str], env: Mapping[str, str], whole: Optional[Mapping[str, Any]] = None
 ) -> Optional[Picked]:
-    """設定 `key` へ `wanted` を書いてよいか。AI の中では、質問 `ident` で人が同じ値を選んでいなければ `Refused`。
+    """設定 `key` へ `wanted` を書いてよいか。AI の中か、質問 `ident` を渡したときは、その質問で人が同じ値を選んでいなければ `Refused`。
     `whole` は書く値の全体（`value` か `unset`）で、`wanted` が差分のハッシュのときに渡す。設計の承認は値の全体と照らす。
 
-    記録の必要が無い書き込み（人の端末・ほかの設定）なら None。"""
-    if key not in GUARDED or not window_kind.ai_session(env):
+    記録の必要が無い書き込み（質問を渡さない人の端末・ほかの設定）なら None。"""
+    if key not in GUARDED or (ident is None and not window_kind.ai_session(env)):
         return None
     if ident is None:
         raise _unchosen(key, wanted, "人が選んだ記録（--choice <質問の ID>）が無い")
@@ -392,7 +392,7 @@ def _claim_design(
 def _unchosen(key: str, wanted: Mapping[str, Any], why: str) -> Refused:
     """書かずに断る理由と、人へ出す質問の出し方。"""
     return Refused(
-        f"{key} は守りに関わる設定なので、AI の中からは、人が選んだ値だけを書く。{why}。設定は変えていない"
+        f"{key} は守りに関わる設定なので、AI の中からと、{CHOICE_OPTION} を付けたときは、人が選んだ値だけを書く。{why}。設定は変えていない"
         f"（書こうとした値: {json.dumps(dict(wanted), ensure_ascii=False)}）。{_SKILLS[key]} の手順で進める。人へ質問を出す: {_GUIDE}のとおり、推す値・理由・"
         f"選択肢ごとに変わる動きと、`{FIELD}`（key は {key}、writes は選択肢ごとの {_FORMS[key]}）を持つ区分 {SOURCE} の質問を、"
         "`ndf ask open --language <言語>` で出し、結果の案内のとおりに聞く（端末の Claude Code の会話なら AskUserQuestion、ほかは人が"

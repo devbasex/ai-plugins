@@ -333,14 +333,49 @@ def test_AI_は人が選んだ値と今の値が同じときだけ_値を変え�
     assert (place.root / ".ndf/backlog.json").read_bytes() == before
 
 
+PHASE = "project.phase"
+
+
+def _phase_draft(place: Place) -> dict[str, Any]:
+    """段階を `early` にするかを選ぶ質問。"""
+    return {**place.draft(LIMIT, Value(True, 5)), "setting": {"key": PHASE, "writes": [{"option": sq.THIS_VALUE, "value": "early"}]}}
+
+
 def test_段階も_質問で選んだ値を書くと決定が残り_使った選択で記録し直せる(place: Place) -> None:
-    key = "project.phase"
-    draft = place.draft(LIMIT, Value(True, 5))
-    draft["setting"] = {"key": key, "writes": [{"option": sq.THIS_VALUE, "value": "early"}]}
-    ident = place.ask(draft, "--option", sq.THIS_VALUE)
+    key = PHASE
+    ident = place.ask(_phase_draft(place), "--option", sq.THIS_VALUE)
     assert place.ai("set", key, "early", "--scope", "repo", "--choice", ident)["status"] == "ok"
     row = place.row(key)
     assert (row["value"], row["by"]["kind"], row["answer"]["question"]) == ("early", "human", "phase")
     assert place.ai("decide", key, "--choice", ident)["status"] == "ok"
     place.human("set", key, "production", "--scope", "repo")
     _refused(place.ai("decide", key, "--choice", ident))
+
+
+def test_人の端末でも_質問を渡して段階を書くと_質問の_ID_を持つ決定が残り_2_回目は断る(place: Place) -> None:
+    ident = place.ask(_phase_draft(place), "--option", sq.THIS_VALUE)
+    argv = ("set", PHASE, "early", "--scope", "repo", "--choice", ident)
+    assert place.human(*argv)["status"] == "ok"
+    row = place.row(PHASE)
+    assert (row["value"], row["by"]["kind"], row["answer"]["id"]) == ("early", "human", ident)
+    assert "もう使った" in _refused(place.human(*argv))
+
+
+@pytest.mark.parametrize("ai", [True, False], ids=["AI の会話", "人の端末"])
+def test_無い質問か_未回答か_選んだ値と違う質問を渡すと_段階を書かずに理由が出る(place: Place, ai: bool) -> None:
+    run = place.ai if ai else place.human
+    waiting, chosen = place.ask(_phase_draft(place)), place.ask(_phase_draft(place), "--option", sq.THIS_VALUE)
+    for value, ident, why in (
+        ("early", "0" * 32, "1 つに決まらない"),
+        ("early", waiting, "まだ回答していない"),
+        ("production", chosen, "と違う"),
+    ):
+        assert why in _refused(run("set", PHASE, value, "--scope", "repo", "--choice", ident))
+    assert place.now(PHASE).value.set is False and place.row(PHASE) == {}
+
+
+def test_段階は_質問を渡さなければ_人の端末からは書けて_AI_からは断る(place: Place) -> None:
+    argv = ("set", PHASE, "early", "--scope", "repo")
+    assert "無い" in _refused(place.ai(*argv)) and place.now(PHASE).value.set is False
+    assert place.human(*argv)["status"] == "ok" and place.now(PHASE).value == (True, "early")
+    assert place.row(PHASE) == {}

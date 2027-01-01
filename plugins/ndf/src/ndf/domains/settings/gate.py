@@ -1,7 +1,7 @@
 """`ndf settings set`・`unset` の、書く前の確かめと決定（#7937。設計は issues/7718/design-detail.md）: 値を書いてよいかを決め、値と一緒に決定を残す。
 
 AI の会話の中では、人が決めるキーと、変えるには人に聞く値（人が決めた値・決めた者の分からない値）を、質問で人が選んだ値（`--choice`）だけ書く。
-人の端末からの書き込みと、NDF が自分で書く値（`write.change_key`・`write.adopt`）は断らない。決定は、`--choice` か `--reason` があるときに残す。
+人の端末からの `--choice` の無い書き込みと、NDF が自分で書く値（`write.change_key`・`write.adopt`）は断らない。決定は、`--choice` か `--reason` があるときに残す。
 """
 
 from __future__ import annotations
