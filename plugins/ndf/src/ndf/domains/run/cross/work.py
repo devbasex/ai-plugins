@@ -21,10 +21,10 @@ from ndf.core import places, pull_setting
 from ndf.core.converge import participants
 from ndf.domains.run import destination
 from ndf.domains.run.ai import Failed, Launch, call_ai
+from ndf.domains.run.check_suites import check_commands
 from ndf.domains.run.flow import definition_file
 from ndf.domains.run.outside import Outside
 from ndf.domains.run.spend import Spend
-from ndf.domains.run.steps import check_commands
 from ndf.domains.worktree import deps
 
 # 手元の検査 1 本の上限

@@ -5,5 +5,5 @@
 - `review`: `ndf cross-review run`。未解決の指摘が無くなるまでラウンドを回す
 - `refactor`: `ndf refactor run`。相手役の提案から Claude Code が選んで適用し、検査を通して PR を出す
 
-AI の起動（`ai.call_ai`）・手元の検査（`steps.check_commands`）・指標（`codemetrics`・`refactoring.table`）は `ndf run` のものを使う。
+AI の起動（`ai.call_ai`）・手元の検査（`check_suites.check_commands`）・指標（`codemetrics`・`refactoring.table`）は `ndf run` のものを使う。
 """

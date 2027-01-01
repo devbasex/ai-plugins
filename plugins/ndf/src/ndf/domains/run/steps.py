@@ -22,6 +22,7 @@ from ndf.core import approval_route, json_pointer, places, pull_setting, uv_shar
 from ndf.domains.run import (
     after_merge,
     branches,
+    check_suites,
     children,
     ci_rerun,
     collide,
@@ -72,6 +73,7 @@ from ndf.domains.run import (
 )
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run import claims
+from ndf.domains.run.check_suites import SUITES, check_commands
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import changed_files, docs
 from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, definition_file, drop_kept
@@ -85,8 +87,6 @@ from ndf.domains.worktree import deps
 from ndf.testing import means
 from ndf.testing.scoped import SCOPE_KEY
 
-# 検査とテストの設定の位置
-SUITES = "/test/suites"
 # commit の hook に要る道具の設定の位置
 COMMIT_TOOLS = "/workflow/commit_tools"
 # コードを書く工程のコミットの決まり。リファクタリングの Issue は工程の定義の `commits` で、項目ごとのコミットに替える（#6102）
@@ -95,12 +95,6 @@ NO_COMMITS = "コミット・push・PR の作成・Issue への書き込みは�
 _SHARED = destination.SHARED
 # 記録の項目: PR の本文に載せた、ほかの人の文の扱い（`issue_pull_note`）
 OTHERS_NOTE = "others_note"
-
-
-def check_commands(project: Mapping[str, Any]) -> list[str]:
-    """手元で流す検査。静的解析は必ず流し、テストの全体は、任せられる CI が無いときだけ流す（`means.decide`）。"""
-    lint = [s["command"] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") == "lint"]
-    return [*lint, *(command for _, command in means.decide(project).suites)]
 
 
 def choose_mode(job: Job, step: Mapping[str, Any]) -> str:
@@ -348,7 +342,7 @@ def check(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
         raise Failed(
             "設計だけを作る回なのに、設計の承認の前にほかのファイルを変えた", f"次の変更を取り消し、残りとして unmet に書く:\n{rows}"
         )
-    logs = [*doc_checks.failure_logs(job, check_commands(destination.config_in(tree)), step["seconds"]), *debt.worsened_logs(job)]
+    logs = [*check_suites.suite_failures(job, step["seconds"]), *debt.worsened_logs(job)]
     if logs:
         raise Failed(f"検査が {len(logs)} 件落ちた", "\n\n".join(logs))
 
@@ -481,6 +475,7 @@ def _pull_text(job: Job) -> tuple[str, str]:
         Part(material.pr_note(data)),
         Part(_outside_texts_note(job)),
         Part(debt.metrics_note(job)),
+        Part(check_suites.skipped_note(data)),
     ]
     read = [Part(reviews.review_note(data)), Part(doc_review.docs_review_note(data)), Part(guide_review.guides_note(data))]
     shown = [Part(mode), *read, Part(ci_rerun.note(data)), Part(note)]
@@ -783,9 +778,11 @@ def _push_checked(job: Job, step: Mapping[str, Any], git: Git) -> None:
     pushed = f"refs/remotes/{remote}/{branch}"
     if git.has_ref(pushed) and git.run("rev-list", "--count", f"{pushed}..HEAD").strip() == "0":
         return
+    shown = check_suites.skipped_note(job.data)
     check(job, step, None)
     while not prior.push(job, git):  # リモートの続きをマージしたら、合わせた結果も検査する
         check(job, step, None)
+    check_suites.show_again(job, shown, lambda: _pull_text(job))
 
 
 def _settle_newer_base(job: Job, step: Mapping[str, Any], git: Git) -> None:

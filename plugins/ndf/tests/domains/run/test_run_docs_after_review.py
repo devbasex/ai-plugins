@@ -325,8 +325,9 @@ def test_文書に関わる検査は_対象の書き方で選ぶ() -> None:
     glob = {"name": "lines", "kind": "lint", "command": "lines", "paths": ["**/*.md"]}
     test = {"name": "doc-test", "command": "doc-test", "paths": ["docs"]}
     unit = {"name": "unit", "command": "unit", "paths": ["."]}
-    project = {"test": {"suites": [*SUITES, glob, test, unit]}}
-    assert doc_checks.docs_commands(project, [DOC]) == [DOCS_CHECK, WHOLE_CHECK, "lines", "doc-test"]
+    dotted = {"name": "dotted", "kind": "lint", "command": "dotted", "paths": ["./docs/"]}
+    project = {"test": {"suites": [*SUITES, glob, dotted, test, unit]}}
+    assert doc_checks.docs_commands(project, [DOC]) == [DOCS_CHECK, WHOLE_CHECK, "lines", "dotted", "doc-test"]
     assert doc_checks.docs_commands(project, ["README.md"]) == [WHOLE_CHECK, "lines"]
 
 
