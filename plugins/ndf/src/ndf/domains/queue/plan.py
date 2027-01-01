@@ -177,7 +177,7 @@ JOIN, LEAVE = "join", "leave"
 # 計画の `judgments` に残す直近の判断の数（すべての判断は、時刻・成否・使用量を計画の履歴に残す。`history`）
 KEPT = 20
 # `ndf run` でない子の起動の種類（計画の履歴の処理の種類も同じ語）
-CHILDREN = (stocktake.KIND, verify_cycle.KIND, discover.KIND)
+CHILDREN = (stocktake.KIND, verify_cycle.KIND, discover.KIND, proposals.KIND)
 
 
 class Cycle(NamedTuple):
@@ -930,7 +930,7 @@ def _launch(main: str, number: int, kind: str, told: Optional[str], ranks: Seque
     if failed == person_holds.NOT_STARTED:
         return failed
     run = history.RUN if kind in (START, AGAIN, APPROVE, REJECT, GIVE_SLOT) else history.RELEASE
-    process = discover.KIND if kind == proposals.KIND else kind if kind in CHILDREN else run  # 提案の回も `ndf discover` が流す
+    process = kind if kind in CHILDREN else run
     name = f"#{number}" if number else None
     history.write(_ctx["folder"], main, history.Row(process, history.LAUNCH, name, time.monotonic() - clock, kind, failed))
     return failed

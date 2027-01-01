@@ -24,6 +24,7 @@ from ndf.domains.queue import (
     health_infra_cost,
     history,
     judge_materials,
+    proposal_run,
     stocktake_pulls,
     stocktake_run,
     token_talks,
@@ -44,6 +45,7 @@ _SCHEMAS = {
     history.REFEREE: (judge_materials.SCHEMA,),
     events.STOCKTAKE: (stocktake_run.SCHEMA, stocktake_pulls.SCHEMA),
     discover_run.TOOL: (discover_run.LOOK_SCHEMA, discover_run.CHECK_SCHEMA),
+    proposal_run.KEY: (proposal_run.OUTSIDE_SCHEMA, proposal_run.PROPOSE_SCHEMA, proposal_run.JUDGE_SCHEMA),
     token_use.VERIFY: (
         "workflow/verify/usage.schema.json",
         "workflow/verify/sort.schema.json",

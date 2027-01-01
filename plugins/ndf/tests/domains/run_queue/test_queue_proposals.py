@@ -16,7 +16,20 @@ from ndf import contracts
 from ndf.contracts import limits
 from ndf.core import issue_sections, places
 from ndf.domains.ask import files, proposal_ask, store
-from ndf.domains.queue import discover, notices, patrol_record, plan, proposal_asks, proposal_ledger, proposals, shape, starts, status
+from ndf.domains.queue import (
+    discover,
+    history,
+    notices,
+    patrol_record,
+    plan,
+    proposal_asks,
+    proposal_ledger,
+    proposals,
+    shape,
+    starts,
+    status,
+    token_use,
+)
 from ndf.domains.queue import discover_run as dr
 from ndf.domains.queue import proposal_materials as pm
 from ndf.domains.queue import proposal_run as pr
@@ -25,7 +38,7 @@ from ndf.domains.queue.proposal_ledger import State
 from ndf.domains.queue.proposal_world import ProposalOps
 from ndf.domains.queue.sub_patrol_world import SubPatrolOps
 from ndf.domains.queue.sub_patrols import PROPOSALS, SAME_AS_MAIN
-from ndf.domains.run import lock, remeasure
+from ndf.domains.run import lock, remeasure, spend
 
 from .test_queue_plan import MAIN, Fake, answer
 from .test_queue_proposal_run import ENV, MVV, Outside, idea
@@ -220,6 +233,20 @@ def test_結果を出さずに終わった回は_2_週間を待たず_6_時間�
     desk.past(0.26)
     desk.turn()
     assert desk.world.started == 2
+
+
+@pytest.mark.parametrize("broken", [False, True])
+def test_提案の回の終わりの行から_提案の回であることと費用が読める(desk: Desk, tmp_path: Path, broken: bool) -> None:
+    desk.world.broken, desk.world.ai.usd = broken, 0.25
+    desk.turn()
+    history.write_ended(tmp_path, str(desk.main), desk.entry)
+    (row,) = history.read(tmp_path, datetime.now(timezone.utc) - timedelta(minutes=1))
+    assert (row["kind"], row["event"], row["ok"]) == ("proposals", history.END, not broken)
+    if broken:  # 結果を残さずに落ちた回は、量を読めなかった 1 回と数える
+        assert row["usage"][spend.TOKENS][spend.UNREAD] == 1
+    else:
+        assert row["usage"][spend.USD] == 0.25 * len(desk.world.ai.called) > 0
+    assert token_use.source_name(row["kind"]) == "Vision への提案"  # 健全さの見張りが、使った先の名前に出す
 
 
 def test_ほかの計画が先に始めていれば起動しない(desk: Desk) -> None:
@@ -492,6 +519,8 @@ def test_計画の周は_空きで提案の回を流し_課題発見と同時に
     state = plan.turn(tmp_path, world, [MAIN])
     assert [c[1] for c in world.calls if c[0] == "begin"] == [first]
     assert shape.slots_used(state) == 1
+    launched = [r for r in history.read(tmp_path, datetime.now(timezone.utc) - timedelta(minutes=5)) if r["event"] == history.LAUNCH]
+    assert [r["kind"] for r in launched] == [first]  # 計画の履歴でも、提案の回と課題発見を分けて残す（#8010）
     got = status.state_result("supervisor", tmp_path, None)
     (row,) = got["metrics"]["repos"]
     assert (proposals.KEY in row, "Vision への提案" in got["summary"]) == (switch, switch)

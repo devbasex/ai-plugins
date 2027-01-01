@@ -262,7 +262,7 @@ def _take_ended(world: World, main: str, entry: dict[str, Any]) -> Optional[dict
         return None
     got = world.propose_result(main)
     finish_shared(world, main, PROPOSALS)
-    history.note_end(entry, discover_run.TOOL, None, got["error"], history.child_usage(got))
+    history.note_end(entry, KIND, None, got["error"], history.child_usage(got))
     entry[DISCOVER_RUN] = None
     return got
 
