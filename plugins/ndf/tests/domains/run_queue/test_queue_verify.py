@@ -259,6 +259,55 @@ def test_測り直しで良くなれば_チェックを付けて閉じ_Issue_を
     assert issues.filed == [] and 103 in issues.closed
 
 
+EFFECT_ROW = remeasure.dated(str(remeasure.expected_text("trial-session", "一覧を開いて数える", ("40 回", "0 回"), 14)), date(2026, 12, 4))
+
+
+def _effect(issues: Issues, text: str, answer: dict[str, Any], verify_issue: int = 201) -> tuple[dict[str, Any], list[tuple[Any, ...]]]:
+    """提案の効き目の行 `text` の回答を書いた結果と、提案の台帳へ書いたもの（Issue・状態・理由・値）。"""
+    noted: list[tuple[Any, ...]] = []
+    context = {**CONTEXT, "verify_issue": verify_issue, "note_effect": lambda *given: noted.append(given)}
+    (got,) = verify_results.write_answers(issues, [{"issue": 103, "text": text}], [answer], context, lambda p: True)
+    return got, noted
+
+
+@pytest.mark.parametrize(
+    ("result", "state", "word"),
+    [("passed", "effective", "変化が出た"), ("failed", "ineffective", "出なかった"), ("difficult", "unmeasured", "測れなかった")],
+)
+def test_環境で確かめた提案の効き目は_提案の台帳に残して知らせ_起票せずに元の_Issue_を閉じる(result: str, state: str, word: str) -> None:
+    issues = Issues({103: _body(EFFECT_ROW)})
+    got, noted = _effect(issues, EFFECT_ROW, _answer(EFFECT_ROW, result, evidence="秘密の画面", reason="秘密の画面"))
+    assert [(issue, kept) for issue, kept, *_rest in noted] == [(103, state)] and word in got["effect"]
+    assert "秘密の画面" not in str(noted) and "秘密の画面" in issues.bodies[103]  # 見たものは、だれでも読める提案の台帳に書かない
+    assert (issues.filed, 103 in issues.closed) == ([], True)
+
+
+def test_提案の効き目を_2_回続けて確かめられなければ_測れなかったと書いて行を外す() -> None:
+    issues = Issues({103: _body(EFFECT_ROW)})
+    answer = _answer(EFFECT_ROW, "unverified", reason="画面が開かない")
+    for _ in range(2):  # 同じ確かめの Issue の書き直しは、続けた 2 回目と数えない
+        got, noted = _effect(issues, EFFECT_ROW, answer)
+        assert (got["result"], noted, 103 in issues.closed) == ("unverified", [], False)
+    got, noted = _effect(issues, EFFECT_ROW, answer, verify_issue=202)
+    assert (got["result"], noted[0][:2]) == ("unmeasured", (103, "unmeasured"))
+    assert sc.read_conditions(issues.bodies[103]) == [] and "測れなかった: " in issues.bodies[103] and 103 in issues.closed
+
+
+def test_確認の_Issue_へ移った行の効き目は_元の_Issue_の提案に残す() -> None:
+    moved = f"{EFFECT_ROW}（#77・PR #78）"
+    _got, noted = _effect(Issues({103: _body(moved)}), moved, _answer(moved, "failed", reason="減っていない"))
+    assert noted[0][:2] == (77, "ineffective")
+
+
+@pytest.mark.parametrize("sort", [verify_plan.PEOPLE, verify_plan.DUPLICATE])
+def test_提案の効き目の行を_AI_が確かめられないと仕分けたら_測れなかったと残す(sort: str) -> None:
+    issues, noted = Issues({103: _body(EFFECT_ROW)}), []
+    row = {"issue": 103, "text": EFFECT_ROW, "environment": "trial-session", "what": "数える"}
+    context = {**CONTEXT, "note_effect": lambda *given: noted.append(given[:2])}
+    got = verify_results.apply_sort(issues, row, {"sort": sort, "reason": "人が見る", "watch": [], "watch_failed": []}, context)
+    assert (noted, got["sort"], got["closed"]) == ([(103, "unmeasured")], sort, True)
+
+
 @pytest.mark.parametrize("sort", [verify_plan.WORK, verify_plan.DIFFICULT])
 def test_測り直しの行は_AI_が作業か検証困難と仕分けても外さない(sort: str) -> None:
     row = {"issue": 103, "text": REMEASURE, "environment": "trial-session"}

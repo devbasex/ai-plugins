@@ -103,7 +103,7 @@ def _warn(main: str, what: str, exc: Exception) -> None:
 def observe_verify(world: World, main: str, entry: dict[str, Any]) -> bool:
     """確かめのサイクルの周ごとの読み取り。外の操作の失敗は、計画を止めずに次の周でやり直す。終わった `ndf verify` に、待ち終わったかを
     見ただけでないものがあれば真（`_read_verify_ends`）。"""
-    got = entry[VERIFY] = verify_of(entry)
+    got = entry[VERIFY] = {**verify_of(entry), "effects": []}
     _fold_runs(world, main, got)
     moved = _read_verify_ends(world, main, entry, got)
     if entry["leaving"]:
@@ -117,8 +117,9 @@ def observe_verify(world: World, main: str, entry: dict[str, Any]) -> bool:
     if got["enabled"]:
         started = {verify_plan.line_key(r) for run in got["runs"] if not _unstarted(run) for r in run["rows"]}
         got["unarrived"] = unarrived(world, main, [r for r in _due_checks(entry) if verify_plan.line_key(r) not in started])
+        _measure_effects(world, main, entry, got)  # AI を呼ぶ前に、スクリプトで測れる行を済ませる（#7962）
         observe_usage(world, main, entry, got)  # 確かめに行く前に、利用の記録で済んだ行を拾う（#6675）
-        rows = _due_checks(entry)
+        rows = [r for r in _due_checks(entry) if not remeasure.is_records(r["text"])]
         _drop_closed(world, main, entry, got)
         _follow_moves(world, main, got, rows)
         _unfile_unarrived(world, main, got)
@@ -143,6 +144,27 @@ def unarrived(world: World, main: str, rows: Sequence[Mapping[str, Any]]) -> dic
 def _due_checks(entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     """まだ済んでいない `check:` の行。日が来ていない行は待たせる（#6713）。"""
     return remeasure.due_rows(verify_plan.checkable_rows(entry[WAITS]), _cycle_time().date())
+
+
+def _measure_effects(world: World, main: str, entry: dict[str, Any], got: dict[str, Any]) -> None:
+    """日が来て変更も届いた `ndf-records` の行を、AI を呼ばずに測って元の Issue と提案の台帳へ書く（#7962）。測れない理由が決まらない失敗
+    （提案の台帳を読めないなど）の行は残し、次の周で測り直す。"""
+    for row in _due_checks(entry):
+        if not remeasure.is_records(row["text"]) or verify_plan.line_key(row) in got["unarrived"]:
+            continue
+        try:
+            written = world.measure_effect(main, row)
+        except Exception as exc:  # noqa: BLE001 外部コマンド: 次の周で測り直す
+            _warn(main, f"{tracker.shown_ref(main, row['issue'])} の提案の効き目を測れない", exc)
+            continue
+        _keep_effects(got, [{"issue": row["issue"], **written}])
+        _mark_met(entry, {(row["issue"], row["text"])})
+
+
+def _keep_effects(got: dict[str, Any], results: Sequence[Mapping[str, Any]]) -> None:
+    """行の結果 `results` のうち、Vision への提案の効き目が決まったものを、この周の知らせに足す。"""
+    found = [{"issue": r["issue"], verify_results.EFFECT: r[verify_results.EFFECT]} for r in results if verify_results.EFFECT in r]
+    got["effects"] = [*got["effects"], *found]
 
 
 def _unfile_unarrived(world: World, main: str, got: dict[str, Any]) -> None:
@@ -189,7 +211,8 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
     行が無いか、増えた記録が無ければ AI を呼ばない。AI か書き込みが失敗したら読んだ位置を進めず、後の周で同じ記録を渡し直す（AI の失敗が
     続けば間隔を延ばし、上限の回数でやめる。`verify_retry`）。書いた結果を返す。"""
     due = remeasure.due_rows(verify_usage.rows_to_match(entry[WAITS]), _cycle_time().date())
-    rows = [r for r in due if verify_plan.line_key(r) not in got["unarrived"]]  # 届く前の記録では確かめない（#7245）
+    # 届く前の記録では確かめない（#7245）。`ndf-records` の行は AI に渡さない（#7962）
+    rows = [r for r in due if verify_plan.line_key(r) not in got["unarrived"] and not remeasure.is_records(r["text"])]
     if not rows:
         return []
     try:
@@ -215,6 +238,7 @@ def observe_usage(world: World, main: str, entry: dict[str, Any], got: dict[str,
     verify_retry.note_succeeded(got, verify_retry.MATCHING)
     written, error = _write_matches(world, main, rows, answers, verify_usage.evidence_ids(records))
     _note_usage(entry, clock, verify_usage.match_counts(len(rows), len(records), answers, len(written)), error, usage)
+    _keep_effects(got, written)
     for w in written:
         filed.note_filed(entry, [w.get("filed")], w["issue"])  # 通らなかった行の不具合も範囲へ入れる（#6683）
     if error is not None:
@@ -355,6 +379,7 @@ def _take_results(
     """`ndf verify` の行の結果 `results` を計画へ写す（起票したもの・移った先の行の結果・集め直すのを待つ行）。"""
     for row in results:
         filed.note_filed(entry, [row.get("filed")], row["issue"])  # 前のバージョンの結果の行は起票を持たない
+    _keep_effects(got, results)
     copied = _copy_moved(world, main, run, results)
     for row in copied:
         filed.note_filed(entry, [row.get("filed")], row["issue"])
@@ -489,7 +514,9 @@ def _write_sorts(
         sorted_ = verify_plan.settle_sort(row, answers[key], got["envs"])
         if sorted_["sort"] != verify_plan.VERIFIABLE:  # 仕分けを残すので、手段が足りない行（行は残る）も 1 回だけ書く
             try:
-                filed.note_filed(entry, [world.apply_sort(main, row, sorted_)["filed"]], row["issue"])
+                written = world.apply_sort(main, row, sorted_)
+                filed.note_filed(entry, [written["filed"]], row["issue"])
+                _keep_effects(got, [{"issue": row["issue"], **written}])
             except Exception as exc:  # noqa: BLE001 外部コマンド: 書けなければ仕分けを残さず、次の周で仕分け直す
                 _warn(main, f"{tracker.shown_ref(main, row['issue'])} の仕分けを書けない", exc)
                 continue

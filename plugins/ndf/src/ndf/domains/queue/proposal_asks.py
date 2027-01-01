@@ -42,18 +42,21 @@ def _proposal_rows(got: Mapping[str, Any], sentence: str) -> dict[str, str]:
     """提案 1 件の中身（見出し → 文）。`sentence` は効く Vision の文。"""
     measure, change, size = got["measure"], got["expected_change"], got["size"]
     how = METRICS[measure["metric"]] if measure["metric"] is not None else f"{measure['environment']} で確かめる: {measure['how']}"
+    removed = "減る行は数えていない" if size["removed"] is None else f"{size['removed']} 行減"  # スクリプトが組んだ消す提案（#7962）
     usd = "" if size["usd"] is None else f"・約 {size['usd']:g} USD"
     return {
         "効く Vision": f"{sentence}（{got['vision']['how']}）",
         "根拠": "・".join(map(_ground_text, got["grounds"])),
         "期待する変化": f"{change['now']} → {change['to']}（{how}。リリースから {proposal_run.measured_days()} 日後に測る）",
-        "作る量": f"{size['added']} 行増・{size['removed']} 行減・Issue {size['issues']} 件{usd}",
+        "作る量": f"{size['added']} 行増・{removed}・Issue {size['issues']} 件{usd}",
         "代わりにやめるもの": "・".join(f"{r['what']}（{r['place']}）" for r in got[REPLACES]),
     }
 
 
 def _sentence_of(turn: Mapping[str, Any], got: Mapping[str, Any]) -> str:
-    return str(next(gap["text"] for gap in turn["gaps"] if gap[SENTENCE] == got["vision"][SENTENCE]))
+    """提案が効く Vision の文。スクリプトが組んだ消す提案の文が今の Vision に無いか、差の行を受けていなければ、提案の台帳に残る文の先頭。"""
+    vision = got["vision"]
+    return str(next((gap["text"] for gap in turn["gaps"] if gap[SENTENCE] == vision[SENTENCE]), vision["head"]))
 
 
 def _shortages(turn: Mapping[str, Any]) -> list[str]:

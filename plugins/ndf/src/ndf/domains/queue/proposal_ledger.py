@@ -10,6 +10,7 @@ import json
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timezone
 from enum import StrEnum, auto
 from pathlib import Path
 from typing import Any, Optional
@@ -18,23 +19,29 @@ from ndf.adapters import git
 from ndf.domains.run import ref_notes
 
 REF = f"refs/{ref_notes.NAMESPACE}/proposals"
+# ほかの PC が先に書いていたとき、読み直して書く回数
+_WRITE_TRIES = 3
 
 
 class State(StrEnum):
-    """提案の状態: 回答待ち・後で・作らない・作る（Issue はまだ）・Issue にした・期待した変化が出なかった。"""
+    """提案の状態: 回答待ち・後で・作らない・作る（Issue はまだ）・Issue にした・期待した変化が出た・出なかった・測れなかった・
+    出なかったので直すか消す提案を出した。"""
 
     ASKED = auto()
     LATER = auto()
     DECLINED = auto()
     CHOSEN = auto()
     FILED = auto()
+    EFFECTIVE = auto()
     INEFFECTIVE = auto()
+    UNMEASURED = auto()
+    FOLLOWED = auto()
 
 
 @dataclass(frozen=True)
 class Proposal:
     """提案 1 件の記録。`key` は重なりを見分けるキー、`vision` は効く Vision の文の要約値と先頭、`measure` は測り方と提案の時の値と期待する変化、
-    `origin` は効き目の無かった元の Issue の番号、`issue` は作った Issue の番号、`events` は状態の記録（`state`・`at`・`reason` など。古い順）。"""
+    `origin` は効き目の無かった元の Issue の番号、`issue` は作った Issue の番号、`events` は状態の記録（`state`・`at`・`reason`・測った値 `value` など。古い順）。"""
 
     id: str
     key: str
@@ -98,3 +105,15 @@ def write_ledger(main: Path, seen: Ledger, proposals: Sequence[Proposal]) -> Opt
     message = f"{ref_notes.NAMESPACE} proposals {uuid.uuid4().hex}\n{body}"
     sha = ref_notes.write_unless_moved(git.Git(top), remote, REF, message, seen.sha)
     return None if sha is None else Ledger(sha, tuple(proposals))
+
+
+def note_effect(main: Path, issue: int, state: State, reason: str, value: Optional[float] = None) -> None:
+    """提案から作った Issue `issue` の効き目 `state` を、理由と測った値とともに提案の台帳へ足す（#7962）。効き目を待つ提案が無ければ
+    （もう書いたか、提案から作っていない）何もしない。公開されるので、`reason` に見たものの中身を書かない。書けなければ `NoteError`。"""
+    event = {"state": state, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "reason": reason, "value": value}
+    for _ in range(_WRITE_TRIES):
+        seen = read_ledger(main)
+        waiting = {p.id for p in seen.in_state(State.FILED) if p.issue == issue}
+        if not waiting or write_ledger(main, seen, [p.with_event(event) if p.id in waiting else p for p in seen.proposals]):
+            return
+    raise ref_notes.NoteError("ほかの計画が続けて提案の台帳を書いた")

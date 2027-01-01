@@ -38,7 +38,7 @@ Vision の文（先頭が番号）:
   - `vision`: 効く文の番号 `sentence` と、どう効くかの 1 文 `how`
   - `grounds`: 根拠を 1 つ以上。`file_line` は `text` に `path:行`（作業場所の根から）、`value` は `source` に材料の数値か利用の記録の名前・`text` に材料にある値だけ、`url` は `text` に外の変化の URL
   - `expected_change`: 今の値 `now` と、いくつになるか `to`
-  - `measure`: 測り方。材料の数値で測れるなら `metric` にその名前を書き、`now` は材料の値と同じにする。測れないなら `metric` を null にし、`environment` に確かめる環境の名前（{testbeds} から選ぶ）、`how` に手順を書く。どちらも無ければ提案しない
+  - `measure`: 測り方。材料の数値で測れるなら `metric` にその名前を書き、`now` は材料の値と同じにし、`to` は数だけを書く（後からスクリプトが数で比べる。例 `3600`）。測れないなら `metric` を null にし、`environment` に確かめる環境の名前（{testbeds} から選ぶ）、`how` に手順を書く。どちらも無ければ提案しない
   - `size`: 増える行 `added`・減る行 `removed`・Issue の数 `issues` の見込み
   - `replaces`: 代わりにやめる機能・手順・設定 `what` と、その場所 `place`（リポジトリにあるパス）を 1 つ以上。消す提案では、消すもの自身を書く
 - 文は、設定の言語（Claude Code の設定の `language`。無ければ日本語）で、コードを読まない人が読める語で書く

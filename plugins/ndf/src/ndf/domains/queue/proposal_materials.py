@@ -32,6 +32,10 @@ METRICS = {
     UNUSED_COUNT: "使われない機能の数",
 }
 _BULLET = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+# 材料の数値の期待する値の形。数の後ろに、向きと、かっこの中の添え書きを書ける
+AT_MOST, AT_LEAST = "以下", "以上"
+_NUMBER = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
+_GOAL = re.compile(rf"({_NUMBER.pattern})\s*({AT_MOST}|{AT_LEAST})?\s*(?:（[^）]*）)?")
 _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _SENTENCE_END = re.compile(r"(?<=[。！？])(?![」』）])\s*|(?<=[.!?])\s+")
 
@@ -113,14 +117,35 @@ def same_number(said: str, value: float) -> bool:
         return False
 
 
+class Goal(NamedTuple):
+    """材料の数値の期待する値。`at_most` なら `value` 以下、そうでなければ以上になれば、期待した変化が出たとする。"""
+
+    value: float
+    at_most: bool
+
+    def met_by(self, measured: float) -> bool:
+        return measured <= self.value if self.at_most else measured >= self.value
+
+
+def goal_of(now: str, to: str) -> Optional[Goal]:
+    """提案の時の値 `now` と期待する値 `to`（数だけか、`以下`・`以上` を添えた数）から読む、期待する値。数でないか、今と同じ値で
+    向きが分からなければ None。"""
+    found, before = _GOAL.fullmatch(to.strip()), _NUMBER.fullmatch(now.strip())
+    if found is None or before is None:
+        return None
+    value, was = (float(text.replace(",", "")) for text in (found[1], before[0]))
+    if found[2] is None and value == was:
+        return None
+    return Goal(value, value < was if found[2] is None else found[2] == AT_MOST)
+
+
 def recent_metrics(
     items: Sequence[Mapping[str, Any]], approved: Sequence[str], answered: Sequence[str], unused: Optional[float], now: datetime, days: int
 ) -> dict[str, float]:
     """直近 `days` 日の数値（値の無いものは入れない）。`items` は `ndf run` の記録の行（週しか持たないので、`days` 日前の入る週から数える）、
     `approved` と `answered` は承認と質問に回答した時刻。"""
     since = now - timedelta(days=days)
-    first = report.week_of(since.isoformat())
-    recent = report.medians([i for i in items if i["week"] and i["week"] >= first])
+    recent = _recent_medians(items, since)
     found = {
         **{name: recent[name] for name in report.WEEKLY_NAMES},
         APPROVALS: _since(approved, since),
@@ -128,6 +153,16 @@ def recent_metrics(
         UNUSED_COUNT: unused,
     }
     return {name: value for name, value in found.items() if value is not None}
+
+
+def _recent_medians(items: Sequence[Mapping[str, Any]], since: datetime) -> dict[str, Any]:
+    first = report.week_of(since.isoformat())
+    return report.medians([i for i in items if i["week"] and i["week"] >= first])
+
+
+def merged_count(items: Sequence[Mapping[str, Any]], now: datetime, days: int) -> int:
+    """`recent_metrics` が数値を出すのに使った、マージまで終わった Issue の数。"""
+    return int(_recent_medians(items, now - timedelta(days=days))["merged"])
 
 
 def _since(times: Sequence[str], since: datetime) -> int:

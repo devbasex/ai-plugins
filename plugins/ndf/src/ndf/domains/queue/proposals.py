@@ -59,9 +59,13 @@ def _date_of(at: str) -> str:
 
 
 def _asked_rows(ledger: Ledger, turn: Mapping[str, Any], at: str) -> list[Proposal]:
-    """提案の回の結果 `turn` に残った提案を「回答待ち」で足した提案の台帳の行。後での提案を出し直すときは、前の記録に続ける。"""
+    """提案の回の結果 `turn` に残った提案を「回答待ち」で足した提案の台帳の行。後での提案を出し直すときは、前の記録に続ける。
+    直すか消す提案を出した、効き目の無かった提案には、そのことを足す（次の回でまた求めない。#7962）。"""
     event = {"state": State.ASKED, "at": at, "reason": None, "machine": lock.machine()}
-    rows = {p.id: p for p in ledger.proposals}
+    origins = {got["origin"] for got in turn[proposal_run.KEY]} - {None}
+    followed = {"state": State.FOLLOWED, "at": at, "reason": None}
+    failed = {p.id for p in ledger.in_state(State.INEFFECTIVE) if p.issue in origins}
+    rows = {p.id: p.with_event(followed) if p.id in failed else p for p in ledger.proposals}
     for got in turn[proposal_run.KEY]:
         before = rows[got["id"]].events if got["id"] in rows else []
         rows[got["id"]] = Proposal(

@@ -538,6 +538,7 @@ def queue_observe(state: dict[str, Any]) -> tuple[dict[str, Any], dict[str, list
         # 条件待ちを読んだ後に、check: の行を確かめの Issue にまとめる（#6386）
         if verify_cycle.observe_verify(world, main, entry):  # 待つだけで終わらなかった（#7042）
             events.end_idle(state)
+        events.note_effects(state, main, verify_cycle.verify_of(entry)["effects"])  # Vision への提案の効き目が決まった（#7962）
         acceptance.observe_acceptance(world, main, entry)  # 受け入れテストの一覧に入れる Issue と、届くのを待つ行（#7246）
         filed.put_filed(world, state, main, entry)  # 版上げ・課題発見・確かめが起票した Issue を流してよい範囲へ入れる（#6683）
         _observe_pulls(world, state, main, entry, quiet)  # 流すと決めた PR をキューへ入れ、済んだ PR を外す（#7119）

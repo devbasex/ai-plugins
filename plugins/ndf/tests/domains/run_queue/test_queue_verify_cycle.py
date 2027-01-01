@@ -6,14 +6,27 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 import pytest
 from ndf.contracts import limits
-from ndf.domains.queue import pairs, plan, scope, shape, starts, status, verify_cycle, verify_plan, verify_results, verify_run, verify_steps
-from ndf.domains.run import record, release_checks
+from ndf.domains.queue import (
+    events,
+    pairs,
+    plan,
+    scope,
+    shape,
+    starts,
+    status,
+    verify_cycle,
+    verify_plan,
+    verify_results,
+    verify_run,
+    verify_steps,
+)
+from ndf.domains.run import record, release_checks, remeasure
 from ndf.domains.run.ai import Failed
 from ndf.domains.run import start_conditions as sc
 from ndf.domains.run.spend import Spend
@@ -119,6 +132,52 @@ def test_日が来ていない行は仕分けも利用の記録との突き合�
     _waiting(world, {101: _body("check: trial-session: 9999-01-01 以降に、費用を測る")})
     plan.turn(tmp_path, world, [MAIN])
     assert world.sorted_calls == 0 and world.of("file_verify") == []
+
+
+RECORDS = remeasure.dated(str(remeasure.expected_text(remeasure.RECORDS, "費用（usd_median）", ("10", "5"), 14)), date(2026, 12, 4))
+
+
+def _measuring(text: str) -> Verifying:
+    """環境を 1 つも設定していないリポジトリの、効き目を測る行 `text` が 1 つある外の口。"""
+    world = Verifying()
+    world.verify_settings = lambda main: (True, {})
+    world.sort_rows = lambda *_a: pytest.fail("AI で仕分けた")
+    world.usage_records = lambda *_a: pytest.fail("AI に渡す利用の記録を読んだ")
+    world.measure_effect = lambda main, row: (
+        world.calls.append(("measure_effect", row["issue"]))
+        or {"result": "passed", "checked": True, "closed": True, "effect": "変化が出た"}
+    )
+    _waiting(world, {101: _body(text)})
+    return world
+
+
+def test_ndf_records_の行は_環境の設定が無くても_AI_を呼ばずに測り_効き目を_1_行で知らせる(tmp_path: Path) -> None:
+    world = _measuring(RECORDS)
+    state = plan.turn(tmp_path, world, [MAIN])
+    assert (world.of("measure_effect"), world.of("file_verify"), world.of("apply_sort")) == ([("measure_effect", 101)], [], [])
+    told = [(e["name"], e["reason"]) for e in events.events_of(state) if e["kind"] == events.EFFECT_MEASURED]
+    assert told == [("#101", "変化が出た")]
+
+
+@pytest.mark.parametrize("waiting", ["日が来ていない", "リリースされていない"])
+def test_ndf_records_の行は_リリースから_14_日たつまで測らない(tmp_path: Path, waiting: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    world = _measuring(RECORDS)
+    if waiting == "日が来ていない":
+        monkeypatch.setattr(verify_cycle, "_cycle_time", lambda: datetime(2026, 12, 17, 9, 0, tzinfo=timezone.utc))
+    else:
+        world.arrivals = lambda main, rows: {verify_plan.line_key(r): {"waiting_for": "release", "note": "まだ"} for r in rows}
+    plan.turn(tmp_path, world, [MAIN])
+    assert world.of("measure_effect") == []
+
+
+def test_ndf_records_の行を測れずに落ちたら_AI_へ回さず次の周で測り直す(tmp_path: Path) -> None:
+    world = _measuring(RECORDS)
+    measure = world.measure_effect
+    world.measure_effect = lambda *_a: (_ for _ in ()).throw(OSError("つながらない"))
+    plan.turn(tmp_path, world, [MAIN])
+    world.measure_effect = measure
+    _turn_with_wish(tmp_path, world, "続ける")
+    assert ("measure_effect", 101) in world.calls
 
 
 def test_verify_enabled_が偽なら確かめを流さず_人の作業待ちに残す(tmp_path: Path) -> None:
@@ -446,6 +505,7 @@ class Outside:
         self.asked: list[str] = []
         self.planned = 0
         self.spent = Spend(0.4)
+        self.effects: list[tuple[int, str]] = []
 
     def environment(self, name: str) -> Optional[Mapping[str, Any]]:
         return ENVIRONMENTS.get(name)
@@ -468,6 +528,9 @@ class Outside:
 
     def exists(self, path: str) -> bool:
         return True
+
+    def note_effect(self, issue: int, state: str, reason: str, value: Optional[float]) -> None:
+        self.effects.append((issue, state))
 
     def end(self, _signum: int = 0) -> None:
         """止める AI を持たない。"""

@@ -120,6 +120,7 @@ def new_verify() -> dict[str, Any]:
     直した仕分け、`tried` は行のキー → 確かめられなかった・通らなかった・流し直しの上限に達した時刻、
     `crashed` は行のキー → 流し直しの上限に達した理由（集め直すと消える。#7550）、`late` は行のキー → AI のステップが時間切れになった回数（#7188）、
     `forms` は行のキー → 時間切れの後に次に流す形（#7348）、`missing_env` は環境の名前 → 足りない環境変数の名前（値は持たない）、`unarrived` は行のキー → 変更が届くのを待つ理由（`arrival.Wait`。#7245）、`watch` は切り出した Issue、`watch_at` は検知を読んだ時刻、
+    `effects` はこの周に決まった、Vision への提案の効き目の行（`issue`）と 1 行の知らせ（`effect`。#7962）、
     `usage_at` は利用の記録の保存先 → 読んだ位置（まだ読んでいなければ None。#6675）、
     `ai_failures` は仕分けと突き合わせの AI 呼び出しの続けての失敗（`verify_retry.first_failures`。#7491）。"""
     return {
@@ -136,6 +137,7 @@ def new_verify() -> dict[str, Any]:
         "watch": [],
         "watch_at": None,
         "usage_at": None,
+        "effects": [],
         "ai_failures": verify_retry.first_failures(),
     }
 
