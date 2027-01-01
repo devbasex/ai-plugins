@@ -7,9 +7,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Optional
 
 from ndf.domains.ask import brief
+from ndf.domains.ask.summary import HEADLINE
 from ndf.domains.run import material
 
 KEY = brief.BRIEF
@@ -23,9 +24,15 @@ class Landing(NamedTuple):
     purpose: str
 
 
-def _briefed(approval: Mapping[str, Any], target: Mapping[str, str], texts: brief.OwnTexts) -> dict[str, Any]:
-    """承認の材料 `approval` に、依頼の 6 見出しの中身を付けた形。"""
-    return {**approval, KEY: brief.own_rows("approval", target, texts), "what": f"『{target['title']}』: {approval['what']}"}
+def _briefed(approval: Mapping[str, Any], target: Mapping[str, str], texts: brief.OwnTexts, headline: Optional[str]) -> dict[str, Any]:
+    """承認の材料 `approval` に、依頼の 6 見出しの中身と、何を決めるかの 1 文 `headline`（None なら付けない）を付けた形。"""
+    lead = {} if headline is None else {HEADLINE: headline}
+    return {**approval, **lead, KEY: brief.own_rows("approval", target, texts), "what": f"『{target['title']}』: {approval['what']}"}
+
+
+def release_headline(version: str) -> str:
+    """バージョンを出すかの 1 文。"""
+    return f"{version} を出すか"
 
 
 def _outcomes(into: str, rejected: str) -> str:
@@ -53,7 +60,7 @@ def merge_briefed(
         effects=_outcomes(approval["into"], "理由を渡し、実装の工程からやり直す"),
         facts="\n".join([*asked, *map(_count_text, _COUNTED, material.checked_items(data, risks)), f"PR: {target['place']}"]),
     )
-    return _briefed(approval, target, texts)
+    return _briefed(approval, target, texts, material.headline(data))
 
 
 class _Counted(NamedTuple):
@@ -88,7 +95,7 @@ def return_briefed(approval: Mapping[str, Any], target: Mapping[str, str], produ
         effects=_outcomes(approval["into"], "理由を渡す。マージせず、PR は開いたまま残る"),
         facts=f"PR: {target['place']}",
     )
-    return _briefed(approval, target, texts)
+    return _briefed(approval, target, texts, f"{production} の変更を戻すか")
 
 
 def release_briefed(approval: Mapping[str, Any]) -> dict[str, Any]:
@@ -102,7 +109,7 @@ def release_briefed(approval: Mapping[str, Any]) -> dict[str, Any]:
         effects=_outcomes(approval["into"], "理由を渡す。このバージョンは出さず、含む変更は利用者へ届かないまま残る"),
         facts=f"{'含む PR: ' if pulls else ''}{'・'.join(pulls or approval['pulls'])}\n{impact}",
     )
-    return _briefed(approval, _release_target(approval), texts)
+    return _briefed(approval, _release_target(approval), texts, release_headline(approval["version"]))
 
 
 def with_impact(approval: Mapping[str, Any]) -> dict[str, Any]:

@@ -25,6 +25,7 @@ from .test_queue_verifications import Issues
 
 FIRST, AGAIN = "decide: 要求の承認", "decide: 要求の承認: 2 回目"
 ANSWER: dict[str, Any] = {
+    "headline": "保存の場所を移すか",
     "premise": "移行の計画を作り始める前に、要求を確かめる話",
     "problem": "要求が決まらず、移行の作業が止まっている",
     "to_decide": "この要求で作り始めるか。承認すると、移行の計画を作れる",
@@ -190,7 +191,7 @@ def test_資料を_1_回で書かせて人へ出し_区分と対象は質問の�
     (now,) = _questions(main)  # 回答を待ったまま
     assert got["status"] == "ok" and intake.shown(now) and len(asked_ai["prompts"]) == 1
     assert (now["source"], now["target"]["place"]) == (before["source"], before["target"]["place"])
-    assert now["recommendation"] == ANSWER["recommendation"]
+    assert (now["recommendation"], now["headline"]) == (ANSWER["recommendation"], ANSWER["headline"])
     # 書かれた文が、それぞれの見出しの下に入る
     texts = {row["name"]: row["text"] for row in brief.headed(now)}
     assert {name: texts[name] for name in SUBJECT.values()} == {heading: ANSWER[key] for key, heading in SUBJECT.items()}

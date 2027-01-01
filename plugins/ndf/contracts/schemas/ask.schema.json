@@ -503,6 +503,11 @@
         "reason": {"type": ["string", "null"], "description": "理由。「作らない」で書かれていなければ「理由の記入なし」、ほかは null"}
       }
     },
+    "headline": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "何を決めるかの 1 文。通知の題に使う（無ければ今の題を使う）。「〜するか」の形で大事な語を先に置き、日本語は 15 文字、英語は 26 文字までにする。長すぎても断らない。Issue の番号だけで指さず、NDF の内側の言葉と、題に無い中身を書かない"
+    },
     "brief": {
       "description": "依頼の 6 見出しの形の中身: 頼んでいること・対象の 2 行と 6 つの見出し。見せる順に並び、いつも 8 件。`ndf ask` の結果と承認の行が持ち、保存はしない",
       "type": "array",
@@ -652,6 +657,9 @@
           "type": "string",
           "pattern": "\\S",
           "description": "今、何が困っているか。放っておくとどうなるかも書く"
+        },
+        "headline": {
+          "$ref": "#/$defs/headline"
         },
         "to_decide": {
           "type": "string",
@@ -908,6 +916,9 @@
           "pattern": "\\S",
           "description": "今、何が困っているか。放っておくとどうなるかも書く"
         },
+        "headline": {
+          "$ref": "#/$defs/headline"
+        },
         "to_decide": {
           "type": "string",
           "pattern": "\\S",
@@ -1087,6 +1098,9 @@
           "type": "string",
           "pattern": "\\S",
           "description": "今、何が困っているか。放っておくとどうなるかも書く"
+        },
+        "headline": {
+          "$ref": "#/$defs/headline"
         },
         "to_decide": {
           "type": "string",
@@ -1698,6 +1712,9 @@
           "pattern": "\\S",
           "description": "今、何が困っているか。放っておくとどうなるかも書く"
         },
+        "headline": {
+          "$ref": "#/$defs/headline"
+        },
         "to_decide": {
           "type": "string",
           "pattern": "\\S",
@@ -1797,6 +1814,9 @@
           "type": "string",
           "pattern": "\\S",
           "description": "今、何が困っているか。放っておくとどうなるかも書く"
+        },
+        "headline": {
+          "$ref": "#/$defs/headline"
         },
         "to_decide": {
           "type": "string",

@@ -329,6 +329,7 @@
             "route": {"$ref": "../../schemas/approval-material.schema.json#/$defs/route"},
             "designs": {"$ref": "../../schemas/approval-material.schema.json#/$defs/designs"},
             "brief": {"$ref": "../../schemas/approval-material.schema.json#/$defs/brief"},
+            "headline": {"$ref": "../../schemas/ask.schema.json#/$defs/headline"},
             "behavior_change": {"$ref": "../../schemas/approval-material.schema.json#/$defs/behavior_change"},
             "impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/impact"},
             "verification": {"$ref": "../../schemas/approval-material.schema.json#/$defs/verification"},
@@ -339,6 +340,7 @@
             "level_reason": {"$ref": "../../schemas/approval-material.schema.json#/$defs/level_reason"}
           }},
           "brief": {"$ref": "../../schemas/approval-material.schema.json#/$defs/brief"},
+          "headline": {"$ref": "../../schemas/ask.schema.json#/$defs/headline"},
           "user_impact": {"$ref": "../../schemas/approval-material.schema.json#/$defs/user_impact"},
           "included_pulls": {"$ref": "../../schemas/approval-material.schema.json#/$defs/included_pulls"},
           "level_reason": {"$ref": "../../schemas/approval-material.schema.json#/$defs/level_reason"},
