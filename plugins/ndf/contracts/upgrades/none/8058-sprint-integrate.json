@@ -1,0 +1,7 @@
+{
+  "since": "13.0.7",
+  "reason": "ブランチ戦略の設定から、読む所の無い sprint.integrate（スプリントブランチをベースブランチへ入れる時点）を外した。残っていても止めずに除いて読む。前のバージョンはこのキーが無いと止まるので、使う人の NDF がみな新しくなってから ndf settings migrate で消す（#8058）",
+  "keys": {
+    "project.branch_strategy": "d42c927d1dd2"
+  }
+}

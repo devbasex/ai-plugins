@@ -356,7 +356,6 @@ def test_7451_チャンネルを持つリポジトリは_dev_の番号の_Releas
     config = json.loads(project.read_text(encoding="utf-8"))
     config["branch_strategy"] = section("web-trunk")
     config["branch_strategy"]["approval"]["target"] = "release_pr"
-    config["branch_strategy"]["sprint"]["integrate"] = "check"
     config["branch_strategy"]["release"] |= {
         "version_store": {"kind": "none"},
         "version_form": "channels",

@@ -35,8 +35,6 @@ def strategy_of(kind: str, mark: Optional[bool], via: str, actor: str, target: s
         found["deploy_environments"][0]["approval"] = mark
     found["approval"] = {"target": target, "via": via}
     found["merge"]["actor"] = actor
-    if found["release_strategy"] == "trunk":
-        found["sprint"]["integrate"] = "release" if target == "production_pr" else "check"
     assert branch_strategy.validate(found) == []
     return found
 

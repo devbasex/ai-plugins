@@ -6,8 +6,7 @@
     "base": "main"
   },
   "sprint": {
-    "start": "production",
-    "integrate": "check"
+    "start": "production"
   },
   "release": {
     "form": "package-plugin",

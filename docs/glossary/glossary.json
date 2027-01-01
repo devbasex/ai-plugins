@@ -6962,8 +6962,8 @@
     {
       "term": "文書の Pull Request のマージ先",
       "context": "ndf-branch-strategy",
-      "meaning": "設計 PR と確定仕様化の PR のマージ先。ベースブランチかスプリントブランチで、ブランチ運用の設定が決める",
-      "source": "plugins/ndf/skills/development-workflow/references/glossary.md"
+      "meaning": "設計 PR と確定仕様化の PR のマージ先。ほかの PR と同じベースブランチ（ブランチ戦略の設定の `branches.base`。設定が無ければリモートの既定ブランチ）で、文書だけの宛て先を選ぶ設定は無い",
+      "source": "plugins/ndf/src/ndf/domains/run/destination.py"
     },
     {
       "term": "リリースするスプリント",

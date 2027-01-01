@@ -31,6 +31,14 @@
       "stops": false
     },
     {
+      "id": "project-sprint-integrate",
+      "file": "project",
+      "old": "/branch_strategy/sprint/integrate",
+      "new": null,
+      "issue": 8058,
+      "stops": false
+    },
+    {
       "id": "review-limits",
       "file": "review",
       "old": "/limits",

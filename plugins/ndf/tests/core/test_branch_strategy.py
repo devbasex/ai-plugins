@@ -52,7 +52,6 @@ def test_five_kinds_pass_schema(kind):
         ("R3", "plugin", lambda s: s["merge"].update(admin=True)),
         ("R4", "plugin", lambda s: s["release"].update(version_store={"kind": "none"}, tag=None, github_release=False)),
         ("R5", "web-develop", lambda s: s["approval"].update(target="production_pr")),
-        ("R6", "web-trunk", lambda s: s["sprint"].update(integrate="check")),
         ("R7", "docs", lambda s: s["channels"].append({"name": "dev", "ref": "main", "workflow": "d.yml"})),
         ("R8", "web-trunk", lambda s: s["release"].update(tag="v{version}", cd={"workflow": "x.yml"})),
         ("R9", "web-develop", lambda s: s["sprint"].update(start="production")),
@@ -77,7 +76,6 @@ def test_datetime_trunk_without_a_version_file_may_tag_and_ask_on_the_release():
     s = section("web-trunk")
     s["release"].update(version_form="datetime", tag="v{version}", github_release=True)
     s["approval"].update(target="release_pr")
-    s["sprint"].update(integrate="check")
     assert bs.validate(s) == []
 
 
@@ -87,7 +85,6 @@ def test_datetime_trunk_without_a_version_file_rejects_human_merge_and_review(ke
     s = section("web-trunk")
     s["release"].update(version_form="datetime", tag="v{version}", github_release=True)
     s["approval"].update(target="release_pr")
-    s["sprint"].update(integrate="check")
     s[key].update(value)
     assert "R13" in [f["rule"] for f in bs.validate(s)]
 
@@ -109,7 +106,6 @@ def test_7372_release_ci_is_only_for_the_form_without_a_bump_pull(ci, release, f
     s = section("web-trunk")
     s["release"].update({"version_form": "datetime", "tag": "v{version}", "github_release": True, "ci": ci, **release})
     s["approval"].update(target="release_pr")
-    s["sprint"].update(integrate="check")
     assert bool(bs.validate(s)) == failed
 
 
@@ -236,10 +232,11 @@ def test_issue_3881_committed_settings_drop_removed_keys_but_working_files_stop(
     assert "/branch_strategy/reviews は消す" in e.value.reason
 
 
-def test_8026_前のバージョンが必須にしていた_doc_prs_は_残っていても止めずに除いて読む(make_repo):
+@pytest.mark.parametrize("key,value", [("doc_prs", "sprint"), ("integrate", "check")])
+def test_前のバージョンが必須にしていた_sprint_のキーは_残っていても止めずに除いて読む(make_repo, key, value):
     """前のバージョンはこのキーが無いと止まるので、同じ設定を 2 つのバージョンが読む間、残しておけるようにする。"""
     project = {"version": 1, "branch_strategy": section("plugin")}
-    project["branch_strategy"]["sprint"]["doc_prs"] = "sprint"
+    project["branch_strategy"]["sprint"][key] = value
     root = make_repo({"project.json": project})
     assert bs.load(root).section == section("plugin")
     assert bs.load_at_commit(bs.Git(cwd=root), "HEAD").section == section("plugin")
@@ -347,7 +344,6 @@ def _channels(**release):
     form = {"version_store": {"kind": "none"}, "version_form": "channels", "tag": "{version}", "github_release": True, "cd": None}
     s["release"].update({**form, "stable": {"severe_label": "重い不具合"}, **release})
     s["approval"].update(target="release_pr")
-    s["sprint"].update(integrate="check")
     return s
 
 
