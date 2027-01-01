@@ -19,7 +19,7 @@ from ndf.domains.project import phase_facts
 from ndf.domains.project.measure_ci import Gh, GhUnavailable
 from ndf.domains.settings import scopes
 from ndf.domains.settings.decisions import Survey, files_in
-from ndf.domains.settings.survey import Finding, Given, survey_settings
+from ndf.domains.settings.survey import Finding, Given, premise_values, survey_settings
 
 # リポジトリが無いか、この認証では見えないときの、`gh` の標準エラーの文
 _NOT_FOUND = "(HTTP 404)"
@@ -32,7 +32,11 @@ def found_by_key(
 
     旧いキー・外したキー・知らないキーは、書いてある名前で返す。`deadline`・`read`・`repo` は `phase_facts.collect_facts` と同じで、
     GitHub を読むのはリポジトリの設定のときだけである。"""
-    given = _given_of(survey, **(_repo_materials(survey, deadline, read, None, repo) if of_repo else _own_materials(survey)))
+    if of_repo:
+        materials = _repo_materials(survey, deadline, read, read_repo_facts(survey, deadline, read, repo))
+    else:
+        materials = _own_materials(survey)
+    given = _given_of(survey, **materials)
     known = settings.definitions()
     found: defaultdict[str, list[Finding]] = defaultdict(list)
     for one in survey_settings(given):
@@ -45,8 +49,17 @@ def found_by_key(
 def read_repo_facts(
     survey: Survey, deadline: float, read: Optional[phase_facts.Read] = None, repo: Optional[str] = None
 ) -> phase_facts.Facts:
-    """設定の調べと質問が使う、リポジトリの事実。引数は `found_by_key` と同じ。"""
-    return _facts_at(survey, deadline, _github_of(survey, deadline, read), repo)
+    """設定の調べと質問が使う、リポジトリの事実。前提と比べる値を `survey.facts` に置く。引数は `found_by_key` と同じ。
+
+    作業場所の先頭のコミットから読む。コミットがまだ無ければ、ファイルの事実は読めないので GitHub の事実だけ。"""
+    github = _github_of(survey, deadline, read)
+    commit = Git(survey.top, deadline=deadline).commit_or_none("HEAD")
+    if commit is None:
+        facts = phase_facts.published_facts(survey.main, deadline, github, repo)
+    else:
+        facts = phase_facts.collect_setting_facts(survey.main, commit, deadline, github, repo)
+    survey.facts = premise_values(facts)
+    return facts
 
 
 def all_findings(survey: Survey, facts: phase_facts.Facts, deadline: float, read: Optional[phase_facts.Read] = None) -> list[Finding]:
@@ -81,29 +94,18 @@ def _github_of(survey: Survey, deadline: float, read: Optional[phase_facts.Read]
     return read if read is not None else Gh(survey.main, "", deadline).get
 
 
-def _repo_materials(
-    survey: Survey, deadline: float, read: Optional[phase_facts.Read], facts: Optional[phase_facts.Facts], repo: Optional[str] = None
-) -> dict[str, Any]:
-    """`facts` は、もう読んである事実（無ければ読む）。"""
+def _repo_materials(survey: Survey, deadline: float, read: Optional[phase_facts.Read], facts: phase_facts.Facts) -> dict[str, Any]:
     place = upgrades.folder_repo(survey.top)
     names = {found.file for found in settings.definitions().values()}
     names |= {Path(settings_renames.relpath(row.file)).name for row in settings_renames.load()}
     github = _github_of(survey, deadline, read)
     return {
         "files": {name: data for name in sorted(names) if (data := place.read(name)) is not None},
-        "facts": facts if facts is not None else _facts_at(survey, deadline, github, repo),
+        "facts": facts,
         "open_items": upgrades.open_items(place),
         "tracked": files_in(survey.top, deadline),
         "repo_exists": partial(_repo_exists, github),
     }
-
-
-def _facts_at(survey: Survey, deadline: float, read: phase_facts.Read, repo: Optional[str]) -> phase_facts.Facts:
-    """作業場所の先頭のコミットの事実。コミットがまだ無ければ、ファイルの事実は読めないので GitHub の事実だけ。"""
-    commit = Git(survey.top, deadline=deadline).commit_or_none("HEAD")
-    if commit is None:
-        return phase_facts.published_facts(survey.main, deadline, read, repo)
-    return phase_facts.collect_setting_facts(survey.main, commit, deadline, read, repo)
 
 
 def _repo_exists(read: phase_facts.Read, name: str) -> Optional[bool]:

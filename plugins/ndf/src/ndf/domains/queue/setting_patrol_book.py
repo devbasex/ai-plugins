@@ -41,7 +41,7 @@ class Resting(NamedTuple):
 
 class Asked(NamedTuple):
     """出した質問 1 件。`material` は方針と運用の質問の、`gaps` は足りない点の質問の、回答から値を決める材料。
-    `by_hand` は、直してよいと回答しても Issue で直せないキー（外したキーと、PC の設定のファイルに残る名前）。"""
+    `by_hand` は、直してよいと回答しても Issue で直せないキー（外したキーと、PC の設定のファイルに残る名前）。`facts` は、質問を出したときの前提。"""
 
     question: str
     keys: Sequence[str]
@@ -49,12 +49,13 @@ class Asked(NamedTuple):
     material: Optional[sq.Material] = None
     gaps: Optional[Mapping[str, sq.Gap]] = None
     by_hand: Sequence[str] = ()
+    facts: Mapping[str, Any] = {}
 
 
 class Answer(NamedTuple):
     """人の回答から決まり、まだ書いていないこと 1 つ。`value` が None なら、設定のキーでない名前を直してよいという回答。
 
-    `same` は、質問を出したときの値と同じか。`digest` は、ブランチ戦略の差分のハッシュ。"""
+    `same` は、質問を出したときの値と同じか。`digest` は、ブランチ戦略の差分のハッシュ。`facts` は、質問を出したときの前提。"""
 
     value: Optional[Value]
     ident: str
@@ -62,6 +63,7 @@ class Answer(NamedTuple):
     at: str
     same: bool = False
     digest: Optional[str] = None
+    facts: Mapping[str, Any] = {}
 
 
 class Gap(NamedTuple):
@@ -139,7 +141,7 @@ def _answer_at(row: Sequence[Any]) -> Answer:
 
 
 def _asked_at(row: Sequence[Any]) -> Asked:
-    question, keys, bundled, material, gaps, by_hand = row
+    question, keys, bundled, material, gaps, by_hand, *facts = row  # 前のバージョンが書いた行には、前提が無い
     return Asked(
         question,
         keys,
@@ -149,4 +151,5 @@ def _asked_at(row: Sequence[Any]) -> Asked:
         else sq.Material({key: _now_at(one) for key, one in material[0].items()}, *material[1:5], tuple(material[5])),
         None if gaps is None else {key: sq.Gap(_now_at(one[0]), *one[1:]) for key, one in gaps.items()},
         by_hand,
+        *facts,
     )

@@ -80,9 +80,13 @@ def files_in(top: Path, deadline: Optional[float] = None) -> Optional[list[str]]
 
 
 class Survey:
-    """1 つの作業場所から見た、設定のキーごとの状態。リポジトリの設定は、マージ前の PR でも決められるよう、作業場所のファイルから読む。"""
+    """1 つの作業場所から見た、設定のキーごとの状態。リポジトリの設定は、マージ前の PR でも決められるよう、作業場所のファイルから読む。
 
-    def __init__(self, root: Path) -> None:
+    `facts` は、リポジトリの事実の、前提の名前 → 今の値。集めるのに GitHub を読むので、`findings.read_repo_facts` が読むまで空で、
+    その間は事実の前提が変わったとみなさない。"""
+
+    def __init__(self, root: Path, facts: Optional[Mapping[str, Any]] = None) -> None:
+        self.facts: Mapping[str, Any] = {} if facts is None else facts
         opened = scopes.opened_at(root)
         if opened.top is None or opened.main is None:
             raise settings.SettingsError("git のリポジトリの外なので、設定の決定を読む所が無い")
@@ -119,7 +123,7 @@ class Survey:
     def judged(self, found: settings.Definition) -> core.Judged:
         row = self.row(found)
         names = {} if row is None else row[core.PREMISES]
-        premises = {**self.premises(names), **self.path_premises(names)}
+        premises = {**self.facts, **self.premises(names), **self.path_premises(names)}
         return core.state_of_key(found, self.now(found), row, premises, None if row is not None else self.elsewhere(found))
 
     def judged_in(self, of_repo: bool) -> list[core.Judged]:
@@ -189,7 +193,12 @@ def decision_item(one: core.Judged) -> dict[str, Any]:
 def _finding_rows(found: Sequence[Finding]) -> list[dict[str, Any]]:
     """結果 JSON の `findings`。決定の記録が無いことは `state` が示すので、重ねて載せない。"""
     return [
-        {"kind": one.kind, "text": one.text, "evidence": [trace._asdict() for trace in one.evidence]}
+        {
+            "kind": one.kind,
+            "text": one.text,
+            "evidence": [trace._asdict() for trace in one.evidence],
+            **({"facts": dict(one.facts)} if one.facts else {}),
+        }
         for one in found
         if one.kind != UNDECIDED
     ]
@@ -207,8 +216,8 @@ def decision_list(root: Path, scope: str, state: Optional[str], look: Look) -> d
     try:
         survey = Survey(root)
         of_repo = scope == settings.REPO
-        found = survey.judged_in(of_repo)
         looked = {key: rows for key, seen in look(survey, of_repo).items() if (rows := _finding_rows(seen))}
+        found = survey.judged_in(of_repo)  # `look` が読んだ事実で、前提の変化も見る
     except (upgrades.UpgradeError, settings.SettingsError) as exc:
         return result.stopped(scopes.TOOL, "invalid", str(exc))
     metrics = core.state_counts(found)

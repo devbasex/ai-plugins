@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import shlex
 from collections.abc import Iterable, Mapping, Sequence
-from typing import NamedTuple, Optional
+from typing import Any, NamedTuple, Optional
 
 from ndf import contracts, identity
 from ndf.core import setting_questions, settings
@@ -18,6 +18,7 @@ from ndf.domains.ask import setting_choice as chosen
 from ndf.domains.queue.setting_patrol_book import Answer
 from ndf.domains.queue.setting_patrol_drafts import finding_line
 from ndf.domains.settings import survey as sv
+from ndf.domains.settings.decide import FACTS_OPTION
 
 BODY = "workflow/queue/setting_issue.md"
 # 設定の Issue の題の先頭。開いている Issue を見分ける
@@ -30,7 +31,7 @@ _NONE = "- 無い"
 
 class Load(NamedTuple):
     """Issue に載せるもの。`now` はキーの今の値、`answered` は人の回答から決まったこと、`phase` は段階の質問への回答、`said` は AI が決めるキーの材料になる人の回答、
-    `items` は残っている対応の項目。"""
+    `items` は残っている対応の項目、`mismatched` はキーの今の値と食い違う事実。"""
 
     keys: Sequence[str]
     findings: Sequence[sv.Finding]
@@ -39,6 +40,7 @@ class Load(NamedTuple):
     phase: Optional[Answer]
     said: Sequence[str]
     items: Sequence[str]
+    mismatched: Mapping[str, Mapping[str, Any]]
 
 
 def issue_text(load: Load, at: str) -> tuple[str, str]:
@@ -50,7 +52,7 @@ def issue_text(load: Load, at: str) -> tuple[str, str]:
     notes = [finding_line(one) for one in load.findings if one.kind != sv.UNDECIDED]
     return _title_from_questions(load.keys, at), contracts.load_text(BODY).format(
         version=identity.version_of(identity.ROOT),
-        human="\n".join(_decided_line(key, answer, load.now) for key, answer in values) or _NONE,
+        human="\n".join(_decided_line(key, answer, load) for key, answer in values) or _NONE,
         ai="\n".join(_key_line(key, load.now) for key in ai) or _NONE,
         said=_listed(load.said),
         findings=_listed(notes),
@@ -76,7 +78,7 @@ def _key_line(key: str, now: Mapping[str, Now]) -> str:
     return f"- `{key}`: 今の値は `{chosen.value_text(key, *now[key].value)}`"
 
 
-def _decided_line(key: str, answer: Answer, now: Mapping[str, Now]) -> str:
+def _decided_line(key: str, answer: Answer, load: Load) -> str:
     """人の回答から決まったこと 1 つと、値と決定を残すコマンド。"""
     said = " ".join(answer.said.split())
     if answer.value is None:
@@ -85,8 +87,8 @@ def _decided_line(key: str, answer: Answer, now: Mapping[str, Now]) -> str:
     choice = f"{chosen.CHOICE_OPTION} {answer.ident}"
     record = f"ndf settings decide {key} {choice}"
     head = f"- `{key}`: `{shown}` にする（{said}）。"
-    if now[key].value == answer.value:
-        return f"{head}値は変えず、`{record}` を打つ"
+    if load.now[key].value == answer.value:
+        return f"{head}値は変えず、`ndf settings decide {key} {_seen_facts(key, answer, load)}{choice}` を打つ"
     if answer.digest is not None:
         result = json.dumps({"status": "ok", "values": answer.value.value}, ensure_ascii=False)
         write = f"ndf project branch-strategy write --result <次の JSON を書いたファイル> --digest {answer.digest} {choice}"
@@ -99,3 +101,10 @@ def _decided_line(key: str, answer: Answer, now: Mapping[str, Now]) -> str:
         else json.dumps(answer.value.value, ensure_ascii=False)
     )
     return f"{head}`ndf settings set {key} {shlex.quote(str(raw))} --scope {settings.REPO} {choice}` を打つ"
+
+
+def _seen_facts(key: str, answer: Answer, load: Load) -> str:
+    """今の値と食い違う事実のうち、人が回答したときに見たものを、決定の前提に残すオプション。無ければ空。"""
+    facts = load.mismatched[key] if key in load.mismatched else {}
+    seen = {name: value for name, value in facts.items() if name in answer.facts and answer.facts[name] == value}
+    return f"{FACTS_OPTION} {shlex.quote(json.dumps(seen, ensure_ascii=False))} " if seen else ""

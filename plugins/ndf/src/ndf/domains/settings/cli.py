@@ -19,7 +19,7 @@
     ndf settings decisions [--state <状態>] [--scope repo|pc] [--root <リポジトリ>]
                                                                    キーごとの、決めた・まだ決めていない・決めなくてよいと数（`decisions`。#7718）と、
                                                                    食い違い・値の誤り・古いキーなどの見つけたこと（`findings`。#7911）
-    ndf settings decide <キー> --reason <理由> | --file <JSON> [--choice <質問の ID>] [--by <名前>] [--root <リポジトリ>]
+    ndf settings decide <キー> --reason <理由> [--facts <JSON>] | --file <JSON> [--choice <質問の ID>] [--by <名前>] [--root <リポジトリ>]
                                                                    今の値を、決めた者と根拠とともに記録する（`decide`。#7718）
 
     ndf settings setup yes|no [--reason <理由>] [--choice <質問の ID>] [--root <リポジトリ>]
@@ -132,12 +132,18 @@ def _add_decision_commands(sub: argparse._SubParsersAction[argparse.ArgumentPars
     dc.add_argument("key", nargs="?", help="決めたキーの名前。--reason と一緒に渡す")
     dc.add_argument("--reason", help="その値にした根拠")
     dc.add_argument(
-        "--file", help="決定をまとめて渡す JSON のファイル（decisions に key・reason・premises）。1 つでも記録できなければ、どれも書かない"
+        "--file",
+        help="決定をまとめて渡す JSON のファイル（decisions に key・reason・premises・facts）。1 つでも記録できなければ、どれも書かない",
     )
     dc.add_argument(
         setting_choice.CHOICE_OPTION,
         metavar="質問の ID",
         help="人が今の値を選んだ質問の ID。AI の会話の中から、人が決めるキーと、変えるには人に聞く値を記録するときに必要。使用済みでもよい",
+    )
+    dc.add_argument(
+        decide.FACTS_OPTION,
+        metavar="JSON",
+        help='決めるときに見たリポジトリの事実の JSON（例: {"release": "some"}）。decisions の食い違いの facts を写す。前提に残り、事実が変わるまで同じ食い違いを出さない。今の事実と違えば断る',
     )
     dc.add_argument("--by", help="決めた者として記録に残す名前。省けば、人なら OS の利用者の名前、AI の会話の中なら AI")
     dc.add_argument("--root", default=".", help="リポジトリの根。省けば今の場所")
@@ -187,11 +193,12 @@ def _write_terms(args: argparse.Namespace) -> gate.Asked:
 
 def _on_decisions(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     """設定の決定のサブコマンド（`decisions`・`decide`・`setup`）。"""
+    deadline = time.monotonic() + limits.seconds(phase_facts.PHASE_LIMIT)
     if args.cmd == decisions.NAME:
-        deadline = time.monotonic() + limits.seconds(phase_facts.PHASE_LIMIT)
         return decisions.decision_list(root, args.scope, args.state, partial(findings.found_by_key, deadline=deadline))
     if args.cmd == "decide":
-        return decide.decide_keys(root, args.key, args.reason, args.file, args.by, args.choice)
+        order = decide.Order(args.key, args.reason, args.file, args.facts)
+        return decide.decide_keys(root, order, args.by, args.choice, partial(findings.read_repo_facts, deadline=deadline))
     return decide.record_setup(root, args.answer, args.reason, args.choice)
 
 

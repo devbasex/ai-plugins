@@ -26,7 +26,7 @@
 
 1. 「人の回答から決まった設定」のコマンドを、上から順に打つ。値がもう書いてあれば、`ndf settings decide <キー> --choice <質問の ID>` で決定だけを残す。断られたら、ほかの値で書かず、断られた理由を「人が決めれば進む条件」として返す
 2. 「AI が決める設定」を 1 つずつ決める。意味・既定・選べる値は `ndf settings schema <キー>` で、今の値は `ndf settings get <キー>` で読み、リポジトリの中身と上の回答を根拠にする
-   - 今の値（書いていなければ既定）のままでよい: `{{"decisions": [{{"key": "<キー>", "reason": "<根拠>", "premises": []}}]}}` の形の JSON を書き、`ndf settings decide --file <JSON>` でまとめて記録する
+   - 今の値（書いていなければ既定）のままでよい: `{{"decisions": [{{"key": "<キー>", "reason": "<根拠>", "premises": []}}]}}` の形の JSON を書き、`ndf settings decide --file <JSON>` でまとめて記録する。`ndf settings decisions` がそのキーに開発の状況との食い違い（`state_mismatch`）を返すときは、食い違いを見たうえで決め、その `facts` を写した `"facts": {{"<事実>": <値>}}` を足す
    - 値を変える: `ndf settings set <キー> <値> --scope repo --reason <根拠>`
    - 使っていない機能の設定は、使っていないことを根拠に、既定のままと決める
    - 人が決めた値・決めた者の分からない値・書いてあるコマンドは変えない。変えた方がよければ、今の値と案を Pull Request に書く

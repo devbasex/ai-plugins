@@ -182,6 +182,10 @@
                 }
               }
             }
+          },
+          "facts": {
+            "type": "object",
+            "description": "state_mismatch で設定と比べたリポジトリの事実の名前 → 今の値。今の値のままでよければ、ndf settings decide の --facts に渡す"
           }
         }
       }

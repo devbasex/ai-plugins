@@ -385,7 +385,7 @@
 
 | 呼び方 | 引数 |
 | --- | --- |
-| `ndf settings decide` | `key`（string・任意・位置）: 決めたキーの名前。--reason と一緒に渡す<br>`--reason`（string・任意）: その値にした根拠<br>`--file`（string・任意）: 決定をまとめて渡す JSON のファイル（decisions に key・reason・premises）。1 つでも記録できなければ、どれも書かない<br>`--choice`（string・任意）: 人が今の値を選んだ質問の ID。AI の会話の中から、人が決めるキーと、変えるには人に聞く値を記録するときに必要。使用済みでもよい<br>`--by`（string・任意）: 決めた者として記録に残す名前。省けば、人なら OS の利用者の名前、AI の会話の中なら AI<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所 |
+| `ndf settings decide` | `key`（string・任意・位置）: 決めたキーの名前。--reason と一緒に渡す<br>`--reason`（string・任意）: その値にした根拠<br>`--file`（string・任意）: 決定をまとめて渡す JSON のファイル（decisions に key・reason・premises・facts）。1 つでも記録できなければ、どれも書かない<br>`--choice`（string・任意）: 人が今の値を選んだ質問の ID。AI の会話の中から、人が決めるキーと、変えるには人に聞く値を記録するときに必要。使用済みでもよい<br>`--facts`（string・任意）: 決めるときに見たリポジトリの事実の JSON（例: {"release": "some"}）。decisions の食い違いの facts を写す。前提に残り、事実が変わるまで同じ食い違いを出さない。今の事実と違えば断る<br>`--by`（string・任意）: 決めた者として記録に残す名前。省けば、人なら OS の利用者の名前、AI の会話の中なら AI<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所 |
 | `ndf settings decisions` | `--state`（string・任意・値 `decided`・`undecided`・`not_needed`）: この状態のキーだけを返す。数は絞る前のもの<br>`--scope`（string・任意・既定 `"repo"`・値 `repo`・`pc`）: repo はリポジトリの設定、pc は PC と個人の設定<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所 |
 | `ndf settings get` | `key`（string・必須・位置）: キーの名前（例: worktree.disk.free_floor_gib）<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |
 | `ndf settings list` | `--scope`（string・任意・値 `default`・`user`・`pc`・`repo`・`local`・`launch`）: このスコープに書いてある値だけを返す<br>`--root`（string・任意・既定 `"."`）: リポジトリの根。省けば今の場所。リポジトリの外なら、リポジトリと個人設定の無い結果を返す |

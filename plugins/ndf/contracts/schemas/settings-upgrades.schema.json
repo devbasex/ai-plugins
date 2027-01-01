@@ -125,7 +125,7 @@
           "at": {"$ref": "#/$defs/At"},
           "ndf_version": {"$ref": "#/$defs/NdfVersion"},
           "definition": {"type": "string", "pattern": "^[0-9a-f]{12}$", "description": "決めたときの、キーの定義のダイジェスト（規則 settings-upgrades と同じ値）"},
-          "premises": {"type": "object", "description": "決めるときに使った前提の名前 → そのときの値。ほかの設定は setting:<キー>。決めたときに当たるファイルがあった値のパスは files:<パス> で、値は some"}
+          "premises": {"type": "object", "description": "決めるときに使った前提の名前 → そのときの値。ほかの設定は setting:<キー>。リポジトリの事実は data/setting-mismatches.json の facts の名前。決めたときに当たるファイルがあった値のパスは files:<パス> で、値は some"}
         }
       }
     },
@@ -156,7 +156,8 @@
             "properties": {
               "key": {"type": "string", "minLength": 1},
               "reason": {"$ref": "#/$defs/Reason"},
-              "premises": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true, "description": "前提の名前（setting:<キー>）。値は今の設定から読む"}
+              "premises": {"type": "array", "items": {"type": "string", "minLength": 1}, "uniqueItems": true, "description": "前提の名前（setting:<キー>）。値は今の設定から読む"},
+              "facts": {"type": "object", "description": "決めるときに見たリポジトリの事実の名前 → 値（ndf settings decisions の食い違いの facts を写す）。今の事実と違えば断る"}
             }
           }
         }
