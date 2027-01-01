@@ -489,7 +489,7 @@ def test_5823_a_child_launched_by_ndf_is_passed_without_judging(tmp_path, monkey
 )
 def test_5823_the_false_positive_types_of_the_rule_are_not_prose_waits(reply):
     """2026-12-04〜12 の変更要求の誤検知の型（待ちの打ち消し・後の時点の条件つきのリクエストと案内）はルールの待ちにしない。"""
-    assert reply_wait.reply_kind(reply) != "prose_wait"
+    assert reply_wait.read_prose(reply_wait.prose_lines(reply)).kind != "prose_wait"
 
 
 @pytest.mark.parametrize(
@@ -501,7 +501,7 @@ def test_5823_the_false_positive_types_of_the_rule_are_not_prose_waits(reply):
     ],
 )
 def test_5823_real_waits_stay_prose_waits(reply):
-    assert reply_wait.reply_kind(reply) == "prose_wait"
+    assert reply_wait.read_prose(reply_wait.prose_lines(reply)).kind == "prose_wait"
 
 
 def test_stop_wait_pushes_back_human_work_asked_only_in_prose(tmp_path, monkeypatch):
