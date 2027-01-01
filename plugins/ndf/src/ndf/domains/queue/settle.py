@@ -57,6 +57,7 @@ from typing import TYPE_CHECKING, Any
 from ndf.core import approval_route, branch_strategy
 from ndf.domains.queue import (
     admission,
+    ask_target,
     asked_places,
     authors,
     filed,
@@ -587,6 +588,14 @@ def _left_asks(
     return [a for a in entry["asks"] if a["issue"] not in replaced and (a["issue"] not in settled or a in handing)]
 
 
+def _asks_judged(
+    world: World, main: str, entry: Mapping[str, Any], chosen: Sequence[Mapping[str, Any]], questions: Sequence[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """この判断の質問: AI が選んだ `chosen`（対象をそろえる。#8059）と、閉じる前に人に問う `questions`。条件待ちの Issue のものは、
+    呼び出し側が除く（人の作業待ちで出す。#6423）。"""
+    return [*ask_target.with_subjects(world, main, chosen, entry["asks"]), *questions]
+
+
 def _unflowable_asked(asks: Sequence[Mapping[str, Any]], left: Sequence[Mapping[str, Any]], flowing: Collection[int]) -> set[int]:
     """人に問うので流さない Issue: この判断の質問 `asks` と、前から回答の無い質問 `left` のもの。前からの質問は、今すぐ流すと決めた
     `flowing` だけを除く。blocked by を待つものは、閉じても回答を受けるまで流さない（#8041）。"""
@@ -630,7 +639,7 @@ def settle_answer(
     untouched = running | verifying | outside | unclosable | (people - _named(wishes)) | verify_filed(entry)
     questions = _close_questions(entry, judged, wishes, untouched)
     unclosed = {q["issue"] for q in questions}
-    asking = [*(a for a in answer["ask"] if a["issue"] not in unclosed), *questions]  # 条件待ちは問わない（人の作業待ちで出す。#6423）
+    asking = _asks_judged(world, main, entry, [a for a in answer["ask"] if a["issue"] not in unclosed], questions)
     _add_refusals(entry, errors, list(dict.fromkeys(a["issue"] for a in asking)), waiting, "は本文の着手の条件が揃うのを待つので問わない")
     asks = [a for a in asking if a["issue"] not in waiting | person_held(entry)]
     closed = _close_all(world, main, entry, answer, untouched | unclosed, errors)

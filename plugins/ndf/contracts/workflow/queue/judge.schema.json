@@ -70,11 +70,21 @@
       "items": {
         "type": "object",
         "additionalProperties": false,
-        "required": ["issue", "question", "why"],
+        "required": ["issue", "question", "why", "asks_about"],
         "properties": {
           "issue": {"type": "integer"},
           "question": {"type": "string", "minLength": 1},
-          "why": {"type": "string", "enum": ["information", "approval"]}
+          "why": {"type": "string", "enum": ["information", "approval"]},
+          "asks_about": {
+            "type": ["object", "null"],
+            "description": "質問の対象。行も PR も指さない質問なら null。替わると、ndf supervisor が新しい質問として知らせる",
+            "additionalProperties": false,
+            "required": ["condition", "pull"],
+            "properties": {
+              "condition": {"type": ["string", "null"], "description": "決める行の文（decide: から行の終わりまでそのまま）。無ければ null"},
+              "pull": {"type": ["string", "null"], "description": "承認を求める PR の URL（https://github.com/owner/repo/pull/番号）。無ければ null"}
+            }
+          }
         }
       }
     },

@@ -56,6 +56,11 @@ class ApprovalOps:
         urls = [material[k] for k in ("pr",) if k in material] or [*(material["pulls"] if "pulls" in material else [])]
         return hub.pull(int(str(urls[0]).rsplit("/", 1)[1])) if urls else None
 
+    @staticmethod
+    def pull_head(repo: str, number: int) -> str:
+        """リポジトリ `repo`（owner/repo）の PR の今の先頭のコミット（#8059）。"""
+        return github.GitHub(repo, github.client()).pull(number).head_sha
+
     def moved_head(self: Any, main: str, material: Mapping[str, Any]) -> Optional[str]:
         """開いている PR の先頭が承認の材料の先頭と違えば、PR の今の先頭。同じ・材料に PR か先頭が無い・PR が開いていなければ None（#6590）。"""
         shown, pull = material.get("head"), self._approval_pull(self._hub(main), material)

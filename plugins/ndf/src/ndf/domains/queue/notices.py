@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any
 
 from ndf.core import tracker
 from ndf.domains.queue import (
+    ask_target,
     dependency_patrol,
     earlier_asks,
     owned,
@@ -92,13 +93,19 @@ def _verify_notices(main: str, got: Mapping[str, Any]) -> list[tuple[str, str, s
 def _question_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, str, str, str]]:
     """Issue ごとの質問と承認待ちの知らせ（形は `_notices` と同じ）。"""
     out: list[tuple[str, str, str, str, str]] = []
-    for key, kind, rows, how in (
-        ("ask", "question", open_asks(entry), earlier_asks.how_to_answer),
+    for key, kind, rows, target, how in (  # 対象が替われば、もう一度知らせる（#8059）
+        ("ask", "question", open_asks(entry), ask_target.ask_key, earlier_asks.how_to_answer),
         # まだ問わない承認は知らせない（#6399）
-        ("approval", "approval", [a for a in entry[APPROVALS] if not a.get(HELD) and may_ask(entry, a["issue"])], lambda _ask, _name: ""),
+        (
+            "approval",
+            "approval",
+            [a for a in entry[APPROVALS] if not a.get(HELD) and may_ask(entry, a["issue"])],
+            ask_target.approval_key,
+            lambda _ask, _name: "",
+        ),
     ):
         out += [
-            (f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"{name}: {a['question']}{how(a, name)}")
+            (f"{main}|{key}|{target(a)}", main, kind, f"#{a['issue']}", f"{name}: {a['question']}{how(a, name)}")
             for a in rows
             for name in [issue_name(entry, a["issue"])]
         ]
