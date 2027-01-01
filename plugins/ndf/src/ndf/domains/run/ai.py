@@ -58,9 +58,8 @@ _OS_ENV = frozenset(
 _CLOUD_KEEPERS = ("aws", "aws-key", "google", "foundry")
 # 同じく、秘密でなければ渡す名前の先頭（NDF と Claude Code の設定）
 _SETTING_PREFIXES = ("NDF_", "CLAUDE_", "ANTHROPIC_")
-# 続ける会話を新しく始める区切り（秒と文脈の量。#6565）と、文脈の量を読む会話の記録の末尾の大きさ
+# 続ける会話を新しく始める区切り（秒と文脈の量。#6565）
 RESUME_LIMIT = "run.talk-resume"
-TAIL_LIMIT = "relay.transcript-tail"
 
 
 class Failed(Exception):
@@ -209,7 +208,7 @@ def call_resume(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: float,
     理由を `context` にする（#6917）。使用量は、続けた会話の累計から前の呼び出しまでの累計を引いた、この呼び出しの分にする。"""
     prior = launch.prior
     bounds = (limits.seconds(RESUME_LIMIT), int(limits.value(RESUME_LIMIT, "count")))
-    path, tail = talks.transcript_of(prior), int(limits.value(TAIL_LIMIT, "count"))
+    path, tail = talks.transcript_of(prior), int(limits.value(secretary.TAIL_LIMIT, "count"))
     context = None if path is None else observe.context_tokens(path, tail)
     overflowed = path is not None and observe.prompt_too_long(path, tail)
     carried = talk_form_decide.carry(talk_form_decide.RESUME, prior, _idle(prior), context, bounds, overflowed)
@@ -263,7 +262,7 @@ def call_secretary(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: flo
         fresh = call_fresh(call, prompt, cwd, seconds, launch)
         return fresh._replace(form=talk_form_decide.FRESH, fallback=asked.fallback)
     reply = claude.ClaudeReply(True, asked.answer, json.dumps(asked.answer, ensure_ascii=False), asked.spent.usd, launched=True)
-    return Reached(reply, asked.spent, asked.account, asked.session, None, asked.transcript)
+    return Reached(reply, asked.spent, asked.account, asked.session, asked.reset, asked.transcript)
 
 
 # 形 → その形の口（`talk_form_decide.FORMS` と同じ形を持つ）

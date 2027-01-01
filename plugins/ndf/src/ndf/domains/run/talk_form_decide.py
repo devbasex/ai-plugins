@@ -74,8 +74,8 @@ RELAY_HEADS = {RUN_PREFIX: "secretary-run-", JUDGE_PREFIX: "secretary-judge-"}
 
 
 # 続ける会話を新しく始めた理由: 設定を戻した・前の呼び出しから時間が過ぎた・会話の記録を読めない・文脈の量が上限を超えた・
-# 起動したアカウントで会話を読めない
-SETTING, IDLE, LOST, CONTEXT, ACCOUNT = "setting", "idle", "lost", "context", "account"
+# 起動したアカウントで会話を読めない。判断のセクレタリーを替えた理由は、文脈の量（`CONTEXT`）と、2 回続けて回答しなかった（#8077）
+SETTING, IDLE, LOST, CONTEXT, ACCOUNT, UNANSWERED = "setting", "idle", "lost", "context", "account", "unanswered"
 
 
 class Ready(NamedTuple):

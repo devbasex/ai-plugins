@@ -462,6 +462,81 @@ def test_issue_7810_起動を確かめた記録の無い会話は_止めて新�
     assert seat.stopped == [NAME] and len(seat.spawned) == 1 and secretary.load_state(repo, NAME).crashes == 0
 
 
+# --- 判断の会話を替える（#8077） ----------------------------------
+
+JUDGE_KEY = talk_form_decide.judge_key("o/r")
+
+
+def _judge(repo: Path) -> ai.Called:
+    """`queue.judge_talk` が `secretary` の計画の判断 1 回。"""
+    path = repo / ".ndf/settings.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps({"version": 1, "queue": {"judge_talk": "secretary"}}), encoding="utf-8")
+    return ai.call_talk("判断の材料", repo, 60, ANSWER_SCHEMA, ai.Launch(None, READ_TOOLS, talk=JUDGE_KEY))
+
+
+def _shown_resets(*called: ai.Called) -> list[list[Optional[str]]]:
+    """計画の記録に残して `ndf supervisor --status` が出す、会話ごとの新しく始めた理由。"""
+    calls: list[dict[str, Any]] = []
+    for got in called:
+        assert got.talk is not None
+        calls = talks.judge_added(calls, got.talk._asdict(), "2027-01-01T18:17:00+00:00", 0.1)
+    return [[c["reset"] for c in row["calls"]] for row in talks.judge_rows([{talks.CALLS: calls}])]
+
+
+def _grown(tokens: int) -> Act:
+    """回答を書き、会話の文脈の量を `tokens` まで増やす。"""
+
+    def act(seat: Seat, line: str) -> None:
+        answers()(seat, line)
+        row = {"type": "assistant", "message": {"id": "big", "usage": {**USED, "cache_read_input_tokens": tokens}}}
+        with seat.transcript.open("a", encoding="utf-8") as out:
+            out.write(json.dumps(row) + "\n")
+
+    return act
+
+
+def _silent(seat: Seat, line: str) -> None:
+    """Tool を断られ、回答も引継ぎ文書も書けずに番を終える。"""
+    _turn_end(seat, line)
+
+
+def test_issue_8077_判断の会話が_2_回続けて回答しなければ止め_次の指示を新しい会話に送り_理由を記録に残す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seat = Seat(repo / "talks", [_silent, _silent, answers(), answers()])
+    _wire(monkeypatch, seat)
+    name = talk_form_decide.relay_name(JUDGE_KEY)
+    with pytest.raises(Failed, match="回答が無いか"):
+        _judge(repo)
+    stuck = seat.session
+    assert seat.stopped == [name] and not secretary.load_state(repo, name).running
+    first, second = _judge(repo), _judge(repo)
+    assert first.answer == second.answer == GOOD
+    assert len(seat.spawned) == 2 and seat.session != stuck
+    assert _shown_resets(first, second) == [["unanswered", None]]  # 替えた後の最初の呼び出しだけに残す
+
+
+@pytest.mark.parametrize(("tokens", "resets"), [(450_000, [[None], ["context"]]), (300_000, [[None, None]])])
+def test_issue_8077_文脈の上限に近づいた判断の会話は_指示を送る前に新しい会話へ替える(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, tokens: int, resets: list[list[Optional[str]]]
+) -> None:
+    seat = Seat(repo / "talks", [_grown(tokens), answers()])
+    _wire(monkeypatch, seat)
+    first, second = _judge(repo), _judge(repo)
+    assert second.answer == GOOD and len(seat.sent) == 2
+    assert _shown_resets(first, second) == resets
+
+
+def test_issue_8077_回答の形を_1_回で直せた判断の会話は_替えずに続けて使う(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    seat = Seat(repo / "talks", [answers({"summary": "形が違う"}), answers(), answers()])
+    _wire(monkeypatch, seat)
+    first, second = _judge(repo), _judge(repo)
+    assert first.answer == second.answer == GOOD
+    assert len(seat.spawned) == 1 and seat.stopped == []
+    assert _shown_resets(first, second) == [[None, None]]
+
+
 # --- 使えないとき ----------------------------------
 
 
