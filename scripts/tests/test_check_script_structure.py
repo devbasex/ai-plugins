@@ -50,7 +50,7 @@ def kinds(result: dict) -> set[tuple[str, str]]:
 
 
 WRAPPERS_PY = (
-    'GROUPS = {"md": ["markdown_it"], "mdtable": ["tabulate"], "durable": ["dbos", "filelock"], "locks": ["filelock"],'
+    'GROUPS = {"md": ["markdown_it"], "mdtable": ["tabulate"], "schema": ["pydantic"], "jsonschema": ["jsonschema", "pydantic"],'
     ' "procs": ["psutil"]}\n'
 )
 MAIN = '\nif __name__ == "__main__":\n    main()\n'
@@ -183,7 +183,7 @@ def test_require_must_list_groups_reached_through_imports(tmp_path: Path):
     entry = REQ + "\nrequire({})\nfrom sup_lib import cmds\n" + MAIN
     put(tmp_path, "scripts/sup.py", entry.format('"mdtable"'))
     put(
-        tmp_path, "scripts/lock.py", "import ndf_wrappers\n\nndf_wrappers.require('durable')\nimport filelock\n" + MAIN
+        tmp_path, "scripts/shared.py", "import ndf_wrappers\n\nndf_wrappers.require('schema')\nimport pydantic\n" + MAIN
     )  # 持つグループのどれかでよい
     put(tmp_path, "scripts/plain.py", "import md\n")  # __main__ の文を持たないモジュールはエントリポイントでない
     put(tmp_path, "scripts/tests/test_x.py", "import md\n" + MAIN)  # テストは見ない
