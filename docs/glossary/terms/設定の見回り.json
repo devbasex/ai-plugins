@@ -1,0 +1,7 @@
+{
+  "term": "設定の見回り",
+  "code": "setting_patrol",
+  "context": "ndf-project-settings",
+  "meaning": "`ndf supervisor` が、設定の調べで見つけたことから、人に出す設定の質問と、AI が決めるキーの Issue を、1 回の上限の中で選んで出す仕組み。「NDF の設定を行うか」に「行わない」と回答したリポジトリでは、設定の食い違い・値の誤り・古いキーだけを質問で知らせる",
+  "source": "docs/ndf/detail/queue.md"
+}

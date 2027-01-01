@@ -1,0 +1,7 @@
+{
+  "summary": "設定の Issue 1 件に載せるキーの数の上限（#7950）。リポジトリのまだ決めていないキーが、1 件の Issue で決めきれるこの数を超えたときに「NDF の設定を行うか」を聞く",
+  "count": 40,
+  "read_by": [
+    "ndf.domains.queue.setting_patrol_pick"
+  ]
+}

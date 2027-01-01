@@ -1,0 +1,7 @@
+{
+  "summary": "「NDF の設定を行うか」に「行う」と回答した回に、まとめて出す設定の質問の数の上限（#7950）。リポジトリの質問の全部の数（段階 1・守りの方針 4・運用 6）",
+  "count": 11,
+  "read_by": [
+    "ndf.domains.queue.setting_patrol_pick"
+  ]
+}
