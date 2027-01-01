@@ -316,10 +316,10 @@ def test_i5_dashboard_requires_approval_and_closes_itself():
     assert config["vulnerabilityAlerts"]["enabled"] is False and config["osvVulnerabilityAlerts"] is False
 
 
-def test_renovate_version_is_one_line_of_44():
-    """`.github/renovate-version` は 44 系の版の 1 行だけで、2 つ目の customManagers が拾う（決定 2）。"""
+def test_renovate_version_is_one_line_of_45():
+    """`.github/renovate-version` は 45 系の版の 1 行だけで、2 つ目の customManagers が拾う（決定 2）。"""
     text = RENOVATE_VERSION.read_text(encoding="utf-8")
-    assert re.fullmatch(r"44\.[0-9]+\.[0-9]+\n", text)
+    assert re.fullmatch(r"45\.[0-9]+\.[0-9]+\n", text)
     managers = [m for m in renovate()["customManagers"] if m["depNameTemplate"] == "renovatebot/renovate"]
     assert len(managers) == 1
     assert any(js_regex(p).search(".github/renovate-version") for p in managers[0]["managerFilePatterns"])
