@@ -227,16 +227,52 @@ def test_前提の設定が変わると_それを持つキーだけがまだ決�
     assert place.shown(WRITTEN)["state"] == "decided"
 
 
-def test_開発の状況との食い違いとリポジトリの事実の前提は_まだ一覧に出ない(place: Place) -> None:
-    """設定の調べ（#7909）は、見回りがつなぐまで `decisions` の出力を変えない。"""
-    place.decide(PLAIN)
-    before = place.run("decisions")
-    rows = place.record()
-    rows["decisions"][PLAIN]["premises"] = {"tests": [], "release": "none"}
-    place.put(RECORD, rows)
-    for name in ("test_a.py", "uv.lock", "fly.toml"):
+# --- 見つけたこと（#7911） ---
+
+
+def _kinds(item: dict[str, Any]) -> list[str]:
+    return [one["kind"] for one in item.get("findings", [])]
+
+
+def test_見つけたことのあるキーにだけ_種類と説明の文と根拠が載る(place: Place) -> None:
+    place.put("backlog.json", {"version": 1, "capacity": "多い"})
+    for name in ("test_a.py", "uv.lock"):
         (place.root / name).write_text("x\n", encoding="utf-8")
-    assert place.run("decisions") == before
+    git_sandbox.sh(place.root, "add", ".")
+    place.commit("テストと lock を足す")
+    got = {i["key"]: i for i in place.run("decisions")["items"]}
+    assert {key: _kinds(item) for key, item in got.items() if "findings" in item and "state_mismatch" in _kinds(item)}.keys() == {
+        "project.test", "project.workflow.regenerate",
+        "worktree.deps.run", "worktree.deps.copy_from_main", "worktree.deps.copy_as_real", "worktree.deps.uv_sync_args",
+    }  # fmt: skip
+    mismatch = next(one for one in got["project.test"]["findings"] if one["kind"] == "state_mismatch")
+    assert mismatch["text"] and mismatch["evidence"] == [{"name": "テスト", "value": "python", "where": "test_a.py"}]
+    (broken,) = got[WRITTEN]["findings"]
+    assert (broken["kind"], broken["evidence"][0]["value"]) == ("invalid", "多い")
+    assert got[PLAIN]["state"] == "undecided" and "findings" not in got[PLAIN]
+
+
+def test_知らないキーは_状態で絞らないときだけ_別の種類の行で載り_数に入らない(place: Place) -> None:
+    before = place.run("decisions")["metrics"]
+    place.put("backlog.json", {"version": 1, "capacity": 20, "no_such": 1})
+    got = place.run("decisions")
+    (row,) = [i for i in got["items"] if i["kind"] == "setting-finding"]
+    assert (row["key"], _kinds(row), row["findings"][0]["evidence"][0]["where"]) == (
+        "backlog.no_such",
+        ["unknown_key"],
+        ".ndf/backlog.json",
+    )
+    assert got["metrics"] == before
+    assert {i["kind"] for i in place.run("decisions", "--state", "undecided")["items"]} == {"setting-decision"}
+
+
+def test_PC_の設定に残る知らないキーは_PC_の一覧にだけ載る(place: Place) -> None:
+    (place.host / "user.json").write_text(json.dumps({"version": 1, "no_such": {"key": 1}}), encoding="utf-8")
+    rows = {
+        scope: [i["key"] for i in place.run("decisions", "--scope", scope)["items"] if i["kind"] == "setting-finding"]
+        for scope in ("repo", "pc")
+    }
+    assert rows["repo"] == [] and len(rows["pc"]) == 1 and rows["pc"][0].startswith("no_such")
 
 
 @pytest.mark.parametrize(("value", "review"), [(30, ["value"]), (-1, ["invalid", "value"])])

@@ -26,6 +26,8 @@ from ndf.domains.project import check
 from ndf.domains.project.measure_ci import Gh, GhUnavailable
 
 RULES = "data/phase-setup.json"
+# 事実を集める秒数の上限。設定の調べも、同じ材料を同じ読み方で集めるので同じ上限を使う
+PHASE_LIMIT = "project.phase-facts"
 # 段階を自動で書いたコミットの、末尾の行
 AUTO_TRAILER = PHASE_SETUP_TRAILER
 PACKAGES_SCOPE = "read:packages"

@@ -1,14 +1,15 @@
 """`ndf settings decisions`: 設定のキーごとに、だれがなぜ決めたかと、まだ決めていない数を返す（#7718）。何も書かない。
 
 リポジトリの設定の決定は `.ndf/upgrades.json` の `decisions` に、PC と個人の設定の決定はユーザー・所有PC の設定の保存先の `decisions.json` に
-あり、別々に数える。状態を分けるのは `ndf.core.setting_decisions`、記録するのは `ndf.domains.settings.decide` である。
+あり、別々に数える。状態を分けるのは `ndf.core.setting_decisions`、記録するのは `ndf.domains.settings.decide`、食い違い・値の誤り・古いキーなどを
+見つけるのは `ndf.domains.settings.findings`（#7911）である。
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Optional
@@ -21,6 +22,7 @@ from ndf.core import setting_questions, settings, upgrades
 from ndf.core.approval_route import PHASE
 from ndf.core.setting_digest import definition_digest
 from ndf.domains.settings import scopes
+from ndf.domains.settings.survey import UNDECIDED, Finding
 
 SCHEMA = contracts.schema_path("settings-upgrades")
 # PC と個人の設定の決定のファイル（ユーザー・所有PC の設定の保存先の中）
@@ -74,8 +76,8 @@ class Survey:
         if opened.top is None or opened.main is None:
             raise settings.SettingsError("git のリポジトリの外なので、設定の決定を読む所が無い")
         self.top, self.main, self.env = opened.top, opened.main, opened.env
-        self._opened = {settings.REPO: settings.Settings(self.top, self.top, self.env)}
-        self._opened |= {settings.PC: opened, settings.LOCAL: opened}
+        self.opened = {settings.REPO: settings.Settings(self.top, self.top, self.env)}
+        self.opened |= {settings.PC: opened, settings.LOCAL: opened}
         self.record = upgrades.whole_record(upgrades.folder_repo(self.top))
         _refuse_broken(self.record.written(), "#/$defs/Record", f"{settings.SETTINGS_DIR}/{upgrades.RECORD}")
         personal = read_personal(self.env)
@@ -84,7 +86,7 @@ class Survey:
         self._rows[settings.LOCAL] = mine[str(self.main)] if str(self.main) in mine else {}
 
     def now(self, found: settings.Definition) -> core.Now:
-        return now_of(self._opened[core.record_home(found)], found)
+        return now_of(self.opened[core.record_home(found)], found)
 
     def row(self, found: settings.Definition) -> Optional[dict[str, Any]]:
         return self._rows[core.record_home(found)].get(found.key)
@@ -144,6 +146,10 @@ def _last_commit(git: Git, name: str, start: str, end: str) -> Optional[dict[str
     return {"commit": commit, "name": author, "at": datetime.fromtimestamp(int(seconds), UTC).isoformat(timespec="seconds")}
 
 
+# 設定の調べ: キーごとの状態と、リポジトリの設定か（偽なら PC と個人の設定）から、キー → 見つけたことを返す
+Look = Callable[[Survey, bool], Mapping[str, Sequence[Finding]]]
+
+
 def decision_item(one: core.Judged) -> dict[str, Any]:
     """結果 JSON の 1 件。`question` は、キーが属する設定の質問の ID。"""
     item = {
@@ -160,12 +166,29 @@ def decision_item(one: core.Judged) -> dict[str, Any]:
     return {**item, **shown, **({"review": list(one.review)} if one.review else {})}
 
 
-def decision_list(root: Path, scope: str, state: Optional[str]) -> dict[str, Any]:
-    """`scope`（リポジトリか PC。PC は個人設定を含む）のキーの一覧と数。数は `state` で絞る前のもの。"""
+def _finding_rows(found: Sequence[Finding]) -> list[dict[str, Any]]:
+    """結果 JSON の `findings`。決定の記録が無いことは `state` が示すので、重ねて載せない。"""
+    return [
+        {"kind": one.kind, "text": one.text, "evidence": [trace._asdict() for trace in one.evidence]}
+        for one in found
+        if one.kind != UNDECIDED
+    ]
+
+
+def _with_findings(item: dict[str, Any], rows: Mapping[str, list[dict[str, Any]]]) -> dict[str, Any]:
+    return {**item, "findings": rows[item["key"]]} if item["key"] in rows else item
+
+
+def decision_list(root: Path, scope: str, state: Optional[str], look: Look) -> dict[str, Any]:
+    """`scope`（リポジトリか PC。PC は個人設定を含む）のキーの一覧と数。数は `state` で絞る前のもの。
+
+    `look` が見つけたことは、そのキーの行に載せる。定義に無い名前（旧いキー・知らないキーなど）は状態を持たないので、`state` で絞らない
+    ときだけ、別の種類の行にして後ろへ足す。"""
     try:
         survey = Survey(root)
         of_repo = scope == settings.REPO
         found = survey.judged_in(of_repo)
+        looked = {key: rows for key, seen in look(survey, of_repo).items() if (rows := _finding_rows(seen))}
     except (upgrades.UpgradeError, settings.SettingsError) as exc:
         return result.stopped(scopes.TOOL, "invalid", str(exc))
     metrics = core.state_counts(found)
@@ -174,5 +197,8 @@ def decision_list(root: Path, scope: str, state: Optional[str]) -> dict[str, Any
         f"{'リポジトリ' if of_repo else 'PC と個人'}の設定のキーは {metrics['total']} 個: 決めた {metrics[core.DECIDED]}・"
         f"まだ決めていない {metrics[core.UNDECIDED]}・決めなくてよい {metrics[core.NOT_NEEDED]}"
     )
-    items = [decision_item(one) for one in found if state in (None, one.state)]
+    items = [_with_findings(decision_item(one), looked) for one in found if state in (None, one.state)]
+    if state is None:
+        names = looked.keys() - settings.definitions().keys()
+        items += [{"kind": "setting-finding", "key": name, "findings": looked[name]} for name in sorted(names)]
     return result.result(scopes.TOOL, result.OK, summary, items, {**scopes.stamp(), **metrics, **setup})

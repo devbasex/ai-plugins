@@ -89,7 +89,7 @@
     },
     "items": {
       "type": "array",
-      "description": "設定ファイルごとの差分か書いた設定ファイル（migrate・upgrades）、新しいバージョンへの対応の項目（upgrades）、キーの定義（schema）、値（list・get）、書いた結果と次に効く値（set・unset）、置き換えたコピー（receive）、キーごとの決定（decisions・decide）",
+      "description": "設定ファイルごとの差分か書いた設定ファイル（migrate・upgrades）、新しいバージョンへの対応の項目（upgrades）、キーの定義（schema）、値（list・get）、書いた結果と次に効く値（set・unset）、置き換えたコピー（receive）、キーごとの決定（decisions・decide）、定義に無い名前の見つけたこと（decisions）",
       "items": {
         "oneOf": [
           {
@@ -118,12 +118,96 @@
           },
           {
             "$ref": "#/$defs/decision"
+          },
+          {
+            "$ref": "#/$defs/found_name"
           }
         ]
       }
     }
   },
   "$defs": {
+    "findings": {
+      "type": "array",
+      "minItems": 1,
+      "description": "設定の調べが見つけたこと。無ければ欄ごと無い。決定の記録が無いことは state が示すので載せない",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "text",
+          "evidence"
+        ],
+        "properties": {
+          "kind": {
+            "enum": [
+              "state_mismatch",
+              "old_key",
+              "gone_key",
+              "unknown_key",
+              "invalid",
+              "unrecorded_value",
+              "changed_premise",
+              "unfinished"
+            ],
+            "description": "state_mismatch は開発の状況との食い違い、old_key は改名した旧いキー、gone_key は使わなくなったキー、unknown_key は知らないキー、invalid は値の誤り、unrecorded_value は記録と違う値、changed_premise は前提か定義の変化、unfinished は途中で終わった設定"
+          },
+          "text": {
+            "type": "string",
+            "description": "説明の文"
+          },
+          "evidence": {
+            "type": "array",
+            "description": "根拠",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": [
+                "name",
+                "value",
+                "where"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "見たものの名前"
+                },
+                "value": {
+                  "description": "見たものの値。値の無いもの（欠けた項目など）では null"
+                },
+                "where": {
+                  "type": "string",
+                  "description": "見つけた場所"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "found_name": {
+      "type": "object",
+      "description": "キーの定義に無い名前（旧いキー・使わなくなったキー・知らないキーなど）について見つけたこと（decisions を --state で絞らないとき）",
+      "additionalProperties": false,
+      "required": [
+        "kind",
+        "key",
+        "findings"
+      ],
+      "properties": {
+        "kind": {
+          "const": "setting-finding"
+        },
+        "key": {
+          "type": "string",
+          "description": "設定に書いてある名前"
+        },
+        "findings": {
+          "$ref": "#/$defs/findings"
+        }
+      }
+    },
     "decision": {
       "type": "object",
       "description": "キーごとの決定（decisions・decide のとき）",
@@ -203,6 +287,9 @@
             "type": "string"
           },
           "description": "決めた後に見直しになった理由。premise:<前提> は前提の値が、definition はキーの定義が、value は今の値が決めたときと違う。invalid は今の値がスキーマに合わない"
+        },
+        "findings": {
+          "$ref": "#/$defs/findings"
         }
       }
     },

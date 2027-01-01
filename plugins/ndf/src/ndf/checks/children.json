@@ -736,7 +736,6 @@
       "packages": [
         "ndf.domains.records",
         "ndf.domains.settings.answers",
-        "ndf.domains.settings.cli",
         "ndf.domains.settings.decide",
         "ndf.domains.settings.decisions",
         "ndf.domains.settings.default_branch",
@@ -860,6 +859,8 @@
       "packages": [
         "ndf.domains.project",
         "ndf.domains.samples",
+        "ndf.domains.settings.cli",
+        "ndf.domains.settings.findings",
         "ndf.domains.relay.account_login",
         "ndf.domains.relay.account_metered",
         "ndf.domains.relay.account_registry",

@@ -181,7 +181,7 @@ def gone_item(one: core.GoneValue, env: Mapping[str, str]) -> dict[str, Any]:
     }
 
 
-def _still_unknown(unknown: list[core.Unused], left: list[core.GoneValue]) -> list[core.Unused]:
+def still_unknown(unknown: list[core.Unused], left: list[core.GoneValue]) -> list[core.Unused]:
     """知らないキーのうち、外したキーとして返すもの（`left`）と、それを入れた区分を除いたもの。"""
     names = {(one.written.scope, one.gone.definition.key) for one in left}
     return [u for u in unknown if not any(s == u.written.scope and f"{key}.".startswith(f"{u.written.value}.") for s, key in names)]
@@ -220,7 +220,7 @@ def value_list(root: Path, scope: Optional[str]) -> dict[str, Any]:
         else:
             items = _written_items(opened, scope)
         left = [one for one in opened.gone() if scope in (None, one.written.scope)]
-        unknown = [unknown_item(u) for u in _still_unknown(opened.unknown(), left) if scope in (None, u.written.scope)]
+        unknown = [unknown_item(u) for u in still_unknown(opened.unknown(), left) if scope in (None, u.written.scope)]
         retired = [unknown_item(u) for u in opened.retired()] if scope is None else []
         metrics = {**stamp(), "revisions": opened.revisions, "copied": opened.copied()}
     except core.SettingsError as exc:

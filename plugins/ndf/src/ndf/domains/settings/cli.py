@@ -17,7 +17,8 @@
                                                                    新しいバージョンへの対応の項目を示し、記録する（`upgrades`。#6855）
 
     ndf settings decisions [--state <状態>] [--scope repo|pc] [--root <リポジトリ>]
-                                                                   キーごとの、決めた・まだ決めていない・決めなくてよいと数（`decisions`。#7718）
+                                                                   キーごとの、決めた・まだ決めていない・決めなくてよいと数（`decisions`。#7718）と、
+                                                                   食い違い・値の誤り・古いキーなどの見つけたこと（`findings`。#7911）
     ndf settings decide <キー> --reason <理由> | --file <JSON> [--choice <質問の ID>] [--by <名前>] [--root <リポジトリ>]
                                                                    今の値を、決めた者と根拠とともに記録する（`decide`。#7718）
 
@@ -40,15 +41,18 @@ from __future__ import annotations
 
 import argparse
 import sys
+import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from ndf import cli
-from ndf.contracts import result
+from ndf.contracts import limits, result
 from ndf.core import setting_decisions
 from ndf.core import settings as core
 from ndf.domains.ask import setting_choice
-from ndf.domains.settings import decide, decisions, gate, migration, scopes, sub_move, upgrades, write
+from ndf.domains.project import phase_facts
+from ndf.domains.settings import decide, decisions, findings, gate, migration, scopes, sub_move, upgrades, write
 from ndf.testing import capacity  # noqa: F401 マシンから決まる既定（`resources.test_slots.*`）を設定の部品へ登録する
 from ndf.values import SHA256_HEX
 
@@ -117,7 +121,10 @@ def _parser() -> argparse.ArgumentParser:
 
 def _add_decision_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """設定の決定のサブコマンド（`decisions`・`decide`・`setup`）の引数。"""
-    dl = sub.add_parser(decisions.NAME, help="設定のキーごとに、だれがなぜ決めたかと、まだ決めていない数を返す（書かない）")
+    dl = sub.add_parser(
+        decisions.NAME,
+        help="設定のキーごとに、だれがなぜ決めたかと、見つけた食い違い・値の誤り・古いキーと、まだ決めていない数を返す（書かない）",
+    )
     dl.add_argument("--state", choices=setting_decisions.STATES, help="この状態のキーだけを返す。数は絞る前のもの")
     dl.add_argument("--scope", choices=[core.REPO, core.PC], default=core.REPO, help="repo はリポジトリの設定、pc は PC と個人の設定")
     dl.add_argument("--root", default=".", help="リポジトリの根。省けば今の場所")
@@ -181,7 +188,8 @@ def _write_terms(args: argparse.Namespace) -> gate.Asked:
 def _on_decisions(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     """設定の決定のサブコマンド（`decisions`・`decide`・`setup`）。"""
     if args.cmd == decisions.NAME:
-        return decisions.decision_list(root, args.scope, args.state)
+        deadline = time.monotonic() + limits.seconds(phase_facts.PHASE_LIMIT)
+        return decisions.decision_list(root, args.scope, args.state, partial(findings.found_by_key, deadline=deadline))
     if args.cmd == "decide":
         return decide.decide_keys(root, args.key, args.reason, args.file, args.by, args.choice)
     return decide.record_setup(root, args.answer, args.reason, args.choice)
