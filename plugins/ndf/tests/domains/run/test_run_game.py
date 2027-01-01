@@ -26,7 +26,7 @@ OK, DIFFERENT, BROKEN = (o["label"] for o in PLAY["ask"]["options"])
 
 
 class Playing(Fake):
-    """検証環境を起動した形にし、`## 進行` の行を本文に足す外。`broken` は画面の読み込みが落ちる残りの回数。"""
+    """ローカル検証環境を起動した形にし、`## 進行` の行を本文に足す外。`broken` は画面の読み込みが落ちる残りの回数。"""
 
     broken = 0
 
@@ -197,7 +197,7 @@ def test_画面の読み込みが落ちたら_AI_が直してから遊んでも�
     assert "ReferenceError" in outside.prompts[-1]
 
 
-def test_検証環境の設定が無ければ_理由を出して止まる(repo: Path) -> None:
+def test_ローカル検証環境の設定が無ければ_理由を出して止まる(repo: Path) -> None:
     with pytest.raises(Failed, match="worktree.testenv"):
         Fake(repo).open_preview(repo, "play")
 

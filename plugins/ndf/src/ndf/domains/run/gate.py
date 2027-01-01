@@ -1,7 +1,7 @@
 """`ndf run` の本番へのマージの承認の材料と、承認の工程（#5851）。
 
 承認が必要なリポジトリだけで、本番ブランチへのマージの前に人の承認を取る（明示の設定が無ければフェーズで決める。`approval_route.issue_wait`）。
-材料は、含む PR と実物の差分・設計と仕様の変化の説明（`material`）・検証環境での確かめの結果（検証ブランチのデプロイの URL）・未検証の危険で、無い材料は「無し」でなく名前で書く。
+材料は、含む PR と実物の差分・設計と仕様の変化の説明（`material`）・クラウド検証環境での確かめの結果（検証ブランチのデプロイの URL）・未検証の危険で、無い材料は「無し」でなく名前で書く。
 人が一度で判断でき、空の欄を「問題なし」と読まないようにするためである（11 系の `ndf-release-approval-materials.md` を継承）。
 承認の工程（`approve_merge`）は承認した先頭を記録の `merge_approved_head` に残し、マージの工程はその先頭でだけマージする。
 先頭が進んでいれば `hold_to_approved` が `Unapproved` を上げて承認へ戻す。
@@ -52,8 +52,8 @@ from ndf.domains.run.reviews import review_line
 from ndf.testing import means
 
 # 危険が 1 つも無いときも、空の欄にせず何を確かめたかを書く
-NO_RISK = "未検証の危険: 残したレビューの指摘・満たしていない受け入れ条件・検証環境で確かめていない変更のどれも無い"
-NO_DEPLOY = "検証環境で確かめた結果は無い（理由は risks）"
+NO_RISK = "未検証の危険: 残したレビューの指摘・満たしていない受け入れ条件・クラウド検証環境で確かめていない変更のどれも無い"
+NO_DEPLOY = "クラウド検証環境で確かめた結果は無い（理由は risks）"
 # 効かない指定のことを書く Issue の本文の見出し。`## ndf run` で始め、人の書き換えと見分ける（`leftover.NDF_HEADINGS`）
 UNHEEDED_HEADING = "## ndf run からの知らせ（承認の指定）"
 
@@ -95,15 +95,15 @@ def merge_material(job_data: Mapping[str, Any], repo: str, what: str, head: str,
     data, mode = job_data, job_data.get("mode")
     deploys, risks, done = [], [], _verify_rows(job_data)
     if not targets:
-        risks.append("検証環境での確かめ: 検証ブランチ（branches.verify）の設定が無いので、検証環境で確かめていない")
+        risks.append("クラウド検証環境での確かめ: 検証ブランチ（branches.verify）の設定が無いので、クラウド検証環境で確かめていない")
     for name in targets:
         row = done.get(name)
         if row is None:
-            risks.append(f"検証環境での確かめ: モード {mode} は検証ブランチの工程を持たないので、{name} で確かめていない")
+            risks.append(f"クラウド検証環境での確かめ: モード {mode} は検証ブランチの工程を持たないので、{name} で確かめていない")
         elif row.get("deploy"):
             deploys.append(f"{name}: デプロイが通った {row['deploy']}（PR {pull_url(repo, row['pr'])}）")
         else:
-            risks.append(f"検証環境での確かめ: {name} へマージしたが、deploy の workflow の設定が無いのでデプロイを確かめていない")
+            risks.append(f"クラウド検証環境での確かめ: {name} へマージしたが、deploy の workflow の設定が無いのでデプロイを確かめていない")
     if not data.get("reviews"):
         risks.append(f"差分のレビュー: モード {mode} はレビューの工程を持たないので、レビューしていない")
     order = data.get("test_commit")
@@ -193,7 +193,7 @@ def _unrecorded_items(number: int, facts: Unrecorded) -> tuple[list[str], list[s
 
 
 class StagingRows(NamedTuple):
-    """検証環境での確認の証跡: 済んだ行・残った行・`ndf verify` が書いた確かめの結果（どれも `<Issue の参照>: <行>`）。"""
+    """クラウド検証環境での確認の証跡: 済んだ行・残った行・`ndf verify` が書いた確かめの結果（どれも `<Issue の参照>: <行>`）。"""
 
     done: list[str]
     left: list[str]
@@ -201,7 +201,7 @@ class StagingRows(NamedTuple):
 
 
 def staging_rows(issues: Sequence[Mapping[str, Any]], ref: Callable[[int], str]) -> StagingRows:
-    """検証環境で確かめたら済みとするリポジトリ（`verify.settled_at` が `staging`。#6454）の、含む PR が閉じる Issue `issues` の
+    """クラウド検証環境で確かめたら済みとするリポジトリ（`verify.settled_at` が `staging`。#6454）の、含む PR が閉じる Issue `issues` の
     `## 着手の条件` の行（チェックの有無で済んだ・残った）と `## 確かめの結果` の行。
     `ref` は Issue の番号を人が読む文に書く形にする（管理先のアダプターの `ref`）。"""
     got = StagingRows([], [], [])
@@ -218,8 +218,8 @@ def staging_rows(issues: Sequence[Mapping[str, Any]], ref: Callable[[int], str])
 def _staging_items(rows: StagingRows) -> dict[str, list[str]]:
     """承認の材料の `staging_checks`。無い欄は空にせず、何が無いかを書く。"""
     return {
-        "done": _named(rows.done, "検証環境で確かめた行は無い"),
-        "left": _named(rows.left, "検証環境で確かめていない行は無い"),
+        "done": _named(rows.done, "クラウド検証環境で確かめた行は無い"),
+        "left": _named(rows.left, "クラウド検証環境で確かめていない行は無い"),
         "evidence": _named(rows.evidence, "確かめの結果は書かれていない"),
     }
 
@@ -262,7 +262,7 @@ def _pull_items(number: int, data: Optional[Mapping[str, Any]], read: IncludedPu
         more, fix = _unrecorded_items(number, facts)
         return PullItems([], risks + more, fixes + fix)
     if data is None:
-        return PullItems([], [f"#{number}: ndf run の記録が無いので、検証環境で確かめたかが分からない"], [])
+        return PullItems([], [f"#{number}: ndf run の記録が無いので、クラウド検証環境で確かめたかが分からない"], [])
     return _recorded_items(number, data)
 
 
@@ -273,7 +273,7 @@ def _recorded_items(number: int, data: Mapping[str, Any]) -> PullItems:
     return PullItems(
         [f"#{number}: デプロイが通った {', '.join(urls)}"] if urls else [],
         [
-            *([] if urls else [f"#{number}: 検証環境のデプロイの記録が無い"]),
+            *([] if urls else [f"#{number}: クラウド検証環境のデプロイの記録が無い"]),
             *(f"#{number} の満たしていない受け入れ条件: {u}" for u in unmet),
         ],
         [f"#{number}: 残りにコードの作業がある。Issue の続きを ndf run で流す"] if unmet and leftover.code_left(data) else [],
@@ -314,11 +314,11 @@ def release_material(
 
 
 def with_staging(material: Mapping[str, Any], issues: Sequence[Mapping[str, Any]], ref: Callable[[int], str]) -> dict[str, Any]:
-    """版上げの PR の承認の材料 `material` に、検証環境で確かめたら済みとするリポジトリの確認の証跡（含む PR が閉じる Issue `issues` の
+    """版上げの PR の承認の材料 `material` に、クラウド検証環境で確かめたら済みとするリポジトリの確認の証跡（含む PR が閉じる Issue `issues` の
     `staging_rows`）を `staging_checks` として足し、残った行を未検証の危険にも出す（#6454）。危険に同じ行が既にあれば重ねない。"""
     rows = staging_rows(issues, ref)
     known = [r for r in material["risks"] if r != NO_RISK]
-    risks = known + [f"検証環境で確かめていない: {r}" for r in rows.left if not any(r.split(": ", 1)[1] in k for k in known)]
+    risks = known + [f"クラウド検証環境で確かめていない: {r}" for r in rows.left if not any(r.split(": ", 1)[1] in k for k in known)]
     recommend = material["recommend"] if material["recommend"]["choice"] == "fix" else _recommend(risks, [])
     return {**material, "risks": _named(risks, NO_RISK), "staging_checks": _staging_items(rows), "recommend": recommend}
 
@@ -599,10 +599,10 @@ def _waiting_on_github(job: Job, what: str, pr: int, head: str, route: Mapping[s
     counted = counted or Counted(bots=destination.approval_bots(job) if wait == on_github.REVIEW else ())
     note = on_github.wait_note(wait, job.outside.repo, pr, head, counted.since, counted.bots)
     if pr != job.data["pr"]:
-        into = "検証環境のブランチへ入り、ndf run が続きを流す"
+        into = "クラウド検証環境のブランチへ入り、ndf run が続きを流す"
         waiting = {"what": what, "pulls": [note["url"]], "head": head, "into": into, on_github.KEY: note, approval_route.KEY: route}
-        target = {**gate_brief.pull_target(note["url"], "", head), "title": f"PR #{pr}（検証環境のブランチへの PR）"}
-        landing = gate_brief.Landing(_issue_named(job), "検証環境のブランチへの PR", "本番の前に検証環境で確かめるために")
+        target = {**gate_brief.pull_target(note["url"], "", head), "title": f"PR #{pr}（クラウド検証環境のブランチへの PR）"}
+        landing = gate_brief.Landing(_issue_named(job), "クラウド検証環境のブランチへの PR", "本番の前にクラウド検証環境で確かめるために")
         return Waiting(gate_brief.merge_briefed(waiting, target, landing, job.data, []))
     found = _merge_waiting(job, what, head, destination.verify_targets(job), route, counted.asked_by).approval
     return Waiting({**found, on_github.KEY: note})

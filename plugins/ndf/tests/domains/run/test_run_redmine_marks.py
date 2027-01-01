@@ -133,7 +133,7 @@ def test_前に_番号だけで書いたまとめの行からも_元のチケッ
 
 
 @pytest.mark.parametrize(("primary", "shown"), [("redmine", "#R3"), ("github", "#3")])
-def test_検証環境の証跡は_管理先の書き方の番号で出る(world: World, primary: str, shown: str) -> None:
+def test_クラウド検証環境の証跡は_管理先の書き方の番号で出る(world: World, primary: str, shown: str) -> None:
     ref = _tracker(world).ref if primary == "redmine" else tracker.issue_ref
     rows = gate.staging_rows([{"number": 3, "body": "## 着手の条件\n\n- check: qa: 一覧を見る\n"}], ref)
     assert rows.left == [f"{shown}: check: qa: 一覧を見る"]

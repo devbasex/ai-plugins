@@ -47,7 +47,7 @@ DRAFTS: dict[str, Any] = {
     "pace.boundary_paths": ["auth/**"],
     "run.review_paths": ["billing/", "!billing/docs/", "auth/"],
     "project.accountability": [{"paths": ["auth/**"], "control": "権限", "owner": "情シス"}],
-    "verify.environments": {"staging": {"about": "検証環境", "reach": "ssh", "parallel": 1}},
+    "verify.environments": {"staging": {"about": "クラウド検証環境", "reach": "ssh", "parallel": 1}},
     "worktree.testenv.expose": {"enabled": True, "base_domain": "example.test"},
     "worktree.testenv": {"port_band": [30000, 31000]},
 }

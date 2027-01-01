@@ -32,7 +32,7 @@ Wait = dict[str, str]
 
 
 def method_of(setting: Mapping[str, Any], staging: bool, releases: bool) -> str:
-    """調べ方。設定 `setting`（`verify.arrival`）があればそれ、無ければ、確認を検証環境で済ませるか（`staging`）と
+    """調べ方。設定 `setting`（`verify.arrival`）があればそれ、無ければ、確認をクラウド検証環境で済ませるか（`staging`）と
     GitHub Release を作るか（`releases`）で決める。"""
     if setting:
         return str(setting["by"])

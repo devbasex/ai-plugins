@@ -16,15 +16,15 @@ from ndf.domains.run import start_conditions
 
 # 工程を始めるたびに重ねる、工程の定義の項目（モデルと考える深さは工程の定義に無く、書いたときだけ足す）
 STEP_FIELDS = ("seconds", "model", "effort")
-# 確認を済みとする時点のキー（#6454）と、検証環境で確かめたら済みとする値
+# 確認を済みとする時点のキー（#6454）と、クラウド検証環境で確かめたら済みとする値
 SETTLED_KEY = "verify.settled_at"
 STAGING = "staging"
 # build の AI へ渡す、確認を済みとする時点ごとの決まり（リリースして確かめる今の動きは何も足さない）
 SETTLE_RULES = {
     "release": "",
     STAGING: (
-        "このリポジトリは、確認を本番のリリースの前に検証環境で済ませる（設定の verify.settled_at が staging）。"
-        "後から確かめる条件は、マージの後に検証環境で確かめる行（check:）で書き、"
+        "このリポジトリは、確認を本番のリリースの前にクラウド検証環境で済ませる（設定の verify.settled_at が staging）。"
+        "後から確かめる条件は、マージの後にクラウド検証環境で確かめる行（check:）で書き、"
         "リリースの後にもう一度確かめる行（リリースしたバージョンで確かめる行・リリースを待つ after:・リリース後の確認の Issue）は書かない。"
     ),
 }
@@ -49,7 +49,7 @@ def environment_names(found: settings.Settings) -> list[str]:
 
 
 def settled_on_staging(found: settings.Settings) -> bool:
-    """確認を検証環境で確かめたら済みとするリポジトリか（`verify.settled_at` が `staging`。#6454）。"""
+    """確認をクラウド検証環境で確かめたら済みとするリポジトリか（`verify.settled_at` が `staging`。#6454）。"""
     return found.resolve(SETTLED_KEY).value == STAGING
 
 

@@ -93,7 +93,7 @@ def test_a_retest_of_a_failed_pair_needs_a_reason() -> None:
     # 別の届け先や別の課題の行は理由なしで書ける。理由を書けば不合格の組も書ける
     record.write_verification(hub, RECORD_PULL, _check((WORKER,)), unversioned=True)
     record.write_verification(hub, RECORD_PULL, _check((WEB,), issue=8), unversioned=True)
-    record.write_verification(hub, RECORD_PULL, _check((WEB,), retest="検証環境の接続を直した"), unversioned=True)
+    record.write_verification(hub, RECORD_PULL, _check((WEB,), retest="クラウド検証環境の接続を直した"), unversioned=True)
     assert len(_written(hub)) == 4
 
 
@@ -127,5 +127,5 @@ def test_cli_checks_the_targets_in_a_repository_without_version_numbers(
     assert code == 3 and out["cause"]["kind"] == "precondition" and out["items"][0]["name"] == WEB
     code, out = _cli(tmp_path, monkeypatch, capsys, hub, {"version": VALUE, "issues": [{"number": 7, "result": "passed", "evidence": "e"}]})
     assert code == 3 and out["cause"]["kind"] == "precondition"
-    code, out = _cli(tmp_path, monkeypatch, capsys, hub, _check((WEB,), retest="検証環境の接続を直した"))
+    code, out = _cli(tmp_path, monkeypatch, capsys, hub, _check((WEB,), retest="クラウド検証環境の接続を直した"))
     assert code == 0 and out["status"] == "ok"

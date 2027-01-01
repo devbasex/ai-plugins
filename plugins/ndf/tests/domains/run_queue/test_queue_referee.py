@@ -15,7 +15,7 @@ from .test_queue_decisions import World as DecideWorld
 from .test_queue_plan import MAIN, Fake, answer
 
 DECIDE = "decide: 通知の文面に英語も足すか"
-HUMAN = "human: 検証環境の画面でボタンの色を見る"
+HUMAN = "human: クラウド検証環境の画面でボタンの色を見る"
 BODY = f"本文\n\n## 着手の条件\n\n- {DECIDE}\n- {HUMAN}\n"
 
 
@@ -39,7 +39,7 @@ class World(DecideWorld):
 
     def __init__(self, body: str = BODY) -> None:
         super().__init__(body)
-        staging = {"about": "検証環境", "reach": "https://staging.example.test", "parallel": 1}
+        staging = {"about": "クラウド検証環境", "reach": "https://staging.example.test", "parallel": 1}
         self.verify_settings = lambda main: (True, {"staging": staging})
 
     def referee_decide(self, main: str, number: int, condition: str, choice: str, reason: str) -> None:
@@ -105,7 +105,7 @@ def test_手段のある環境で確かめられる_human_の行を_check_に書
     errors = _judge(world, main, entry, to_check=to_check)
     conditions = start_conditions.read_conditions(world.issues.bodies[123])
     assert [(c["kind"], c.get("environment")) for c in conditions] == [("check", "staging"), ("human", None)]
-    assert conditions[0]["what"] == "検証環境の画面でボタンの色を見る"
+    assert conditions[0]["what"] == "クラウド検証環境の画面でボタンの色を見る"
     assert len(errors) == 1 and "production" in errors[0]
 
 
@@ -131,14 +131,14 @@ def test_頭の_human_の無い_to_check_も同じ読み方で_human_の行に�
     world = World(f"本文\n\n## 着手の条件\n\n- {HUMAN}\n")
     entry = _entry(world, main)
     errors = _judge(
-        world, main, entry, to_check=[{"issue": 123, "condition": "検証環境の画面でボタンの色を見る", "environment": "staging"}]
+        world, main, entry, to_check=[{"issue": 123, "condition": "クラウド検証環境の画面でボタンの色を見る", "environment": "staging"}]
     )
     conditions = start_conditions.read_conditions(world.issues.bodies[123])
     assert errors == [] and [(c["kind"], c.get("environment")) for c in conditions] == [("check", "staging")]
 
 
 def test_当たる行が_1_つに決まらない回答は反映せず理由を残す(main: Path) -> None:
-    world = World(f"本文\n\n## 着手の条件\n\n- {HUMAN}\n- 検証環境の画面でボタンの色を見る\n")
+    world = World(f"本文\n\n## 着手の条件\n\n- {HUMAN}\n- クラウド検証環境の画面でボタンの色を見る\n")
     entry = _entry(world, main)
     errors = _judge(world, main, entry, to_check=[{"issue": 123, "condition": HUMAN, "environment": "staging"}])
     assert [c["kind"] for c in start_conditions.read_conditions(world.issues.bodies[123])] == ["human", "human"]

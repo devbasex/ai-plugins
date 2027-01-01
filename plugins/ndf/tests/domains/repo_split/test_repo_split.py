@@ -306,7 +306,7 @@ def test_飛ばせるのは段_5_と段_7_だけで_飛ばした段は満たし�
     _finish_until(ndf, world, "4b")
     writes = world.writes
     _refused(ndf("done", 5, "--skip", 6, "--reason", "使わない"), world, writes)
-    out = ndf("done", 5, "--skip", 5, "--reason", "検証環境が無い")
+    out = ndf("done", 5, "--skip", 5, "--reason", "ローカル検証環境もクラウド検証環境も無い")
     assert (out["metrics"]["stage"], _results(out)["5a"]) == (6, "met")
     assert ndf("status", 5)["metrics"]["stage"] == 6
 

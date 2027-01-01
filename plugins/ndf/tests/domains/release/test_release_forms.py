@@ -105,7 +105,7 @@ AUTO = [
 ]
 PORTAL = {"target": "社内ポータル", "kind": "manual", "trigger": "手で載せる", "channel": "production"}
 STORE = {"target": "App Store", "kind": "manual", "trigger": "審査に出す", "channel": "production"}
-STAGING = {"target": "検証環境", "kind": "auto", "trigger": "develop へのマージ", "channel": "base"}
+STAGING = {"target": "クラウド検証環境", "kind": "auto", "trigger": "develop へのマージ", "channel": "base"}
 
 
 def _facts(form: str = "package-plugin", tag=None, github_release: bool = False, deliveries=(), base: str = "main"):

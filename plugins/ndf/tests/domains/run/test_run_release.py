@@ -753,7 +753,7 @@ STAGED_BODY = (
 )
 
 
-def test_issue_6454_staging_のリポジトリは版上げの_PR_の承認資料に検証環境での確認の証跡が載る(made: SimpleNamespace) -> None:
+def test_issue_6454_staging_のリポジトリは版上げの_PR_の承認資料にクラウド検証環境での確認の証跡が載る(made: SimpleNamespace) -> None:
     """verify.settled_at が staging なら、含む PR が閉じる Issue の済んだ行・残った行・確かめの結果を承認資料に載せ、残った行を危険に出す。"""
     _develop_to_main(made, "production")
     _write(made.work, ".ndf/settings.json", {"version": 1, "verify": {"settled_at": "staging"}})
@@ -767,7 +767,7 @@ def test_issue_6454_staging_のリポジトリは版上げの_PR_の承認資料
         "left": ["#3: check: qa: 保存した後に一覧へ戻ることを見る"],
         "evidence": ["#3: - 2026-12-18 ndf 12.4.11 qa #201: 通った（件数 12 が出た）"],
     }
-    assert approval["risks"] == ["検証環境で確かめていない: #3: check: qa: 保存した後に一覧へ戻ることを見る"]
+    assert approval["risks"] == ["クラウド検証環境で確かめていない: #3: check: qa: 保存した後に一覧へ戻ることを見る"]
 
 
 def test_staging_rows_of_a_design_only_pull_are_not_risks(made: SimpleNamespace) -> None:
@@ -782,7 +782,7 @@ def test_staging_rows_of_a_design_only_pull_are_not_risks(made: SimpleNamespace)
     assert waiting.value.approval["risks"] == [run_release.gate.NO_RISK]
 
 
-def test_issue_6454_既定の_release_のリポジトリは版上げの_PR_の承認資料に検証環境の証跡を足さない(made: SimpleNamespace) -> None:
+def test_issue_6454_既定の_release_のリポジトリは版上げの_PR_の承認資料にクラウド検証環境の証跡を足さない(made: SimpleNamespace) -> None:
     _develop_to_main(made, "production")
     made.hub.bodies[6] = "## 利用者向けの変化\n\n- 速くなる\n\nCloses #3\n"
     made.hub.issue_rows[3] = {"number": 3, "state": "CLOSED", "body": STAGED_BODY}
