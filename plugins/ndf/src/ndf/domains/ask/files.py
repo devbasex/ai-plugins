@@ -288,11 +288,16 @@ def received_text(question: Mapping[str, Any]) -> str:
     return f"{reply_text({**row, **answer, **times})}。次に対応する役はオーガナイザー（この会話）: 回答に従って続ける"
 
 
+def names_without(folder: Path, marker: str) -> list[str]:
+    """保存先の中で、`marker` のファイルをまだ持たない名前。有無だけを見て、質問の中身は読まない（#7968）。"""
+    return [n for n in os.listdir(folder) if not question_file(folder, marker, n).exists()]
+
+
 def questions_without(state_dir: Path, marker: str) -> list[dict[str, Any]]:
     """`marker` のファイルをまだ持たない質問（学ぶ問いを除く）を、出した順に並べる。"""
     folder = questions_folder(state_dir)
-    names = os.listdir(folder) if folder.is_dir() else []
-    found = [q for n in names if not question_file(folder, marker, n).exists() and (q := question_at(folder, n)) is not None]
+    names = names_without(folder, marker) if folder.is_dir() else []
+    found = [q for n in names if (q := question_at(folder, n)) is not None]
     return sorted((q for q in found if not is_learn(q)), key=lambda q: q[ASKED_AT])
 
 

@@ -224,3 +224,25 @@ def test_状態に回答を待つ検証リクエストと回答の仕方が出�
         ("verification", waiting["id"], "asking", "AWS にログインできること", [waiting["id"]])
     ]
     assert f"ndf ask answer {waiting['id']} --option 期待どおり" in items[0]["reason"]
+
+
+def test_状態は回答待ちの一覧を_1_回だけ読み_検証リクエストの項目と受け付けの数を作る(
+    main: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = places.prepare("ndf-ask", main)
+    given = {**_answered(main, "期待どおり")["request"], "kind": "verification"}
+    waiting = store.keep_question(folder, verify.stored(given), main, None)
+    held = {"source": "ndf-ask:cost", "question": "足すか", "intake": {"state": files.HELD, "issue": 7, "gate": False}}
+    store.keep_question(folder, held, main, None)
+    scans: list[bool] = []
+    questions = store.questions
+
+    def counted(place: Path, every: bool) -> list[dict[str, Any]]:
+        scans.append(every)
+        return questions(place, every)
+
+    monkeypatch.setattr(store, "questions", counted)
+    assert queue_cli.main(["--status"]) == 0
+    got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert ([i["name"] for i in got["items"]], got["metrics"]["intake"]) == ([waiting["id"]], 1)
+    assert scans.count(False) == 1
