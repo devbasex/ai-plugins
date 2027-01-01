@@ -65,7 +65,8 @@ class RoundError(Exception):
 
 class Told(NamedTuple):
     """計画が渡すもの。`issue` は最後に作った設定の Issue（番号・載せたキー `keys`・対応の項目 `items`・開いているか `open`。無ければ None）、
-    `others` は、ほかに開いている設定の Issue（ほかのマシンが作ったものと、置き換える前の題のもの）があるか、`rows` は数の並び、`sent` はまとまりごとの最後に人へ通知した知らせ。"""
+    `others` は、ほかに開いている設定の Issue（ほかのマシンが作ったものと、置き換える前の題のもの）があるか、`rows` は数の並び、`sent` はまとまりごとの最後に人へ通知した知らせ、
+    `sub` はサブリポジトリとして計画に入っているか。"""
 
     at: str
     periodic: bool
@@ -73,6 +74,7 @@ class Told(NamedTuple):
     others: bool = False
     rows: Sequence[counts.Row] = ()
     sent: Mapping[counts.Part, counts.Notice] = {}
+    sub: bool = False
 
 
 class _Round:
@@ -109,7 +111,11 @@ class _Round:
         self._forget_decided(names)
         found = self._fresh(every)
         self._keep_setup()
-        picked = pick.pick_round(self._given(found, states))
+        given = self._given(found, states)
+        if self.told.sub and self.book.setup != setting_choice.YES:
+            self.book.save(self.folder)
+            return self._silent_result(states, pick.faults_of(given))
+        picked = pick.pick_round(given)
         self._ask(picked.asks)
         issue = self._issue(picked.issue, found)
         self.book.save(self.folder)
@@ -423,7 +429,7 @@ class _Round:
             self._put(one, got.ask.question, gaps=got.ask.gaps)
 
     def _put(self, one: pick.Ask, question: Mapping[str, Any], **kept: Any) -> None:
-        ident = drafts.put_ask(self.main, question)["id"]
+        ident = drafts.put_ask(self.main, question, self.repo)["id"]
         self.book.asks[ident] = Asked(one.question, one.keys, facts=self.place.coarse, **kept)
         self.book.save(self.folder)
 
@@ -465,9 +471,15 @@ class _Round:
             "left": [
                 {"key": key, "why": one.why, "detail": one.detail} for key, one in sorted(self.book.resting.items()) if key not in needless
             ],
+            "found": None,
             "troubles": self.troubles,
             "usage": self.spent.fields(),
         }
+
+    def _silent_result(self, states: Sequence[core.Judged], faults: Sequence[sv.Finding]) -> dict[str, Any]:
+        """質問も Issue も出さないサブリポジトリの結果。`found` は、オーガナイザーへ渡す見つけたことと場所。数が減らないことは人へ知らせない。"""
+        found = [{"what": one.text, "where": "・".join(dict.fromkeys([*one.keys, *(t.where for t in one.evidence)]))} for one in faults]
+        return {**self._result(states, None), "asks": [], "notices": {}, "sent": {}, "found": found}
 
     def _is_open(self, issue: Mapping[str, Any]) -> bool:
         """この回に作る Issue か、開いている前の Issue か。"""
@@ -531,7 +543,7 @@ def _read_told(folder: Path) -> Told:
     got = json_files.read_json(folder / IN)
     if got is None:
         raise RoundError("計画が渡す入力が無い")
-    return Told(got["at"], got["periodic"], got["issue"], got["others"], count_rows(got["rows"]), notices_of(got["sent"]))
+    return Told(got["at"], got["periodic"], got["issue"], got["others"], count_rows(got["rows"]), notices_of(got["sent"]), got["sub"])
 
 
 def count_rows(rows: Sequence[Mapping[str, Any]]) -> list[counts.Row]:

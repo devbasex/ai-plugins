@@ -562,7 +562,7 @@ def _observe_patrols(world: World, state: dict[str, Any], main: str, entry: dict
     return [
         *debt_patrol.observe_debt(world, state, main, entry, quiet),  # バージョンを出さなくても負債を測る（#6685）
         *doc_split.observe_split(world, main, entry, quiet),  # 衝突しやすい文書を断片へ切り替える（#6837）
-        *setting_patrol.observe_settings(world, main, entry, quiet),  # 設定の決め忘れと食い違いを探す（#7953）
+        *setting_patrol.observe_settings(world, state, main, entry, quiet),  # 設定の決め忘れと食い違いを探す（#7953）
         *watch_health.observe_health(world, state, main, entry, quiet),  # 測って直すか起票する（#7198）
         *doc_patrol.observe_docs(world, state, main, entry, quiet),  # 利用者向けの文書を巡回する（#7224）
         *dependency_patrol.observe_updates(world, state, main, entry, quiet),  # 依存の更新を探して起票する（#7778）

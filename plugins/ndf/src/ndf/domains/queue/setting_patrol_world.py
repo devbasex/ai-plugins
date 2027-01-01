@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf.core import places, upgrades
 from ndf.domains.ask import files, store
 from ndf.domains.queue import setting_patrol_round as rounds
+from ndf.domains.queue.setting_patrol_book import load_book
 from ndf.domains.queue.setting_patrol_issue import HEADS
 
 # 設定の調べ（`ndf supervisor --setting-patrol`）を起動したときの、起動の表のキーと、起動するサブコマンドと引数
@@ -53,6 +54,23 @@ class SettingPatrolOps:
         question = store.question_of(folder, ident) if folder.is_dir() else None
         return question is not None and question["state"] != files.WAITING
 
+    def settings_withdraw(self: Any, main: str, idents: Sequence[str], reason: str) -> list[str]:
+        """見回りが出した質問のうち、回答の無いものを取り下げ、その ID を返す。人が取り下げた質問と違い、メインリポジトリとする計画が
+        後から聞けるよう、覚え書きからも消す。調べが動いていない間だけ呼ぶ。"""
+        asks, folder = places.resolve("ndf-ask", Path(main)), self._run_folder(main)
+        gone = [one for one in idents if _close_unanswered(asks, one, reason)]
+        book = load_book(folder)
+        book.asks = {ident: one for ident, one in book.asks.items() if ident not in gone}
+        book.save(folder)
+        return gone
+
     def settings_issues(self: Any, main: str) -> list[int]:
         """開いている設定の Issue の番号。ほかのマシンが作ったものと、置き換える前の題のバージョンへの対応の Issue も数える。"""
         return [number for head in HEADS for number in self.titled_all(main, head)]
+
+
+def _close_unanswered(folder: Path, ident: str, reason: str) -> bool:
+    """質問 `ident` を取り下げ、回答が無いまま終わったかを返す。先に回答があれば、何も変えない。"""
+    if not folder.is_dir() or store.question_of(folder, ident) is None:
+        return True
+    return bool(store.settle(folder, ident, files.RETRACTED, {"reason": reason}).question["state"] == files.RETRACTED)

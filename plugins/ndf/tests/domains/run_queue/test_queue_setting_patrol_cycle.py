@@ -7,8 +7,9 @@ from typing import Any, Optional
 
 import pytest
 from ndf import identity
-from ndf.domains.queue import setting_patrol, setting_patrol_issue, setting_patrol_world
+from ndf.domains.queue import events, setting_patrol, setting_patrol_issue, setting_patrol_world
 from ndf.domains.queue.shape import new_entry
+from ndf.domains.queue.sub_patrols import Patrol
 from ndf.domains.run import record
 
 MAIN, KEY = "/work/r", setting_patrol.KEY
@@ -25,6 +26,19 @@ class World:
         self.setup: Optional[str] = None
         self.result: dict[str, Any] = {}
         self.broken: Optional[Exception] = None
+        self.sub: Any = False
+        self.withdrawn: list[str] = []
+
+    def sub_patrol(self, _others: list[str], _main: str, _name: str, _kind: str) -> Optional[Patrol]:
+        """サブリポジトリかの決まり（「メインと同じ」）。`sub` に例外を置けば、決められない周になる。"""
+        if isinstance(self.sub, Exception):
+            raise self.sub
+        return Patrol(True, same_as_main=True) if self.sub else None
+
+    def settings_withdraw(self, _main: str, idents: list[str], _reason: str) -> list[str]:
+        gone = [] if self.settled else idents
+        self.withdrawn += gone
+        return gone
 
     def settings_running(self, _main: str) -> bool:
         return self.running
@@ -54,12 +68,28 @@ class World:
 
     def finish(self, **got: Any) -> None:
         """調べが終わり、次の周で結果を読めるようにする。"""
-        empty = {"setup": None, "setup_reason": None, "rows": [], "notices": {}, "sent": {}, "asks": [], "issue": None, "left": []}
+        empty = {
+            "setup": None,
+            "setup_reason": None,
+            "rows": [],
+            "notices": {},
+            "sent": {},
+            "asks": [],
+            "issue": None,
+            "left": [],
+            "found": None,
+        }
         self.running, self.result = False, {"error": None, "troubles": [], "at": self.told[-1]["at"], **empty, **got}
 
 
 def _entry(**kept: Any) -> dict[str, Any]:
     return {**new_entry(), KEY: kept or None}
+
+
+def _observe(world: World, entry: dict[str, Any], paused: bool = False, state: Optional[dict[str, Any]] = None) -> list[str]:
+    plan: dict[str, Any] = {"repos": {}} if state is None else state
+    plan["repos"][MAIN] = entry
+    return setting_patrol.observe_settings(world, plan, MAIN, entry, paused)  # type: ignore[arg-type]
 
 
 def _ago(**span: int) -> str:
@@ -94,37 +124,100 @@ DRAFT = {"title": "NDF の設定を決める: 任せる範囲", "body": "本文"
 def test_前の調べから_1_日たつか_NDF_のバージョンが上がったら調べる(entry: dict[str, Any], told: list[bool]) -> None:
     world = World()
     for _ in range(2):  # 調べの途中の周は、待たずに終わり、2 本目を始めない
-        assert setting_patrol.observe_settings(world, MAIN, entry) == []  # type: ignore[arg-type]
+        assert _observe(world, entry) == []
     assert [one["periodic"] for one in world.told] == told
 
 
 @pytest.mark.parametrize("paused", [True, False])
 def test_計画が中断している間と_計画から外す途中は調べない(paused: bool) -> None:
     world, entry = World(), {**_entry(), "leaving": not paused}
-    setting_patrol.observe_settings(world, MAIN, entry, paused)  # type: ignore[arg-type]
+    _observe(world, entry, paused)
     assert world.told == []
 
 
 def test_行うかの質問に回答したら_1_日を待たずに調べる() -> None:
     world, entry = World(), _looked(_ago(hours=1), asks=[{"id": "a", "question": "setup", "text": "行うか"}])
-    setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    _observe(world, entry)
     assert world.told == []
     world.settled = True
-    setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    _observe(world, entry)
     assert [one["periodic"] for one in world.told] == [False]
 
 
 def test_行わないの後に人が行うと記録したら_1_回だけすぐに調べる() -> None:
     world, entry = World(), _looked(_ago(hours=1), setup="no", setup_read="no")
     world.setup = "no"
-    setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    _observe(world, entry)
     assert world.told == []
     world.setup = "yes"
-    setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    _observe(world, entry)
     world.finish(setup="no")  # ベースブランチには、まだ入っていない
     for _ in range(2):
-        setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+        _observe(world, entry)
     assert len(world.told) == 1
+
+
+# --- サブリポジトリ（#8019） ---
+
+SETUP_ASK = {"id": "a", "question": "setup", "text": "行うか"}
+
+
+def test_サブリポジトリの回答を待つ質問は_次の周で取り下げ_回答済みのものは残す() -> None:
+    world, entry = World(), _looked(_ago(hours=1), asks=[SETUP_ASK])
+    world.sub, world.settled = True, True  # 回答済み
+    _observe(world, entry, paused=True)
+    assert (world.withdrawn, entry[KEY]["asks"]) == ([], [SETUP_ASK])
+    world.settled = False
+    _observe(world, entry)
+    assert (world.withdrawn, entry[KEY]["asks"], world.told) == (["a"], [], [])
+    assert setting_patrol.settings_notices(MAIN, entry) == []
+
+
+@pytest.mark.parametrize("read", [True, False], ids=["clone したディレクトリの記録", "前の調べの結果"])
+def test_記録に行うがあるサブリポジトリでは_質問を取り下げず_Issue_も作る(read: bool) -> None:
+    world, entry = World(), _looked(_ago(hours=25), asks=[SETUP_ASK], setup=None if read else "yes")
+    world.sub, world.setup = True, "yes" if read else None
+    _observe(world, entry)
+    world.finish(setup="yes", asks=[SETUP_ASK], issue=DRAFT)
+    assert len(_observe(world, entry)) == 1
+    assert (world.withdrawn, entry[KEY]["asks"], world.filed) == ([], [SETUP_ASK], [DRAFT["title"]])
+
+
+def test_調べの間にサブリポジトリになったら_出した質問を取り下げ_Issue_を作らない() -> None:
+    world, entry = World(), _entry()
+    _observe(world, entry)
+    world.sub = True
+    world.finish(asks=[SETUP_ASK], issue=DRAFT)
+    assert _observe(world, entry) == []
+    assert (world.withdrawn, entry[KEY]["asks"], world.filed) == (["a"], [], [])
+
+
+def test_サブリポジトリで見つけたことは_計画の知らせに_中身が変わるまで_1_回だけ出す() -> None:
+    world, entry = World(), _entry()
+    world.sub = True
+    state: dict[str, Any] = {"repos": {}}
+    told = []
+    for what in ("古いキー", "古いキー", "値の誤り"):
+        _observe(world, entry, state=state)
+        assert world.told[-1]["sub"] is True
+        world.finish(found=[{"what": what, "where": ".ndf/settings.json"}])
+        assert _observe(world, entry, state=state) == []
+        told.append([(e["kind"], e["repo"], e["reason"].split("（")[0]) for e in events.events_of(state)])
+        state[events.EVENTS] = []  # 古い事象が計画から消えても、繰り返さない
+        entry[KEY]["at"] = _ago(hours=25)
+    line = "直すか起票するかを決める: "
+    assert told == [[("out_of_scope", MAIN, f"{line}古いキー")], [], [("out_of_scope", MAIN, f"{line}値の誤り")]]
+    assert setting_patrol.settings_notices(MAIN, entry) == [] and "サブリポジトリなので" in entry[KEY]["said"]
+
+
+def test_サブリポジトリかを決められない周は何もせず_次の周で決め直す() -> None:
+    world, entry = World(), _looked(_ago(hours=25), asks=[SETUP_ASK])
+    world.sub, before = OSError("設定を読めない"), dict(entry[KEY])
+    assert _observe(world, entry) == []
+    assert (world.told, world.withdrawn, entry[KEY]) == ([], [], before)
+    world.sub = False
+    _observe(world, entry)
+    assert [one["sub"] for one in world.told] == [False]
 
 
 # --- 失敗 ---
@@ -132,22 +225,22 @@ def test_行わないの後に人が行うと記録したら_1_回だけすぐ�
 
 def test_調べに失敗しても計画は止めず_理由を残して次の間隔で調べ直す() -> None:
     world, entry = World(), _entry()
-    setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    _observe(world, entry)
     world.finish(error="GitHub につながらない")
     for _ in range(2):
-        assert setting_patrol.observe_settings(world, MAIN, entry) == []  # type: ignore[arg-type]
+        assert _observe(world, entry) == []
     shown = setting_patrol.settings_status(entry)
     assert shown is not None and "GitHub につながらない" in setting_patrol.patrol_text(shown)
     assert len(world.told) == 1
     entry[KEY]["at"] = _ago(hours=25)
-    setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    _observe(world, entry)
     assert len(world.told) == 2
 
 
 def test_調べを始められなくても計画は止めず_理由を残す() -> None:
     world, entry = World(), _entry()
     world.broken = OSError("空きが無い")
-    assert setting_patrol.observe_settings(world, MAIN, entry) == []  # type: ignore[arg-type]
+    assert _observe(world, entry) == []
     assert "空きが無い" in entry[KEY]["error"]
 
 
@@ -156,15 +249,15 @@ def test_調べを始められなくても計画は止めず_理由を残す() -
 
 def test_調べの結果の_Issue_を_1_件作り_開いている間は重ねて作らない() -> None:
     world, entry = World(), _entry()
-    setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    _observe(world, entry)
     world.finish(issue=DRAFT)
-    (said,) = setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    (said,) = _observe(world, entry)
     assert "#900" in said and world.filed == [DRAFT["title"]]
     entry[KEY]["at"] = _ago(hours=25)
-    setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    _observe(world, entry)
     assert world.told[-1]["issue"] == {"number": 900, "keys": DRAFT["keys"], "items": DRAFT["items"], "open": True}
     world.finish(issue=DRAFT)
-    assert setting_patrol.observe_settings(world, MAIN, entry) == [] and len(world.filed) == 1  # type: ignore[arg-type]
+    assert _observe(world, entry) == [] and len(world.filed) == 1
 
 
 def test_置き換える前の題の対応の_Issue_が開いている間は_設定の_Issue_を作らない() -> None:
@@ -174,10 +267,10 @@ def test_置き換える前の題の対応の_Issue_が開いている間は_設
 
     world, entry = World(), _entry()
     world.opened = Ops().settings_issues(MAIN)
-    setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    _observe(world, entry)
     assert world.told[0]["others"] is True
     world.finish(issue=DRAFT)
-    assert setting_patrol.observe_settings(world, MAIN, entry) == [] and world.filed == []  # type: ignore[arg-type]
+    assert _observe(world, entry) == [] and world.filed == []
 
 
 # --- `--status` と知らせ ---
@@ -210,9 +303,9 @@ def test_減っていない知らせと回答を待つ質問は_数か理由が�
 
 def test_行わないと断った理由を出す() -> None:
     world, entry = World(), _entry()
-    setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    _observe(world, entry)
     world.finish(setup="no", setup_reason="試作なので後にする")
-    setting_patrol.observe_settings(world, MAIN, entry)  # type: ignore[arg-type]
+    _observe(world, entry)
     shown = setting_patrol.settings_status(entry)
     text = setting_patrol.patrol_text(shown or {})
     assert "試作なので後にする" in text and "ndf settings setup yes" in text
