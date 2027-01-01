@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -182,3 +183,22 @@ def test_status_の行は_merge_の工程の中で何をしているかを_ndf_r
     got = _items(tmp_path, monkeypatch, running=[1, 2])
     phases = {i["name"]: i.get("merge_phase") for i in got["items"] if i["kind"] == "issue"}
     assert phases == {"#1": "resolving_conflict", "#2": None}
+
+
+def test_現状固定_デフォルトブランチを直す_Issue_は_キューの先頭にあるときだけ空きを待たない() -> None:
+    red = {"branch": "main", "issue": 90}
+    assert _starts(1, running=[1], queue=[90, 3], base_red=red) == [(MAIN, 90, "start")]
+    assert _starts(1, running=[1], queue=[3, 90], base_red=red) == []
+
+
+def test_現状固定_ほかのリポジトリが起票した_Issue_は_どのリポジトリの_Issue_よりも後に始め_外すリポジトリからは始めない() -> None:
+    row = {"issue": 10, "from": "o/unknown", "at": datetime.now(timezone.utc).isoformat()}
+    repos = {
+        MAIN: _entry(authors="all", queue=[10, 4], foreign=[row]),
+        OTHER: _entry(authors="all", queue=[11]),
+        "/repo/leaving": _entry(authors="all", queue=[12], leaving=True),
+    }
+    begun = [(MAIN, 4, "start"), (OTHER, 11, "start"), (MAIN, 10, "start")]
+    for concurrency in (2, 3, 4):
+        state = {**shape.initial(), "repos": repos}
+        assert starts.plan_starts(state, Fake([], concurrency=concurrency), False) == begun[:concurrency]
