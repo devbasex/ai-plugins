@@ -95,10 +95,10 @@ class Repo:
         path.write_text(json.dumps(given, ensure_ascii=False), encoding="utf-8")
         return self.ask("open", "--language", "ja", "--file", str(path))
 
-    def chosen(self, key: str, *writes: dict[str, Any], option: str = "変える") -> str:
+    def chosen(self, key: str, *writes: dict[str, Any], option: str = "変える", **changed: Any) -> str:
         """AI が質問を出し、人が自分の端末で `option` と回答した質問の ID。AI の中へ戻す。"""
         self.by_ai()
-        ident = self.open(key, *writes)["items"][0]["id"]
+        ident = self.open(key, *writes, **changed)["items"][0]["id"]
         self.by_human()
         assert self.ask("answer", ident, "--option", option)["status"] == "ok"
         self.by_ai()
@@ -176,6 +176,58 @@ def test_a_choice_of_another_diff_does_not_write_the_strategy(repo: Repo) -> Non
     assert repo.strategy("init", "--kind", "docs", "--choice", ident)["failed"][0]["rule"] == "choice"
     repo.by_human()
     assert repo.strategy("init", "--kind", "docs", "--choice", ident)["failed"][0]["rule"] == "choice"
+    assert "branch_strategy" not in repo.project()
+
+
+def _delivery(digest: str) -> dict[str, Any]:
+    """届け方の質問の `setting`: 選択肢ごとに、ブランチ戦略と、一緒に決まる設定を書く。"""
+    strategy = {"key": "project.branch_strategy", "scope": "repo"}
+    other = {"key": "release.undistributed", "scope": "repo", "unset": True}
+    changing = {"option": "変える", "writes": [other, {**strategy, "digest": digest}]}
+    return {"question": "delivery", "choices": [changing, {"option": "今のまま", "writes": [{**strategy, "unset": True}]}]}
+
+
+def test_an_answer_about_delivery_lets_an_ai_write_the_chosen_strategy_once(repo: Repo) -> None:
+    """届け方の質問の回答は、複数の設定を選ぶ形でも、選ばれたブランチ戦略の差分を 1 回だけ書ける（#7949）。"""
+    result = repo.top.parent / "values.json"
+    result.write_text(json.dumps({"status": "ok", "values": DOCS}), encoding="utf-8")
+    write = ("write", "--result", str(result))
+    digest = repo.strategy(*write)["digest"]
+    ident = repo.chosen("", setting=_delivery(digest))
+    assert repo.strategy(*write, "--digest", digest, "--choice", ident)["status"] == "ok"
+    assert repo.project()["branch_strategy"] == DOCS
+    assert repo.settings("decide", "project.branch_strategy", "--choice", ident)["status"] == "ok"
+    # 一緒に選ばれた設定は、ブランチ戦略を書いた後も、同じ回答で書ける
+    assert repo.settings("unset", "release.undistributed", "--scope", "repo", "--choice", ident)["status"] == "ok"
+    repo.file.write_text(json.dumps({"version": 1, "phase": "production"}), encoding="utf-8")
+    again = repo.strategy(*write, "--digest", digest, "--choice", ident)
+    assert "もう使った" in again["failed"][0]["reason"] and "branch_strategy" not in repo.project()
+
+
+@pytest.mark.parametrize("case", ["別の選択肢", "別の差分", "未回答", "別の質問", "別のリポジトリ"])
+def test_an_answer_that_did_not_choose_the_strategy_is_refused(
+    repo: Repo, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, case: str
+) -> None:
+    init = ("init", "--kind", "docs")
+    digest = repo.strategy(*init, "--dry-run")["digest"]
+    setting = _delivery("0" * 64 if case == "別の差分" else digest)
+    if case == "別の質問":
+        unset = {"key": "pace.boundary_paths", "scope": "repo", "unset": True}
+        setting = {"question": "given", "choices": [{"option": "変える", "writes": [unset]}]}
+    if case == "別のリポジトリ":
+        subprocess.run(["git", "init", "-q", str(tmp_path / "other")], check=True)
+        (tmp_path / "other/a.py").write_text("one\n", encoding="utf-8")
+        monkeypatch.chdir(tmp_path / "other")
+    if case == "未回答":
+        repo.by_ai()
+        ident = repo.open("", setting=setting)["items"][0]["id"]
+        repo.ask("answer", ident, "--option", "変える")  # AI の中からの回答は、人の回答にならない
+    else:
+        ident = repo.chosen("", option="今のまま" if case == "別の選択肢" else "変える", setting=setting)
+    monkeypatch.chdir(repo.top)
+    got = repo.strategy(*init, "--choice", ident)
+    why = {"未回答": "まだ回答していない", "別の質問": "1 つに決まらない", "別のリポジトリ": "1 つに決まらない"}
+    assert got["failed"][0]["rule"] == "choice" and why.get(case, "と違う") in got["failed"][0]["reason"]
     assert "branch_strategy" not in repo.project()
 
 
