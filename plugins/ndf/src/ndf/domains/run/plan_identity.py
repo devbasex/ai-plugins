@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+from ndf import slot_pool
 from ndf.core import places
 from ndf.core.json_files import read_json
 from ndf.domains.run import lock
@@ -44,10 +45,13 @@ def _own_uuid(path: Path) -> str:
     found = _read_uuid(path)
     if found is not None:
         return found
-    if path.exists():  # 書きかけでは置かないので、読めないのは壊れたファイル
-        path.unlink()
-    put_once(path, f'{{"{KEY}": "{uuid.uuid4().hex}"}}\n'.encode())
-    found = _read_uuid(path)
+    # 同時に初めて使う流れが、先に置かれたファイルを壊れたものと取り違えて消さないよう、排他を取って読み直してから作る
+    with slot_pool.lock(path.with_name(f"{path.name}.lock")):
+        found = _read_uuid(path)
+        if found is None:
+            path.unlink(missing_ok=True)  # 書きかけでは置かないので、あるのに読めないのは壊れたファイル
+            put_once(path, f'{{"{KEY}": "{uuid.uuid4().hex}"}}\n'.encode())
+            found = _read_uuid(path)
     if found is None:
         raise places.PlaceError("precondition", f"計画の識別値 {path} を作れない")
     return found
