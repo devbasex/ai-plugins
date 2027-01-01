@@ -297,7 +297,6 @@ def _queued_starts(
     `taken` はリポジトリごとの、この周に先に起動すると決めたもの。
     ほかのリポジトリの Issue が待つ口を作る側は、待つ Issue がキューで占める位置で起動する（`pairs.wanted_first`。#7229）。"""
     order: list[tuple[str, int]] = []
-    fixes: set[tuple[str, int]] = set()
     later: list[tuple[str, int, str]] = []
     own = own_names(state["repos"])
     for main, entry in ready.items():
@@ -305,15 +304,14 @@ def _queued_starts(
             continue
         started, others = _first_in_queue(entry, own, taken[main])
         order += [(main, number) for number in started]
-        if entry["queue"][:1] == [fix_of(entry)]:
-            fixes.add((main, entry["queue"][0]))
         later += [(main, number, START) for number in others]
     begun = {main: list(numbers) for main, numbers in taken.items()}
     ordered = [(main, number, verify_cycle.kind_of(ready[main], number) or START) for main, number in pairs.wanted_first(state, order)]
     out: list[tuple[str, int, str]] = []
     for main, number, kind in [*ordered, *later]:  # ほかのリポジトリが起票した Issue は、流す Issue が尽きてスロットが空いたときだけ
         room = slots if kind == verify_cycle.KIND else free
-        if room <= 0 and (main, number) not in fixes:  # デフォルトブランチを直す Issue は空きを待たない
+        fix_ahead = ready[main]["queue"][:1] == [number] == [fix_of(ready[main])]
+        if room <= 0 and not fix_ahead:  # キューの先頭の、デフォルトブランチを直す Issue は空きを待たない
             continue
         if file_holders(ready[main], number, begun[main]):  # この周に始める Issue とも、同じファイルを変えさせない（#7242）
             continue
