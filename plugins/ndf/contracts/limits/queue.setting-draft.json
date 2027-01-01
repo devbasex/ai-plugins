@@ -1,0 +1,7 @@
+{
+  "summary": "設定の質問の下書きと、AI が決める PC・個人の設定の値を書かせる 1 回の AI の呼び出し（#7952）の時間の上限。超えたら下書きも値も作らず、理由を返す。仮の値で、実測で決め直す",
+  "seconds": 300,
+  "read_by": [
+    "ndf.domains.queue.setting_patrol_asks"
+  ]
+}

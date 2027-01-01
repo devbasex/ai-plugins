@@ -15,12 +15,13 @@
     "Question": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["id", "kind", "title", "text", "options", "values", "ai_keys"],
+      "required": ["id", "kind", "title", "text", "recommend", "options", "values", "ai_keys"],
       "properties": {
         "id": {"$ref": "#/$defs/Id"},
         "kind": {"enum": ["policy", "phase", "operation", "personal"], "description": "守りの方針・段階・運用・PC と個人"},
         "title": {"type": "string", "minLength": 1},
         "text": {"type": "string", "minLength": 1, "description": "人に聞く文"},
+        "recommend": {"type": "string", "minLength": 1, "description": "推す回答の決め方。下書きを書く AI に渡す（#7952）"},
         "options": {
           "type": "array",
           "minItems": 2,

@@ -2,7 +2,7 @@
 
 `ndf ask open --file` へそのまま渡せる形で返す。今の値・事実・案は呼び手が渡し、回答ごとの値は `ndf.domains.settings.answers` が決める。
 関わるキーは質問 1 件にまとめ、選択肢ごとに、消える守りと緩む守りを先頭に並べる。段階（`phase`）は `phase_question` が組む。
-まだどのコマンドにもつながない。
+下書きの中身は `ndf.domains.queue.setting_patrol_asks` が AI に書かせ、まだどのコマンドにもつながない。
 """
 
 from __future__ import annotations
@@ -67,14 +67,7 @@ class _Choice(NamedTuple):
 def question_draft(question_id: str, material: Material) -> dict[str, Any]:
     """守りの方針・運用・PC と個人の質問 `question_id`。ブランチ戦略の案か差分のハッシュを作れない選択肢は出さない。"""
     question = table.question_table()[question_id]
-    labels = {o["id"]: o["label"] for o in question["options"]} | {answers.KEEP: KEPT}
-    choices = {}
-    for option, label in labels.items():
-        got = _values_after(question_id, option, material)
-        digest = material.digests[option] if option in material.digests else None
-        if STRATEGY in got.undecided or (digest is None and any(c.key == STRATEGY for c in got.changes)):
-            continue
-        choices[option] = _choice(label, got, digest)
+    choices = _offered_choices(question_id, material)
     if len(choices) < 2:
         raise ValueError(f"質問 {question_id} に、「{KEPT}」のほかに選べる回答が無い")
     pick, why = material.recommended
@@ -92,14 +85,35 @@ def question_draft(question_id: str, material: Material) -> dict[str, Any]:
     }
 
 
+def option_labels(question_id: str) -> dict[str, str]:
+    """質問 `question_id` の選択肢の ID → 名前。「今のままにする」を含む。"""
+    return {o["id"]: o["label"] for o in table.question_table()[question_id]["options"]} | {answers.KEEP: KEPT}
+
+
+def offered_labels(question_id: str, material: Material) -> dict[str, str]:
+    """`option_labels` のうち、`question_draft` が出す選択肢。"""
+    labels = option_labels(question_id)
+    return {option: labels[option] for option in _offered_choices(question_id, material)}
+
+
+def _offered_choices(question_id: str, material: Material) -> dict[str, _Choice]:
+    """出す選択肢の ID → 中身。"""
+    choices = {}
+    for option, label in option_labels(question_id).items():
+        got = values_after(question_id, option, material)
+        digest = material.digests[option] if option in material.digests else None
+        if STRATEGY in got.undecided or (digest is None and any(c.key == STRATEGY for c in got.changes)):
+            continue
+        choices[option] = _choice(label, got, digest)
+    return choices
+
+
 def gaps_draft(gaps: Mapping[str, Gap], reason: str) -> dict[str, Any]:
     """足りない点の質問: 回答から値の決まらなかったキーを 1 件にまとめ、案を選んでもらう。案の無いキーは、選んでも今の値のまま残る。"""
-    now = {key: gap.now for key, gap in gaps.items()}
-    drafted = _drafted(now, {key: gap.draft for key, gap in gaps.items() if gap.draft is not None})
+    drafted = gap_values(AS_DRAFTED, gaps)
     if not drafted.values:
         raise ValueError("選んでもらう値の案が無い")
-    undecided = {key: drafted.undecided[key] if key in drafted.undecided else answers.NO_DRAFT for key in gaps if key not in drafted.values}
-    choices = [_choice(AS_DRAFTED, drafted._replace(undecided=undecided)), _choice(KEPT, _as_now(now))]
+    choices = [_choice(AS_DRAFTED, drafted), _choice(KEPT, gap_values(KEPT, gaps))]
     return {
         TARGET: _question_target(next(iter(drafted.values))),
         PREMISE: "NDF（この開発の自動化の道具）の設定についての前の回答だけでは、値の決まらない設定が残った。残ったものを、この 1 件にまとめて聞く",
@@ -157,8 +171,20 @@ def setup_draft(undecided: int, questions: int, issues: int, reason: str) -> dic
 # --- 選択肢ごとの値 ---
 
 
-def _values_after(question_id: str, option: str, material: Material) -> answers.Answered:
-    """選択肢 `option` を選んだときの値。AI が決めるキーは表に値が無いので、案があれば案にする。"""
+def gap_values(option: Optional[str], gaps: Mapping[str, Gap]) -> answers.Answered:
+    """足りない点の質問で、選択肢 `option`（名前。選択肢でない文での回答は None）を選んだときの値。"""
+    now = {key: gap.now for key, gap in gaps.items()}
+    if option is None:
+        return answers.Answered({}, dict.fromkeys(gaps, answers.FREE_TEXT), [])
+    if option == KEPT:
+        return _as_now(now)
+    drafted = _drafted(now, {key: gap.draft for key, gap in gaps.items() if gap.draft is not None})
+    undecided = {key: drafted.undecided[key] if key in drafted.undecided else answers.NO_DRAFT for key in gaps if key not in drafted.values}
+    return drafted._replace(undecided=undecided)
+
+
+def values_after(question_id: str, option: Optional[str], material: Material) -> answers.Answered:
+    """選択肢 `option`（選択肢でない文での回答は None）を選んだときの値。AI が決めるキーは表に値が無いので、案があれば案にする。"""
     drafts = material.drafts[option] if option in material.drafts else {}
     got = answers.values_for(question_id, option, answers.Given(material.now, material.facts, drafts))
     ruleless = {key: material.now[key] for key, why in got.undecided.items() if why == answers.NO_RULE and key in drafts}

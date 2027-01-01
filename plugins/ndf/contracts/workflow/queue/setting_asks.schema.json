@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/queue/setting_asks.schema.json",
+  "title": "設定の質問の下書き",
+  "description": "設定の質問を人へ出す前に、道具を持たない AI が 1 回の呼び出しで返す、推す回答・根拠・値の案（#7952）。値はスクリプトがキーのスキーマで確かめる",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["questions"],
+  "properties": {
+    "questions": {
+      "type": "array",
+      "description": "渡された質問ごとに 1 件",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "option", "reason", "drafts"],
+        "properties": {
+          "id": {"type": "string", "description": "渡された質問の ID"},
+          "option": {"type": "string", "description": "推す選択肢の ID"},
+          "reason": {"type": "string", "pattern": "\\S", "description": "推す理由と、値の案の根拠"},
+          "drafts": {
+            "type": "array",
+            "description": "頼まれた値の案。材料から作れないものは書かない",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["option", "key", "value"],
+              "properties": {
+                "option": {"type": "string", "description": "選択肢の ID"},
+                "key": {"type": "string", "description": "設定のキー"},
+                "value": {"type": "string", "description": "値を JSON で書いた文字列"}
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

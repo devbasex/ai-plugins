@@ -95,7 +95,7 @@ def _refuse_secret(reason: str, what: str) -> None:
         raise write.Refused("refused", f"{what} の根拠が秘密（token・API キー）の形に当たるので記録しない")
 
 
-def _answer_part(question: Mapping[str, Any], more: str) -> dict[str, Any]:
+def answer_part(question: Mapping[str, Any], more: str = "") -> dict[str, Any]:
     """質問 `question` での人の選択を根拠にした、決定の行の欄。人の文が無ければ `more` を添える。"""
     said = question["answer"]
     given = question.get(setting_choice.FIELD)
@@ -116,11 +116,11 @@ def _answer_part(question: Mapping[str, Any], more: str) -> dict[str, Any]:
 
 
 class Recorder:
-    """決定を確かめて行にする。"""
+    """決定を確かめて行にする。`ai` は、AI の会話の外でも AI が決めた値として扱うか。"""
 
-    def __init__(self, survey: Survey, by: Optional[str]) -> None:
+    def __init__(self, survey: Survey, by: Optional[str], ai: bool = False) -> None:
         self.survey = survey
-        self.ai = window_kind.ai_session(survey.env)
+        self.ai = ai or window_kind.ai_session(survey.env)
         self.by = {"kind": core.AI, "name": by or "AI"} if self.ai else {"kind": core.HUMAN, "name": write.writer_name(by)}
 
     @cached_property
@@ -145,7 +145,7 @@ class Recorder:
     ) -> dict[str, Any]:
         """値 `now` の決定の行。`question` は、人がその値を選んだ質問。根拠が空・秘密の形か、決定を残せない所なら `Refused`。"""
         why = "" if asked.reason is None else asked.reason.strip()
-        part = {"by": self.by, "reason": why} if question is None else _answer_part(question, why)
+        part = {"by": self.by, "reason": why} if question is None else answer_part(question, why)
         if not part["reason"]:
             raise write.Refused("invalid", f"{found.key} の根拠が空である")
         _refuse_secret(part["reason"], found.key)
@@ -271,15 +271,9 @@ def record_setup(
     try:
         survey = Survey(root)
         name, said, spend = _setup_answer(survey, answer, choice)
-        why = next((one.strip() for one in (said, reason) if one is not None and one.strip()), None)
-        if why is not None:
-            _refuse_secret(why, "「NDF の設定を行うか」")
         undecided = core.state_counts(survey.judged_in(True))[core.UNDECIDED]
-        row = {
-            **{"choice": answer, "by": {"kind": core.HUMAN, "name": name}, "undecided": undecided},
-            **({"reason": why} if why is not None else {}),
-            **{"at": jsonl.now(), scopes.NDF_VERSION: identity.version_of(identity.ROOT)},
-        }
+        part = setup_part(answer, name, (said, reason), undecided)
+        row = {**part, "at": jsonl.now(), scopes.NDF_VERSION: identity.version_of(identity.ROOT)}
         text = setting_choice.setup_text(answer)
         where = setup_record.put_setup(survey.top, survey.main, row, text, hub_of)
         spend()
@@ -289,6 +283,15 @@ def record_setup(
         return write.refused_result(exc)
     summary = f"{text}。まだ決めていない設定は {undecided} 個。{where}"
     return result.result(scopes.TOOL, result.OK, summary, [], {**scopes.stamp(), "setup": answer, core.UNDECIDED: undecided})
+
+
+def setup_part(answer: str, name: str, reasons: Iterable[Optional[str]], undecided: int) -> dict[str, Any]:
+    """「NDF の設定を行うか」への `name` の回答の、記録する行の中身。理由は `reasons` の空でない始めの 1 つ。秘密の形なら `Refused`。"""
+    why = next((one.strip() for one in reasons if one is not None and one.strip()), None)
+    if why is not None:
+        _refuse_secret(why, "「NDF の設定を行うか」")
+    row = {"choice": answer, "by": {"kind": core.HUMAN, "name": name}, "undecided": undecided}
+    return row if why is None else {**row, "reason": why}
 
 
 def _setup_answer(survey: Survey, answer: str, choice: Optional[str]) -> tuple[str, Optional[str], Callable[[], None]]:

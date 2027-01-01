@@ -1,0 +1,25 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/queue/setting_values.schema.json",
+  "title": "AI が決める PC と個人の設定の値",
+  "description": "PC と個人の設定のうち AI が決めるキーの値と根拠を、道具を持たない AI が 1 回の呼び出しで返す形（#7952）。値は書く前にスクリプトが確かめる",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["values"],
+  "properties": {
+    "values": {
+      "type": "array",
+      "description": "渡されたキーごとに 1 件",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["key", "value", "reason"],
+        "properties": {
+          "key": {"type": "string", "description": "設定のキー"},
+          "value": {"type": ["string", "null"], "description": "値を JSON で書いた文字列。設定に書かず既定のままにするなら null"},
+          "reason": {"type": "string", "pattern": "\\S", "description": "その値にした根拠"}
+        }
+      }
+    }
+  }
+}
