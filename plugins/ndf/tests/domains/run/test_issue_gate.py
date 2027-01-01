@@ -102,6 +102,7 @@ class History:
     """`board` の Issue を GitHub の応答の形で返す GitHub。`asked` は GraphQL の要求の数。"""
 
     repo = "o/r"
+    gate = None  # 記録の保存先を持たないので、結果をファイルに残さない
 
     def __init__(self, board: Board) -> None:
         self.board, self.asked = board, 0

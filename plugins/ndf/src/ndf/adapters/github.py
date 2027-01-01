@@ -31,7 +31,17 @@ import httpx
 from githubkit import GitHub as Client
 from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RateLimitExceeded, RequestError, RequestFailed
 
-from ndf.adapters import cli_floor, git_parse, github_limits, github_merge, github_points, github_pulls, github_queue, write_gate
+from ndf.adapters import (
+    cli_floor,
+    git_parse,
+    github_kept,
+    github_limits,
+    github_merge,
+    github_points,
+    github_pulls,
+    github_queue,
+    write_gate,
+)
 from ndf.adapters.github_limits import GRAPHQL, REST, RetryWithin
 from ndf.adapters.github_limits import GitHubError as GitHubError
 from ndf.adapters.github_merge import FileAt, MergeExpect, MergeOutcome
@@ -822,13 +832,28 @@ class GitHub:
         if self._viewer:
             return
         login = node.get("login") if isinstance(node, dict) else None
-        self._viewer.append(Viewer(login if isinstance(login, str) else "", account_id_of(node)))
+        found = Viewer(login if isinstance(login, str) else "", account_id_of(node))
+        self._viewer.append(found)
+        kept = github_kept.viewer_at(self.gate, self.api.auth)
+        if kept is not None and found.account_id > 0:  # 読めなかった結果は残さず、次のプロセスが読み直す
+            kept.write({"login": found.login, "id": found.account_id})
+
+    def _kept_viewer(self) -> Optional[Viewer]:
+        """同じ token で前のプロセスが読んだ利用者。無いか、壊れていれば None。"""
+        kept = github_kept.viewer_at(self.gate, self.api.auth)
+        node = None if kept is None else kept.read()
+        if node is None or not isinstance(login := node.get("login"), str) or account_id_of(node) <= 0:
+            return None
+        return Viewer(login, account_id_of(node))
 
     def viewer(self) -> Viewer:
         """この token の利用者（1 回だけ読む。`branch_file_with` が読んでいれば、空だったときも要求を送らない）。
+        同じ token で前のプロセスが読んだ結果があれば、それを使う（#7994）。
 
         GraphQL の `viewer` で読むので、GitHub App のインストールトークンと Actions の `GITHUB_TOKEN` ではボットを返す。
         読めなければアカウント ID が 0（呼び手は証跡を数えも書きもしない）。届かない・上限は投げ直す。"""
+        if not self._viewer and (kept := self._kept_viewer()) is not None:
+            self._viewer.append(kept)
         if not self._viewer:
             try:
                 data = self.graphql(github_pulls.VIEWER, {})

@@ -21,7 +21,7 @@ from functools import cached_property
 from typing import Any, NamedTuple, Optional
 
 from ndf import identity
-from ndf.adapters import github, github_create, github_history, publish
+from ndf.adapters import github, github_create, github_history, github_kept, publish
 from ndf.adapters.github_pulls import closing_keyword_issues, issue_link
 from ndf.core import issue_body, issue_sections
 from ndf.domains.backlog import issues_gh
@@ -253,15 +253,32 @@ class GitHubIssues(ReusedFiling):
 
     def authorship(self, number: int, texts: bool) -> issue_history.Authorship:
         """今の題・本文と、だれがいつ書いたかのバージョンの列（#7580）。`texts` が偽なら、バージョンの全文を読まない（読む量が小さい）。
-        前に読んでいれば、更新の時刻と今の題・本文を REST で確かめ、どれも同じなら GraphQL で読み直さない（#7856）。"""
+        前に（別のプロセスでも。#7994）読んでいれば、更新の時刻と今の題・本文を REST で確かめ、どれも同じなら GraphQL で読み直さない（#7856）。"""
         key = (self.repo, int(number), texts)
-        if key in self._histories and self._histories[key].is_current(self._raw(number)):
-            return self._histories[key].found
+        kept = github_kept.kept_at(self.hub.gate, "history", *key)
+        known = self._known_history(key, kept)
+        if known is not None:
+            self._histories[key] = known
+            return known.found
         raw = github_history.read_history(self.hub, number, texts)
         found = issue_history.from_github(raw)
         if found.settled:  # 書き換えの途中を読んだものは、次に読み直す
             self._histories[key] = issue_history.ReadHistory(raw["updatedAt"], found)
+            saved = issue_history.to_kept(self._histories[key])
+            if kept is not None and saved is not None:
+                kept.write(saved)
         return found
+
+    def _known_history(self, key: tuple[str, int, bool], kept: Optional[github_kept.Kept]) -> Optional[issue_history.ReadHistory]:
+        """前に読んだ履歴のうち、今の Issue と同じもの。このプロセスの覚えを先に見て、無ければ保存 `kept` を見る。"""
+        known = self._histories.get(key)
+        saved = kept.read() if known is None and kept is not None else None
+        if known is None and saved is None:
+            return None
+        row = self._raw(key[1])
+        if saved is not None:
+            known = issue_history.from_kept(saved, row)
+        return known if known is not None and known.is_current(row) else None
 
     def written_comments(self, number: int) -> list[issue_history.Comment]:
         """コメント（書いた人・編集した人・日時）を古い順にすべて（#7580）。"""

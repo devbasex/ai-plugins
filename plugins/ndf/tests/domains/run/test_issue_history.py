@@ -39,6 +39,7 @@ class Hub:
     """GraphQL の `issue` を順に返す GitHub。`row` は REST の今の Issue。"""
 
     repo = "o/r"
+    gate = None  # 記録の保存先を持たないので、結果をファイルに残さない
 
     def __init__(self, answers: Sequence[Any], row: Optional[dict[str, Any]] = None) -> None:
         self.left, self.row = list(answers), row
