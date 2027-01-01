@@ -32,21 +32,15 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[2]
 # 根の pyproject.toml の [project.optional-dependencies] と同じグループ。値はグループが入ったかを見る import の名前
 GROUPS = {
-    "github": ["githubkit"],
     "md": ["markdown_it"],
     "mdtable": ["tabulate"],
     "schema": ["pydantic"],
     "jsonschema": ["jsonschema"],
     "procs": ["psutil"],
-    "locks": ["filelock"],
     "shparse": ["tree_sitter", "tree_sitter_bash"],
     "versions": ["semver"],
-    "bump": ["bumpversion"],
     "pathmatch": ["pathspec"],
-    "textparse": ["unidiff"],
     "yamlio": ["ruamel.yaml"],
-    "waits": ["tenacity"],
-    "terminal": ["ptyprocess"],
     "durable": ["dbos", "filelock"],
 }
 # 起動し直した回の印（値は起動し直したスクリプトのパス）

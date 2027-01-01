@@ -756,6 +756,28 @@ def test_8020_unused_slack_sdk_is_not_declared(path):
     assert re.search(r"slack[-_]sdk", (REPO / path).read_text(encoding="utf-8"), re.I) is None
 
 
+@pytest.mark.parametrize(
+    ("group", "package"),
+    [
+        ("bump", "bump-my-version"),
+        ("github", "githubkit"),
+        ("locks", None),  # filelock は durable のグループが使うので、lock に残る
+        ("waits", "tenacity"),
+        ("textparse", "unidiff"),
+        ("terminal", "ptyprocess"),
+    ],
+)
+def test_8051_unused_root_groups_are_not_declared(group, package):
+    """#8051: 使う所の無いグループを、根の依存の宣言・グループの表・lock・import しない依存の表に戻さない。"""
+    lock = read_toml(REPO / "uv.lock")
+    [root] = [p for p in lock["package"] if p["source"] == {"virtual": "."}]
+    assert group not in read_toml(REPO / "pyproject.toml")["project"]["optional-dependencies"]
+    assert group not in GROUPS
+    assert group not in root["optional-dependencies"]
+    assert package not in {p["name"] for p in lock["package"]}
+    assert package not in deps.NO_IMPORT
+
+
 def data_file(tmp_path: Path, **over) -> Path:
     data = {
         "version": 1,
