@@ -13,6 +13,8 @@
   上限の秒まで動かなければ、画面の文字を理由に入れて中継を止め、キーは 1 つも送らない（#7810）
 - 指示の途中で子が替わった（落ちた・切り替わった）ら、前の子のプロセスグループを止めてから同じ指示 ID で送り直す。回答のファイルが
   既にあれば送り直さない。落ちた回数は会話のキーごとに数え、上限（`talk_form_decide.CRASH_LIMIT`）で今の形に戻す
+- 判断の会話は引継ぎ文書を書けないので、切り替えずに新しい会話に替える。文脈の量が判断開始の値に達した会話は次の指示を送る前に、
+  同じ指示に 2 回続けて回答しなかった会話はその場で止める。替えた理由は、次に回答を得た呼び出しの `reset` に残す（#8077）
 - 使用量は、指示を送ってから番が終わるまでの会話の記録の `usage` を足す。額は単価の表が無いので見込み（`account_budget.call_usd`）で数える
 - Issue の実行が終わったら `close` が中継を止め、引継ぎ文書を `done/` へ移す
 
@@ -40,14 +42,14 @@ from ndf import contracts, process_group
 from ndf.adapters import claude
 from ndf.adapters.run_log import redact_output
 from ndf.adapters.training_cache import CLAUDE_STATE
-from ndf.core import places
+from ndf.core import places, settings
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.core.json_files import read_json, write_json
 from ndf.contracts import limits
 from ndf.domains.hooks import tables
 from ndf.domains.records import jsonl, usage
 from ndf.domains.records.usage_decide import Usage
-from ndf.domains.relay import account_budget, account_sync, hub, registry
+from ndf.domains.relay import account_budget, account_sync, context_thresholds, hub, observe, registry
 from ndf.domains.relay import account_registry as reg
 from ndf.domains.relay import cli as relay_cli
 from ndf.domains.run import account, talk_form_decide
@@ -57,6 +59,8 @@ from ndf.domains.run.spend import Spend
 ROLE = "secretary"
 # 新しい子の起動と、新しいセグメントの最初の番を待つ上限の秒と、番の終わりを見る間隔
 LIMIT = talk_form_decide.SECRETARY_LIMIT
+# 文脈の量を読む、会話の記録の末尾の大きさ
+TAIL_LIMIT = "relay.transcript-tail"
 # `ndf-run` の下の、会話ごとの指示と回答の保存先と、中継の名前ごとの状態の保存先
 TALKS, STATES = "talks", "secretary"
 REQUESTS, ANSWERS, READS = "requests", "answers", "reads"
@@ -126,7 +130,8 @@ SEAT: Callable[[Mapping[str, str]], Seat] = RelaySeat
 @dataclass
 class State:
     """セクレタリーの状態: 会話のキー・会話の ID・作業場所・送った指示の数・落ちた回数・動いているか・最後に見たセグメントの番号・
-    最後に指示を送ったときの番の終わりの数・起動を確かめた子のプロセスの番号と、そのときの起動のマーカーの数。"""
+    最後に指示を送ったときの番の終わりの数・起動を確かめた子のプロセスの番号と、そのときの起動のマーカーの数・
+    前の会話を替えた理由（回答を得た呼び出しに渡したら None に戻す。#8077）。"""
 
     key: str = ""
     session: Optional[str] = None
@@ -138,10 +143,12 @@ class State:
     turns: int = 0
     child: Optional[int] = None
     starts: int = 0
+    reset: Optional[str] = None
 
 
 class Asked(NamedTuple):
-    """指示 1 つの結果: 回答（None なら今の形で呼び直す）・使用量・起動したアカウント・会話の ID・会話の記録・今の形に戻した理由。"""
+    """指示 1 つの結果: 回答（None なら今の形で呼び直す）・使用量・起動したアカウント・会話の ID・会話の記録・今の形に戻した理由・
+    前の会話を続けずに新しく始めた理由。"""
 
     answer: Optional[dict[str, Any]]
     spent: Spend
@@ -149,6 +156,7 @@ class Asked(NamedTuple):
     session: Optional[str]
     transcript: Optional[str] = None
     fallback: Optional[str] = None
+    reset: Optional[str] = None
 
 
 class Unanswered(Exception):
@@ -302,6 +310,7 @@ class Secretary:
     ):
         self.seat, self.main, self.key = seat, main, key
         self.name = talk_form_decide.relay_name(key)
+        self.judges = key.startswith(talk_form_decide.JUDGE_PREFIX)  # 判断の会話か（引継ぎ文書を書けない）
         self.clock, self.sleep = clock, sleep
         self.interval = limits.value(LIMIT, "interval")
 
@@ -328,11 +337,11 @@ class Secretary:
             child = self._settled(state, folder, deadline, received=bool(note))
             mark = state.turns = _mark_count(folder / TURNS)
             if not self.seat.send(self.name, LINE.format(id=rid, request=request, note=note)):
-                raise self._closed(state, folder, "へ指示を打ち込めない", received=bool(note))
+                raise self._closed(state, "へ指示を打ち込めない", received=bool(note))
             end = self._turn(folder / TURNS, mark, child, deadline)
             got = _answer_in(answer, schema)
             if got is not None:
-                return self._done(got, began, session)
+                return self._done(got, began, state)
             if end == TIMEOUT:
                 self._interrupt(child)
                 raise Unanswered(f"セクレタリー {self.name} が {seconds:g} 秒で指示 {rid} に回答しなかった", transient=True)
@@ -340,6 +349,8 @@ class Secretary:
                 note, fixed = FIX, True
                 continue
             if end == STOPPED:
+                if self.judges:
+                    self._retire(state, talk_form_decide.UNANSWERED)
                 raise Unanswered(f"セクレタリー {self.name} の指示 {rid} の回答が無いか、回答の形 {schema} に合わない")
             # 指示の途中で子が替わった: 前の子のプロセスグループを止めてから、同じ指示 ID で送り直す
             process_group.stop_detached_group(child)
@@ -354,8 +365,12 @@ class Secretary:
         state = load_state(self.main, self.name)
         alive = state.running and self.seat.state(self.name) is not None
         if alive and state.child is not None:
-            return state
-        if alive:  # 起動を確かめた記録が無い（起動のマーカーを足さない前のバージョンが起動したものを含む）: 止めて、新しい会話で起動し直す
+            if not (self.judges and self._near_limit()):
+                return state
+            self._retire(state, talk_form_decide.CONTEXT)
+        elif (
+            alive
+        ):  # 起動を確かめた記録が無い（起動のマーカーを足さない前のバージョンが起動したものを含む）: 止めて、新しい会話で起動し直す
             self.seat.stop(self.name)
         elif state.running:  # 中継ごと消えた: 落ちた回に数えて、新しい会話で起動し直す
             state.crashes += 1
@@ -369,9 +384,26 @@ class Secretary:
         why = self.seat.spawn(self.name, cwd, launch_args(call, session, folder / TURNS, cwd))
         if why is not None:
             return Asked(None, Spend(), None, None, None, talk_form_decide.UNAVAILABLE)
-        state = State(self.key, session, str(cwd), crashes=state.crashes, running=True)
+        state = State(self.key, session, str(cwd), crashes=state.crashes, running=True, reset=state.reset)
         self._save(state)
         return state
+
+    def _near_limit(self) -> bool:
+        """動いている会話の文脈の量が、判断開始の値に達したか。会話の記録を読めなければ偽。"""
+        seen = self.seat.state(self.name)
+        transcript = seen.get("transcript") if seen is not None else None
+        tokens = observe.context_tokens(Path(transcript), int(limits.value(TAIL_LIMIT, "count"))) if transcript else None
+        if tokens is None:
+            return False
+        opened = settings.Settings(self.main, self.main, os.environ)
+        return tokens >= context_thresholds.lenient(os.environ, limits.value, opened).decide_from
+
+    def _retire(self, state: State, reset: Optional[str]) -> None:
+        """会話を中継ごと止め、次の指示で新しく起動させる。`reset` は替えた理由（None なら前の理由のまま）。"""
+        self.seat.stop(self.name)
+        shutil.rmtree(talk_dir(self.main, str(state.session)) / READS, ignore_errors=True)
+        state.running, state.reset = False, reset or state.reset
+        self._save(state)
 
     def _settled(self, state: State, folder: Path, deadline: float, received: bool) -> int:
         """次の指示を送ってよくなるまで待ち、動いている子のプロセスの番号を返す。子が動いていて、前に送った後に始まった
@@ -391,9 +423,9 @@ class Secretary:
                     self._save(state)
                     return child
             elif isinstance(child, int) and self.clock() >= limit:
-                raise self._closed(state, folder, "が起動の画面で止まり、指示を受けられなかった", received)
+                raise self._closed(state, "が起動の画面で止まり、指示を受けられなかった", received)
             if self.clock() >= deadline:
-                raise self._closed(state, folder, "が時間の上限までに指示を受けられる状態にならない", received)
+                raise self._closed(state, "が時間の上限までに指示を受けられる状態にならない", received)
             self.sleep(self.interval)
 
     def _child_up(self, state: State, child: int, starts: Path) -> bool:
@@ -403,14 +435,11 @@ class Secretary:
             state.child, state.starts = child, count
         return child == state.child
 
-    def _closed(self, state: State, folder: Path, why: str, received: bool) -> Unanswered:
+    def _closed(self, state: State, why: str, received: bool) -> Unanswered:
         """指示を渡せないセクレタリーを、画面の文字を読んでから中継ごと止め、次の指示で新しく起動させる。送出する失敗を返す。"""
         lines = (line.strip() for line in redact_output(self.seat.screen(self.name)).splitlines())
         shown = " / ".join(line for line in lines if line.strip("─"))
-        self.seat.stop(self.name)
-        shutil.rmtree(folder / READS, ignore_errors=True)
-        state.running = False
-        self._save(state)
+        self._retire(state, None)
         return Unanswered(f"セクレタリー {self.name} {why}: {shown}", transient=True, received=received)
 
     def _turn(self, turns: Path, mark: int, child: int, deadline: float) -> str:
@@ -432,14 +461,16 @@ class Secretary:
         self.seat.interrupt(self.name)
         process_group.stop_detached_group(child)
 
-    def _done(self, answer: dict[str, Any], began: datetime, session: str) -> Asked:
-        """回答 `answer` に、指示を送ってから今までの使用量と、起動したアカウント・会話の記録を添える。"""
+    def _done(self, answer: dict[str, Any], began: datetime, state: State) -> Asked:
+        """回答 `answer` に、指示を送ってから今までの使用量と、起動したアカウント・会話の記録・前の会話を替えた理由を添える。"""
+        reset, state.reset = state.reset, None
+        self._save(state)
         seen = self.seat.state(self.name)
         transcript = seen.get("transcript") if seen is not None else None
         tokens = usage.transcript_usage(Path(transcript), began, datetime.now(timezone.utc)) if transcript else None
         guess = account_budget.call_usd()
         spent = Spend(guess, guess, 0.0, tokens) if isinstance(tokens, Usage) else Spend(guess, guess, 0.0, Usage(), 1)
-        return Asked(answer, spent, seen.get("account") if seen is not None else None, session, transcript)
+        return Asked(answer, spent, seen.get("account") if seen is not None else None, state.session, transcript, reset=reset)
 
     def _save(self, state: State) -> None:
         write_json(state_path(self.main, self.name), asdict(state))
