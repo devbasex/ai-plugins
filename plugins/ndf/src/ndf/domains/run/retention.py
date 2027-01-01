@@ -87,7 +87,7 @@ def prune(folder: Path, now: Optional[datetime] = None, days: Optional[int] = No
         return []
     cutoff = (now or datetime.now(timezone.utc)) - timedelta(days=durable.keep_days() if days is None else days)
     latest = record._latest_runs(folder)
-    with durable.records_reader(record.database_url(folder)) as client:
+    with record.run_reader(folder) as client:
         rows = client.list_workflows(workflow_id_prefix=[record.PREFIX], load_input=False, load_output=False)
         updated = {r.workflow_id: r.updated_at for r in rows}
         gone = sorted(n for n, last in latest.items() if n not in keep and _expired(last, updated.get(last.workflow_id), cutoff))
@@ -135,7 +135,7 @@ def drop_copies(folder: Path) -> int:
     流している実行の書き込みを長く止めないよう、1 つの実行ごとに書き込みを確定する。"""
     if not (folder / record.FILE).is_file():
         return 0
-    with durable.records_reader(record.database_url(folder)) as client:
+    with record.run_reader(folder) as client:
         settled = _never_resumed(client.list_workflows(workflow_id_prefix=[record.PREFIX], load_input=False, load_output=False))
     with closing(sqlite3.connect(folder / record.FILE, timeout=30)) as conn:
         conn.execute("PRAGMA secure_delete=OFF")  # 消した所を 0 で書き直すと、消す量と同じだけ書き込む
@@ -156,7 +156,7 @@ def keep_unfinished(folder: Path) -> list[int]:
     done = {n: last.data for n, last in latest.items() if last.status == "SUCCESS" and last.data and last.data.get("status") in FINISHED}
     record.archive(folder, done)
     kept = {last.workflow_id for n, last in latest.items() if n not in done}
-    with durable.records_reader(record.database_url(folder)) as client:
+    with record.run_reader(folder) as client:
         rows = client.list_workflows(workflow_id_prefix=[record.PREFIX], load_input=False, load_output=False)
         client.delete_workflows([r.workflow_id for r in rows if r.workflow_id not in kept], delete_children=False)
     return sorted(set(latest) - set(done))

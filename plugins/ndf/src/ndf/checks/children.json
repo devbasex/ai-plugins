@@ -298,6 +298,7 @@
     "C2": {
       "issue": 3291,
       "packages": [
+        "ndf.core.durable_rebuild",
         "ndf.core.issue_paths",
         "ndf.core.issue_sections",
         "ndf.core.json_files"

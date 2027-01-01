@@ -102,7 +102,7 @@ from typing import TYPE_CHECKING, Any, Optional
 from ndf import cli
 from ndf.adapters import run_log
 from ndf.contracts import limits, result
-from ndf.core import places, settings
+from ndf.core import durable_locks, places, settings
 from ndf.core import tracker as issue_tracker
 from ndf.domains.ask import intake, kids, window, window_kind
 from ndf.domains.backlog import actions, charge, cli_input
@@ -820,7 +820,7 @@ def _hand_over(moved: dict[str, Any], mark: Optional[str]) -> int:
 
 def _attach_command(args: argparse.Namespace) -> Optional[str]:
     """計画を回している tmux の画面へ入るコマンド（`--detach` のセッション）。`--detach` で回していなければ None。"""
-    return detach.Session(Path(args.detached).stem, []).attach if args.detached else None
+    return detach.attach_of(args.detached)
 
 
 def _start_in_tmux(args: argparse.Namespace, argv: list[str], folder: Path, main: Path, warnings: list[str]) -> int:
@@ -844,6 +844,8 @@ def main(argv: list[str]) -> int:
         return result.emit(result.stopped(TOOL, kind, f"設定を読めない・書けない: {exc}"))
     except write.Unrecorded as exc:
         return result.emit(write.unrecorded_result(TOOL, exc))
+    except durable_locks.RebuildNeeded as exc:  # リポジトリの実行の記録が壊れていれば、作り直し方を出して止まる（#8064）
+        return result.emit(result.stopped(TOOL, exc.kind, str(exc)))
     finally:
         record.stop_dbos()
 

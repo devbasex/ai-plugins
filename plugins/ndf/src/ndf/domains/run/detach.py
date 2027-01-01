@@ -85,6 +85,11 @@ class Session(NamedTuple):
         return {"server": self.name, "session": self.name, "attach": self.attach}
 
 
+def attach_of(mark: Optional[str]) -> Optional[str]:
+    """`--detached` のマーカー `mark` のセッションの画面へ入るコマンド。`--detach` で動かしていなければ None。"""
+    return Session(Path(mark).stem, []).attach if mark else None
+
+
 def loop_script() -> str:
     """繰り返しの台本。抜けるのは、表の値のうち異常（`failed`）とバージョンの更新（`relaunch`）を除いたもの。"""
     again = {exit_codes.code_of("failed"), exit_codes.code_of("relaunch")}

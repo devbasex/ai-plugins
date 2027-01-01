@@ -12,6 +12,9 @@
   DBOS の内部のキューはどのプロセスも取り出すため、並行する別の Issue の run が実行を拾い、本体が無く `KeyError` で失敗させていた（#6186）
 - 工程の中で記録の DB が混んで（`StoreBusy`）イベントを書けなくても、工程をやり直さずに次の書き込みへ回す（AI を二重に呼ばない。#6293）
 - 読むだけの操作は DBOS を起動せず、書き込みの排他も取らない（WAL の読み手は書き手を待たない）
+- 実行の記録が壊れたら退避して止まり、`ndf run --rebuild` を打つまで開かない（`durable_rebuild`。#8064）。計画と確かめの記録も
+  ここから開くが、作り直すコマンドがまだ無いので止め続けない（`launch_for` の `rebuilds`）
+- 開いている間は使用中のロックを共有で持つ（`hold_store`）
 - 期間を過ぎて実行を消した Issue（`retention`）は、同じ DB の退避の表 `ARCHIVE` に最後の記録を残し、読み出しはそこから読む
 """
 
@@ -25,14 +28,14 @@ import sqlite3
 import sys
 import threading
 import uuid
-from collections.abc import Callable, Iterable
-from contextlib import closing
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import AbstractContextManager, closing, contextmanager, nullcontext
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, NamedTuple, Optional, Protocol
+from typing import IO, Any, NamedTuple, Optional, Protocol
 
-from ndf.core import durable, durable_calls, durable_locks, tracker
+from ndf.core import durable, durable_calls, durable_locks, durable_rebuild, tracker
 from ndf.domains.run import status_signal, upgrade
 
 FILE = "dbos.sqlite"
@@ -45,6 +48,12 @@ _ID = re.compile(rf"^{PREFIX}(\d+)-(\d+)$")
 QUICK_FIX = "quick_fix"
 # 期間を過ぎて実行を消した Issue の最後の記録を残す表（DBOS の表ではない。`retention`。#5889）
 ARCHIVE = "ndf_run_archive"
+# 実行の記録が壊れて止まるときの文。`ndf run --rebuild` を打つまで、どのコマンドも同じ文で止まる（#8064）
+BROKEN = (
+    "実行の記録が壊れていたので退避した: {moved}。引き継ぐものは無く、次の ndf run は GitHub の今の状態から続ける。"
+    "失うもの: 使用量の合計、工程の時刻、直した回数、承認の記録（承認はもう一度求める）。"
+    "ndf run と ndf supervisor をすべて止めてから、このリポジトリで ndf run --rebuild を打つ"
+)
 
 
 class Job(Protocol):
@@ -71,6 +80,8 @@ Body = Callable[[Any], None]
 # 流れている実行の ID → 作業と流す本体（耐久ワークフローの中で引く。入力に載せられない外の操作を持つため）
 _bodies: dict[str, tuple[Job, Optional[Body]]] = {}
 _opened: Optional[Path] = None
+# 使用中のロックを持っている記録の保存先と、ロックのファイル
+_in_use: Optional[tuple[Path, IO[str]]] = None
 # このプロセスが聞く記録の DB のキュー（実行者と同じ名前）。流し直す実行はここへ入れ、ほかのプロセスに拾わせない
 _queue: Optional[str] = None
 _lock = threading.Lock()
@@ -97,25 +108,73 @@ def database_url(folder: Path) -> str:
     return durable_locks.sqlite_url(folder / FILE)
 
 
-def launch_for(folder: Path) -> None:
+def _guarded(folder: Path) -> AbstractContextManager[None]:
+    """`folder` の実行の記録を開く・読む間。壊れていれば退避し、`BROKEN` の文で止まる。"""
+    return durable_rebuild.guard_record(database_url(folder), BROKEN)
+
+
+def _has_store(folder: Path) -> bool:
+    """`folder` に実行の記録の DB があるか。壊れて退避した後なら、空とみなさず `BROKEN` の文で止まる。"""
+    durable_rebuild.refuse_marked(database_url(folder), BROKEN)
+    return (folder / FILE).is_file()
+
+
+@contextmanager
+def run_reader(folder: Path) -> Iterator[Any]:
+    """`folder` の実行の記録を、DBOS を起動せずに扱うクライアント（`durable.records_reader`）。壊れていれば `_guarded` が止める。"""
+    with _guarded(folder), durable.records_reader(database_url(folder)) as client:
+        yield client
+
+
+def hold_store(folder: Path, attach: Optional[str] = None) -> None:
+    """`folder` の記録の使用中のロックを、`stop_dbos` まで共有で持つ（持っていれば何もしない）。`attach` は動いている画面へ入るコマンド。"""
+    global _in_use
+    if _in_use is not None and _in_use[0] == folder:
+        return
+    _release_use()
+    _in_use = folder, durable_locks.share_use(folder, attach)
+
+
+def _release_use() -> None:
+    global _in_use
+    if _in_use is not None:
+        _in_use[1].close()
+        _in_use = None
+
+
+def check_store(folder: Path) -> None:
+    """`folder` の実行の記録を開く前に調べる。壊れていれば退避し、`BROKEN` の文で止まる。"""
+    durable_rebuild.check_record(database_url(folder), BROKEN)
+    if _has_store(folder):  # 検査の間が空いていなくても、先頭の壊れたファイルはここで見つける
+        with _guarded(folder), closing(sqlite3.connect(folder / FILE, timeout=5)) as conn:
+            conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
+
+
+def launch_for(folder: Path, rebuilds: bool = True) -> None:
     """このプロセスで DBOS を `folder` の記録の DB で起動する（起動済みなら何もしない。別の DB なら閉じて起動し直す）。
 
-    記録の DB のキューは、このプロセスのもの（名前は実行者と同じ）だけを聞く。"""
+    記録の DB のキューは、このプロセスのもの（名前は実行者と同じ）だけを聞く。
+    `rebuilds` は、作り直すコマンドのある記録（実行の記録）か。偽なら、壊れていても目印を置かず、次の起動は空から始まる。"""
     global _opened, _queue
     with _lock:
         if _opened == folder:
             return
-        stop_dbos()
+        if _opened is not None:
+            stop_dbos()
         folder.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(folder / FILE)) as conn:
-            conn.execute("PRAGMA journal_mode=WAL")  # 読み手が書き手を待たない
-        executor = f"{durable.run_name(RUN_KEY)}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
-        durable.launch(database_url(folder), RUN_KEY, executor=executor, listen=[executor])
+        hold_store(folder)
+        if rebuilds:
+            check_store(folder)
+        with _guarded(folder) if rebuilds else nullcontext():
+            with closing(sqlite3.connect(folder / FILE)) as conn:
+                conn.execute("PRAGMA journal_mode=WAL")  # 読み手が書き手を待たない
+            executor = f"{durable.run_name(RUN_KEY)}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+            durable.launch(database_url(folder), RUN_KEY, executor=executor, listen=[executor])
         _opened, _queue = folder, executor
 
 
 def stop_dbos() -> None:
-    """起動した DBOS を閉じる（走っている実行が記録を終えるのを待つ）。起動していなければ何もしない。
+    """起動した DBOS を閉じ（走っている実行が記録を終えるのを待つ）、使用中のロックを放す。起動していなければ、ロックだけを放す。
 
     このプロセスのキューの行は消す（残った実行は、次の起動が自分のキューへ入れ直す）。"""
     global _opened, _queue
@@ -126,6 +185,7 @@ def stop_dbos() -> None:
         except Exception as exc:  # noqa: BLE001 ファイル: 記録の DB のキューの行は誰も聞かないだけで、閉じるのを止めない
             print(f"記録の DB のキュー {queue} を消せない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         durable.shutdown()
+    _release_use()
 
 
 def _issue_and_turn(workflow_id: str) -> Optional[tuple[int, int]]:
@@ -137,9 +197,9 @@ def _issue_and_turn(workflow_id: str) -> Optional[tuple[int, int]]:
 def _latest_runs(folder: Path, numbers: Optional[Iterable[int]] = None) -> dict[int, Last]:
     """Issue ごとの最後の実行。`numbers` を渡せばその Issue だけ。記録の DB が無ければ空。書き込みの排他を取らない。"""
     prefixes = [PREFIX] if numbers is None else [f"{PREFIX}{n}-" for n in numbers]
-    if not prefixes or not (folder / FILE).is_file():
+    if not prefixes or not _has_store(folder):
         return {}
-    with durable.records_reader(database_url(folder)) as client:
+    with run_reader(folder) as client:
         latest: dict[int, tuple[int, Any]] = {}
         for row in client.list_workflows(workflow_id_prefix=prefixes, load_input=False, load_output=False):
             got = _issue_and_turn(row.workflow_id)
@@ -153,10 +213,10 @@ def _latest_runs(folder: Path, numbers: Optional[Iterable[int]] = None) -> dict[
 
 def archived(folder: Path, numbers: Optional[Iterable[int]] = None) -> dict[int, dict[str, Any]]:
     """退避した Issue の最後の記録（番号 → 記録。`retention`）。`numbers` を渡せばその Issue だけ。表が無ければ空。"""
-    if not (folder / FILE).is_file():
+    if not _has_store(folder):
         return {}
     wanted = None if numbers is None else set(numbers)
-    with closing(sqlite3.connect(folder / FILE, timeout=5)) as conn:
+    with _guarded(folder), closing(sqlite3.connect(folder / FILE, timeout=5)) as conn:
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (ARCHIVE,)).fetchone() is None:
             return {}
         rows = conn.execute(f"SELECT issue, data FROM {ARCHIVE}").fetchall()  # noqa: S608 表の名前は定数
@@ -165,7 +225,7 @@ def archived(folder: Path, numbers: Optional[Iterable[int]] = None) -> dict[int,
 
 def archive(folder: Path, records: dict[int, dict[str, Any]]) -> None:
     """Issue の最後の記録を退避の表へ書く（同じ Issue は置き換える）。DBOS の実行を消す前に呼ぶ。"""
-    with closing(sqlite3.connect(folder / FILE, timeout=5)) as conn, conn:
+    with _guarded(folder), closing(sqlite3.connect(folder / FILE, timeout=5)) as conn, conn:
         conn.execute(f"CREATE TABLE IF NOT EXISTS {ARCHIVE} (issue INTEGER PRIMARY KEY, data TEXT NOT NULL, archived_at TEXT NOT NULL)")
         conn.executemany(
             f"INSERT OR REPLACE INTO {ARCHIVE} (issue, data, archived_at) VALUES (?, ?, ?)",  # noqa: S608 表の名前は定数
@@ -189,10 +249,10 @@ def read_all(folder: Path, numbers: Optional[Iterable[int]] = None) -> dict[int,
 def issue_turns(folder: Path) -> dict[int, list[dict[str, Any]]]:
     """Issue ごとの、回ごとの記録（番号 → 回の順の記録。退避した記録は先頭）。始めから流し直した Issue（`flow.reset_record`）の前の工程も読める。
     後の回の記録は前の回の工程を引き継ぐので、数えるときは重なりを除く（#6642）。"""
-    if not (folder / FILE).is_file():
+    if not _has_store(folder):
         return {}
     found = {number: [data] for number, data in archived(folder).items()}
-    with durable.records_reader(database_url(folder)) as client:
+    with run_reader(folder) as client:
         rows = client.list_workflows(workflow_id_prefix=[PREFIX], load_input=False, load_output=False)
         for (number, _turn), workflow_id in sorted((got, r.workflow_id) for r in rows if (got := _issue_and_turn(r.workflow_id))):
             data = client.get_event(workflow_id, EVENT, timeout_seconds=0)
@@ -234,7 +294,7 @@ def _interrupted_of(folder: Path, name: str) -> Optional[dict[str, Any]]:
     workflow_id = durable.current_id()
     if workflow_id is None:
         return None
-    with durable.records_reader(database_url(folder)) as client:
+    with run_reader(folder) as client:
         found = client.get_event(str(workflow_id), EVENT, timeout_seconds=0)
     if not isinstance(found, dict) or not found["times"]:  # 記録は始めから `times` を持つ（`flow.first_record`）
         return None

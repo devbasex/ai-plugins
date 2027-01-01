@@ -17,6 +17,7 @@ import math
 import os
 import signal
 import socket
+import sys
 import time
 from collections.abc import Mapping
 from pathlib import Path
@@ -24,6 +25,7 @@ from typing import Any, Optional
 
 from ndf.contracts import result
 from ndf.core import places
+from ndf.core.durable_locks import RebuildNeeded
 from ndf.domains.queue import pause, plan, runner, status
 from ndf.domains.run import detach, halt
 
@@ -48,7 +50,10 @@ def _busy(running: Mapping[str, list[int]]) -> int:
 
 def _hold_all(running: Mapping[str, list[int]], overdue: bool) -> None:
     for main, numbers in running.items():
-        pause.hold_runs(places.resolve("ndf-run", Path(main)), numbers, overdue)
+        try:
+            pause.hold_runs(places.resolve("ndf-run", Path(main)), numbers, overdue)
+        except RebuildNeeded as exc:  # どのプロセスが流しているかを読めない。計画は止め、残った ndf run は --rebuild が知らせる（#8064）
+            print(f"{main} の ndf run を緊急停止できない: {exc}", file=sys.stderr, flush=True)
 
 
 def stop_runs(folder: Path, within: Optional[float]) -> bool:

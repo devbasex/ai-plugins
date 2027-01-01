@@ -42,7 +42,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import launch_slot
 from ndf.contracts import result
-from ndf.core import places, settings, tracker
+from ndf.core import durable_locks, places, settings, tracker
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import intake, kids, setting_choice, verify, window
 from ndf.domains.ask.summary import HEADLINE
@@ -469,8 +469,13 @@ def emergency_stops(main: str, entry: Mapping[str, Any]) -> dict[str, str]:
 
 
 def stopping_runs(main: str, entry: Mapping[str, Any]) -> int:
-    """まだ動いている `ndf run` の数（中断で止まるのを待つもの）。"""
-    records = report.issue_records(places.resolve("ndf-run", Path(main)), entry["running"])
+    """まだ動いている `ndf run` の数（中断で止まるのを待つもの）。実行の記録が壊れて読めなければ、使っているプロセスがあるかを 1 か 0 で返す。"""
+    folder = places.resolve("ndf-run", Path(main))
+    try:
+        records = report.issue_records(folder, entry["running"])
+    except durable_locks.RebuildNeeded:  # 作り直す前に計画を止められるよう、止まったかはロックで見分ける（#8064）
+        with durable_locks.hold_free(folder, (durable_locks.USE_LOCK,)) as busy:
+            return len(busy)
     return sum(1 for d in records if d["issue"] in entry["running"] and report.busy_elsewhere(d))
 
 

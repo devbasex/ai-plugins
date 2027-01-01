@@ -1,0 +1,7 @@
+{
+  "term": "記録の作り直し",
+  "context": "ndf-durable",
+  "meaning": "壊れた記録を退避し、GitHub の今の状態と、残しておいた人が決めたことから、新しい記録を始めること。実行の記録の DB（`.ndf/run/dbos.sqlite`）には残しておくものが無く、`ndf run --rebuild` を打った後の `ndf run` が GitHub から続きを決める",
+  "code": "rebuild",
+  "source": "issues/8046/design.md"
+}

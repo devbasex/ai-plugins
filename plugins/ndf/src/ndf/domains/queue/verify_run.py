@@ -157,7 +157,7 @@ def keep_last_turns(folder: Path) -> None:
 
 def run_verify(folder: Path, number: int, outside: Outside) -> dict[str, Any]:
     """確かめの Issue `number` を 1 回流し、結果 JSON を返す。前の回が待つステップで終わっていれば、その記録から続ける。"""
-    record.launch_for(folder)
+    record.launch_for(folder, rebuilds=False)
     _ctx.update(outside=outside)
     turns = _turns(folder, number)
     last = turns[-1][1] if turns else None

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 import os
+import tempfile
 from pathlib import Path
 from typing import Any, Optional
 
@@ -24,3 +25,16 @@ def write_json(path: Path, value: dict[str, Any]) -> None:
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(value, ensure_ascii=False), encoding="utf-8")
     os.replace(tmp, path)
+
+
+def put_once(path: Path, data: bytes) -> None:
+    """`data` のファイルを、まだ無いときだけ置く。同時に作っても、先に置いた 1 つが残る。"""
+    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.")
+    try:
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(data)
+        os.link(name, path)
+    except FileExistsError:  # noqa: NDF401 ファイル: 別のプロセスが先に作った。それを使う
+        return
+    finally:
+        os.unlink(name)
