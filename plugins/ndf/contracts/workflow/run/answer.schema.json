@@ -103,6 +103,7 @@
       "required": ["behavior", "impact", "criteria", "unverified", "rollback"],
       "description": "人が承認で読む材料。コードを書く工程と、実物から設計を書く工程だけが書き、ほかの工程（テスト・失敗を直す・文書だけ）は null。調べても分からない項目は、推測や空で埋めずに null にする",
       "properties": {
+        "headline": {"type": ["string", "null"], "pattern": "\\S", "description": "この変更を入れるかの承認で何を決めるかの 1 文。通知の題に使う。「〜するか」の形で大事な語を先に置き、日本語は 15 文字、英語は 26 文字までにする。Issue の番号だけで指さず、NDF の内側の言葉（工程の名前など）を使わない。PR と Issue の題に無い中身を書かない。例: 請求 API の修正を入れるか"},
         "behavior": {
           "type": ["object", "null"],
           "additionalProperties": false,

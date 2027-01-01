@@ -16,6 +16,8 @@ ASKS_FOR, TARGET, BACKGROUND, HAPPENS_NEXT, MATERIALS = "asks_for", "target", "b
 PREMISE, PROBLEM, TO_DECIDE = "premise", "problem", "to_decide"
 SUBJECT = {PREMISE: "前提", PROBLEM: "課題", TO_DECIDE: "決めたいこと"}
 BLOCKED, PURPOSE = "blocked", "purpose"
+# 何を決めるかの 1 文。通知の題に使う任意の項目（#7980）
+HEADLINE = "headline"
 # 推奨の項目
 RECOMMENDATION = "recommendation"
 # 前の形の欄 → 代わりに書く欄

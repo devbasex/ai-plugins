@@ -45,6 +45,7 @@ from ndf.contracts import result
 from ndf.core import places, settings, tracker
 from ndf.domains.ask import store as ask_store
 from ndf.domains.ask import intake, kids, setting_choice, verify, window
+from ndf.domains.ask.summary import HEADLINE
 from ndf.domains.queue import (
     acceptance,
     admission_rows,
@@ -292,7 +293,9 @@ def _release_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
         version = versions[ask["level"]] if ask["level"] in versions else None
         asked = {"kind": "release", "name": ask["level"], "repo": main, "result": "asking", "reason": ask["question"], "version": version}
         refused = {REFUSED: ask[REFUSED]} if REFUSED in ask else {}  # 断った理由と受け取れる文の例（#6880）
-        items.append({**asked, **scope, **refused, **material.release_items(ask), gate_brief.KEY: release_brief(ask, version)})
+        headline = {} if version is None else {HEADLINE: gate_brief.release_headline(version)}
+        lead = {**headline, gate_brief.KEY: release_brief(ask, version)}
+        items.append({**asked, **scope, **refused, **material.release_items(ask), **lead})
     return items + _release_run_items(main, entry)
 
 

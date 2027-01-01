@@ -105,10 +105,10 @@ JSON
 | 質問 | 直せる | 足すだけ（消すことも替えることもできない） |
 | --- | --- | --- |
 | 取り返しのつかない操作の許し（`ndf-ask:irreversible`・`ndf-ask:redline:<番号>`・`ndf-ask:guard`）と、学ぶ問い・設定の値を選ぶ質問 | なし | なし |
-| 検証リクエスト | `title`・`premise`・`problem`・`why_you`・`cost`・`preparation`・`steps` の文・`rollback` | `materials` |
+| 検証リクエスト | `title`・`headline`・`premise`・`problem`・`why_you`・`cost`・`preparation`・`steps` の文・`rollback` | `materials` |
 | 書かれたとおりの内容で決めてもらう Issue の承認（`ndf-supervisor:issue-approval`）。3 つの欄を持つものだけで、無いものはどこも直せない | `premise`・`problem`・`changes_if` | `findings`・`evidence`・`materials` |
-| ほかの承認の依頼（`asks_for` が `approval`）と、`ndf supervisor`・`ndf run` が組んだ質問・会話の外から出した質問 | `question`・`premise`・`problem`・`changes_if` | `findings`・`evidence`・`materials` |
-| ほかの質問 | `question`・`premise`・`problem`・`to_decide`・`happens_next`・`findings`・`evidence`・`materials`・`recommendation`・`changes_if`・`reversible`・`options` の説明 | — |
+| ほかの承認の依頼（`asks_for` が `approval`）と、`ndf supervisor`・`ndf run` が組んだ質問・会話の外から出した質問 | `question`・`headline`・`premise`・`problem`・`changes_if` | `findings`・`evidence`・`materials` |
+| ほかの質問 | `question`・`headline`・`premise`・`problem`・`to_decide`・`happens_next`・`findings`・`evidence`・`materials`・`recommendation`・`changes_if`・`reversible`・`options` の説明 | — |
 
 - 題は `question`（検証リクエストでは `title`）である。題を直しても、対象と、承認を渡す Issue は変わらない。前の題は「直した経緯」に残る
 - 3 つの欄（`premise`・`problem`・`to_decide`）を必須にする前に出した質問は、表の `premise` と `problem` の代わりに、前の形の欄の `background`（背景）と `blocked`（決めないと止まること。検証リクエストには無い）を直す。3 つの欄を足せるのは「ほかの質問」だけで、3 つをまとめて足す
