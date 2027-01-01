@@ -789,6 +789,7 @@ def test_7730_同じ承認の質問が先に人へ出ていれば_行から質�
         ("#123 の設計を承認します。", decisions.APPROVE, None),
         ("#123 変更要求: 表の語を直す", decisions.CHANGE, "表の語を直す"),
         ("#123 は作らない", decisions.DROP, None),
+        ("#123 を却下する。理由: 表の語を直す", decisions.CHANGE, "表の語を直す"),  # 承認待ちの画面から届く形（#8043）
     ],
 )
 def test_7730_先の質問への人の回答で_行が決まり_質問は出ない(main: Path, text: str, option: str, note: Optional[str]) -> None:
@@ -802,7 +803,17 @@ def test_7730_先の質問への人の回答で_行が決まり_質問は出な�
 
 
 @pytest.mark.parametrize(
-    "text", ["#123 を承認するか迷う", "#123 は表を直したら承認する", "#123 を承認する。ただし表を直す", "#123 は承認しない"]
+    "text",
+    [
+        "#123 を承認するか迷う",
+        "#123 は表を直したら承認する",
+        "#123 を承認する。ただし表を直す",
+        "#123 は承認しない",
+        "#123 を却下する",
+        "#123 を却下する。",
+        "#123 を却下する。理由: \n",
+        "#123 を却下するか迷う。理由: 表が古い",
+    ],
 )
 def test_7730_決まった形でない回答は_承認と読まず_行を質問にする(main: Path, text: str) -> None:
     world = _waiting_on(DESIGN)
@@ -811,9 +822,22 @@ def test_7730_決まった形でない回答は_承認と読まず_行を質問�
     assert entry["asks"] == [] and _states(main) == [store.WAITING]
 
 
-def test_7730_オーガナイザーの文は_人の回答と読まない(main: Path) -> None:
+def test_8043_画面からの却下は_複数の行の直す所を全文残して設計の直しへ流し_同じ承認をもう一度問わない(main: Path) -> None:
+    fixes = "変更を要求する\n\n直す所:\n- 表の語を直す\n- 図を足す\n  - 矢印の向きも直す\n\n以上"
     world = _waiting_on(DESIGN)
-    entry = _say(world, main, _asked_first(world, main), "#123 を承認する", "organizer")
+    entry = _say(world, main, _asked_first(world, main), f"#123 を却下する。理由: {fixes}")
+    assert f"## 直す所\n\n- {fixes}（回答した人の名前なし・{AT}）" in world.issues.bodies[123]
+    for _ in range(2):  # 次の周でも条件待ちに戻らず、質問も出ない
+        assert (entry[shape.WAITS], entry["queue"]) == ([], [123])
+        assert entry["asks"] == [] and _states(main) == []
+        observe.apply_decisions(world, str(main), entry)  # type: ignore[arg-type]
+        entry = _gate_cycle(world, main, entry)
+
+
+@pytest.mark.parametrize("text", ["#123 を承認する", "#123 を却下する。理由: 表の語を直す"])
+def test_7730_オーガナイザーの文は_人の回答と読まない(main: Path, text: str) -> None:
+    world = _waiting_on(DESIGN)
+    entry = _say(world, main, _asked_first(world, main), text, "organizer")
     assert "[x]" not in world.issues.bodies[123] and _states(main) == [] and len(shape.open_asks(entry)) == 1
 
 
@@ -839,9 +863,10 @@ def test_7730_人が端末からフラグ無しで打った承認でも_行が�
     assert entry[shape.INSTRUCTED] == []  # フラグの無い要望でテーマを上げない決まりは変えない
 
 
-def test_7730_AI_の会話からフラグ無しで届いた承認は_承認にせず_行を質問にする(main: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize("text", ["#123 を承認する", "#123 を却下する。理由: 表の語を直す"])
+def test_7730_AI_の会話からフラグ無しで届いた回答は_写さず_行を質問にする(main: Path, monkeypatch: pytest.MonkeyPatch, text: str) -> None:
     world = _waiting_on(DESIGN)
-    entry = _typed(world, main, _asked_first(world, main), monkeypatch, "#123 を承認する", in_ai=True)
+    entry = _typed(world, main, _asked_first(world, main), monkeypatch, text, in_ai=True)
     assert "[x]" not in world.issues.bodies[123]
     assert entry["asks"] == [] and _states(main) == [store.WAITING]
 

@@ -80,8 +80,9 @@ def fetch_notes(g: git.Git, remote: str, prefix: str) -> dict[str, Note]:
 
 
 def fetch_all(g: git.Git, remote: str, prefixes: Sequence[str]) -> dict[str, dict[str, Note]]:
-    """`fetch_notes` を、複数の `prefixes` についてリモートへの 1 回の要求で行う（`prefix` → 名前 → 記録）。"""
-    done = g.attempt("fetch", "--quiet", "--prune", "--no-write-fetch-head", remote, *(f"+{p}*:{p}*" for p in prefixes))
+    """`fetch_notes` を、複数の `prefixes` についてリモートへの 1 回の要求で行う（`prefix` → 名前 → 記録）。
+    同じリポジトリで並行する読み取りと、手元の ref の更新がぶつかったときだけ、もう一度実行する（#8043）。"""
+    done = g.fetch_past_races("--quiet", "--prune", "--no-write-fetch-head", remote, *(f"+{p}*:{p}*" for p in prefixes))
     if done.returncode != 0:
         raise NoteError(done.stderr.strip())
     rows = g.ref_rows("%(refname)%00%(objectname)%00%(contents)%00", *(p.rstrip("/") for p in prefixes))

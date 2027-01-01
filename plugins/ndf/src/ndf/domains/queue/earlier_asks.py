@@ -7,6 +7,7 @@
 | --- | --- |
 | 行と同じ承認を問うている | 行を質問にせず、先の質問を残す |
 | 人が決まった形（`how_to_answer`）で回答した | 次の周の始めに行へ写し、先の質問を消す |
+| 人が承認待ちの画面で、理由を添えて却下した（`#番号 を却下する。理由: 直す所`） | 変更要求として、上と同じに行へ写す（#8043） |
 | 人の回答の文が決まった形でないか、だれの回答か分からない（AI の会話からフラグ無しで届いた） | 承認かを推測せず、行を質問にする（`referee.hand_over_asks` が引き継ぐ） |
 | 同じ承認か決まらない・本人の回答の証拠を求める所（`approval_proof.demanded`） | 行を質問にする。先の質問への文の回答には証拠が無い |
 """
@@ -26,10 +27,12 @@ from ndf.domains.run.start_conditions import DECIDE
 
 # 先の質問の項目: 人の回答（`ndf ask` の質問の `answer` と同じ形。決まった形で読めなければ `option` が None）
 REPLY = "person_reply"
-# `#番号` の後の決まった形。条件や迷いを添えた文を承認と読まないよう、文の全体で比べる。直す所と理由は、承認しない回答にだけ添えられる
+# `#番号` の後の決まった形。条件や迷いを添えた文を承認と読まないよう、文の全体で比べる。直す所と理由は、承認しない回答にだけ添えられる。
+# 画面から届く却下（`rejected`）は、理由を直す所とする変更要求。理由が無ければ直す所が分からないので、決まった形と読まない（#8043）
 _SAID = re.compile(
     rf"\s*(?:の[^をは\s#、。:：]+)?\s*[をは:：]?\s*"
-    rf"(?:(?P<approve>{APPROVE}|承認します)[。\s]*|(?P<other>{CHANGE}|{DROP})(?:[。:：\s]+(?P<note>.*))?)",
+    rf"(?:(?P<approve>{APPROVE}|承認します)[。\s]*|(?P<other>{CHANGE}|{DROP})(?:[。:：\s]+(?P<note>.*))?"
+    r"|却下する[。\s]*理由\s*[:：]\s*(?P<rejected>\S.*))",
     re.DOTALL,
 )
 
@@ -67,6 +70,8 @@ def _option_in(text: str, number: int) -> dict[str, Any]:
     said = None if head is None else _SAID.fullmatch(text, head.end())
     if said is None:
         return {"option": None, "note": None}
+    if said["rejected"]:
+        return {"option": CHANGE, "note": said["rejected"].strip()}
     note = said["note"]
     return {"option": APPROVE if said["approve"] else said["other"], "note": note.strip() if note else None}
 
