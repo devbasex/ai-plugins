@@ -45,12 +45,13 @@ def merge_briefed(
     known = behavior["state"] == material.KNOWN
     before = f"変更前の動作: {behavior['before']}" if known else f"変更前の動作は読めなかった（{behavior['reason']}）"
     after = f"マージすると、次の動作になる: {behavior['after']}" if known else f"マージした後の動作は読めなかった（{behavior['reason']}）"
+    asked = [f"承認が要る理由: {approval['asked_by']}"] if "asked_by" in approval else []
     texts = brief.OwnTexts(
         premise=f"{landing.issue}の変更を{landing.purpose and f'、{landing.purpose}'}入れる話",
         problem=brief.sentences(before, "承認するまで、この変更は届かない"),
         to_decide=brief.sentences(f"{landing.pull} をマージするか", after),
         effects=_outcomes(approval["into"], "理由を渡し、実装の工程からやり直す"),
-        facts="\n".join([*map(_count_text, _COUNTED, material.checked_items(data, risks)), f"PR: {target['place']}"]),
+        facts="\n".join([*asked, *map(_count_text, _COUNTED, material.checked_items(data, risks)), f"PR: {target['place']}"]),
     )
     return _briefed(approval, target, texts)
 
