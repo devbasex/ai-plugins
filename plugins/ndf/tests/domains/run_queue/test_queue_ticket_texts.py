@@ -59,8 +59,8 @@ def test_知らせの文はチケットを管理先の書き方で書き_キー�
     assert [e["name"] for e in state["events"]] == ["#12", "#70", "#13", "#14"]
     what = start_waits.human_work_text(HUMAN)
     assert state["notified"] == [
-        f"{main}|approval|12",
-        f"{main}|approval|70",
+        f"{main}|approval|12|https://github.com/o/r/pull/9|{HEAD}",
+        f"{main}|approval|70|https://github.com/o/r/pull/9|{HEAD}",
         f"{main}|human|13|{what}",
         f"{main}|repeated|check: 落ちた|#14 #15",
     ]

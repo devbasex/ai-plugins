@@ -99,6 +99,7 @@ class Fake:
         self.judge_counts = lambda main, kept: {}  # 判断の比べ方で比べた数（#7865）
         self.main_behind: Optional[dict[str, Any]] = None  # 早送りを見送ったメインディレクトリの遅れ（#7394）
         self.moved: Optional[str] = None  # 承認の材料より進んだ PR の先頭（#6590）
+        self.heads: dict[int, str] = {}  # PR の番号と先頭のコミット（#8059）
         self.unready: Optional[str] = None  # 承認をまだ問わない理由（PR の先頭・CI・衝突。#6399）。None なら問う
         self.ci: Optional[dict[str, Any]] = None  # 新しい実行のジョブの行（None なら変わっていない。#6484）
         self.verify_settings = lambda main: (False, {})  # 確かめを流すかと環境。偽なら確かめのサイクル（#6386）は何もしない
@@ -282,6 +283,9 @@ class Fake:
 
     def approval_unready(self, main: str, material: Any) -> Optional[str]:
         return self.unready
+
+    def pull_head(self, repo: str, number: int) -> str:
+        return self.heads[number]
 
     def moved_head(self, main: str, material: Any) -> Optional[str]:
         return self.moved

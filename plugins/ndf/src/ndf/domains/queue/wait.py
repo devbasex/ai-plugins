@@ -18,7 +18,7 @@ from ndf import cli
 from ndf.contracts import limits, result
 from ndf.core import tracker
 from ndf.domains.ask.files import REPORT
-from ndf.domains.queue import events, operations, plan
+from ndf.domains.queue import ask_target, events, operations, plan
 from ndf.domains.relay import queue_window
 from ndf.domains.run import spend
 from ndf.domains.queue.shape import (
@@ -141,8 +141,11 @@ def told_of(state: Mapping[str, Any]) -> dict[str, list[str]]:
     for main, entry in state["repos"].items():
         running += [_issue_key(main, n) for n in entry["running"]]
         asks += [
-            f"{kind}|{_issue_key(main, a['issue'])}"
-            for kind, rows in (("ask", open_asks(entry)), (APPROVALS, entry[APPROVALS]))
+            f"{kind}|{main}#{key(a)}"
+            for kind, rows, key in (
+                ("ask", open_asks(entry), ask_target.ask_key),
+                (APPROVALS, entry[APPROVALS], ask_target.approval_key),
+            )
             for a in rows
         ]
         asks += [f"{RELEASE_ASK}|{main}"] if entry[RELEASE_ASK] is not None else []

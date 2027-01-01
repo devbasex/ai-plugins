@@ -245,7 +245,7 @@ def test_人への知らせは_リポジトリごとに質問_承認待ち_バ�
     state = {**initial(), "repos": {MAIN: entry}}
     assert notices._notices(state, {"at": 0, "until": None}) == [
         (f"{MAIN}|ask|4", MAIN, "question", "#4", "#4: どちらか（ndf supervisor --source person --ask で回答する）"),
-        (f"{MAIN}|approval|12", MAIN, "approval", "#12", "#12: 承認するか"),
+        (f"{MAIN}|approval|12|https://github.com/o/r/pull/9|abc", MAIN, "approval", "#12", "#12: 承認するか"),
         (f"{MAIN}|release|minor|None", MAIN, "approval", "minor", "出すか"),
         (
             f"{MAIN}|repeated|check: 落ちた|#8 #9",
