@@ -31,6 +31,8 @@ from .test_queue_plan import MAIN, Fake, answer
 from .test_queue_proposal_run import ENV, MVV, Outside, idea
 
 TOOL = "example/tool"
+NDF_DIR = ".ndf"
+MVV_AT = f"{NDF_DIR}/mvv.md"  # 一時のリポジトリに作る MVV。このリポジトリの MVV は読まない
 DAY = 24 * 3600
 TWO_WEEKS = 14 * DAY
 AT_ONCE = 1e-6  # どの回の後でも、間隔が過ぎている
@@ -147,10 +149,10 @@ class Desk:
 
 
 def _settings(root: Path, switch: bool = True, **queue: Any) -> None:
-    (root / ".ndf").mkdir(exist_ok=True)
-    (root / ".ndf/mvv.md").write_text(MVV, encoding="utf-8")
+    (root / NDF_DIR).mkdir(exist_ok=True)
+    (root / MVV_AT).write_text(MVV, encoding="utf-8")
     body = {"version": 1, "queue": queue, **({"features": {pr.FEATURE: True}} if switch else {})}
-    (root / ".ndf/settings.json").write_text(json.dumps(body), encoding="utf-8")
+    (root / NDF_DIR / "settings.json").write_text(json.dumps(body), encoding="utf-8")
 
 
 def _clone(root: Path, name: str) -> Path:
@@ -200,7 +202,7 @@ def test_間隔の_0_で止めている間は_AI_を呼ばず質問も出さな�
 
 @pytest.mark.parametrize(("mvv", "why"), [(None, pr.NO_MVV), ("# MVV\n\n## Mission\n\n速く。\n", pr.NO_VISION)])
 def test_MVV_か_Vision_の章が無ければ動かず理由を出す(desk: Desk, mvv: Optional[str], why: str) -> None:
-    path = desk.main / ".ndf/mvv.md"
+    path = desk.main / MVV_AT
     path.unlink()
     if mvv is not None:
         path.write_text(mvv, encoding="utf-8")
