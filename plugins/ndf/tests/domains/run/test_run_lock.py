@@ -14,7 +14,7 @@ import tenacity
 from ndf.adapters import git as git_adapter
 from ndf.domains.queue import run_progress
 from ndf.domains.queue.shape import FINISHED
-from ndf.domains.run import flow, keeping, lock, outcome, report
+from ndf.domains.run import flow, keeping, lock, outcome, owners, ref_notes, report
 from ndf.domains.run.outside import Outside
 
 from .conftest import git
@@ -174,6 +174,23 @@ def test_期限の切れたロックが多数あっても_空きの数だけ取�
     _run_all(repo, monkeypatch, numbers, finish)  # 同時に流す数は 2
     assert len(seen) == 6 and all(len(mine) <= 2 and here for mine, here in seen)
     assert lock.read_locks(b, "origin") == {}
+
+
+def test_外すときの読み取りが並行する_fetch_とぶつかっても_やり直してロックを外す(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(lock.tenacity, "wait_fixed", lambda _seconds: tenacity.wait_none())
+    g = git_adapter.Git(repo)
+    held = lock.take_lock(g, "origin", 7, "a", T0).lock
+    assert held is not None
+    fetch_all, races = ref_notes.fetch_all, ["cannot lock ref 'refs/ndf/lock/7': is at 1 but expected 2"]
+
+    def racing(*args: Any) -> Any:
+        if races:
+            raise ref_notes.NoteError(races.pop())
+        return fetch_all(*args)
+
+    monkeypatch.setattr(ref_notes, "fetch_all", racing)
+    assert owners.release(g, "origin", held)
+    assert lock.read_locks(g, "origin") == {}
 
 
 def test_閉じた_Issue_の期限の切れたロックは_取り直さない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:

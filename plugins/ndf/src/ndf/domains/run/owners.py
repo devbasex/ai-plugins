@@ -346,8 +346,9 @@ def _taking_changes(g: git.Git, book: Book, number: int, taking: Taking, now: da
 
 
 def release(g: git.Git, remote: str, held: lock.Lock) -> bool:
-    """自分の実行のロック `held` を外し、同じ計画がその Issue を受け持っていれば、受け持ちも一緒に消す。ロックを外せなければ偽。"""
-    owner = read_owners(g, remote).owners.get(held.number)
+    """自分の実行のロック `held` を外し、同じ計画がその Issue を受け持っていれば、受け持ちも一緒に消す。ロックを外せなければ偽。
+    読むときの失敗（同じ clone で並行する `git fetch` との参照のぶつかりなど）は、上限の設定の回数までやり直す。"""
+    owner = lock.retrying_store()(read_owners, g, remote).owners.get(held.number)
     owned = [_deletion(owner.number, owner.sha)] if owner is not None and owner.plan == held.plan else []
     return ref_notes.push_changes(g, remote, [_lock_deletion(held), *owned], atomic=False).returncode == 0
 
