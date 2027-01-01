@@ -1,8 +1,15 @@
 from __future__ import annotations
 
 import json
+import shutil
+from pathlib import Path
 
-from ndf.checks import words
+import pytest
+
+from ndf.checks import run, words
+from ndf.checks.model import Scope, walk
+
+REPO = Path(__file__).resolve().parents[4]
 
 
 def glossary(plugin) -> None:
@@ -190,3 +197,31 @@ def test_migrating_words_listed_as_examples_are_not_counted(plugin, rules):
     examples = {"skills/a/SKILL.md": {"words": ["旧い語"], "reason": "定めた値"}}
     rules = {**rules, "words": {**rules["words"], "examples": examples}}
     assert [f.line for f in words.migrating(plugin.scope(), rules)] == [2]
+
+
+@pytest.mark.parametrize(
+    "rel, text, lines",
+    [
+        ("skills/a/SKILL.md", "ローカル検証環境で見る\n検証環境で見る\nクラウド検証環境で見る\n", [2]),
+        ("contracts/data/q.json", '{"label": "検証環境まで"}\n', [1]),
+        ("src/ndf/a.py", 'TEXT = "検証環境で確かめる"\n', [1]),
+        ("tests/domains/run/test_run_ticket_names.py", "# 検証環境で一覧を見る\n", []),
+    ],
+    ids=["Skill", "質問の文", "コマンドの出力", "残す所の一覧にあるファイル"],
+)
+def test_issue_8076_区別の無い検証環境を足すと落ちる(plugin, rules, rel, text, lines):
+    for name in (".ndf/glossary.json", "docs/glossary/glossary.json"):
+        (plugin.repo / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy(REPO / name, plugin.repo / name)
+    shutil.copytree(REPO / "docs/glossary/terms", plugin.repo / "docs/glossary/terms")
+    path = plugin.write(rel, text)
+    found = [f for f in words.check(plugin.scope(), rules) if f.path.endswith(path.name)]
+    assert [f.line for f in found] == lines
+    assert all("「検証環境」" in f.detail and "ローカル検証環境" in f.detail and "クラウド検証環境" in f.detail for f in found)
+
+
+def test_issue_8076_Skill_と質問の文とコマンドの出力に_区別の無い検証環境が無い(rules):
+    root = REPO / "plugins" / "ndf"
+    scope = Scope(REPO, root, "ndf")
+    scope.sources = run.collect(root, REPO, [p for name in ("skills", "contracts", "src") for p in walk(root / name)])
+    assert [f for f in words.check(scope, rules) if "「検証環境」" in f.detail] == []

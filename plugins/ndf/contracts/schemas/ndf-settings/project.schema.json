@@ -642,7 +642,7 @@
                     "minLength": 1
                   },
                   "deploy": {
-                    "description": "検証環境へのデプロイの結果の読み方。文字列は、検証ブランチへの push で起動する GitHub Actions の workflow のファイル名。object は、結果を読むコマンド（GitHub Actions 以外のデプロイ。#7046）",
+                    "description": "クラウド検証環境へのデプロイの結果の読み方。文字列は、検証ブランチへの push で起動する GitHub Actions の workflow のファイル名。object は、結果を読むコマンド（GitHub Actions 以外のデプロイ。#7046）",
                     "oneOf": [
                       {
                         "type": "string",
@@ -982,7 +982,7 @@
         },
         "deploy_environments": {
           "type": "array",
-          "description": "環境（開発・検証・本番。#5465）。1 件は名前・役割・ブランチかチャネル・承認の要否・確かめる URL。release.deliveries[].environment が name で結ぶ。無ければ環境を使わず従来どおり判定する。承認の要否は approval が無ければ役割で決め、本番（production）だけ承認が必要（検証環境へのマージは承認に数えない）",
+          "description": "環境（開発・検証・本番。#5465）。1 件は名前・役割・ブランチかチャネル・承認の要否・確かめる URL。release.deliveries[].environment が name で結ぶ。無ければ環境を使わず従来どおり判定する。承認の要否は approval が無ければ役割で決め、本番（production）だけ承認が必要（クラウド検証環境へのマージは承認に数えない）",
           "items": {
             "$ref": "#/$defs/BranchStrategyEnvironment"
           }

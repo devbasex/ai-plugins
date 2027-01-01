@@ -2,7 +2,7 @@
   "since": "12.4.49",
   "initial": true,
   "gain": "マージの後に残る確かめ（受け入れ条件の `check:` の行）を、人でなく AI が検証の環境で行う",
-  "steps": "AI が触れてよい環境（検証環境・CI の記録など）ごとに、説明（`about`）と届く手段（`reach`）の案を、理由とともに区分 `ndf-ask:setting` の質問で人に示す（Skill development-workflow の references/project-analysis.md の「会話で人が値を指定したとき」）。人が選んだら `ndf settings set verify.environments '<JSON>' --scope repo --choice <質問の ID>` で書く。認証情報は書かない。使わせる環境が無ければ、行わない理由とともに記録する",
+  "steps": "AI が触れてよい環境（ローカル検証環境・クラウド検証環境・CI の記録など）ごとに、説明（`about`）と届く手段（`reach`）の案を、理由とともに区分 `ndf-ask:setting` の質問で人に示す（Skill development-workflow の references/project-analysis.md の「会話で人が値を指定したとき」）。人が選んだら `ndf settings set verify.environments '<JSON>' --scope repo --choice <質問の ID>` で書く。認証情報は書かない。使わせる環境が無ければ、行わない理由とともに記録する",
   "approval": true,
   "files": [
     ".github/workflows/*.yml",

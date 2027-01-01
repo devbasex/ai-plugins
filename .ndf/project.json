@@ -400,6 +400,16 @@
       },
       {
         "paths": [
+          "docs/glossary/glossary.json",
+          "docs/glossary/terms/*.json",
+          "plugins/ndf/contracts/**/*.md"
+        ],
+        "tests": [
+          "plugins/ndf/tests/checks/test_words.py"
+        ]
+      },
+      {
+        "paths": [
           "docs/presentations/2026-10-17-skill-plugin-development/README.md",
           "docs/presentations/2026-10-17-skill-plugin-development/notes.md",
           "docs/presentations/2026-10-17-skill-plugin-development/script.md"

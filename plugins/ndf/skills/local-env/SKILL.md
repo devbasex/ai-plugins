@@ -1,6 +1,6 @@
 ---
 name: local-env
-description: "Build and run a local verification environment on the user's own PC for a web app, mobile app, or Google Apps Script, before any cloud. Use when a project has no environment to check its product in, or before the first release（検証環境が無い・検証環境を作る・手元でアプリを動かす・動かして確かめたい）."
+description: "Build and run a local test environment on the user's own PC for a web app, mobile app, or Google Apps Script, before any cloud. Use when a project has no environment to check its product in, or before the first release（動かして確かめる環境が無い・ローカル検証環境を作る・手元でアプリを動かす・動かして確かめたい）."
 allowed-tools:
   - Bash
   - Read
@@ -72,9 +72,9 @@ AI が開発コンテナの中にいて、`curl` が URL に届かないとき�
 
 #### 利用者に開いてもらう
 
-nd-factory の「アプリを開く」は、会話のページの「進捗」パネルのいちばん上にある「検証環境」のカードの中のボタンである。カードが閉じていれば、見出しを押して開く。ブラウザーや拡張機能のボタンではない。
+nd-factory の「アプリを開く」は、会話のページの「進捗」パネルのいちばん上にある、ローカル検証環境のカードの中のボタンである。カードが閉じていれば、見出しを押して開く。ブラウザーや拡張機能のボタンではない。
 
-1. 利用者に開いてもらうときは、`up` で立ち上げてから、場所を添えて伝える。nd-factory のセッションでは次のように書く: 「会話のページの「進捗」パネルのいちばん上にある「検証環境」のカードで、「アプリを開く」を押してください。カードが閉じていれば、見出しを押すと開きます」。nd-factory が無ければボタンも無いので、`open` が返した URL を伝える
+1. 利用者に開いてもらうときは、`up` で立ち上げてから、場所を添えて伝える。nd-factory のセッションでは次のように書く: 「会話のページの「進捗」パネルのいちばん上にある、ローカル検証環境のカードで、「アプリを開く」を押してください。カードが閉じていれば、見出しを押すと開きます」。nd-factory が無ければボタンも無いので、`open` が返した URL を伝える
 2. どちらでも、URL は所有PC のブラウザーでだけ開くことを添える。別の PC で開くには、URL のポートを所有PC へ転送する設定（SSH のポート転送など）が必要である
 
 ## 4. 確かめの環境として登録する
