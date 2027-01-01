@@ -448,9 +448,7 @@ def _add_design(sub: Any) -> None:
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog=f"ndf {TOOL}")
-    p.add_argument("--cwd", type=Path, default=None, help="対象のリポジトリの中の位置（既定はカレントディレクトリ）")
-    sub = p.add_subparsers(dest="command", required=True)
+    p, sub = cli.repository_parser(TOOL)
     g = sub.add_parser("glossary").add_subparsers(dest="action", required=True)
     render = g.add_parser("render")
     render.add_argument("--check", action="store_true", help="書かずに、今と違うファイルを出す")

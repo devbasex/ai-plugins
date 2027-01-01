@@ -21,10 +21,13 @@
 
 from __future__ import annotations
 
+import argparse
 import importlib
 import logging
 import os
 import sys
+from pathlib import Path
+from typing import Any
 
 from ndf import contracts, identity
 from ndf.contracts import internal, result
@@ -112,6 +115,15 @@ def tool_of(module: str) -> str:
     if module not in _TOOL_OF:
         raise LookupError(f"サブコマンドの表（cli.COMMANDS）に無いモジュール: {module}")
     return _TOOL_OF[module]
+
+
+def repository_parser(tool: str) -> tuple[argparse.ArgumentParser, Any]:
+    """リポジトリを対象にするサブコマンド `tool` の引数の読み手と、その下のサブコマンドを足す所。
+
+    対象の位置（`--cwd`）と、下のサブコマンド（`command`。必須）を持つ。"""
+    p = argparse.ArgumentParser(prog=f"ndf {tool}")
+    p.add_argument("--cwd", type=Path, default=None, help="対象のリポジトリの中の位置（既定はカレントディレクトリ）")
+    return p, p.add_subparsers(dest="command", required=True)
 
 
 # 結果の形を明示する引数（サブコマンドの名前より前にだけ置ける）の使い方の書き方

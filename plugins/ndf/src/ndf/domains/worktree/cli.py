@@ -67,9 +67,7 @@ COMMANDS = dict(
 
 
 def _parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog=f"ndf {TOOL}")
-    p.add_argument("--cwd", type=Path, default=None, help="対象のリポジトリの中の位置（既定はカレントディレクトリ）")
-    sub = p.add_subparsers(dest="command", required=True)
+    p, sub = cli.repository_parser(TOOL)
     c = sub.add_parser("create", help=COMMANDS["create"])
     c.add_argument("branch", nargs="?", default=None)
     c.add_argument(
