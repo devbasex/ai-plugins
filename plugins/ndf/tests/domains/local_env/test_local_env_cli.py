@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 import pytest
 
+from ndf.checks import spec_model
 from ndf.domains.local_env import cli, engine
 
 SAMPLE = Path(__file__).resolve().parents[3] / "skills/local-env/assets/web"
@@ -45,23 +46,58 @@ def command(capsys: pytest.CaptureFixture[str]) -> Command:
     return run
 
 
-@pytest.fixture
-def nd_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
-    """`nd-factory` の `nd-app` の代わり。打たれた引数を書き、`status --json` には設計の見本に、後から足した項目を 1 つ付けて返す。"""
+def _put_nd_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, status: dict[str, Any]) -> Path:
+    """`nd-factory` の `nd-app` の代わりを PATH に置く。打たれた引数を書き、`status --json` には `status` を返す。"""
     folder = tmp_path / "bin"
     folder.mkdir()
     calls = folder / "calls"
     program = folder / "nd-app"
-    program.write_text(f"#!/bin/sh\necho \"$*\" >> '{calls}'\necho '{json.dumps({**ND_STATUS, 'added_later': 1})}'\n", encoding="utf-8")
+    program.write_text(f"#!/bin/sh\necho \"$*\" >> '{calls}'\necho '{json.dumps(status)}'\n", encoding="utf-8")
     program.chmod(0o755)
     monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
     return calls
+
+
+@pytest.fixture
+def nd_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """設計の見本に、後から足した項目を 1 つ付けて返す `nd-app`。"""
+    return _put_nd_app(tmp_path, monkeypatch, {**ND_STATUS, "added_later": 1})
 
 
 def test_nd_app_is_used_when_it_exists(nd_app: Path, command: Command) -> None:
     got = command("up")
     assert (got["status"], got["metrics"]) == ("ok", ND_STATUS)
     assert nd_app.read_text(encoding="utf-8").splitlines() == ["up", "status --json"]
+
+
+def _fits_the_schema(metrics: dict[str, Any]) -> bool:
+    validator = spec_model.result_validator("local-env")
+    assert validator is not None
+    return validator.is_valid({"tool": "local-env", "metrics": metrics})
+
+
+@pytest.mark.parametrize(
+    "sizes",
+    [
+        pytest.param({"memory_mb": None, "storage_mb": None}, id="not-measured"),
+        pytest.param({"memory_mb": {"total": 0, "db": 0}, "storage_mb": {"data": 0, "rebuildable": 0}}, id="zero"),
+    ],
+)
+def test_sizes_not_measured_yet_stay_distinct_from_zero(
+    sizes: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: Command
+) -> None:
+    """立ち上げた直後の `nd-app` は、測る前の大きさに null を返す。"""
+    _put_nd_app(tmp_path, monkeypatch, {**ND_STATUS, **sizes})
+    got = command("status")
+    assert (got["status"], got["metrics"]) == ("ok", {**ND_STATUS, **sizes})
+    assert _fits_the_schema(got["metrics"])
+
+
+@pytest.mark.parametrize("broken", [{"memory_mb": {"total": 540}}, {"storage_mb": {"data": None, "rebuildable": 4505}}])
+def test_measured_sizes_keep_their_shape(broken: dict[str, Any]) -> None:
+    """null を許しても、値があるときは 2 つの整数がそろっていなければスキーマに合わない。"""
+    assert _fits_the_schema(ND_STATUS)
+    assert not _fits_the_schema({**ND_STATUS, **broken})
 
 
 @pytest.fixture

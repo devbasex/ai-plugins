@@ -151,7 +151,7 @@
 ## `ndf local-env`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/local-env.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/local-env.result.schema.json)
-結果の `metrics`: `code_at`（string か null）・`memory_mb`（object）・`name`（string）・`reason`（string か null）・`state`（string）・`storage_mb`（object）・`urls`（object）。`items` の要素: 決まった項目を持たない
+結果の `metrics`: `code_at`（string か null）・`memory_mb`（object か null）・`name`（string）・`reason`（string か null）・`state`（string）・`storage_mb`（object か null）・`urls`（object）。`items` の要素: 決まった項目を持たない
 
 | 呼び方 | 引数 |
 | --- | --- |

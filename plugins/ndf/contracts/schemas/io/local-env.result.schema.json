@@ -47,8 +47,11 @@
           ]
         },
         "memory_mb": {
-          "type": "object",
-          "description": "使っているメモリ（MB）",
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "使っているメモリ（MB）。nd-app がまだ測っていなければ null（0 は測った結果の 0 MB）",
           "properties": {
             "total": {
               "type": "integer",
@@ -67,8 +70,11 @@
           ]
         },
         "storage_mb": {
-          "type": "object",
-          "description": "使っているストレージ（MB）",
+          "type": [
+            "object",
+            "null"
+          ],
+          "description": "使っているストレージ（MB）。nd-app がまだ測っていなければ null（0 は測った結果の 0 MB）",
           "properties": {
             "data": {
               "type": "integer",
