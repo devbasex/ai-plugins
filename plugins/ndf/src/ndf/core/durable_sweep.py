@@ -266,14 +266,17 @@ def _drop_orphans(root: Path) -> None:
 
 
 def _sweep_kept(dbos_dir: Path, now: datetime, out: SweepResult) -> None:
-    cutoff = (now - timedelta(days=keep_days())).timestamp()
     for kept in (dbos_dir / RETIRED_DIR, dbos_dir / BROKEN_DIR, dbos_dir / BACKUP_DIR):
-        if not kept.is_dir():
-            continue
-        for path in sorted(kept.iterdir()):
-            if path.is_file() and path.stat().st_mtime < cutoff:
-                path.unlink()
-                out.deleted.append(str(path))
+        out.deleted.extend(drop_old_files(kept, now))
+
+
+def drop_old_files(kept: Path, now: datetime) -> list[str]:
+    """退避先 `kept` のファイルのうち、移してから `KEEP` の日数を過ぎたものを消し、消したパスを返す。"""
+    cutoff = (now - timedelta(days=keep_days())).timestamp()
+    old = [path for path in sorted(kept.glob("*")) if path.is_file() and path.stat().st_mtime < cutoff]
+    for path in old:
+        path.unlink(missing_ok=True)
+    return [str(path) for path in old]
 
 
 # --- URL（PostgreSQL）の実行の一覧と片付け（docs/ndf/detail/relay.md の「決めたことと理由」） ---------------------------------

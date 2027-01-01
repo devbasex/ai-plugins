@@ -233,7 +233,7 @@ def turn(folder: Path, world: World, repos: Sequence[str] = ()) -> dict[str, Any
     """周を 1 つ流し、最後の計画を返す。途中で落ちた周は同じ ID で流し直し、済んだステップを繰り返さない。
 
     `repos` は計画へ加えるリポジトリ（次に始める周から入る）。"""
-    record.launch_for(folder)
+    record.launch_for(folder, rebuilds=False)
     _ctx.update(world=world, folder=folder)
     found = last_cycle(folder)
     if found is not None and found.status in durable.WAITING:

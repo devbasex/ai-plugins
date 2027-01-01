@@ -9,6 +9,7 @@
     ndf run --fix <ブランチ> --body-file <経緯のファイル> [--title <題>]   # 起票せずに即時修正の PR を出して流す（#6393）
     ndf run <PR の番号>... --pull   # 人か bot が出した開いている PR を、即時修正と同じ工程で流す（#7119）
     ndf run <PR の番号> --to-issue <理由>  # 即時修正の条件を外れた PR を Issue へ切り替える（#6393）
+    ndf run --rebuild   # 壊れて退避した実行の記録を、次の ndf run が GitHub の今の状態から作り直せるようにする（#8064）
     ndf run <Issue の番号>... --restart   # 止まった実行の作業場所・ブランチ・PR を片付けて最初の工程から流す（#6481）
 
 AI は起動するたびに中継のアカウントの登録簿から起動先を選び直し、利用上限に当たれば替え先で実行し直す（`--account` で明示の名前を先に置く。#5857）。
@@ -81,7 +82,7 @@ from typing import Optional
 from ndf import cli, identity
 from ndf.adapters import git, github
 from ndf.contracts import result
-from ndf.core import places, tracker
+from ndf.core import durable_locks, places, tracker
 from ndf.domains.ask import reflect
 from ndf.domains.project import phase_start
 from ndf.domains.run import (
@@ -95,6 +96,7 @@ from ndf.domains.run import (
     login,
     outcome,
     quickfix,
+    rebuild,
     record,
     release_progress,
     report,
@@ -137,6 +139,18 @@ def _add_unlisted_options(p: argparse.ArgumentParser) -> None:
     p.add_argument("--detached", metavar="マーカー", help=argparse.SUPPRESS)
     # `ndf ask answer` が、Issue の承認の質問への回答から証跡を書くために、子プロセスで打つ（#7643）
     p.add_argument(reflect.RECORD_OPTION, metavar="質問の ID", help=argparse.SUPPRESS)
+
+
+def _add_record_options(p: argparse.ArgumentParser) -> None:
+    """記録を新しく始める引数。Issue 1 件の `--restart` と、壊れた実行の記録の全体の `--rebuild`。"""
+    p.add_argument(
+        "--restart", action="store_true",
+        help="止まった実行の開いた PR を閉じ、作業場所とブランチを消し、記録を新しく始めて最初の工程から流す。動いている実行と PR がマージ済みの実行には断る",
+    )  # fmt: skip
+    p.add_argument(
+        "--rebuild", action="store_true",
+        help="壊れて退避した実行の記録を、次の ndf run が GitHub の今の状態から作り直せるようにする。ndf run と ndf supervisor をすべて止めてから打つ",
+    )  # fmt: skip
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -190,10 +204,7 @@ def _parser() -> argparse.ArgumentParser:
         help="--stop で止める理由。止まりの記録に残す。待っている Issue を #番号 で挙げると、すべて閉じたときに ndf supervisor が流し直しをオーガナイザーに頼む",
     )  # fmt: skip
     _add_pull_options(p)
-    p.add_argument(
-        "--restart", action="store_true",
-        help="止まった実行の開いた PR を閉じ、作業場所とブランチを消し、記録を新しく始めて最初の工程から流す。動いている実行と PR がマージ済みの実行には断る",
-    )  # fmt: skip
+    _add_record_options(p)
     p.add_argument("--detach", action="store_true", help="会話と分離した tmux のセッションの中で動かし、すぐに戻る。tmux が必要")
     _add_unlisted_options(p)
     return p
@@ -372,6 +383,8 @@ def main(argv: list[str]) -> int:
     status_signal.register_reader(status_signal.RUN, run_signal.read_run_signal)
     try:
         return _main_body(argv)
+    except durable_locks.StoreStopped as exc:
+        return result.emit(result.stopped(TOOL, exc.kind, str(exc)))
     finally:
         record.stop_dbos()  # 記録の DB を閉じる（走っている実行が記録を終えるのを待つ）
 
@@ -409,8 +422,22 @@ def _record_approval(main: Path, ident: str) -> int:
     return result.emit(result.result(TOOL, result.OK, f"質問 {ident} の回答を扱った（{outcome}）"))
 
 
+def _check_stop(parser: argparse.ArgumentParser, args: argparse.Namespace) -> None:
+    """`--stop` と、`--stop` に付ける引数の組み合わせを確かめる。"""
+    if args.now and not args.stop:
+        parser.error("--now は --stop と一緒に渡す")
+    if args.reason is not None and not args.stop:
+        parser.error("--reason は --stop と一緒に渡す")
+    if args.stop and not args.issues:
+        parser.error("--stop には止める Issue の番号を渡す")
+
+
 def _aside(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optional[int]:
     """Issue を進めない口（`--status`・`--report`・`--stop` など）なら行って終了コードを返す。どれでもなければ None。"""
+    if args.rebuild:
+        if args.issues:
+            parser.error("--rebuild には Issue の番号を渡さない")
+        return result.emit(rebuild.allow_rebuild(TOOL, places.main_dir(Path.cwd())))
     if args.record_approval is not None:
         return _record_approval(places.main_dir(Path.cwd()), args.record_approval)
     if args.status or args.report:
@@ -419,14 +446,9 @@ def _aside(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optiona
         if len(args.issues) != 1:
             parser.error("--to-issue には即時修正の PR の番号を 1 つ渡す")
         return _to_issue(args.issues[0], args.to_issue, places.main_dir(Path.cwd()), args.account)
-    if args.now and not args.stop:
-        parser.error("--now は --stop と一緒に渡す")
-    if args.reason is not None and not args.stop:
-        parser.error("--reason は --stop と一緒に渡す")
+    _check_stop(parser, args)
     if not args.stop:
         return None
-    if not args.issues:
-        parser.error("--stop には止める Issue の番号を渡す")
     return _stop_issues(args.issues, places.main_dir(Path.cwd()), args.now, args.reason)
 
 
@@ -450,6 +472,10 @@ def _main_body(argv: list[str]) -> int:
     _check_target(parser, args)
     answer = _answer_of(parser, args)
     main_dir = places.main_dir(Path.cwd())
+    # 記録を読む前から終わるまで、作り直させない。壊れていれば、何も始めずに止まる（#8064）
+    folder = places.prepare("ndf-run", main_dir)
+    record.hold_store(folder, detach.attach_of(args.detached))
+    record.check_store(folder)
     # 分離して動かす（--detach）か、その tmux の中で止めた Issue を外してログインを確かめる（--detached）
     early = _detach(argv, args.issues, main_dir, args.pull) if args.detach else _inside_detached(args) if args.detached else None
     if early is not None:

@@ -68,6 +68,7 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `queue-plan-identity` | `ndf-queue` state:queue | `plan-identity.json` | exchange | — | ndf supervisor・ndf run・ndf verify（RN2。計画の識別値の元の UUID。初めて使うときに作り、Issue の受け持ちとロックを計画ごとに見分ける。--export と --import が別の PC へ運ぶ。#7877） | kept | 内部（予告なく変えてよい） |
 | `queue-priority` | `ndf-queue` state:queue | `priority.json` | exchange | — | ndf supervisor --priority（RN2。このマシンでのリポジトリの優先。#5947） | kept | 内部（予告なく変えてよい） |
 | `queue-record` | `ndf-queue` state:queue | `dbos.sqlite` | record | — | ndf supervisor（RN2。マシンに 1 本の並行開発計画の判断と起動の耐久ワークフローの記録。#5880） | kept | 内部（予告なく変えてよい） |
+| `queue-record-use` | `ndf-queue` state:queue | `use.lock` | exchange | — | ndf supervisor（RN2。計画の記録の使用中のロック。開いている間は共有で持つ。#8064） | kept | 内部（予告なく変えてよい） |
 | `queue-runner` | `ndf-queue` state:queue | `runner.json` | exchange | — | ndf supervisor（RN2。計画を回しているプロセスの番号・開始時刻・ホスト名。#5880） | run | 内部（予告なく変えてよい） |
 | `queue-scope` | `ndf-queue` state:queue | `scope.json` | exchange | — | ndf supervisor --scope（RN2。このマシンでのリポジトリの流してよい範囲。#5958） | kept | 内部（予告なく変えてよい） |
 | `queue-window` | `ndf-queue` state:queue | `window.json` | exchange | — | ndf supervisor（RN2。計画の窓口の会話の ID・打った所・見張りが次に待つ事象の番号。中継の下の Stop の起床の hook が読み、番号を進める。中継のラッパーは、窓口の会話を同じ中継で引き継いだ会話を起動したとき窓口をその会話へ移す。外した後も、渡した最後の番号と前に窓口だった会話を残す。#6162・#6203・#7633） | kept | 内部（予告なく変えてよい） |
@@ -99,6 +100,9 @@ NDF の工程が書くファイル（設定・計測値・実行の記録・文�
 | `resources` | `ndf` repo:.ndf | `resources.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `review` | `ndf` repo:.ndf | `review.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |
 | `run-record` | `ndf-run` main:.ndf/run | `dbos.sqlite` | record | — | ndf run（RN1。Issue ごとの耐久ワークフローの記録。#5858） | kept | 内部（予告なく変えてよい） |
+| `run-record-broken` | `ndf-run` main:.ndf/run | `broken/dbos-<時刻>.sqlite` | record | — | ndf run（RN1。壊れて退避した実行の記録。上限の設定 durable.keep の count の日数で消す。#8064） | cleanup | 内部（予告なく変えてよい） |
+| `run-record-rebuild` | `ndf-run` main:.ndf/run | `rebuild.json` | exchange | — | ndf run（RN1。壊れた目印。壊れた時刻と退避した先を持ち、ある間は実行の記録を開かない。ndf run --rebuild が消す。#8064） | run | 内部（予告なく変えてよい） |
+| `run-record-use` | `ndf-run` main:.ndf/run | `use.lock` | exchange | — | ndf run（RN1。実行の記録の使用中のロック。開いている間は共有で持ち、プロセスの番号と画面へ入るコマンドを書く。--rebuild が排他で取る。#8064） | kept | 内部（予告なく変えてよい） |
 | `run-transfers` | `ndf-run` main:.ndf/run | `transfers.json` | exchange | — | ndf supervisor --transfer・--receive・--take-back と計画の周（RN2。渡した印。別のセッションへ渡した Issue の組・時刻・状態・伝えること。計画と ndf run が読んで流さない。閉じた Issue の分は計画の周が消す。#7593） | kept | 内部（予告なく変えてよい） |
 | `run-transfers-lock` | `ndf-run` main:.ndf/run | `transfers.lock` | exchange | — | ndf supervisor（RN2。渡す・渡し終える・受け取る・取り戻すの排他。#7593） | kept | 内部（予告なく変えてよい） |
 | `runtime-policy` | `ndf` repo:.ndf | `runtimes.json` | ndf_settings | 追跡 | 人 | kept | 内部（予告なく変えてよい） |

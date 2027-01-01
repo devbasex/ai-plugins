@@ -29,7 +29,7 @@ from typing import IO, TYPE_CHECKING, Any, TypeVar
 
 import tenacity
 
-from ndf import identity
+from ndf import identity, process_start
 from ndf.contracts import limits, result
 
 log = logging.getLogger(__name__)
@@ -62,6 +62,8 @@ else:
 # 保存先のロックと、共有の目印の検査・走査のロック。どちらも state/ の親に置き、退避で動かない（I11）
 STORE_LOCK = "state.lock"
 MAINT_LOCK = "maint.lock"
+# 記録を開いている間、共有で持つ使用中のロック。DB の隣に置く（#8064）
+USE_LOCK = "use.lock"
 # URL のときのキーのロック（pg_advisory_lock の 2 引数の形）の第 1 引数。値は "NDFR" の 4 バイト
 RUN_LOCK_SPACE = 0x4E444652
 # SQLite の URL の接頭辞（この後ろがファイルの絶対パス）
@@ -167,6 +169,10 @@ class StoreBroken(StoreStopped):
     """記録のファイルが壊れていた・実行の一覧に書けなかった。"""
 
     kind = "store_broken"
+
+
+class RebuildNeeded(StoreBroken):
+    """記録が壊れて退避され、人かオーガナイザーが作り直しのコマンドを打つのを待っている（`durable_rebuild`）。"""
 
 
 class StoreFormatNewer(StoreStopped):
@@ -335,6 +341,35 @@ def hold_free(place: Path, patterns: tuple[str, ...]) -> Iterator[list[Path]]:
     finally:
         while held:
             os.close(held.pop())
+
+
+def share_use(folder: Path, attach: str | None) -> IO[str]:
+    """`folder` の記録の使用中のロックを共有で取り、持ち続けるファイルを返す（閉じると放す）。排他は `hold_free` で取る。
+
+    使っているプロセスを人に示せるよう、プロセスの番号と、動いている画面へ入るコマンド `attach` を 1 行足す。
+    ほかに使うプロセスが無ければ、前の行を消してから足す。"""
+    path = folder / USE_LOCK
+    handle = open_lock_file(path)
+    try:
+        if try_flock(handle, fcntl.LOCK_EX):
+            handle.truncate(0)
+        lock(handle, fcntl.LOCK_SH, True, path)
+        pid = os.getpid()
+        row = {"host": socket.gethostname(), "pid": pid, "started": process_start.recorded_start(pid), "attach": attach}
+        handle.write(json.dumps(row) + "\n")
+        handle.flush()
+    except BaseException:
+        handle.close()
+        raise
+    return handle
+
+
+def use_rows(folder: Path) -> list[dict[str, Any]]:
+    """`folder` の記録の使用中のロックに残した行のうち、終わったと確かめられないプロセスのもの。"""
+    path = folder / USE_LOCK
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()] if path.exists() else []
+    here = socket.gethostname()
+    return [r for r in rows if r["host"] != here or process_start.still_running(r["pid"], r["started"]) is not False]
 
 
 def store_lock_path(root: Path) -> Path:

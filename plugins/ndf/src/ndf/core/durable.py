@@ -638,15 +638,22 @@ def check_file(path: Path) -> bool:
         return False
 
 
-def _check_key_file(path: Path, now: datetime) -> None:
-    """キーごとの目印が古いか無ければ `quick_check` を打つ。通らなければ broken/ へ移して `StoreBroken`（A4）。"""
+def check_key_file(path: Path, now: datetime, before_move: Callable[[Path], None] | None = None) -> None:
+    """キーごとの目印が古いか無ければ `quick_check` を打つ。通らなければ broken/ へ移して `StoreBroken`（A4）。
+
+    通れば、前に退避したファイルのうち `KEEP` の日数を過ぎたものを消す。`before_move` は、移す前に移す先を渡して呼ぶ。"""
     mark = path.with_suffix(CHECKED_SUFFIX)
     if is_fresh(mark, now):
         return
+    broken = path.parent / BROKEN_DIR
     if check_file(path):
+        sweeping.drop_old_files(broken, now)
         touch_mark(mark, now)
         return
-    moved = _move_out(path, path.parent / BROKEN_DIR, f"{path.stem}-{now:%Y%m%dT%H%M%S}{DB_SUFFIX}", now)
+    target = broken / f"{path.stem}-{now:%Y%m%dT%H%M%S}{DB_SUFFIX}"
+    if before_move is not None:
+        before_move(target)
+    moved = _move_out(path, broken, target.name, now)
     raise StoreBroken(f"耐久の記録のファイルが壊れていたので退避した: {moved}", (moved,))
 
 
@@ -847,7 +854,7 @@ def launch(database_url: str, run_key: str, revision: int = 0, executor: str | N
     }
     if path is not None:
         path.parent.mkdir(parents=True, exist_ok=True)
-        _check_key_file(path, now)
+        check_key_file(path, now)
         _backup_before_migration(path, now)
     else:
         _register_run(database_url, name, run_key, now)

@@ -8,15 +8,13 @@
 from __future__ import annotations
 
 import hashlib
-import os
-import tempfile
 import uuid
 from pathlib import Path
 from typing import NamedTuple, Optional
 
 from ndf import slot_pool
 from ndf.core import places
-from ndf.core.json_files import read_json
+from ndf.core.json_files import put_once, read_json
 from ndf.domains.run import lock
 
 FILE = "plan-identity.json"
@@ -60,16 +58,3 @@ def _own_uuid(path: Path) -> str:
 def _read_uuid(path: Path) -> Optional[str]:
     found = read_json(path)
     return str(found[KEY]) if found is not None and KEY in found else None
-
-
-def put_once(path: Path, data: bytes) -> None:
-    """`data` のファイルを、まだ無いときだけ置く。同時に作っても、先に置いた 1 つが残る。"""
-    fd, name = tempfile.mkstemp(dir=path.parent, prefix=f"{path.name}.")
-    try:
-        with os.fdopen(fd, "wb") as handle:
-            handle.write(data)
-        os.link(name, path)
-    except FileExistsError:  # noqa: NDF401 ファイル: 別のプロセスが先に作った。それを使う
-        return
-    finally:
-        os.unlink(name)
