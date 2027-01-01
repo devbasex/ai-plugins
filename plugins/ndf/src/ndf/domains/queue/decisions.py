@@ -428,15 +428,14 @@ def decision_guide(ident: str) -> str:
     )
 
 
-def decisions_text(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]], elsewhere: Mapping[Key, str]) -> str:
-    """決まっていない `decide:` の行と、回答の仕方。質問をまだ出していなければ、次のサイクルで出すと書く。
-    `elsewhere` は、ほかの計画が人へ聞いている行 → マシンの名前（#7853）。"""
+def decisions_text(row: Mapping[str, Any], done: Mapping[Key, Mapping[str, Any]]) -> str:
+    """決まっていない `decide:` の行と、回答の仕方。質問をまだ出していなければ、次のサイクルで出すと書く。"""
     parts = []
     for c in start_waits.decisions_of(row):
-        key = (row["issue"], c["text"])
-        q = _question_of(done, key)
-        unasked = f"{elsewhere[key]} の計画が人へ聞いている。その回答を待つ" if key in elsewhere else "次のサイクルで質問を出す"
-        guide = unasked if q is None else decision_guide(q["id"]) if intake.shown(q) else "オーガナイザーの受け付けにある"
+        q = _question_of(done, (row["issue"], c["text"]))
+        guide = (
+            "次のサイクルで質問を出す" if q is None else decision_guide(q["id"]) if intake.shown(q) else "オーガナイザーの受け付けにある"
+        )
         parts.append(f"{c['text']}（{guide}）")
     return " / ".join(parts)
 

@@ -67,10 +67,14 @@ class _TooMany(Exception):
     """書き換えで確かめの AI を起動する回数の上限に達した。"""
 
 
+class _NotOwned(Exception):
+    """ほかの計画が受け持つか、受け持ちを確かめられないので、本人へ問えない（#7902）。次に渡されたときに、もう一度問う。"""
+
+
 class Admission(NamedTuple):
     """進め方の結果。流してよければ `base` は開発する AI へ渡してよい基準の内容で、流さなければ None。`why` は流さない理由。
 
-    `calls` は確かめの AI の使用量と起動したアカウント（呼び出しごと）、`cause` は管理先か確かめの AI の失敗（あれば）。"""
+    `calls` は確かめの AI の使用量と起動したアカウント（呼び出しごと）、`cause` は管理先か確かめの AI の失敗か、本人へ問えなかったこと（あれば）。"""
 
     base: Optional[Baseline]
     why: str = ""
@@ -81,6 +85,7 @@ class Admission(NamedTuple):
 @dataclass
 class Desk:
     """進め方が外とやり取りする口。`check`・`check_comments` は題と本文・コメントの確かめ、`tell` は本人への知らせ、`clock` は今の時刻。
+    `may_ask` は本人へ問う直前に Issue の番号で呼び、この計画が問えない理由を返す（`ndf run` は先に受け持つので渡さない。#7902）。
     `since` は、守りの前から開発中の実行だけが持つ、基準の内容の始まりの時刻（`issue_approval.look_at`）。"""
 
     issues: Tracker
@@ -89,6 +94,7 @@ class Desk:
     check: Callable[[Subject, str, Path], Checked] = issue_check.check_subject
     clock: Callable[[], datetime] = lambda: datetime.now(UTC)
     since: Optional[str] = None
+    may_ask: Callable[[int], Optional[str]] = lambda _number: None
     calls: list[tuple[Spend, Optional[str]]] = field(default_factory=list)
     check_comments: Callable[[Sequence[str], tuple[str, str], bool, str, Path], CheckedComments] = issue_check.check_comments
 
@@ -128,6 +134,8 @@ def admit(desk: Desk, number: int, kept: MutableMapping[str, Any], is_named: boo
         base, why = _look_and_act(desk, number, kept, is_named)
     except _TooMany as exc:
         base, why = None, str(exc)
+    except _NotOwned as exc:
+        base, why, cause = None, str(exc), exc
     except ai.Failed as exc:
         desk.calls.append((exc.spent, exc.account))
         base, why, cause = None, f"確かめの AI が失敗した: {exc.reason}", exc
@@ -299,6 +307,8 @@ def _leave_to_person(desk: Desk, case: _Case, held: list[_Held]) -> str:
         return "本人の Issue が、明らかに危険な内容へ書き換えられた"
     if creator is Role.OUTSIDER and case.seen.state is not State.DANGEROUS and any(not h.subject.is_member for h in dangerous):
         return _turn_away(desk, case, dangerous)
+    if (why := desk.may_ask(case.number)) is not None:
+        raise _NotOwned(why)
     question = _question_to_person(desk, case, held)
     window.put_question(question, desk.main, desk.main, intake=intake.entry(os.environ, None, gate=True))
     return WAITS_PERSON

@@ -6,6 +6,7 @@ import json
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -89,18 +90,18 @@ def test_待っている間に_Issue_が止まると上限を待たずに戻り_
     monkeypatch.setattr(queue_cli.runner, "starting", lambda _folder: True)
     monkeypatch.setattr(queue_cli.record, "stop_dbos", lambda: None)  # 同じプロセスで回している計画の DB を閉じない
 
-    def stop_soon() -> None:
-        time.sleep(0.3)
-        world.states[1] = ("stopped", "check", "検査が落ちた")
-        plan.turn(folder, world)
+    clock = [0.0]
 
-    running = threading.Thread(target=stop_soon)
-    running.start()
-    started = time.monotonic()
+    def sleep(seconds: float) -> None:  # 待ちが始まった後の最初の休みの間に止まる。時計は休みだけで進む
+        if clock[0] == 0:
+            world.states[1] = ("stopped", "check", "検査が落ちた")
+            plan.turn(folder, world)
+        clock[0] += seconds
+
+    monkeypatch.setattr(wait, "time", SimpleNamespace(monotonic=lambda: clock[0], sleep=sleep))
     got = _wait(capsys)
-    running.join(60)
     monkeypatch.undo()
-    assert time.monotonic() - started < 30
+    assert clock[0] < 30
     assert got["metrics"]["woke_by"] == "event"
     stuck = [(i["name"], i["reason"]) for i in got["items"] if i["result"] == "stuck"]
     assert stuck == [("#1", "検査が落ちた")]  # 次の判断でキューへ戻っても、止まったことが残る

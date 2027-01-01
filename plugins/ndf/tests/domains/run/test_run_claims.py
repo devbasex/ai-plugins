@@ -231,7 +231,8 @@ def test_引き継いだ_Issue_は_手元に残る前の回の続きを流さず
 def test_ほかの計画が受け持つ_Issue_は_ロックを取らずに_受け持つマシンを理由に止まる(
     tmp_path: Path, claimed: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(owners, "claim_issue", lambda *a: owners.Claim(False, holder=_owner("b")))
+    held = owners.Holder("b", owners.held_text("b"))
+    monkeypatch.setattr(owners, "claim_issue", lambda *a: owners.Claim(False, holder=held))
     monkeypatch.setattr(lock, "take_lock", lambda *a, **k: pytest.fail("ロックを取った"))
     job = _job(tmp_path)
     assert claims.lock_all([job], tmp_path, _outside()) == {7}

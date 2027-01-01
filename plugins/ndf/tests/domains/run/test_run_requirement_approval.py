@@ -11,6 +11,7 @@ import pytest
 from ndf.core import places
 from ndf.domains.ask import store
 from ndf.domains.queue import decisions, design_moves, observe, referee, shape
+from ndf.domains.queue.owner_world import Taken
 from ndf.domains.run import claims, issues, release_change, report, requirement_gate, start_conditions
 
 
@@ -80,8 +81,8 @@ class World:
     def unlabel_waiting(self, main: str, number: int) -> None:
         pass
 
-    def claim_asks(self, main: str, keys: Any) -> dict[Any, str]:
-        return {}  # ほかの計画は聞いていない（#7853）
+    def take_owner(self, main: str, number: int) -> Taken:
+        return Taken(True)  # ほかの計画は無い（#7902）
 
     def written_answer(self, main: str, number: int, condition: str) -> None:
         return None

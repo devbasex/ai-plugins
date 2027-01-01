@@ -125,6 +125,7 @@ from ndf.domains.queue.shape import (
     discovering,
     handed_issues,
     initial,
+    may_ask,
     issue_name,
     locked_issues,
     new_entry,
@@ -385,7 +386,7 @@ def _item_extras(
 def _approval_items(main: str, entry: Mapping[str, Any]) -> Iterator[dict[str, Any]]:
     """承認待ち: 承認の材料（`ndf run` の記録の approval）を添えて問う（#5918）。揃うまでは問わない（#6399）。"""
     for a in entry[APPROVALS]:
-        held = APPROVAL_HELD if a.get(HELD) else "asking"
+        held = "asking" if may_ask(entry, a["issue"]) and not a.get(HELD) else APPROVAL_HELD
         asked = {"kind": "issue", "name": f"#{a['issue']}", "repo": main, "result": held, "reason": a["question"]}
         # 計画で流す PR は GitHub の番号なので、Redmine のチケットへ結ばない（#7219）
         ticket = None if a["issue"] in open_pulls.planned(entry) else tracker.ticket_link(main, a["issue"], os.environ)
@@ -521,10 +522,14 @@ def _behind_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, An
     ]
 
 
-def _request_items() -> list[dict[str, Any]]:
-    """回答を待つ検証リクエストの項目。name は ID、reason は 1 文と回答の仕方。"""
+def _unsettled_questions() -> list[dict[str, Any]]:
+    """回答を待つ質問。"""
     folder = places.resolve("ndf-ask", Path.cwd())
-    found = ask_store.questions(folder, False) if folder.is_dir() else []
+    return ask_store.questions(folder, False) if folder.is_dir() else []
+
+
+def _request_items(waiting: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """回答を待つ質問 `waiting` のうち、検証リクエストの項目。name は ID、reason は 1 文と回答の仕方。"""
     return [
         {
             "kind": verify.KIND,
@@ -535,7 +540,7 @@ def _request_items() -> list[dict[str, Any]]:
             "reason": f"{q['question']}。{verify.answer_guide(q['id'], guardian=kids.is_for_guardian(q))}",
             "asks": [q["id"]],
         }
-        for q in found
+        for q in waiting
         if q.get("kind") == verify.KIND
     ]
 
@@ -549,11 +554,9 @@ def _setting_items(entries: Mapping[str, Any]) -> list[dict[str, Any]]:
     ]
 
 
-def _intake_count() -> int:
-    """オーガナイザーの受け付けで、捌くのを待つ質問の数（#6518）。"""
-    folder = places.resolve("ndf-ask", Path.cwd())
-    found = ask_store.questions(folder, False) if folder.is_dir() else []
-    return sum(intake.triage(q) is not None for q in found)
+def _intake_count(waiting: list[dict[str, Any]]) -> int:
+    """回答を待つ質問 `waiting` のうち、オーガナイザーの受け付けで捌くのを待つ数（#6518）。"""
+    return sum(intake.triage(q) is not None for q in waiting)
 
 
 def _assignee_note(entry: Mapping[str, Any]) -> Optional[str]:
@@ -794,15 +797,19 @@ def _with_audience(item: dict[str, Any]) -> dict[str, Any]:
 
 
 def _all_items(
-    state: Mapping[str, Any], entries: Mapping[str, Any], common: list[str], runner: Optional[Mapping[str, Any]]
+    state: Mapping[str, Any],
+    entries: Mapping[str, Any],
+    common: list[str],
+    runner: Optional[Mapping[str, Any]],
+    requests: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・メインディレクトリの遅れ・リクエスト・設定の質問の項目。"""
+    """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・メインディレクトリの遅れ・検証リクエスト（`requests`）・設定の質問の項目。"""
     own = frozenset(e["name"] for e in entries.values() if e["name"])
     items = [
         item for main, entry in entries.items() for item in _repo_items(main, entry, common + connections.wait_kinds(state, main), own)
     ]
     stopped = _auth_items(entries, runner) + _disk_items(entries) + _filter_items(entries) + _gone_items(entries)
-    return [_with_audience(item) for item in items + stopped + _behind_items(entries) + _request_items() + _setting_items(entries)]
+    return [_with_audience(item) for item in items + stopped + _behind_items(entries) + requests + _setting_items(entries)]
 
 
 def _with_person_holds(folder: Path, entries: Mapping[str, Any], items: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -855,11 +862,12 @@ def _pause_progress(entries: Mapping[str, Any]) -> tuple[str, int]:
 
 
 class Shown(NamedTuple):
-    """`--status` に出す計画: 項目と、計画の停止と再開（`metrics.state`）と、止まるのを待つ Issue の数。"""
+    """`--status` に出す計画: 項目と、計画の停止と再開（`metrics.state`）と、止まるのを待つ Issue の数と、受け付けで捌くのを待つ質問の数。"""
 
     items: list[dict[str, Any]]
     phase: str
     stopping: int
+    intake: int
 
 
 def _with_new_keys(state: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
@@ -868,9 +876,10 @@ def _with_new_keys(state: Mapping[str, Any]) -> dict[str, dict[str, Any]]:
 
 
 def shown_plan(folder: Path, state: Mapping[str, Any], runner: Optional[Mapping[str, Any]]) -> Shown:
-    """計画 `state` の、`--status` に出す項目と計画の停止と再開。"""
-    entries, pausing = _with_new_keys(state), paused(folder) is not None
-    items = _with_person_holds(folder, entries, _all_items(state, entries, _common_waits(state, entries, pausing), runner))
+    """計画 `state` の、`--status` に出す項目と計画の停止と再開と受け付けの数。回答を待つ質問は 1 回だけ読む（#7968）。"""
+    entries, pausing, waiting = _with_new_keys(state), paused(folder) is not None, _unsettled_questions()
+    items = _all_items(state, entries, _common_waits(state, entries, pausing), runner, _request_items(waiting))
+    items = _with_person_holds(folder, entries, items)
     items = _with_transfers(entries, items)
     forecast = start_forecast.start_positions({**state, "repos": entries}, pausing)
     for item in items:
@@ -879,7 +888,7 @@ def shown_plan(folder: Path, state: Mapping[str, Any], runner: Optional[Mapping[
     items += pairs.half_items({**state, "repos": entries})  # 片方だけ済んだ組と日数（#7229）
     items += _out_of_scope_items(state)
     items += connections.outage_items(state)  # 接続できない相手と切れ始めた時刻（#7642）
-    return Shown(items, *(_pause_progress(entries) if pausing else ("running", 0)))
+    return Shown(items, *(_pause_progress(entries) if pausing else ("running", 0)), _intake_count(waiting))
 
 
 def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -> dict[str, Any]:
@@ -888,7 +897,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
     # 周の耐久ステップが長引いて読まれていない承認の回答も反映する（#7772）
     state = received_answers.with_unread(folder, found.workflow_id, found.data) if found is not None and found.data else initial()
     entries, usage = _with_new_keys(state), state.get("usage")
-    items, phase, stopping = shown_plan(folder, state, runner)
+    items, phase, stopping, waiting_intake = shown_plan(folder, state, runner)
     env = os.environ
     metrics = {
         "status_version": STATE_FORMAT,
@@ -917,7 +926,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         "usage": usage,
         NEWER_VERSION: state.get(NEWER_VERSION),
         "window": _window(folder),
-        "intake": _intake_count(),
+        "intake": waiting_intake,
         "acceptance_tests": [row for main, entry in entries.items() for row in acceptance.listed_tests(main, entry)],  # #7246
     }
     text = _state_text(metrics, len(items)) + connections.outage_said(state)

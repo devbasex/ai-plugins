@@ -81,8 +81,7 @@ class Fake:
         self.faults: set[int] = set()  # 止まりの原因が NDF のコードにあると記録から確かめられる Issue
         self.hold_reason: Optional[str] = None  # 前のバージョンから間が無ければ、自動の PATCH を待たせる理由
         self.share_release_ask = self.release_asked_by = lambda main: None  # MINOR・MAJOR を人に問うている、ほかのマシンの名前（#6874）
-        self.claim_asks = lambda main, keys: {}  # ほかの計画が人へ聞いている行 → マシンの名前（#7853）
-        self.written_answer = lambda main, number, condition: None
+        self.written_answer = lambda main, number, condition: None  # ほかの計画が本文に写した回答（#7853）
         self.accounts: list[dict[str, Any]] = []  # アカウントごとの使用率の行（空なら絞らない）
         self.waiting: dict[int, dict[str, Any]] = {}  # 条件待ちのラベルの付いた Issue の本文の更新時刻と本文（#6154）
         self.queued_rows = lambda main, numbers: []  # 始める直前の本文に条件が無い（`test_queue_unready_starts` が確かめる。#7093）
@@ -177,12 +176,12 @@ class Fake:
         return {}
 
     def owners(self, main: str) -> owner_world.Shared:  # ほかの計画は無い（`test_queue_owned`。#7877）
-        return owner_world.Shared({}, set())
+        return owner_world.Shared({})
 
     def tend_owners(self, main: str, idle: Any, running: Any) -> None: ...
 
-    def take_owner(self, main: str, number: int) -> bool:
-        return True
+    def take_owner(self, main: str, number: int) -> owner_world.Taken:
+        return owner_world.Taken(True)
 
     def watch_rows(self, main: str) -> list[dict[str, Any]]:
         return self.watching  # 検証困難から切り出した Issue（#6890）

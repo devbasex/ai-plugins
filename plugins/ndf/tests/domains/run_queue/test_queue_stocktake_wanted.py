@@ -134,6 +134,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     monkeypatch.setattr(trackers, "open_tracker", lambda *_args: made.issues)
     monkeypatch.setattr(take_ready, "take_ready", made.take)
     monkeypatch.setattr(stocktake_run, "call_ai", made.call_ai)
+    monkeypatch.setattr(stocktake_run, "not_owned_reason", lambda _main, _number: None)  # ほかの計画は無い（#7902）
     monkeypatch.setattr(stocktake_run.issue_admission, "Desk", partial(Desk, check=made.check))
     monkeypatch.setattr(stocktake_run.lock, "hold_stocktake", _held)
     monkeypatch.setattr(stocktake_run, "due_of", lambda main: lambda name: [])

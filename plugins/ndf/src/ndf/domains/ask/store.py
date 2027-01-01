@@ -66,8 +66,10 @@ def present_question(folder: Path, ident: str) -> dict[str, Any]:
 
 
 def questions(folder: Path, every: bool) -> list[dict[str, Any]]:
-    """残した質問を出した順に並べる。`every` が偽なら、回答を待っているものだけ。"""
-    found = [q for name in os.listdir(folder) if (q := question_of(folder, name)) is not None]
+    """残した質問を出した順に並べる。`every` が偽なら、回答を待っているものだけで、終わった質問の中身は読まない。"""
+    names = os.listdir(folder) if every else files.names_without(folder, SETTLED)
+    found = [q for name in names if (q := question_of(folder, name)) is not None]
+    # 有無を確かめた後に終わった質問もあるので、状態でも絞る
     return sorted((q for q in found if every or q["state"] == WAITING), key=lambda q: q["asked_at"])
 
 

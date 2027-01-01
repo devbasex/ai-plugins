@@ -378,7 +378,7 @@ def test_共有するものを読めなければ_理由を標準エラーに出�
     broken = ("locks", "blocked", "watch_rows", "issue_facts", "in_scope", "theme_rows", "open_pulls", "run_rows", "judge_counts")
     world = _breaks(Fake([]), monkeypatch, *broken)
     assert observe.observe_repo(world, MAIN, entry, None) == []
-    assert entry == before
+    assert entry == {**before, "owned_here": []}
     assert capsys.readouterr().err.splitlines() == [
         "ロックを読めない: 届かない",
         "Issue の依存を読めない: 届かない",

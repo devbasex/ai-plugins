@@ -63,6 +63,7 @@ from ndf.domains.queue import (
     take_ready,
     verify_plan,
 )
+from ndf.domains.queue.owner_world import not_owned_reason
 from ndf.domains.queue.shape import STOCKTAKE_LAST
 from ndf.domains.run import issue_admission, issue_gate, lock, operation, pulse, skill_files, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai
@@ -463,7 +464,7 @@ def admit_of(main: Path, scope: Optional[str]) -> Admit:
 
         try:
             tracker = trackers.open_tracker(main, lambda: hub_of(main))
-            desk = issue_admission.Desk(tracker, main, partial(issue_gate.tell_person, main, say))
+            desk = issue_admission.Desk(tracker, main, partial(issue_gate.tell_person, main, say), may_ask=partial(not_owned_reason, main))
             return stocktake_wanted.admit_wanted(desk, wanted, scope, _inputs_folder(main))
         except Exception as exc:  # noqa: BLE001 ネットワーク: 管理先のどの失敗でも、済んだ棚卸しの結果を失わずに知らせる
             return stocktake_wanted.Admitted([], note=f"確かめ待ちの Issue を確かめへ回せない: {type(exc).__name__}: {exc}")

@@ -7,6 +7,7 @@ A/B テストで途中でやめた群（`ab_stops`。#6567）も、同じ失敗�
 確かめの環境の手段に要る環境変数が足りないこと（`verify.missing_env`。#6665）も、人の作業として環境ごとに 1 回だけ知らせる（名前だけで値は出さない）。
 確かめのサイクルの AI 呼び出しを、同じ材料での失敗が続いてやめたこと（`verify_retry`。#7491）も、同じ失敗の種類で 1 回だけ知らせる。
 抽出条件の無い Redmine のリポジトリへの走査の案内（#7179）と、人が外部サービスの対象から外した依存の種類（`dependency_patrol`。#7705）も、人の作業として 1 回だけ知らせる。
+受け持つ Issue を前のバージョンの計画が使っていること（`old_plans`。#7902）も、更新を促す人の作業として 1 回だけ知らせる。
 決めること（`decide:`）はレフェリーが決め、決められないものはオーガナイザーへ上げるので、人へ直に知らせない（`referee`。#6488）。
 """
 
@@ -20,6 +21,7 @@ from ndf.core import tracker
 from ndf.domains.queue import (
     dependency_patrol,
     earlier_asks,
+    owned,
     proposals,
     setting_patrol,
     start_waits,
@@ -34,6 +36,7 @@ from ndf.domains.queue.shape import (
     AB_STOPS,
     APPROVALS,
     FAILED,
+    OLD_PLANS,
     RELEASE_ASK,
     RELEASE_MISMATCH,
     RELEASE_RUN,
@@ -42,6 +45,7 @@ from ndf.domains.queue.shape import (
     WAITING,
     WAITS,
     issue_name,
+    may_ask,
     open_asks,
     release_state,
     in_flight,
@@ -91,7 +95,7 @@ def _question_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, st
     for key, kind, rows, how in (
         ("ask", "question", open_asks(entry), earlier_asks.how_to_answer),
         # まだ問わない承認は知らせない（#6399）
-        ("approval", "approval", [a for a in entry[APPROVALS] if not a.get(HELD)], lambda _ask, _name: ""),
+        ("approval", "approval", [a for a in entry[APPROVALS] if not a.get(HELD) and may_ask(entry, a["issue"])], lambda _ask, _name: ""),
     ):
         out += [
             (f"{main}|{key}|{a['issue']}", main, kind, f"#{a['issue']}", f"{name}: {a['question']}{how(a, name)}")
@@ -117,10 +121,14 @@ def _stopped_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str
 def _repo_notices(main: str, entry: Mapping[str, Any]) -> list[tuple[str, str, str, str, str]]:
     """リポジトリ `main` の計画 `entry` で人へ知らせるもの（形は `_notices` と同じ）。"""
     out = _question_notices(main, entry) + _release_notices(main, entry)
-    for w in (w for w in entry[WAITS] if start_waits.human_work_of(w)):  # 人の作業が変われば、もう一度知らせる
+    for w in (
+        w for w in entry[WAITS] if start_waits.human_work_of(w) and may_ask(entry, w["issue"])
+    ):  # 人の作業が変われば、もう一度知らせる
         what = start_waits.human_work_text(w)
         text = f"{issue_name(entry, w['issue'])} の人の作業待ち: {what}"
         out.append((f"{main}|human|{w['issue']}|{what}", main, HUMAN_WORK, f"#{w['issue']}", text))
+    for old in entry[OLD_PLANS] if OLD_PLANS in entry else ():  # 受け持つ間は行が残るので、Issue ごとに 1 回だけ知らせる（#7902）
+        out.append((f"{main}|old-plan|{old['issue']}", main, HUMAN_WORK, f"#{old['issue']}", old["text"]))
     out += _verify_notices(main, verify_cycle.verify_of(entry))
     if (hint := ticket_target.scan_hint(main)) is not None:  # 条件が書かれるまでキーが残るので、1 回だけ知らせる（#7179）
         out.append((f"{main}|ticket-scan", main, HUMAN_WORK, tracker.FILTER_KEY, hint))
@@ -148,6 +156,8 @@ def notify_people(world: World, state: dict[str, Any], pause: Any) -> None:
     消えても残し、同じ PR の同じ先頭を 2 回知らせない（`_kept_approvals`。#7772）。
 
     知らせの口が無い・送れないときも知らせ済みとして扱い、計画は止めない（状態には `ndf supervisor --status` で出ている）。"""
+    for main, entry in state["repos"].items():  # 質問・承認の依頼・人の作業は、出す直前に受け持てた Issue の分だけ知らせる（#7902）
+        owned.take_asked(world, main, entry, owned.keep_previous)
     done = set(state["notified"])
     current = _notices(state, pause)
     for key, main, kind, name, text in current:

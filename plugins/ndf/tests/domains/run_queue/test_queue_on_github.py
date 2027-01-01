@@ -8,7 +8,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from ndf.domains.queue import observe, plan, settle, shape, status
+from ndf.domains.queue import observe, owner_world, plan, settle, shape, status
 from ndf.domains.queue import world as world_mod
 from ndf.domains.queue.scope import ALL
 from ndf.domains.run import on_github
@@ -125,6 +125,7 @@ def test_7180_承認を待つ間に外でマージされると_status_の待ち�
         monkeypatch.setattr(world, "approval", lambda _main, _number: {**MATERIAL, on_github.KEY: note})
         monkeypatch.setattr(world, "settled_on_github", lambda _main, _note: bool(world.ended_pulls), raising=False)
     world.states[1] = ("waiting", "approve_merge", "承認を待っている")
+    monkeypatch.setattr(world, "owners", lambda _main: owner_world.Shared({}, {1}))  # 流した Issue は、この計画が受け持つ
 
     def shown_after_round() -> list[tuple[str, str]]:
         observe.observe_repo(world, MAIN, entry, None)  # type: ignore[arg-type]

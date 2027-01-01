@@ -6,7 +6,7 @@ import sys
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import git
 from ndf.domains.queue.own_locks import is_issue_closed
@@ -14,10 +14,34 @@ from ndf.domains.run import lock, owners, plan_identity, report
 
 
 class Shared(NamedTuple):
-    """読んだ受け持ち。`elsewhere` はほかの計画が受け持つ Issue → マシンの名前、`takeable` は期限を過ぎて引き継げる Issue。"""
+    """読んだ受け持ち。`elsewhere` はこの計画が進められない Issue → それを持つ計画、`mine` はこの計画が受け持つ Issue、`lapsed` はそのうち
+    期限を過ぎて書き直すまで進められない Issue、`old` はそのうち前のバージョンの計画が使っている Issue → その計画。"""
 
-    elsewhere: Mapping[int, str]
-    takeable: Collection[int]
+    elsewhere: Mapping[int, owners.Holder]
+    mine: Collection[int] = frozenset()
+    lapsed: Collection[int] = frozenset()
+    old: Mapping[int, owners.OldUse] = {}
+
+
+class Taken(NamedTuple):
+    """人へ出す前に受け持ちを取った結果。取れず、だれが持つかも分からなければ `holder` は None。"""
+
+    mine: bool
+    holder: Optional[owners.Holder] = None
+
+
+def not_owned_reason(main_dir: Path, number: int) -> Optional[str]:
+    """Issue `number` をこの計画が受け持てず、確かめを流さない・人へ問わない理由。受け持てたら None（#7877）。"""
+    g = git.Git(main_dir)
+    try:
+        claimed = owners.claim_issue(g, g.remote(), number, plan_identity.current(main_dir))
+    except (git.GitError, lock.LockError) as exc:
+        return f"どの計画が受け持つかを確かめられない: {exc}"
+    if claimed.mine:
+        return None
+    if claimed.holder is not None:
+        return claimed.holder.text
+    return owners.held_text("ほかのマシン" if claimed.running is None else claimed.running.machine)
 
 
 def got_past(times: Sequence[Mapping[str, Any]], since: str) -> bool:
@@ -42,21 +66,28 @@ class OwnerOps:
         g, me, now = self._git(main), plan_identity.current(Path(main)), datetime.now(timezone.utc)
         remote = g.remote()
         book = self._books[main] = owners.reclaim_lapsed(g, remote, owners.read_owners(g, remote), me, now)
-        rights = {number: book.right(number, me, now) for number in book.owners}
+        known = {*book.owners, *(row.number for row in (book.asks.rows if book.asks is not None else ()))}
+        rights = {number: book.right(number, me, now) for number in known}
+        held = {n: book.holder(n, me, now) for n, right in rights.items() if right is owners.Right.HELD}
+        mine = {n for n, right in rights.items() if right in (owners.Right.MINE, owners.Right.LAPSED)}
+        used = {n: book.old_use(n, me, now) for n in mine}
         return Shared(
-            {n: book.owners[n].machine for n, right in rights.items() if right is owners.Right.HELD},
-            {n for n, right in rights.items() if right is owners.Right.TAKEABLE},
+            {n: holder for n, holder in held.items() if holder is not None},
+            mine,
+            {n for n in mine if rights[n] is owners.Right.LAPSED},
+            {n: use for n, use in used.items() if use is not None},
         )
 
     def tend_owners(self: Any, main: str, idle: Collection[int], running: Collection[int]) -> None:
         """計画が動いていることを知らせ、理由なく進まない Issue `idle` の時計を始め、進んだ（`running` は止まった工程を終えた）ものの時計を消し、
-        閉じた Issue の受け持ちを消す。この周に記録を読めていなければ何もしない。"""
+        閉じた Issue の受け持ちと、期限内の行が無い前のバージョンの質問の記録を消す。この周に記録を読めていなければ何もしない。"""
         book = self._books.pop(main, None)
         if book is None:
             return
         g, me, now = self._git(main), plan_identity.current(Path(main)), datetime.now(timezone.utc)
         remote = g.remote()
         owners.tell_alive(g, remote, book, me, now)
+        owners.drop_old_asks(g, remote, book, now)
         closed = self._closed_owners(main, book, me, now)
         mine = [o for o in book.owners.values() if o.plan == me.id and o not in closed]
         started = [o for o in mine if o.number in idle and o.idle_since is None]
@@ -84,17 +115,17 @@ class OwnerOps:
         opened = {row["number"] for row in self._open_rows(main, issues)}
         return [o for o in found if o.number not in opened and is_issue_closed(issues, o.number)]
 
-    def take_owner(self: Any, main: str, number: int) -> bool:
-        """Issue `number` を、人へ聞く前にこの計画が受け持つ。ほかの計画が受け持つか、保存先に届かなければ、知らせて偽。"""
+    def take_owner(self: Any, main: str, number: int) -> Taken:
+        """Issue `number` を、人へ聞くか頼む前にこの計画が受け持つ。保存先に届かなければ、知らせて取れなかったとする。"""
         g, me = self._git(main), plan_identity.current(Path(main))
         try:
             claimed = owners.claim_issue(g, g.remote(), number, me)
         except (git.GitError, lock.LockError) as exc:
-            print(f"#{number} を受け持てないので、質問を出さない: {exc}", file=sys.stderr, flush=True)
-            return False
+            print(f"#{number} を受け持てないので、人へ何も出さない: {exc}", file=sys.stderr, flush=True)
+            return Taken(False)
         if claimed.took_over is not None:
             self._note_taken(main, claimed.took_over, me)
-        return claimed.mine
+        return Taken(claimed.mine, claimed.holder)
 
     def _note_taken(self: Any, main: str, old: owners.Owner, me: plan_identity.Plan) -> None:
         try:

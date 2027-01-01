@@ -280,6 +280,7 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
 例外は、新しいかほとんど空と決まった処理で確かめたリポジトリに、NDF が書く `phase` の `initial` だけである（`ndf project phase --setup`）。
 緩める変更にも、厳しくする変更にも、消すときにも当たる。AI の中から打った書き込みは、人が選んだ記録（`--choice <質問の ID>`）が無いか、
 値が違うか、使用済みなら、設定を変えずに断る。人が自分の端末で打つ書き込みと、差分を示すだけの実行には、記録は必要ない。
+人の端末でも `--choice` を付けたときは同じように照らし、合わなければ書かずに断る。
 
 1. 書く値の候補を出す。`phase` の値の意味は `ndf settings schema project.phase` が、推す値と質問の下書きは `ndf project phase` が返す。`branch_strategy` は、下の「ブランチ戦略の設定」の
    `init --dry-run`・`write`・`remove` を `--digest` 無しで打ち、差分とハッシュ（`digest`）を得る

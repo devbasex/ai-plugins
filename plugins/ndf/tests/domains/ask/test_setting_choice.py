@@ -174,6 +174,8 @@ def test_a_human_choice_lets_an_ai_write_the_shown_strategy_once(repo: Repo) -> 
 def test_a_choice_of_another_diff_does_not_write_the_strategy(repo: Repo) -> None:
     ident = repo.chosen("project.branch_strategy", {"option": "変える", "digest": "0" * 64})
     assert repo.strategy("init", "--kind", "docs", "--choice", ident)["failed"][0]["rule"] == "choice"
+    repo.by_human()
+    assert repo.strategy("init", "--kind", "docs", "--choice", ident)["failed"][0]["rule"] == "choice"
     assert "branch_strategy" not in repo.project()
 
 

@@ -113,13 +113,14 @@ class World:
         self.told: list[str] = []
         self.kept: dict[str, Any] = {}
         self.now = NOW
+        self.held: Optional[str] = None  # この計画が本人へ問えない理由
 
     def admit(self, is_named: bool = False) -> Admission:
         def check(subject: Subject, _repo: str, _main: Path) -> Checked:
             self.checked.append(subject)
             return Checked(self.answer(subject), Spend(), None)
 
-        desk = Desk(self.issues, self.main, self.told.append, check, lambda: self.now)  # type: ignore[arg-type]
+        desk = Desk(self.issues, self.main, self.told.append, check, lambda: self.now, may_ask=lambda _number: self.held)  # type: ignore[arg-type]
         got = issue_admission.admit(desk, NUMBER, self.kept, is_named)
         self.kept = json.loads(json.dumps(self.kept))  # 呼び手は JSON で残す
         return got
@@ -179,6 +180,15 @@ def test_承認すると_承認した人と日時と題と本文が分かる証�
     got = world.admit()
     assert got.base is not None and (got.base.title, got.base.body) == (TITLE, BODY)
     assert len(world.checked) == 1
+
+
+def test_ほかの計画が受け持つ_Issue_の承認は本人へ頼まず_受け持てた周に_AI_で確かめ直さずに頼む(world: World) -> None:
+    world.issues.write(OTHER, BODY)
+    world.held = "pc-b の計画が受け持っている"
+    got = world.admit()
+    assert (got.base, got.why) == (None, world.held) and world.questions() == []
+    world.held = None
+    assert world.admit().base is None and len(world.questions()) == 1 and len(world.checked) == 1
 
 
 @pytest.mark.parametrize(("option", "is_approved"), [("承認する", True), ("却下する", False)])

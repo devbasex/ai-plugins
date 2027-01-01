@@ -220,6 +220,15 @@ def test_断った提案は_同じキーでも言い換えでも残さない() -
     assert "使う人がいる" in outside.given["declined"] and "declined:p1" in outside.known
 
 
+def test_この回のほかの提案とキーか後での_ID_が同じ提案は_先に出たものだけを残す() -> None:
+    outside = Outside(idea("一覧を　速くする"), idea("一覧を 速くする"), idea("前の案", later="p1"), idea("前の案の言い換え", later="p1"))
+    outside.held = Ledger("c1", (old("later", "後での案"),))
+    got = run(outside)
+    assert titles(got) == ["一覧を　速くする", "前の案"]
+    reason = f"{pr.DUPLICATE}（この回のほかの提案）"
+    assert got["dropped"] == [{"title": "一覧を 速くする", "reason": reason}, {"title": "前の案の言い換え", "reason": reason}]
+
+
 def test_開いている_Issue_と_閉じた_Issue_と_開いている_PR_と重なる提案を落とす() -> None:
     outside = Outside(idea("a"), idea("b"), idea("c"), idea("d"))
     outside.opened = [{"id": "issue:1", "title": "A", "state": "open"}, {"id": "pull:2", "title": "B の設計", "state": "open"}]
