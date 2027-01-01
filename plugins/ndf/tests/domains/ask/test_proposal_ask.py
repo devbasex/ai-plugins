@@ -45,7 +45,7 @@ def proposal_form(count: int = 3) -> dict[str, Any]:
     form = {
         **ASKED,
         "findings": ["調べられなかった Vision の文: 1 つ"],
-        "evidence": [{"kind": "file", "ref": ".ndf/mvv.md:1", "excerpt": "x", "clipped": False, "redacted": False}],
+        "evidence": [{"kind": "file", "ref": "a.py:1", "excerpt": "x", "clipped": False, "redacted": False}],
         "recommendation": {"option": "全部後で", "reason": "急ぐものが無い"},
     }
     items = [proposal_ask.Item(t, [f"効く Vision: {t}", "根拠: 直近 90 日の利用が 0 回"]) for t in TITLES]
