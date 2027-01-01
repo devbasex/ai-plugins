@@ -14,6 +14,7 @@
     ndf supervisor --receive <番号>                                    # 渡された Issue を受け取る（番号は渡した先頭の Issue）
     ndf supervisor --take-back <番号…> [--receiver-gone]               # 渡した Issue を取り戻す
     ndf supervisor --clear-queue [--out-of-scope]                      # 打った所のリポジトリの待ちを空にする（判断の AI を通さない）
+    ndf supervisor --rebuild                                           # 壊れて退避した計画の記録を、人が決めたことを引き継いで作り直せるようにする（#8065）
     ndf supervisor --approve <番号|release> --head <コミット>             # 承認を待つ Issue か版上げの PR を承認する（判断の AI を通さない）
     ndf supervisor --reject <番号|release> --head <コミット> --reason <理由>  # 却下する
     ndf supervisor --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
@@ -131,6 +132,7 @@ from ndf.domains.queue import (
     plan_signal,
     priority,
     queue_order,
+    rebuild,
     received_answers,
     reflect_answers,
     runner,
@@ -253,7 +255,13 @@ def _add_triage_options(p: argparse.ArgumentParser, one: Any) -> None:
 
 
 def _add_carry_options(p: argparse.ArgumentParser, one: Any) -> None:
-    """記録を別の PC へ運ぶ引数（`carry`。#7123）。`one` は一緒に渡せない操作の組。"""
+    """計画の記録を作り直す引数（#8065）と、記録を別の PC へ運ぶ引数（`carry`。#7123）。`one` は一緒に渡せない操作の組。"""
+    one.add_argument(
+        "--rebuild",
+        action="store_true",
+        help="壊れて退避した計画の記録を、人が決めたことだけを引き継いで、次の ndf supervisor が作り直せるようにする。"
+        "ndf run と ndf supervisor をすべて止めてから打つ",
+    )
     one.add_argument(
         "--export",
         metavar="ファイル",
@@ -437,7 +445,18 @@ def _check_companions(parser: argparse.ArgumentParser, args: argparse.Namespace)
 def _doing_other(args: argparse.Namespace) -> bool:
     """リポジトリを計画へ加えるのではない操作を頼んでいるか。"""
     valued = (args.ask, args.order, args.approve, args.reject, args.settle_pulls, args.export, args.import_file, args.judge_grade)
-    flags = (args.status, args.report, args.wait, args.pause, args.stop, args.leave, args.take_ready, args.pulls, args.judge_export)
+    flags = (
+        args.status,
+        args.report,
+        args.wait,
+        args.pause,
+        args.stop,
+        args.rebuild,
+        args.leave,
+        args.take_ready,
+        args.pulls,
+        args.judge_export,
+    )
     named = any(v is not None for v in (*valued, operation_commands.named_number(args)))
     return any(flags) or named or person_hold_commands.hold_asked(args) or transfer_commands.transfer_asked(args)
 
@@ -844,7 +863,7 @@ def main(argv: list[str]) -> int:
         return result.emit(result.stopped(TOOL, kind, f"設定を読めない・書けない: {exc}"))
     except write.Unrecorded as exc:
         return result.emit(write.unrecorded_result(TOOL, exc))
-    except durable_locks.RebuildNeeded as exc:  # リポジトリの実行の記録が壊れていれば、作り直し方を出して止まる（#8064）
+    except durable_locks.RebuildNeeded as exc:  # 計画かリポジトリの実行の記録が壊れていれば、作り直し方を出して止まる（#8064・#8065）
         return result.emit(result.stopped(TOOL, exc.kind, str(exc)))
     finally:
         record.stop_dbos()
@@ -901,6 +920,7 @@ def _run_alone(args: argparse.Namespace, main_dir: Path) -> Optional[dict[str, A
         return with_entry(main_dir, _planned_entry(places.resolve("ndf-queue", main_dir), main_dir))
     children = (
         (args.debt, debt_run.main),
+        (args.rebuild, lambda main: rebuild.allow_plan_rebuild(TOOL, places.resolve("ndf-queue", main))),
         (args.doc_patrol, doc_patrol_run.main),
         (args.health_advice, health_advice.main),
         (args.dependencies, dependency_run.main),

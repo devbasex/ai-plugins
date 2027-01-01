@@ -12,8 +12,8 @@
   DBOS の内部のキューはどのプロセスも取り出すため、並行する別の Issue の run が実行を拾い、本体が無く `KeyError` で失敗させていた（#6186）
 - 工程の中で記録の DB が混んで（`StoreBusy`）イベントを書けなくても、工程をやり直さずに次の書き込みへ回す（AI を二重に呼ばない。#6293）
 - 読むだけの操作は DBOS を起動せず、書き込みの排他も取らない（WAL の読み手は書き手を待たない）
-- 実行の記録が壊れたら退避して止まり、`ndf run --rebuild` を打つまで開かない（`durable_rebuild`。#8064）。計画と確かめの記録も
-  ここから開くが、作り直すコマンドがまだ無いので止め続けない（`launch_for` の `rebuilds`）
+- 実行の記録が壊れたら退避して止まり、`ndf run --rebuild` を打つまで開かない（`durable_rebuild`。#8064）。計画の記録も
+  ここから開き、止まる文だけを替える（`launch_for` の `told`。`queue.plan_decisions`。#8065）。確かめの記録は作り直すコマンドが無いので止め続けない
 - 開いている間は使用中のロックを共有で持つ（`hold_store`）
 - 期間を過ぎて実行を消した Issue（`retention`）は、同じ DB の退避の表 `ARCHIVE` に最後の記録を残し、読み出しはそこから読む
 """
@@ -54,6 +54,10 @@ BROKEN = (
     "失うもの: 使用量の合計、工程の時刻、直した回数、承認の記録（承認はもう一度求める）。"
     "ndf run と ndf supervisor をすべて止めてから、このリポジトリで ndf run --rebuild を打つ"
 )
+
+
+def _broken_text(moved: str) -> str:
+    return BROKEN.format(moved=moved)
 
 
 class Job(Protocol):
@@ -108,14 +112,14 @@ def database_url(folder: Path) -> str:
     return durable_locks.sqlite_url(folder / FILE)
 
 
-def _guarded(folder: Path) -> AbstractContextManager[None]:
-    """`folder` の実行の記録を開く・読む間。壊れていれば退避し、`BROKEN` の文で止まる。"""
-    return durable_rebuild.guard_record(database_url(folder), BROKEN)
+def _guarded(folder: Path, told: durable_rebuild.Told = _broken_text) -> AbstractContextManager[None]:
+    """`folder` の記録を開く・読む間。壊れていれば退避し、`told` の文で止まる。"""
+    return durable_rebuild.guard_record(database_url(folder), told)
 
 
 def _has_store(folder: Path) -> bool:
     """`folder` に実行の記録の DB があるか。壊れて退避した後なら、空とみなさず `BROKEN` の文で止まる。"""
-    durable_rebuild.refuse_marked(database_url(folder), BROKEN)
+    durable_rebuild.refuse_marked(database_url(folder), _broken_text)
     return (folder / FILE).is_file()
 
 
@@ -142,19 +146,19 @@ def _release_use() -> None:
         _in_use = None
 
 
-def check_store(folder: Path) -> None:
-    """`folder` の実行の記録を開く前に調べる。壊れていれば退避し、`BROKEN` の文で止まる。"""
-    durable_rebuild.check_record(database_url(folder), BROKEN)
-    if _has_store(folder):  # 検査の間が空いていなくても、先頭の壊れたファイルはここで見つける
-        with _guarded(folder), closing(sqlite3.connect(folder / FILE, timeout=5)) as conn:
+def check_store(folder: Path, told: durable_rebuild.Told = _broken_text) -> None:
+    """`folder` の記録を開く前に調べる。壊れていれば退避し、`told` の文で止まる。"""
+    durable_rebuild.check_record(database_url(folder), told)
+    if (folder / FILE).is_file():  # 検査の間が空いていなくても、先頭の壊れたファイルはここで見つける
+        with _guarded(folder, told), closing(sqlite3.connect(folder / FILE, timeout=5)) as conn:
             conn.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone()
 
 
-def launch_for(folder: Path, rebuilds: bool = True) -> None:
+def launch_for(folder: Path, told: Optional[durable_rebuild.Told] = _broken_text) -> None:
     """このプロセスで DBOS を `folder` の記録の DB で起動する（起動済みなら何もしない。別の DB なら閉じて起動し直す）。
 
     記録の DB のキューは、このプロセスのもの（名前は実行者と同じ）だけを聞く。
-    `rebuilds` は、作り直すコマンドのある記録（実行の記録）か。偽なら、壊れていても目印を置かず、次の起動は空から始まる。"""
+    `told` は、壊れていて止まるときの文。None（作り直すコマンドの無い、確かめの記録）なら、壊れていても目印を置かず、次の起動は空から始まる。"""
     global _opened, _queue
     with _lock:
         if _opened == folder:
@@ -163,9 +167,9 @@ def launch_for(folder: Path, rebuilds: bool = True) -> None:
             stop_dbos()
         folder.mkdir(parents=True, exist_ok=True)
         hold_store(folder)
-        if rebuilds:
-            check_store(folder)
-        with _guarded(folder) if rebuilds else nullcontext():
+        if told is not None:
+            check_store(folder, told)
+        with nullcontext() if told is None else _guarded(folder, told):
             with closing(sqlite3.connect(folder / FILE)) as conn:
                 conn.execute("PRAGMA journal_mode=WAL")  # 読み手が書き手を待たない
             executor = f"{durable.run_name(RUN_KEY)}-{os.getpid()}-{uuid.uuid4().hex[:8]}"

@@ -28,7 +28,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import result
 from ndf.core import durable, places
-from ndf.domains.queue import plan, verify_run
+from ndf.domains.queue import plan, plan_decisions, verify_run
 from ndf.domains.run import plan_identity, record, retention
 
 RUN, VERIFY, QUEUE, PLAN = "run", "verify", "queue", "plan"
@@ -128,6 +128,7 @@ def _collect(work: Path, folder: Path, repos: Iterable[Path]) -> tuple[list[Row]
     items: list[dict[str, Any]] = []
     warnings: list[str] = []
     targets = [str(repo) for repo in repos]
+    plan_decisions.refuse_lost(folder)  # 壊れて退避した計画を、無いものとして書き出さない（#8065）
     queue = _packed(folder, work / QUEUE, _shrink_queue)
     if queue is not None:
         rows.append(Row(QUEUE, "", queue[0]))
@@ -217,6 +218,7 @@ def import_(tool: str, path: Path, folder: Path) -> dict[str, Any]:
     """`path` の記録を元のパスのリポジトリと計画の保存先 `folder` へ置き、結果 JSON を返す。"""
     staged: list[tuple[Path, str]] = []
     try:
+        plan_decisions.refuse_moved_plan(folder)  # 止まっている記録を、読み戻した記録で黙って置き換えない（#8065）
         rows = _read_rows(path)
         missing = [row for row in rows if not _placed(row, folder)]
         for row in missing:

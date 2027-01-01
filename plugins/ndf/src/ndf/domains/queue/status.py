@@ -94,6 +94,7 @@ from ndf.domains.queue.events import HUMAN_WORK, MAIN_DIR, MAIN_DIR_BEHIND
 from ndf.domains.queue.pause import paused
 from ndf.domains.queue.settle_release import NEXT_VERSIONS, REFUSED, release_brief
 from ndf.domains.queue.shape import (
+    DECISIONS_FAULT,
     AGAIN,
     APPROVALS,
     APPROVED,
@@ -762,7 +763,14 @@ def _newer_said(metrics: Mapping[str, Any]) -> list[str]:
 
 
 # 計画の状態の要約に、スロットの数の後へこの順に足す文（どれも「。」で始まる）
+def _decisions_said(metrics: Mapping[str, Any]) -> list[str]:
+    """人が決めたことのファイルを書けない理由（#8065）。"""
+    fault = metrics[DECISIONS_FAULT]
+    return [] if fault is None else [f"。人が決めたことを残せない（計画の記録が壊れると失う）: {fault}"]
+
+
 _STATE_CLAUSES = (
+    _decisions_said,
     _launch_wait_said,
     _debts_said,
     _outside_said,
@@ -931,6 +939,7 @@ def state_result(tool: str, folder: Path, runner: Optional[Mapping[str, Any]]) -
         comparisons.KEY: [row for main, entry in entries.items() for row in comparisons.comparison_rows(main, entry, env)],  # #7865
         "usage": usage,
         NEWER_VERSION: state.get(NEWER_VERSION),
+        DECISIONS_FAULT: state.get(DECISIONS_FAULT),
         "window": _window(folder),
         "intake": waiting_intake,
         "acceptance_tests": [row for main, entry in entries.items() for row in acceptance.listed_tests(main, entry)],  # #7246

@@ -122,6 +122,10 @@ ACCEPTANCE = "acceptance"
 PEOPLE = "people"
 # 計画のリポジトリの、人の要望で「ある Issue が始まる（か閉じる）まで流さない」と頼まれた Issue と、待つ相手・条件の項目（`holds`。#6628）
 HOLDS = "holds"
+# 計画のリポジトリの、作り直した後で途中だった Issue をまだ読んでいないかと、キューの先頭に保つ途中だった Issue の項目（`rebuilt_start`。#8065）
+REBUILT, INTERRUPTED = "rebuilt", "resumed_first"
+# 計画の全体の、人が決めたことのファイルを書けなかった理由の項目（`plan_decisions`。#8065）
+DECISIONS_FAULT = "decisions_fault"
 # 計画のリポジトリの、人が `ndf supervisor --hold` で保留した Issue・時刻・保留を外すとキューの先頭へ戻すか（`person_holds`。#6986）の項目
 PERSON_HOLDS = "person_holds"
 # 計画のリポジトリの、ほかの計画が受け持つ Issue・マシンの名前・人へ見せる 1 文・受け持ちが終わったらキューの先頭へ戻すか（`owned`。#7877）と、
@@ -214,10 +218,11 @@ def initial() -> dict[str, Any]:
     """計画の全体。`notified` は人へ知らせ済みの知らせのキー（`_notices`）、`usage` はアカウントの使用率で絞っている間の値（`account_usage.throttle`）、
     `events` は番号つきの事象、`idle` は事象に足した流すものが無い理由（流すものがあれば None。`events`）、
     `pairs` は主リポジトリとサブリポジトリの対になる Issue の組（`pair_scan.new_row`。#7229）、
-    `newer_version` は新しいバージョンで起動し直すために計画を終えたときの値（`world.World.newer_version`。#5966）。"""
+    `newer_version` は新しいバージョンで起動し直すために計画を終えたときの値（`world.World.newer_version`。#5966）、
+    `decisions_fault` は人が決めたことのファイルを書けなかった理由（書けていれば None。`plan_decisions.save_decisions`。#8065）。"""
     return {
         "cycle": 0, "repos": {}, "wishes": [], "judgments": [], "usd": 0.0, "notified": [], "usage": None,
-        "events": [], "idle": None, NEWER_VERSION: None, PAIRS: [], OUTAGE: None,
+        "events": [], "idle": None, NEWER_VERSION: None, PAIRS: [], OUTAGE: None, DECISIONS_FAULT: None,
     }  # fmt: skip
 
 
@@ -279,7 +284,7 @@ def new_entry() -> dict[str, Any]:
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "setting_patrol": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, "proposals": None, dependency_kinds.KEY: None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
         TALK_CALLS: [], AB_STOPS: [], COMPARISONS: {}, ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, GONE_KEYS: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [], ADMISSION: [],
-        open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [], SPLIT_PLACES: [],
+        open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [], SPLIT_PLACES: [], REBUILT: False, INTERRUPTED: [],
     }  # fmt: skip
 
 

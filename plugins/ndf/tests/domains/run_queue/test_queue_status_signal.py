@@ -47,6 +47,7 @@ def published(tmp_path: Path, folder: Path, monkeypatch: pytest.MonkeyPatch) -> 
     monkeypatch.setitem(plan._ctx, "world", Fake([]))
     monkeypatch.setitem(plan._ctx, "folder", tmp_path)
     monkeypatch.setattr(plan.durable_calls, "set_event", lambda key, value: None)
+    monkeypatch.setattr(plan.plan_decisions, "save_decisions", lambda folder, state: None)  # DB を作らないので、写しだけを残さない（#8065）
 
     def publish(state: dict[str, Any]) -> Optional[dict[str, Any]]:
         path = folder / status_signal.PLAN_FILE

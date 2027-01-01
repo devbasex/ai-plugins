@@ -53,6 +53,7 @@ from ndf.domains.queue.shape import (
     FAILED,
     FILTER_FAULT,
     GONE_KEYS,
+    INTERRUPTED,
     LAUNCH,
     OWNERS_UNREAD,
     PATROL,
@@ -265,8 +266,14 @@ def _continued_starts(main: str, entry: Mapping[str, Any], world: World, free: i
 
 def _adds_no_pull(entry: Mapping[str, Any]) -> set[int]:
     """始めても開いている PR が増えないので、上限で待たせず、残りの件数にも数えないもの: もう開いている計画で流す PR（#7119）と、
-    PR を作らない確かめの Issue（#8030）。"""
-    return {*open_pulls.planned(entry), *verify_filed(entry)}
+    PR を作らない確かめの Issue（#8030）と、計画を作り直す前に PR を出していた途中だった Issue（#8065）。"""
+    return {*open_pulls.planned(entry), *verify_filed(entry), *_with_open_pull(entry)}
+
+
+def _with_open_pull(entry: Mapping[str, Any]) -> set[int]:
+    """計画を作り直す前から途中だった Issue のうち、`ndf run` の PR がもう開いているもの。"""
+    found = entry.get(open_pulls.KEY)
+    return set() if found is None else {p["issue"] for p in found["pulls"]} & set(entry[INTERRUPTED] if INTERRUPTED in entry else [])
 
 
 def _pulls_capped(entry: Mapping[str, Any]) -> Mapping[str, Any]:

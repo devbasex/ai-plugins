@@ -52,9 +52,9 @@ def planned_material(entry: Mapping[str, Any]) -> dict[str, Any]:
     return {PLANNED: {"rule": PLANNED_RULE, "pulls": entry[PLANNED]}} if planned(entry) else {}
 
 
-def run_pulls(rows: Iterable[Mapping[str, Any]], repo: str, main: Path) -> list[dict[str, int]]:
+def run_pulls(rows: Iterable[Mapping[str, Any]], repo: str, main: Path, drafted: bool = False) -> list[dict[str, int]]:
     """GitHub の REST の開いている PR の行 `rows` のうち、上限に数えるもの（PR と Issue の番号。PR の番号の順）。`repo` は `owner/name`、
-    `main` は設定を読むメインディレクトリ。"""
+    `main` は設定を読むメインディレクトリ。`drafted` なら、上限に数えない、人の承認だけを待つ PR も入れる（作り直した計画が続きを探す。#8065）。"""
     rows, out = list(rows), []
     refs = {str(row["head"]["ref"]) for row in rows}
     for row in rows:
@@ -64,7 +64,7 @@ def run_pulls(rows: Iterable[Mapping[str, Any]], repo: str, main: Path) -> list[
         # 版上げ・人のブランチ・消えたフォーク・フォークは数えない
         if number is None or head["repo"] is None or head["repo"]["full_name"] != repo:
             continue
-        if row["draft"] and DRAFTED_LABEL in {label["name"] for label in row["labels"]}:  # 人の承認だけを待つ
+        if not drafted and row["draft"] and DRAFTED_LABEL in {label["name"] for label in row["labels"]}:  # 人の承認だけを待つ
             continue
         if not ref.startswith("run/") and (
             not text_of(row["body"]).startswith(ISSUE_LINE) or any(ref.startswith(f"{other}-for-") for other in refs)
