@@ -22,7 +22,7 @@ import tempfile
 import unicodedata
 import uuid
 from collections import Counter
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -297,33 +297,52 @@ def _drop_lacking(
     failed = {p.issue for p in ledger.in_state(ledgers.State.INEFFECTIVE)}
     kept: dict[str, dict[str, Any]] = {}
     for proposal in proposals:
-        key, title = proposal_key(proposal), proposal["title"]
-        lacking = [name for name, holds in ITEMS.items() if not holds(proposal, basis)]
-        if lacking:
-            turn.drop(title, f"{LACKING}（{'・'.join(lacking)}）")
-            continue
-        gap = turn.gaps[proposal["vision"]["sentence"]]["gap"]
+        key = proposal_key(proposal)
         again = proposal["later"] if proposal["later"] in later.values() else later.get(key)
-        if gap == UNKNOWN:
-            turn.drop(title, UNKNOWN_GAP)
-        elif key in declined:
-            turn.drop(title, DECLINED)
-        elif key in {k["key"] for k in kept.values()} or again in kept:
-            turn.drop(title, f"{DUPLICATE}（この回のほかの提案）")
-        else:
-            ident = again or uuid.uuid4().hex[:12]
-            # 効き目の無かった記録の無い番号と、足すだけの提案には、元の Issue との重なりを除かない
-            origin = proposal["origin"] if proposal["origin"] in failed and proposal["kind"] != "add" else None
-            kept[ident] = {**proposal, "id": ident, "key": key, "gap": gap, "origin": origin, "later": again is not None}
-            kept[ident]["size"] = {**proposal["size"], "usd": _usd(proposal, materials)}
-            kept[ident]["vision"] |= turn.sentences[proposal["vision"]["sentence"] - 1].mark()
+        reason = _drop_reason(proposal, basis, declined, turn)
+        if reason is None and (key in {k["key"] for k in kept.values()} or again in kept):
+            reason = f"{DUPLICATE}（この回のほかの提案）"
+        if reason is not None:
+            turn.drop(proposal["title"], reason)
+            continue
+        ident = again or uuid.uuid4().hex[:12]
+        kept[ident] = _ranked({**proposal, "id": ident, "key": key, "later": again is not None}, materials, failed, turn)
     if turn.gaps:  # 提案を受けた回だけ
-        returned = {*kept, *(p["later"] for p in proposals)}
-        keys = {proposal_key(p) for p in proposals}
-        for old in ledger.in_state(ledgers.State.LATER):
-            if old.id not in returned and old.key not in keys:
-                turn.drop(old.title, NOT_AGAIN)
+        _drop_not_again(proposals, kept, ledger, turn)
     return list(kept.values())
+
+
+def _drop_reason(proposal: Mapping[str, Any], basis: Basis, declined: Collection[str], turn: Turn) -> Optional[str]:
+    """提案 1 件だけを見て落とす理由。残すなら None。`declined` は断った提案のキー。"""
+    lacking = [name for name, holds in ITEMS.items() if not holds(proposal, basis)]
+    if lacking:
+        return f"{LACKING}（{'・'.join(lacking)}）"
+    if turn.gaps[proposal["vision"]["sentence"]]["gap"] == UNKNOWN:
+        return UNKNOWN_GAP
+    return DECLINED if proposal_key(proposal) in declined else None
+
+
+def _ranked(proposal: Mapping[str, Any], materials: Materials, failed: Collection[Optional[int]], turn: Turn) -> dict[str, Any]:
+    """順位の材料（差・元の Issue・費用の見込み・Vision の文）を付けた提案。`failed` は効き目の無かった Issue の番号。"""
+    number = proposal["vision"]["sentence"]
+    # 効き目の無かった記録の無い番号と、足すだけの提案には、元の Issue との重なりを除かない
+    origin = proposal["origin"] if proposal["origin"] in failed and proposal["kind"] != "add" else None
+    return {
+        **proposal,
+        "gap": turn.gaps[number]["gap"],
+        "origin": origin,
+        "size": {**proposal["size"], "usd": _usd(proposal, materials)},
+        "vision": {**proposal["vision"], **turn.sentences[number - 1].mark()},
+    }
+
+
+def _drop_not_again(proposals: Sequence[Mapping[str, Any]], kept: Collection[str], ledger: ledgers.Ledger, turn: Turn) -> None:
+    """後でにした提案のうち、この回に返らなかったものを、落としたものに残す。`kept` は残した提案の ID。"""
+    returned = {*kept, *(p["later"] for p in proposals)}
+    keys = {proposal_key(p) for p in proposals}
+    for old in ledger.in_state(ledgers.State.LATER):
+        if old.id not in returned and old.key not in keys:
+            turn.drop(old.title, NOT_AGAIN)
 
 
 def _usd(proposal: Mapping[str, Any], materials: Materials) -> Optional[float]:
