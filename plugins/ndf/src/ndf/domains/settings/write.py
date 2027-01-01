@@ -94,11 +94,12 @@ class Change:
 @dataclass(frozen=True)
 class Terms:
     """書くときの条件。`if_revision` は、書く前のファイルの中身のハッシュ（違えば断る。None なら比べない）。`by` は記録に残す書いた人（`writer_name`）。
-    `choice` は、人が値を選んだ質問の ID（AI の中から守りに関わる設定を書くときに必要。`setting_choice`）。"""
+    `gate` は、値を確かめた後・書く前に呼び、キー → 人が選んだ記録を返す（`ndf settings set`・`unset` が渡す。`ndf.domains.settings.gate`）。
+    NDF が自分で書く値は通さない。"""
 
     if_revision: Optional[str] = None
     by: Optional[str] = None
-    choice: Optional[str] = None
+    gate: Optional[Callable[[core.Settings, Sequence[Edit]], Mapping[str, setting_choice.Picked]]] = None
 
 
 # 条件を付けずに書く（ハッシュを比べず、書いた人は OS の利用者）
@@ -479,29 +480,22 @@ def commit_changes(opened: core.Settings, edits: Sequence[Edit], terms: Terms) -
             check_value(edit.value, edit.found)
     who = writer_name(terms.by)
     try:
-        claims = [_choice_claim(opened, edit, terms.choice) for edit in edits]
+        claims = {} if terms.gate is None else terms.gate(opened, edits)
 
         def spend() -> None:
-            for claim in claims:
-                if claim is not None:
-                    claim.spend()
+            for claim in claims.values():
+                claim.spend()
 
         changes = write_values(opened, edits, terms.if_revision, spend)
     except setting_choice.Refused as exc:
         raise Refused("refused", str(exc)) from exc
-    done = zip(edits, claims, changes)
-    rows = [(_change_row(e, claim, c, who), change_item(e.found.key, c)) for e, claim, c in done if c.changed]
+    done = zip(edits, changes)
+    rows = [(_change_row(e, claims.get(e.found.key), c, who), change_item(e.found.key, c)) for e, c in done if c.changed]
     record_changes(rows, edits[0].place.path)
     return changes
 
 
-def _choice_claim(opened: core.Settings, edit: Edit, choice: Optional[str]) -> Optional[setting_choice.Claim]:
-    """`edit` を書いてよいと人が選んだ記録。必要の無い設定なら None。"""
-    wanted = {setting_choice.UNSET: True} if edit.value is UNSET else {setting_choice.VALUE: edit.value}
-    return setting_choice.claim_choice(opened.main or edit.place.path.parent, edit.found.key, wanted, choice, opened.env)
-
-
-def _change_row(edit: Edit, claim: Optional[setting_choice.Claim], change: Change, who: str) -> dict[str, Any]:
+def _change_row(edit: Edit, claim: Optional[setting_choice.Picked], change: Change, who: str) -> dict[str, Any]:
     """書いた記録の 1 行。"""
     row = {"action": "set" if edit.value is not UNSET else "unset", "scope": edit.place.scope, "key": edit.found.key, "by": who}
     row |= {"before": secret_lines.masked_value(change.previous)} if change.existed else {}

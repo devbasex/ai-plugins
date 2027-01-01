@@ -44,7 +44,7 @@ from ndf.adapters import launch_slot
 from ndf.contracts import result
 from ndf.core import places, settings, tracker
 from ndf.domains.ask import store as ask_store
-from ndf.domains.ask import intake, kids, verify, window
+from ndf.domains.ask import intake, kids, setting_choice, verify, window
 from ndf.domains.queue import (
     acceptance,
     admission_rows,
@@ -557,6 +557,7 @@ def _assignee_note(entry: Mapping[str, Any]) -> Optional[str]:
     return (
         f"本人が担当の Issue が 0 件なので、名指しした Issue のほかは新しく流さない（担当者なし {free} 件・ほかの人の担当 {others} 件）。"
         f"直すには、流す Issue の担当者に本人を付けるか、ndf settings set {settings.ISSUE_ASSIGNEE} {scope.ALL} --scope local で担当者で絞るのをやめる"
+        f"（AI の会話の中では、その値を質問で人に選んでもらい、{setting_choice.CHOICE_OPTION} <質問の ID> を付けて打つ）"
     )
 
 

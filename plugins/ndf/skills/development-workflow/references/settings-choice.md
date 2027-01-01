@@ -11,8 +11,9 @@
    メインディレクトリの設定を読み、`route` は PR の宛て先のブランチの設定を読むので、手元が古いと回答が違う
    - `route.skill` が null なら、理由は設定でなく Issue の指定か人の求めである。設定を変えずに、理由の文（`cause.text`）を人へ伝える
 3. **値の意味を読む。** `ndf settings schema <キー>` が、項目の困りごと（`trouble`）と値ごとの意味（`choices`）を返す
-4. **人に値を選んでもらい、書く。** `phase` と `branch_strategy` は AI が決めて書けない。質問の出し方と書くコマンドは、
-   [解析の手順の「守りに関わる設定は人が選ぶ」](project-analysis.md#守りに関わる設定は人が選ぶ) に従う
+4. **人に値を選んでもらい、書く。** 人が決めるキー（`ndf settings decisions` の `decider` が `human`）は、AI が決めて書けない。質問の出し方と書くコマンドは、
+   `phase` と `branch_strategy` なら [解析の手順の「守りに関わる設定は人が選ぶ」](project-analysis.md#守りに関わる設定は人が選ぶ)、
+   ほかのキーなら [「会話で人が値を指定したとき」](project-analysis.md#会話で人が値を指定したとき) に従う
    - 示す値は、決めることで違う
 
      | 決めること | 示す値 |

@@ -6,22 +6,24 @@
 人の端末からの書き込みは照らさない。
 
 質問の形は 2 つある。1 つの設定を選ぶ形（`setting.key`）と、質問の名前と、選択肢ごとに書く複数のキー・値・スコープを持つ形（`setting.choices`。
-#7910）である。後の形の選択は `claim_write`・`claim_setup` が照らし、質問とキーの組ごとに 1 回だけ使える。
+#7910）である。後の形の選択は `claim_write`・`claim_setup` が照らし、質問とキーの組ごとに 1 回だけ使える。今の値を人が選んだ値として記録する
+`ndf settings decide` は値を書かないので、使用済みの選択も受ける（`chosen_question`。#7937）。
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable, Mapping
+import shlex
+from collections.abc import Callable, Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf.core import places, setting_questions, settings
 from ndf.core.approval_route import PHASE, STRATEGY
 from ndf.core.approval_wait import APPROVAL_SKILL, MERGE_SKILL, RELEASE_SKILL, SETUP_SKILL
-from ndf.core.setting_decisions import value_errors
-from ndf.domains.ask import design_choice, files, permit, store, window_kind
+from ndf.core.setting_decisions import Value, value_errors
+from ndf.domains.ask import design_choice, files, store, window_kind
 
 SOURCE = files.SETTING
 # 質問の、選ぶ設定のキーと、選択肢ごとに書く値の項目（`ask.schema.json` の `setting_choice`）
@@ -30,7 +32,9 @@ FIELD = "setting"
 GUARDED = (PHASE, STRATEGY)
 # 書く値の形: 値・消す・ブランチ戦略の差分のハッシュ
 VALUE, UNSET, DIGEST = "value", "unset", "digest"
-CHOICE_OPTION = "--choice"
+CHOICE_OPTION = setting_questions.CHOICE_OPTION
+# 使用済みのマーカーの、書いた値の全体の項目（差分のハッシュを選んだ値を、後から今の値と照らすため）
+WROTE = "wrote"
 # 複数の設定を選ぶ形の項目: 質問の名前・選択肢の一覧・書く設定の一覧・その設定のキーとスコープ
 NAME, CHOICES, WRITES, KEY, SCOPE = "question", "choices", "writes", "key", "scope"
 # 表（`ndf.core.setting_questions`）に無い質問の名前: 足りない点・「NDF の設定を行うか」・会話で指定した値
@@ -40,6 +44,7 @@ SETUP_WORDS = {YES: "行う", NO: "行わない"}
 _SCOPE_WORDS = {settings.REPO: "リポジトリ", settings.PC: "所有PC", settings.LOCAL: "個人設定"}
 HUMAN_ONLY = "設定の選択は人だけが記録する。AI の中で動くコマンドからは受けない（人に回答の仕方を伝えて待つ）"
 _GUIDE = "Skill development-workflow の references/project-analysis.md の「守りに関わる設定は人が選ぶ」"
+_GIVEN_GUIDE = "Skill development-workflow の references/project-analysis.md の「会話で人が値を指定したとき」"
 # 設定のキー → 使う設定の Skill
 _SKILLS = {
     PHASE: f"Skill {SETUP_SKILL}（承認を減らすためなら {APPROVAL_SKILL}）",
@@ -57,15 +62,9 @@ class Refused(Exception):
 
 
 class Picked(NamedTuple):
-    """複数の設定を選ぶ質問で、人が選んだ記録。`spend` は `Claim` と同じ。"""
-
-    question: dict[str, Any]
-    spend: Callable[[], None]
-
-
-class Claim(NamedTuple):
     """人が選んだ記録。`spend` は書く直前に呼び、記録を使用済みにする。`approval` は、根拠が設計の承認のとき変更の記録に残す中身。"""
 
+    question: Mapping[str, Any]
     spend: Callable[[], None]
     approval: Optional[dict[str, Any]] = None
 
@@ -211,7 +210,7 @@ def how_to_choose(question: Mapping[str, Any]) -> str:
 
 def claim_choice(
     root: Path, key: str, wanted: Mapping[str, Any], ident: Optional[str], env: Mapping[str, str], whole: Optional[Mapping[str, Any]] = None
-) -> Optional[Claim]:
+) -> Optional[Picked]:
     """設定 `key` へ `wanted` を書いてよいか。AI の中では、質問 `ident` で人が同じ値を選んでいなければ `Refused`。
     `whole` は書く値の全体（`value` か `unset`）で、`wanted` が差分のハッシュのときに渡す。設計の承認は値の全体と照らす。
 
@@ -220,23 +219,25 @@ def claim_choice(
         return None
     if ident is None:
         raise _unchosen(key, wanted, "人が選んだ記録（--choice <質問の ID>）が無い")
+    written = dict(wanted if whole is None else whole)
     folder = places.prepare("ndf-ask", root)
     found = store.resolve(folder, ident)
     if len(found) == 1 and design_choice.holds_settings(found[0]):
-        return _claim_design(folder, found[0], root, key, wanted, wanted if whole is None else whole)
+        return _claim_design(folder, found[0], root, key, wanted, written)
     if len(found) != 1 or not _asks_setting(found[0], root, key):
         raise _unchosen(key, wanted, f"このリポジトリの {key} を選ぶ質問か、書ける値を載せた設計の承認の質問が 1 つに決まらない: {ident}")
     (question,) = found
     _require_picked(question, key, wanted)
     used = _unchosen(key, wanted, f"質問 {question['id']} の選択は、もう使った")
-    if files.question_file(folder, files.SPENT, question["id"]).exists():
+    spent = files.question_file(folder, files.SPENT, question["id"])
+    if spent.exists():
         raise used
 
     def spend() -> None:
-        if not permit.spend_permit(folder, question["id"]):
+        if not files.publish_record(spent, {"at": files.now(), WROTE: written}):
             raise used
 
-    return Claim(spend)
+    return Picked(question, spend)
 
 
 def _asks_setting(question: Mapping[str, Any], root: Path, key: str) -> bool:
@@ -255,17 +256,67 @@ def _require_picked(question: Mapping[str, Any], key: str, wanted: Mapping[str, 
 
 def claim_write(root: Path, key: str, scope: str, wanted: Mapping[str, Any], ident: str) -> Picked:
     """複数の設定を選ぶ質問 `ident` で、人が `scope` の設定 `key` に `wanted`（値・消す・ハッシュのどれか 1 つ）を選んだ記録。
-    選んでいないか、同じキーにもう使っていれば `Refused`。まだどの書き込みからも呼ばない（#7910）。"""
+    選んでいないか、同じキーにもう使っていれば `Refused`。"""
     folder, question, choice = _picked_choice(root, ident)
-    rows = [w for w in (choice[WRITES] if WRITES in choice else []) if w[KEY] == key]
-    if not rows:
-        raise Refused(f"質問 {question['id']} で人が選んだ「{choice['option']}」では、{key} の値は決まらない")
-    (row,) = rows
+    row = _picked_row(question, choice[WRITES] if WRITES in choice else [], key)
     if row[SCOPE] != scope:
         raise Refused(f"質問 {question['id']} で人が選んだ {key} のスコープは {row[SCOPE]} で、{scope} ではない")
-    if _exact({k: v for k, v in row.items() if k not in (KEY, SCOPE)}) != _exact(wanted):
+    if _exact(_wanted_part(row)) != _exact(wanted):
         raise Refused(f"{key} に書く値が、質問 {question['id']} で人が選んだ値と違う: {shown_write(row)}")
     return _single_use(folder, question, key)
+
+
+def chosen_question(root: Path, key: str, now: Value, scopes: Collection[str], ident: str) -> Mapping[str, Any]:
+    """人が設定 `key` の今の値 `now` を選んだ質問 `ident`（設計の承認を含む）。使用済みでもよい。`scopes` は `now` を読んだスコープ。
+    選んだ値が今の値と違えば `Refused`。"""
+    folder = places.prepare("ndf-ask", root)
+    found = store.resolve(folder, ident)
+    if len(found) == 1 and design_choice.holds_settings(found[0]):
+        if not now.set:
+            raise Refused("設計の承認では、値を消したことを決められない")
+        try:
+            design_choice.usable_approval(folder, found[0], root, key, now.value, again=True)
+        except design_choice.Unusable as exc:
+            raise Refused(str(exc)) from exc
+        return found[0]
+    question = _answered_question(root, folder, ident)
+    row = _picked_row(question, _picked_writes(question), key)
+    if row[SCOPE] not in scopes:
+        raise Refused(f"質問 {question['id']} で人が選んだ {key} のスコープ {row[SCOPE]} の値は、決定に残せない")
+    if _exact(_chosen_value(folder, question, row)) != _exact({VALUE: now.value} if now.set else {UNSET: True}):
+        raise Refused(f"{key} の今の値（{value_text(key, *now)}）が、質問 {question['id']} で人が選んだ値と違う: {shown_write(row)}")
+    return question
+
+
+def _picked_writes(question: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """人が選んだ選択肢が書く設定。1 つの設定を選ぶ形も、複数を選ぶ形の行にそろえる。"""
+    field, picked = question[FIELD], question["answer"]["option"]
+    if CHOICES in field:
+        return [w for c in field[CHOICES] if c["option"] == picked and WRITES in c for w in c[WRITES]]
+    return [{KEY: field["key"], SCOPE: settings.REPO, **_wanted_of(w)} for w in field["writes"] if w["option"] == picked]
+
+
+def _picked_row(question: Mapping[str, Any], writes: Sequence[Mapping[str, Any]], key: str) -> Mapping[str, Any]:
+    """人が選んだ設定 `writes` のうち、`key` の行。"""
+    row = next((w for w in writes if w[KEY] == key), None)
+    if row is None:
+        raise Refused(f"質問 {question['id']} への人の回答（{files.said(question['answer'])}）では、{key} の値は決まらない")
+    return row
+
+
+def _wanted_part(row: Mapping[str, Any]) -> dict[str, Any]:
+    return {k: v for k, v in row.items() if k not in (KEY, SCOPE)}
+
+
+def _chosen_value(folder: Path, question: Mapping[str, Any], row: Mapping[str, Any]) -> Any:
+    """選んだ値。差分のハッシュを選んだときは、その選択で書いた値（まだ書いていなければ `Refused`）。"""
+    if DIGEST not in row:
+        return _wanted_part(row)
+    spent = files.question_file(folder, files.SPENT, question["id"])
+    wrote = json.loads(spent.read_text(encoding="utf-8")).get(WROTE) if spent.exists() else None
+    if wrote is None:
+        raise Refused(f"質問 {question['id']} で人が選んだ {row[KEY]} の差分を書いた記録が無いので、今の値と照らせない")
+    return wrote
 
 
 def claim_setup(root: Path, answer: str, ident: str) -> Picked:
@@ -284,17 +335,25 @@ def _exact(value: Any) -> str:
 def _picked_choice(root: Path, ident: str) -> tuple[Path, dict[str, Any], Mapping[str, Any]]:
     """このリポジトリの、複数の設定を選ぶ質問 `ident` と、その保存先と、人が選んだ選択肢。"""
     folder = places.prepare("ndf-ask", root)
+    question = _answered_question(root, folder, ident)
+    if CHOICES not in question[FIELD]:
+        raise Refused(f"質問 {question['id']} は、{question[FIELD]['key']} だけを選ぶ質問である")
+    choice = next((c for c in question[FIELD][CHOICES] if c["option"] == question["answer"]["option"]), None)
+    if choice is None:
+        raise Refused(f"質問 {question['id']} への人の回答（{files.said(question['answer'])}）では、設定は決まらない")
+    return folder, question, choice
+
+
+def _answered_question(root: Path, folder: Path, ident: str) -> dict[str, Any]:
+    """人が回答した、このリポジトリの設定を選ぶ質問 `ident`。"""
     home = str(places.main_dir(root))
-    found = [q for q in store.resolve(folder, ident) if is_choice(q) and q["repo"] == home and CHOICES in q[FIELD]]
+    found = [q for q in store.resolve(folder, ident) if is_choice(q) and q["repo"] == home]
     if len(found) != 1:
         raise Refused(f"このリポジトリの設定を選ぶ質問が 1 つに決まらない: {ident}")
     (question,) = found
     if question["state"] != files.ANSWERED:
         raise Refused(f"質問 {question['id']} に、人がまだ回答していないか、取り下げた")
-    choice = next((c for c in question[FIELD][CHOICES] if c["option"] == question["answer"]["option"]), None)
-    if choice is None:
-        raise Refused(f"質問 {question['id']} への人の回答（{files.said(question['answer'])}）では、設定は決まらない")
-    return folder, question, choice
+    return question
 
 
 def _single_use(folder: Path, question: dict[str, Any], key: str) -> Picked:
@@ -313,7 +372,7 @@ def _single_use(folder: Path, question: dict[str, Any], key: str) -> Picked:
 
 def _claim_design(
     folder: Path, question: Mapping[str, Any], root: Path, key: str, wanted: Mapping[str, Any], whole: Mapping[str, Any]
-) -> Claim:
+) -> Picked:
     """設計の承認の質問 `question` を根拠に書いてよいか（`design_choice`）。"""
     if VALUE not in whole:
         raise _unchosen(key, wanted, "設計の承認では、値を消せない")
@@ -326,7 +385,7 @@ def _claim_design(
         if not found.spend():
             raise _unchosen(key, wanted, f"質問 {question['id']} の承認は、もう使った")
 
-    return Claim(spend, found.record)
+    return Picked(question, spend, found.record)
 
 
 def _unchosen(key: str, wanted: Mapping[str, Any], why: str) -> Refused:
@@ -339,3 +398,24 @@ def _unchosen(key: str, wanted: Mapping[str, Any], why: str) -> Refused:
         "自分の端末で `ndf ask answer <質問の ID> --option <選択肢の名前>` を打つ）。人が回答した後、"
         f"同じコマンドに `{CHOICE_OPTION} <質問の ID>` を付けて、もう一度打つ"
     )
+
+
+def ask_first(key: str, why: str, writes: Sequence[Mapping[str, Any]], root: Optional[str] = None) -> str:
+    """人の選択が無いので `key` を書かずに断る文: 理由 `why`・人へ質問を出す方法・回答の後に打つコマンド。`writes` は書こうとした設定で、
+    `root` は、今の場所と違うリポジトリへ書くときのディレクトリ。"""
+    asked = {NAME: GIVEN, CHOICES: [{"option": "この値にする", WRITES: list(writes)}]}
+    return (
+        f"{key} は、{why}。AI の会話の中からは、人が質問で選んだ値だけを書く。設定は変えていない。人へ質問を出す: "
+        f"{_GIVEN_GUIDE}のとおり、`{FIELD}` に {json.dumps(asked, ensure_ascii=False)} を持つ区分 {SOURCE} の質問を "
+        "`ndf ask open --language <言語> --file <JSON>` で出し、結果の案内のとおりに聞く（会話の文での返事は記録にならない）。"
+        f"人が回答した後に打つ: `{_retry_command(writes, root)} {CHOICE_OPTION} <質問の ID>`"
+    )
+
+
+def _retry_command(writes: Sequence[Mapping[str, Any]], root: Optional[str]) -> str:
+    """設定 `writes` を書くか消すコマンド。"""
+    values = [w[VALUE] for w in writes if VALUE in w]
+    raws = [v if isinstance(v, str) else json.dumps(v, ensure_ascii=False) for v in values]
+    words = [one for w, raw in zip(writes, raws) for one in (w[KEY], raw)] if raws else [writes[0][KEY]]
+    place = [] if root is None else ["--root", root]
+    return f"ndf settings {shlex.join(['set' if raws else UNSET, *words, '--scope', writes[0][SCOPE], *place])}"

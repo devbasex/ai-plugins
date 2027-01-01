@@ -13,6 +13,8 @@ from typing import Any, Optional
 
 from ndf.core import settings
 from ndf.core.json_files import read_json
+from ndf.core.setting_decisions import HUMAN_KEY
+from ndf.domains.ask import setting_choice, window_kind
 from ndf.domains.hooks import out_of_scope
 from ndf.domains.queue.priority import repo_settings
 from ndf.domains.settings import write
@@ -86,6 +88,15 @@ def narrowed(entry: Mapping[str, Any]) -> bool:
 
 def _text(scope: Mapping[str, str]) -> str:
     return f"{scope['kind']}:{scope['name']}"
+
+
+def refuse_ai_change(main: str, scope: Optional[Mapping[str, str]], env: Mapping[str, str]) -> None:
+    """AI の会話の中で、範囲を今と違う値に変えようとしていれば `write.Refused`。範囲は人が決めるので、質問で選んでもらって書く（#7937）。"""
+    if not window_kind.ai_session(env) or scope == scope_of(main, env):
+        return
+    value = {setting_choice.UNSET: True} if scope is None else {setting_choice.VALUE: _text(scope)}
+    row = {setting_choice.KEY: KEY, setting_choice.SCOPE: settings.LOCAL, **value}
+    raise write.Refused("refused", setting_choice.ask_first(KEY, HUMAN_KEY, [row], main))
 
 
 def set_scope(main: str, scope: Optional[Mapping[str, str]], env: Mapping[str, str]) -> None:

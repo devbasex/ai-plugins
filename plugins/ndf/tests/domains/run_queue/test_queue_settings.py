@@ -102,6 +102,21 @@ def test_移す先に値があれば移す先を残す(repo: Path) -> None:
     assert not (folder / concurrency.OLD_FILE).exists() and not (folder / priority.OLD_FILE).exists()
 
 
+@pytest.mark.parametrize(("value", "retry"), [("label:urgent", f"set {scope.KEY} label:urgent"), ("all", f"unset {scope.KEY}")])
+def test_AI_の中では_範囲の値が変わるなら_どの設定も変えずに断り_choice_で書く手順を示す(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], value: str, retry: str
+) -> None:
+    assert queue_cli.main(["--scope", "milestone:03 今"]) == 0  # 人の端末からは断らない
+    monkeypatch.setenv("CLAUDECODE", "1")
+    capsys.readouterr()
+    assert queue_cli.main(["--priority", "2", "--scope", value]) != 0
+    cause = json.loads(capsys.readouterr().out.strip().splitlines()[-1])["cause"]
+    assert cause["kind"] == "refused" and f"ndf settings {retry}" in cause["detail"] and "--choice <質問の ID>" in cause["detail"]
+    assert (scope.scope_of(str(repo), os.environ), priority.rank_of(str(repo), os.environ)) == (NOW, None)
+    assert queue_cli.main(["--priority", "2", "--scope", "milestone:03 今"]) == 0  # 今と同じ値
+    assert priority.rank_of(str(repo), os.environ) == 2
+
+
 @pytest.mark.parametrize("inside", ["0", "1"])
 def test_concurrency_はコンテナの中でも外でも所有PC_に書く(repo: Path, monkeypatch: pytest.MonkeyPatch, inside: str) -> None:
     """コンテナのスコープは廃止した（#6435）。コンテナを作り直しても消えない所有PC に書き、コンテナのファイルを作らない。"""

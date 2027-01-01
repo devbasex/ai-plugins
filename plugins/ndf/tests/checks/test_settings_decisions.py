@@ -66,5 +66,32 @@ def test_人が決めるキーを足したら_値の決め方が無ければ落�
     assert len(found) == 1 and "run.brand_new" in found[0]
 
 
+@pytest.mark.parametrize(
+    ("text", "lines"),
+    [
+        ("```bash\nndf settings set ask.mode off --scope repo\n```\n", [2]),
+        ("`ndf settings unset ask.mode --scope repo` の後に --choice を付ける", [1]),
+        ('ndf settings set --scope repo verify.environments \'{"a": "見る。\n次"}\'\n', [1]),
+        ("ndf settings set queue.debt_days 3 ask.mode off \\\n  --scope repo\n", [1]),
+        ('ndf settings set --scope repo verify.environments \'{"a": "見る。\n次"}\' --choice <質問の ID>\n', []),
+        ("ndf settings set queue.debt_days 3 --scope repo\n", []),
+        ("`ndf settings get ask.mode` で読む", []),
+    ],
+)
+def test_人が決めるキーを_choice_なしで書く案内の行を返す(text, lines):
+    found = list(settings_decisions.guide_errors(text, {"ask.mode", "verify.environments"}))
+    assert [line for line, _why in found] == lines
+
+
+@pytest.mark.parametrize("rel", ["skills/some/SKILL.md", "contracts/upgrades/items/some.json"])
+def test_Skill_と対応の項目に_choice_なしの案内があれば検査が落ちる(tmp_path, rel):
+    texts = {rel: "`ndf settings set queue.assignee all --scope local` を打つ", f"contracts/{setting_questions.TABLE}": "{}"}
+    for name, text in texts.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    scope = Scope(tmp_path, tmp_path, "ndf", run.collect(tmp_path, tmp_path))
+    assert [f.path for f in settings_decisions.check(scope, {})] == [rel]
+
+
 def test_表を配らないプラグインには当てない():
     assert settings_decisions.check(Scope(ROOT.parents[1], ROOT, ROOT.name), {}) == []

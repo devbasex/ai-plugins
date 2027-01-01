@@ -740,6 +740,7 @@
         "ndf.domains.settings.decide",
         "ndf.domains.settings.decisions",
         "ndf.domains.settings.default_branch",
+        "ndf.domains.settings.gate",
         "ndf.domains.settings.migration",
         "ndf.domains.settings.scopes",
         "ndf.domains.settings.setup_record",

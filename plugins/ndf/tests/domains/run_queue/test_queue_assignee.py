@@ -153,6 +153,7 @@ def test_本人の担当が_0_件なら_状態の要約に直し方が出る(tmp
     _repo, summary = shown(tmp_path, monkeypatch)
     assert "担当者なし 1 件・ほかの人の担当 1 件" in summary
     assert "担当者に本人を付けるか、ndf settings set queue.assignee all --scope local" in summary
+    assert "AI の会話の中では" in summary and "質問" in summary and "--choice <質問の ID>" in summary
 
 
 def test_本人を読めなければ担当者に関わらず流し_絞っていないことを状態に出す(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

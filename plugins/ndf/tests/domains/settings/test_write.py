@@ -404,7 +404,8 @@ def test_a_terminal_and_an_ai_write_the_same_way(place: Place, monkeypatch, caps
     else:
         monkeypatch.delenv("CLAUDECODE", raising=False)
     path = place.put("backlog.json", {})
-    assert _run(capsys, "set", KEY, "3", "--scope", "repo", "--root", str(place.root))["status"] == "ok"
+    why = ("--reason", "量が多い")  # AI が書いた値も、根拠を残さなければ決めた者が分からず、AI は変えられない
+    assert _run(capsys, "set", KEY, "3", "--scope", "repo", *why, "--root", str(place.root))["status"] == "ok"
     assert place.read(path)["quality"] == {"min": 3}
     assert _run(capsys, "unset", KEY, "--scope", "repo", "--root", str(place.root), "--by", "alice")["status"] == "ok"
     assert place.read(path) == {"version": 1}
@@ -414,7 +415,8 @@ def test_a_terminal_and_an_ai_write_the_same_way(place: Place, monkeypatch, caps
 @pytest.mark.parametrize("error", [KeyError, OSError])
 def test_set_and_unset_record_the_uid_when_the_user_name_is_unknown(place: Place, monkeypatch, capsys, error: type[Exception]):
     who, path = hide_user_name(monkeypatch, error), place.put("backlog.json", {})
-    assert _run(capsys, "set", KEY, "3", "--scope", "repo", "--root", str(place.root))["status"] == "ok"
+    why = ("--reason", "量が多い")  # AI が書いた値も、根拠を残さなければ決めた者が分からず、AI は変えられない
+    assert _run(capsys, "set", KEY, "3", "--scope", "repo", *why, "--root", str(place.root))["status"] == "ok"
     assert place.read(path)["quality"] == {"min": 3}
     assert _run(capsys, "unset", KEY, "--scope", "repo", "--root", str(place.root))["status"] == "ok"
     assert place.read(path) == {"version": 1}
