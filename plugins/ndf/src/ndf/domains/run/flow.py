@@ -510,10 +510,10 @@ def keep(job: Job) -> None:
     record.run_turn(job, None)
 
 
-def skip_closed(job: Job) -> None:
-    """閉じている Issue を流さずに終え、記録に残す（`ndf supervisor` がキューへ戻さない。#5979）。"""
-    _finish_unrun(job, status=CLOSED, reason="Issue が閉じているので流さない")
-    job.say("は閉じているので流さない")
+def skip_closed(job: Job, reason: str = "Issue が閉じているので流さない") -> None:
+    """閉じている Issue を流さずに終え、`reason` を記録に残す（`ndf supervisor` がキューへ戻さない。#5979）。"""
+    _finish_unrun(job, status=CLOSED, reason=reason)
+    job.say(reason)
 
 
 def hand_over(job: Job, reason: str) -> None:

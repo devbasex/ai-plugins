@@ -24,13 +24,18 @@ def clear_if_merged(job: flow.Job, pull: Pull, unmet: Sequence[str]) -> bool:
     真なら、呼び手は記録を始めからに戻す。`unmet` は `pull` の本文に残る条件。"""
     if not design_ahead.is_drawing(job.data) or _known(job, pull):
         return False
-    body = str(job.outside.issue(job.number)["body"])
-    approved = approved_design.approved_of(body)
-    if not (criteria_marks.asks_design_of(body, unmet, pull.number) or (approved is not None and _is_pull(approved.pull, pull))):
+    if not is_design(job, pull, unmet):
         return False
     _clear_tree(job, pull)
     job.say(f"設計だけを作る回が止まっている間に設計の PR #{pull.number} が外でマージされたので、止まった工程から続けずに始めから流す")
     return True
+
+
+def is_design(job: flow.Job, pull: Pull, unmet: Sequence[str]) -> bool:
+    """マージ済みの `pull` が、この Issue の設計の PR か。`unmet` は `pull` の本文に残る条件。"""
+    body = str(job.outside.issue(job.number)["body"])
+    approved = approved_design.approved_of(body)
+    return criteria_marks.asks_design_of(body, unmet, pull.number) or (approved is not None and _is_pull(approved.pull, pull))
 
 
 def _known(job: flow.Job, pull: Pull) -> bool:

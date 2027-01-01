@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import git
+from ndf.adapters.github import Pull
 from ndf.adapters.github_pulls import pull_url
 from ndf.core import places
 from ndf.domains.run import (
@@ -75,11 +76,18 @@ class _Cut(Exception):
     """ロックを取る途中で、管理先に接続できなかった。"""
 
 
+class _Unsure(Exception):
+    """進めてよいかを確かめられない。文は止まりの理由（#8046）。"""
+
+
 def _claim_connected(job: flow.Job, repo_git: git.Git, remote: str, me: Plan, outside: Outside) -> bool:
     """`_claim_issue` を行う。管理先に接続できなければ、戻るまで待って Issue の状態から読み直す（#7640）。待つ間に止める求めがあれば偽。"""
     while True:
         try:
             return _claim_issue(job, repo_git, remote, me, outside)
+        except _Unsure as exc:
+            _stop_unlocked(job, str(exc))
+            return False
         except _Cut as cut:
             job.say(f"{outage.lost_text(outage.TRACKER)}: {cut}")
         with outage.noted(job.folder, job.number, outage.TRACKER):
@@ -95,6 +103,15 @@ def _claim_connected(job: flow.Job, repo_git: git.Git, remote: str, me: Plan, ou
 def _raise_if_cut(exc: Exception) -> None:
     if outage.lost_place(exc) is not None:
         raise _Cut(str(exc)) from exc
+
+
+def _sure(failure: str, call: Callable[[], Any]) -> Any:
+    """管理先の操作 1 件の結果。失敗したら推測で進めず、`failure` を理由に止める（`_Unsure`。接続できなければ `_Cut`）。"""
+    try:
+        return call()
+    except Exception as exc:
+        _raise_if_cut(exc)
+        raise _Unsure(f"{failure}ので進めない: {exc}") from exc
 
 
 def _claim_issue(job: flow.Job, repo_git: git.Git, remote: str, me: Plan, outside: Outside) -> bool:
@@ -184,18 +201,20 @@ def _work_left(job: flow.Job, outside: Outside) -> bool:
     """マージ済みの PR を読み、この Issue にまだ流す作業があるかを返す。残りが確かめだけなら、ロックを外して流さずに終える（#6059）。
 
     PR を出した後の続きは、自分の PR なので読まない（設計だけを作る回は読む）。残りを作る続きなら、PR と残りを記録の `before` に残して AI へ渡す。
+    残りが無ければ、マージの後に落ちて開いたままの Issue なので、実装せずに閉じる（`_close_merged`。#8046）。
     PR を読めなければ、同じ内容の PR を出さないように止まりにする。"""
     if "pr" in job.data and not design_ahead.is_drawing(job.data):
         return True
     try:
-        left = _merged_left(job, outside)
+        pull = branches.merged_pull(outside, job.main, job.number)
+        left = None if pull is None else _merged_left(job, outside, pull)
         waits = left is not None and _awaits_answer(job, outside, left)
     except Exception as exc:  # noqa: BLE001 外部コマンド: GitHub のどの失敗でも、止まるのはこの Issue だけにする
         _raise_if_cut(exc)
         _stop_unlocked(job, f"マージ済みの PR を確かめられないので進めない: {exc}")
         return False
     if left is None:
-        return True
+        return pull is None or not _close_merged(job, outside, pull)
     if waits:
         _release_lock(job, outside, marked="status" in job.data)
         flow.skip_verifying(job, left)
@@ -204,12 +223,23 @@ def _work_left(job: flow.Job, outside: Outside) -> bool:
     return True
 
 
-def _merged_left(job: flow.Job, outside: Outside) -> Optional[dict[str, Any]]:
-    """マージ済みの PR の番号と残り。PR か残りの一覧が無いか、この回が自分の PR を持てば None。
+def _close_merged(job: flow.Job, outside: Outside, pull: Pull) -> bool:
+    """残りの無いマージ済みの PR `pull` の後に開き直されていない Issue を、ロックを外して閉じるか（#8046）。
+    設計の PR なら実装が残るので閉じない。開き直されたかを読めないか、閉じられなければ、実装せずに止まる（`_Unsure`）。"""
+    if "pr" in job.data or _sure("マージ済みの PR が設計かを確かめられない", lambda: design_outside.is_design(job, pull, [])):
+        return False
+    if _sure("マージの後に Issue が開き直されたかを読めない", lambda: outside.reopened_since(job.number, pull.closed_at)):
+        return False
+    note = f"{pull_url(outside.repo, pull.number)} がマージ済みで残りが無いので、ndf run が実装せずに閉じた。"
+    _sure("マージ済みで残りの無い Issue を閉じられない", lambda: outside.close_issue(job.number, note))
+    _release_lock(job, outside, ended=True)
+    flow.skip_closed(job, f"PR #{pull.number} がマージ済みで残りが無いので、実装せずに Issue を閉じた")
+    return True
+
+
+def _merged_left(job: flow.Job, outside: Outside, pull: Pull) -> Optional[dict[str, Any]]:
+    """マージ済みの PR `pull` の番号と残り。残りの一覧が無いか、この回が自分の PR を持てば None。
     設計だけを作る回の途中で、その設計が外でマージされていれば、記録を始めからに戻す（`design_outside`。#7871）。"""
-    pull = branches.merged_pull(outside, job.main, job.number)
-    if pull is None:
-        return None
     found = leftover.read_note(pull.body)
     if found is not None:
         # 設計の PR の本文に残った置き換え記号は、PR の URL で埋めて読む（#7400）
@@ -381,8 +411,8 @@ def _stop_unlocked(job: flow.Job, reason: str, taken_over: bool = False) -> None
 
 
 def _issue_closed(job: flow.Job, outside: Outside) -> bool:
-    failure = "Issue の状態を読めないので、開いているとみなして進める"
-    return bool(call_or_say(job, failure, lambda: outside.issue_closed(job.number), otherwise=False))
+    """Issue が閉じているか。読めなければ、開いているとみなさずに止まる（`_Unsure`。#8046）。"""
+    return bool(_sure("Issue の状態を読めない", lambda: outside.issue_closed(job.number)))
 
 
 def _hold_own_lock(job: flow.Job, repo_git: git.Git, remote: str, me: Plan) -> None:

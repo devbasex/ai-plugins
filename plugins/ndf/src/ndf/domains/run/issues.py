@@ -17,6 +17,7 @@ import re
 import urllib.parse
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
+from datetime import datetime
 from functools import cached_property
 from typing import Any, NamedTuple, Optional
 
@@ -287,6 +288,11 @@ class GitHubIssues(ReusedFiling):
     def is_closed(self, number: int) -> bool:
         """Issue が閉じているか。"""
         return bool(self._raw(number)["state"] == "closed")
+
+    def reopened_since(self, number: int, since: str) -> bool:
+        """時刻 `since`（ISO 8601）より後に、Issue が開き直されたか（#8046）。"""
+        at = github_history.last_reopened_at(self.hub, number)
+        return at is not None and datetime.fromisoformat(at) > datetime.fromisoformat(since)
 
     def closed_by_writer(self, number: int) -> bool:
         """閉じた Issue を、書き込み権限のある人が閉じたか。閉じた人か権限を読めなければ偽（#7717）。"""

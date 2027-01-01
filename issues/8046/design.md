@@ -191,7 +191,7 @@ ndf run と ndf supervisor を止めてから、ndf supervisor --rebuild を打�
 | 作り直した時の GitHub | 起きること | 今の道か |
 | --- | --- | --- |
 | #7 が閉じている | 計画の候補に入らない。`ndf run 7` を打っても「閉じているので流さない」で終わる | 今のまま |
-| PR #70 がマージ済みで、#7 は開いている | PR の本文に残りがあれば、残りだけを作る。確かめだけの残りなら流さない。**残りが無く、マージの後に開き直されていなければ、実装せずに #7 を閉じる** | 太字を直す |
+| PR #70 がマージ済みで、#7 は開いている | PR の本文に残りがあれば、残りだけを作る。確かめだけの残りなら流さない。**残りが無く、マージの後に開き直されていなければ、実装せずに #7 を閉じる。** PR #70 が設計の PR なら、実装が残るので閉じずに流す。開き直されたかを読めないか、閉じられなければ、実装せずに理由を出して止まる | 太字を直す |
 | PR #70 が開いている | `run/7` のコミットの上から続け、検査を通して同じ PR #70 を更新する。マージの承認が要るなら、もう一度求める | 今のまま |
 | ブランチ `run/7` だけがある | そのコミットの上から続け、PR を 1 つ作る | 今のまま |
 | Issue・PR・ブランチのどれかを読めない | 実装の AI を呼ばず、読めなかったものと理由を出して止まる。次に流すときに読み直す。**Issue の状態だけを読めない場合も同じにする** | 太字を直す |
@@ -313,7 +313,7 @@ ndf run と ndf supervisor を止めてから、ndf supervisor --rebuild を打�
 | 計画の記録だけに「人が決めたこと」を新しく足し、ファイルに入れ忘れる | 計画の項目の全部を「引き継ぐ・文だけ出す・失ってよい」のどれかに分けた一覧を持ち、一覧に無い項目があれば落ちるテストで縛る |
 | 前のバージョンの `ndf run` は、使用中のロックを持たない | 使う人の文書に、すべて止めてから打つと書く |
 | 壊れた DB を開いたまま動いている実行がある | 終わるまで作り直しを断る。終わった後は GitHub と照らす |
-| 人がマージ済みの Issue を、やり直すために開き直した | 開き直した記録が GitHub にあれば、今のとおり最初から流す |
+| 人がマージ済みの Issue を、やり直すために開き直した | 開き直した記録が課題の管理先（GitHub か Redmine）にあれば、今のとおり最初から流す |
 
 ### 代表のリポジトリでの振る舞い
 
@@ -373,11 +373,12 @@ ndf run と ndf supervisor を止めてから、ndf supervisor --rebuild を打�
 
 ## 設計の結果
 
-実装は 1 つの PR にします。
+実装は 3 つの PR に分けます。#8046 は記録が無い Issue の始め方（決定 4）だけを作り、単独でマージしても働きます。壊れた記録の退避・`--rebuild`・人が決めたことの引き継ぎは、#8064 と #8065 で作ります。
 
 | Issue | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #8046 | 実装する | — | `plugins/ndf/src/ndf/core/durable_rebuild.py`（新設）、`plugins/ndf/src/ndf/core/durable_locks.py`、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/core/durable_sweep.py`、`plugins/ndf/src/ndf/domains/run/record.py`、`plugins/ndf/src/ndf/domains/run/claims.py`、`plugins/ndf/src/ndf/domains/run/outside.py`、`plugins/ndf/src/ndf/domains/run/cli.py`、`plugins/ndf/src/ndf/domains/queue/plan.py`、`plugins/ndf/src/ndf/domains/queue/plan_decisions.py`（新設）、`plugins/ndf/src/ndf/domains/queue/observe.py`、`plugins/ndf/src/ndf/domains/queue/status.py`、`plugins/ndf/src/ndf/domains/queue/cli.py`、`docs/ndf/manual/rebuild-records.md`（新設）、`docs/glossary/terms/記録の作り直し.json`（新設）と、それぞれのテスト |
+| #8046 | 実装する | — | `plugins/ndf/src/ndf/domains/run/claims.py`、`plugins/ndf/src/ndf/domains/run/design_outside.py`、`plugins/ndf/src/ndf/domains/run/flow.py`、`plugins/ndf/src/ndf/domains/run/outside.py`、`plugins/ndf/src/ndf/domains/run/trackers.py`、`plugins/ndf/src/ndf/domains/run/issues.py`、`plugins/ndf/src/ndf/domains/run/issues_redmine.py`、`plugins/ndf/src/ndf/domains/run/issue_history.py`、`plugins/ndf/src/ndf/domains/tickets/read.py`、`plugins/ndf/src/ndf/adapters/github_history.py` と、それぞれのテスト |
+| #8064・#8065 | 実装する | — | `plugins/ndf/src/ndf/core/durable_rebuild.py`（新設）、`plugins/ndf/src/ndf/core/durable_locks.py`、`plugins/ndf/src/ndf/core/durable.py`、`plugins/ndf/src/ndf/core/durable_sweep.py`、`plugins/ndf/src/ndf/domains/run/record.py`、`plugins/ndf/src/ndf/domains/run/cli.py`、`plugins/ndf/src/ndf/domains/queue/plan.py`、`plugins/ndf/src/ndf/domains/queue/plan_decisions.py`（新設）、`plugins/ndf/src/ndf/domains/queue/observe.py`、`plugins/ndf/src/ndf/domains/queue/status.py`、`plugins/ndf/src/ndf/domains/queue/cli.py`、`docs/ndf/manual/rebuild-records.md`（新設）、`docs/glossary/terms/記録の作り直し.json`（新設）と、それぞれのテスト |
 
 ## 人へ残す判断
 
@@ -396,7 +397,7 @@ ndf run と ndf supervisor を止めてから、ndf supervisor --rebuild を打�
 | 実物での作り直し | 試したのは、偽の GitHub と AI を使った小さな記録だけである。本物の GitHub と、数百 MB の記録では試していない |
 | 1 周目の判断 | 試した判断の回答は決め打ちである。本物の AI が同じ Issue を選ぶかは確かめていない。途中だった Issue を先頭に置くのは、このためでもある |
 | やり直しの費用 | 途中だった Issue の実装と、1 周目の判断の AI の費用は測っていない。同時に流す数までに収まる見込み |
-| Issue を開き直した記録 | GitHub では履歴から読める見込みである。Redmine で同じことを読めるかは確かめていない。読めなければ、実装せずに止まる |
+| Issue を開き直した記録 | GitHub では Issue の開き直しの記録、Redmine では完了の扱いの状態からほかの状態へ変わった履歴から読む。偽の GitHub と Redmine で確かめ、本物では試していない。読めなければ、実装せずに止まる |
 | 壊れたことがある回数 | 実際に壊れた例があるかは調べていない |
 
 ## 記録の項目の仕分け
