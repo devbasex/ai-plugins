@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 import pytest
+from git_sandbox import isolate_git
 from ndf.core import settings
 from ndf.domains.project.measure_ci import GhUnavailable
 from ndf.domains.settings import decisions, findings, survey
@@ -17,6 +18,7 @@ PHASE, SUBS, PATHS = "project.phase", "queue.sub_patrols", "run.review_paths"
 
 @pytest.fixture
 def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
+    isolate_git(tmp_path, monkeypatch)
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setattr(settings, "CONTAINER_MARKERS", ())
     return World(tmp_path)
