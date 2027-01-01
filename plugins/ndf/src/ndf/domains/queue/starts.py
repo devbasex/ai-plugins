@@ -77,6 +77,7 @@ from ndf.domains.queue.shape import (
     slots_used,
     taken_elsewhere,
     urgent_issues,
+    verify_filed,
     waiting_issues,
 )
 
@@ -149,7 +150,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     流している `ndf run` の続きは止めない（#6751）。
 
     `ndf run` が作った開いている PR が上限に達したリポジトリ（`open_pulls.full`）は、キューから新しい Issue を始めない。
-    デフォルトブランチを直す Issue と急ぎの Issue は始め、空いたスロットは先に AI の工程へ戻る実行へ渡す（#6979）。
+    デフォルトブランチを直す Issue・急ぎの Issue・確かめの Issue（#8030）は始め、空いたスロットは先に AI の工程へ戻る実行へ渡す（#6979）。
 
     管理先に接続できないか、外したキーが設定に残るリポジトリは、スロットの渡しのほかは始めない（`_startable_repos`）。AI の API に接続できない間は、AI を使うものを始めない（`connections`。#7642）。
 
@@ -262,17 +263,23 @@ def _continued_starts(main: str, entry: Mapping[str, Any], world: World, free: i
     return out, verified, free - len(verified)
 
 
+def _adds_no_pull(entry: Mapping[str, Any]) -> set[int]:
+    """始めても開いている PR が増えないので、上限で待たせず、残りの件数にも数えないもの: もう開いている計画で流す PR（#7119）と、
+    PR を作らない確かめの Issue（#8030）。"""
+    return {*open_pulls.planned(entry), *verify_filed(entry)}
+
+
 def _pulls_capped(entry: Mapping[str, Any]) -> Mapping[str, Any]:
-    """リポジトリのキューを、デフォルトブランチを直す Issue と、開いている PR の上限までの残り（`open_pulls.room`）の件数の着手できる Issue に
-    切り詰める。計画で流す PR はもう開いているので残す（#7119）。上限を超えた分の急ぎの Issue は `_urgent_starts` が始める（#6979）。"""
+    """リポジトリのキューを、デフォルトブランチを直す Issue と、開いている PR を増やさないもの（`_adds_no_pull`）と、開いている PR の上限までの
+    残り（`open_pulls.room`）の件数の着手できる Issue に切り詰める。上限を超えた分の急ぎの Issue は `_urgent_starts` が始める（#6979）。"""
     left = open_pulls.room(entry)
     if left is None:
         return entry
-    fix, pulls = fix_of(entry), open_pulls.planned(entry)
-    room = [n for n in ready_queue(entry) if n != fix and n not in pulls][: max(left, 0)]
+    fix, free = fix_of(entry), _adds_no_pull(entry)
+    room = [n for n in ready_queue(entry) if n != fix and n not in free][: max(left, 0)]
     return {
         **entry,
-        "queue": [n for n in entry["queue"] if n == fix] + [n for n in entry["queue"] if n != fix and (n in pulls or n in room)],
+        "queue": [n for n in entry["queue"] if n == fix] + [n for n in entry["queue"] if n != fix and (n in free or n in room)],
     }
 
 
@@ -340,7 +347,7 @@ def queue_holds(entry: Mapping[str, Any], number: int, own: set[str]) -> list[st
     計画の全体にかかる理由（中断・アカウントの上限・`merge_full`）は含まない。`own` はこのマシンの計画のリポジトリの名前。"""
     kinds = [LEAVING] if entry["leaving"] else []
     given = number in operations.marked_issues(entry)  # 運用の Issue は PR も作業場所も作らない（#7175）
-    exempt = {*urgent_issues(entry), fix_of(entry), *open_pulls.planned(entry)}  # 開いている PR の上限で待たせないもの
+    exempt = {*urgent_issues(entry), fix_of(entry), *_adds_no_pull(entry)}  # 開いている PR の上限で待たせないもの
     kinds += [PULLS_FULL] if open_pulls.full(entry) and number not in exempt and not given else []
     kinds += [DISK_WAIT] if entry.get(DISK) and not given else []
     kinds += [FILTER_WAIT] if entry.get(FILTER_FAULT) else []
