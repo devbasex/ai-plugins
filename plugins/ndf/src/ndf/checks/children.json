@@ -602,6 +602,7 @@
         "ndf.domains.ask.files",
         "ndf.domains.ask.kids",
         "ndf.domains.ask.permit",
+        "ndf.domains.ask.proposal_ask",
         "ndf.domains.ask.summary",
         "ndf.domains.ask.window_kind",
         "ndf.domains.hooks",

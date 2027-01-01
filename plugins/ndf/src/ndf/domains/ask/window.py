@@ -6,8 +6,8 @@
 
 | 口 | `cli` | `screen` |
 | --- | --- | --- |
-| 問う（`ask`） | 質問は残さず `AskUserQuestion` の入力を返す（設定の選択だけは残す）。承認ゲートも `AskUserQuestion` で問う入力を返す | 質問を状態の保存先に置き、待ちの `next` を返す。承認ゲートは `AskUserQuestion` を使わず、承認待ちの行を 1 行だけ返す（#6475） |
-| 回答を受ける（`receive`） | `AskUserQuestion` の回答は会話がそのまま受ける。設定の選択は hook が記録し、置いた質問（検証リクエスト）は `ndf ask wait` が受ける | `ndf ask wait` が回答か取り下げを受ける |
+| 問う（`ask`） | 質問は残さず `AskUserQuestion` の入力を返す（設定の選択と提案を選ぶ質問だけは残す）。承認ゲートも `AskUserQuestion` で問う入力を返す | 質問を状態の保存先に置き、待ちの `next` を返す。承認ゲートは `AskUserQuestion` を使わず、承認待ちの行を 1 行だけ返す（#6475） |
+| 回答を受ける（`receive`） | `AskUserQuestion` の回答は会話がそのまま受ける。設定の選択と提案の選択は hook が記録し、置いた質問（検証リクエスト）は `ndf ask wait` が受ける | `ndf ask wait` が回答か取り下げを受ける |
 | 知らせる（`notify`） | 設定があれば `ndf notify` と同じ Slack の口へ 1 回だけ | 同じ。フロントの一覧には、置いた質問と承認の行が並ぶ |
 | リンクを示す（`link`） | 本文に書く 1 行ずつの文 | 質問と承認の行の `links` の欄（`{kind, url, title}` の並び） |
 
@@ -30,7 +30,7 @@ from typing import TYPE_CHECKING, Any, Optional, Union
 from ndf import contracts
 from ndf.core import settings as core_settings
 from ndf.core import tracker
-from ndf.domains.ask import kids, shape, window_kind
+from ndf.domains.ask import kids, proposal_ask, shape, window_kind
 from ndf.domains.ask.window_kind import CLI, SCREEN
 
 if TYPE_CHECKING:
@@ -268,6 +268,10 @@ class Window:
         )
         return Asked(self.name, why, kept, {"receiver": SCREEN}, _wait_command(kept["id"]))
 
+    def asking(self, question: Mapping[str, Any]) -> dict[str, Any]:
+        """残してある質問を、会話が `AskUserQuestion` で聞くときに添える値。会話で聞かない窓口と質問では空。"""
+        return {}
+
     # --- 回答を受ける ---
 
     def receive(self, ident: str) -> Any:
@@ -334,11 +338,44 @@ class Cli(Window):
         )
         return Asked(self.name, why, kept, {"receiver": SCREEN}, _wait_command(kept["id"]))
 
+    def _ask_proposal(self, question: Mapping[str, Any]) -> Asked:
+        """提案を選ぶ質問は残し、会話で聞く。人の回答は hook（guard `setting-answer`）が記録する。
+        AskUserQuestion の無い会話では、人が自分の端末で回答する。"""
+        in_conversation = window_kind.has_ask_tool(self.env)
+        kept = self._put(question) if in_conversation else self._keep(question)
+        how = proposal_ask.where_to_answer(kept, self._proposal_step(kept))
+        if not in_conversation:
+            why = f"質問 {kept['id']} を出した。人へ質問の中身と回答の仕方を伝える: {how}"
+            following = "next を Bash の run_in_background（timeout は 7200000）で打ち、回答が来たら続きを始める"
+            return Asked(self.name, f"{why}。{following}", kept, {"receiver": SCREEN}, _wait_command(kept["id"]))
+        why = (
+            f"質問 {kept['id']} を残した。metrics.ask_user_question を、変えずに入力にして AskUserQuestion で聞く（変えた質問の回答は記録しない）。"
+            f"hook が回答を記録したことを伝える。伝わらなければ、人へ回答の仕方を伝える: {how}"
+        )
+        return Asked(self.name, why, kept, {"receiver": "none", **self.asking(kept)})
+
+    def _proposal_step(self, kept: Mapping[str, Any]) -> Optional[int]:
+        """提案を 1 件ずつ聞く利用者なら、次に聞く番号。"""
+        from ndf.core import places
+        from ndf.domains.ask import choose
+
+        return proposal_ask.next_number(places.resolve("ndf-ask", self.cwd), kept) if choose.only_choices(self.cwd, self.env) else None
+
+    def asking(self, question: Mapping[str, Any]) -> dict[str, Any]:
+        from ndf.domains.ask import beginner_exit, files
+
+        is_open = proposal_ask.is_proposal(question) and question["state"] == files.WAITING
+        if not is_open or kids.is_for_guardian(question) or not window_kind.has_ask_tool(self.env):
+            return {}
+        return {"ask_user_question": proposal_ask.asking_input(beginner_exit.shown_question(question), self._proposal_step(question))}
+
     def _ask_question(self, question: Mapping[str, Any]) -> Asked:
         from ndf.domains.ask import setting_choice
 
         if setting_choice.is_choice(question):
             return self._ask_setting(question)
+        if proposal_ask.is_proposal(question):
+            return self._ask_proposal(question)
         shown, metrics, how = self._conversation(question)
         return Asked(self.name, f"質問の受け手（フロント）が無いので、質問を残していない。{how}", shown, metrics)
 

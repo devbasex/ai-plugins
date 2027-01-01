@@ -15,6 +15,7 @@ from ndf.core import places
 from ndf.core import settings as core_settings
 from ndf.domains.ask import beginner_stage, choose, files, window_kind
 from ndf.domains.ask.beginner_text import Fixer, ruby_in_brackets
+from ndf.domains.ask.proposal_ask import ITEMS
 
 # 残した質問の、直した項目（`ask.schema.json` の外の、保存先の中だけの項目）
 PLAIN = files.PLAIN
@@ -23,7 +24,7 @@ LOCK_LIMIT = "ask.fixed-lock"
 # 人が読む文の項目。この下の文字列をすべて直す。根拠の抜粋（excerpt）と見本（sample）は実物の写しなので変えず、
 # 選択肢の名前（label）は回答を受ける名前なので変えずに、見せる名前（shown）を足す
 _TEXTS = frozenset(
-    "question premise problem to_decide background happens_next blocked findings note changes compare reason changes_if reversible title purpose why_you cost preparation open do expect rollback".split()
+    "question premise problem to_decide background happens_next blocked findings details note changes compare reason changes_if reversible title purpose why_you cost preparation open do expect rollback".split()
 )
 
 
@@ -51,8 +52,13 @@ class Exit:
             return dict(question)
         shaped = {**question, "options": choose.shaped_options(question)} if beginner_stage.is_choose_one(self._row) else question
         fixed = {k: self._walk(v, k in _TEXTS) for k, v in shaped.items()}
-        fixed["options"] = [{**o, "shown": self.text(o["label"])} for o in fixed["options"]]
+        fixed["options"] = self._with_shown(fixed["options"])
+        if ITEMS in fixed:
+            fixed[ITEMS] = [{**item, "options": self._with_shown(item["options"])} for item in fixed[ITEMS]]
         return {**question, PLAIN: {k: v for k, v in fixed.items() if v != question[k]}}
+
+    def _with_shown(self, options: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [{**o, "shown": self.text(o["label"])} for o in options]
 
     def _walk(self, value: Any, readable: bool) -> Any:
         if isinstance(value, str):

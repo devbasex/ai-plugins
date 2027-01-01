@@ -26,6 +26,7 @@
 nd-factory のミッションのセッションでは、設計の承認と取り返しのつかない操作の質問への回答を、本人の回答の証拠と照らす（`approval_proof`。#7162）。
 守りの質問（`ndf-ask:guard`。guard が止めた操作を通してよいか。`permit`）の回答も、人だけが記録する。
 守りに関わる設定の値を選ぶ質問（`ndf-ask:setting`。`setting_choice`）も同じで、フロントが無くても残し、書き込むコマンドが回答と照らす（#7649）。
+Vision への提案を選ぶ質問（`ndf-ask:proposal`。`proposal_ask`）も、人だけが回答する。1 つの質問で提案を 3 つまで選び、`show` は会話で聞く入力も返す（#7895）。
 質問の形が「選ぶだけ」の利用者では、選択肢が多い質問を断り、`list` は 1 つだけを返し、検証リクエストの理由は次の質問で選んでもらう（`choose`。#6701）。
 学ぶ問い（`ndf-ask:learn`。`learn`）は、ビギナーモードの利用者にだけ残す。待ちも知らせも出さず、`list --kind learn` でだけ返す（#6736）。
 `open`・`forward`・`revise` は、ほかの検査を通った文を、人へ出すか直しを残す前に初見の AI に 1 回読ませ、通じなければ直す所を返す（`first_read_gate`。学ぶ問いは除く。#7827）。
@@ -62,6 +63,7 @@ from ndf.domains.ask import (
     permit,
     play,
     prepare,
+    proposal_ask,
     reflect,
     revise,
     setting_choice,
@@ -83,7 +85,10 @@ _HUMAN_ONLY = {
     learn.SOURCE: learn.HUMAN_ONLY,
     issue_ask.SOURCE: issue_ask.HUMAN_ONLY,
     setting_choice.SOURCE: setting_choice.HUMAN_ONLY,
+    proposal_ask.SOURCE: proposal_ask.HUMAN_ONLY,
 }
+# `ndf ask open` で受けない、NDF だけが組む質問の区分 → 断る理由
+_NDF_ONLY = {issue_ask.SOURCE: issue_ask.NDF_ONLY, proposal_ask.SOURCE: proposal_ask.NDF_ONLY}
 
 _NOT_ASKED = "質問を出していない"
 _ID_HELP = f"質問の ID か、その始めの {files.SHORT} 文字以上"
@@ -161,11 +166,21 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _shown_item(question: dict[str, Any]) -> dict[str, Any]:
-    """人へ見せる質問: ビギナーモードの段階に合わせて直した項目があれば直した文にし（#6700）、依頼の 4 項目を今の項目へ写す（#7572）。"""
+    """人へ見せる質問: ビギナーモードの段階に合わせて直した項目があれば直した文にし（#6700）、依頼の 4 項目を今の項目へ写す（#7572）。
+    提案を 1 件ずつ聞く利用者には、次に選ぶ提案だけの質問にする（#7895）。"""
+    shown, step = beginner_exit.shown_question(question), _proposal_step(question)
+    shown = shown if step is None else proposal_ask.step_view(shown, step)
     if question.get(beginner_exit.PLAIN) is None:
-        return brief.projected(beginner_exit.shown_question(question))
+        return brief.projected(shown)
     words = beginner_exit.Exit("ask", Path.cwd(), os.environ, ruby=window.of(os.environ).name == window.SCREEN)
-    return brief.projected(beginner_exit.shown_question(question), words.text)
+    return brief.projected(shown, words.text)
+
+
+def _proposal_step(question: dict[str, Any]) -> Optional[int]:
+    """提案を選ぶ質問を 1 件ずつ聞く利用者なら、次に聞く番号。"""
+    if not proposal_ask.is_proposal(question) or not _only_choices():
+        return None
+    return proposal_ask.next_number(places.resolve("ndf-ask", Path.cwd()), question)
 
 
 def _emit_questions(questions: list[dict[str, Any]], summary: str, *, following: Optional[dict[str, Any]] = None, **metrics: Any) -> int:
@@ -202,8 +217,8 @@ def _open_question(args: argparse.Namespace) -> int:
     source = given.get("source") if isinstance(given, dict) else None
     if source == learn.SOURCE:
         return _open_learn(given, args.language)
-    if source == issue_ask.SOURCE:
-        return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない: {issue_ask.NDF_ONLY}"))
+    if isinstance(source, str) and source in _NDF_ONLY:
+        return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない: {_NDF_ONLY[source]}"))
     request = verify.is_request(given)
     bad = shape.problems(given, shape.REQUEST) if request else shape.problems(given)
     question = given
@@ -552,7 +567,29 @@ def _answer(folder: Path, args: argparse.Namespace, question: dict[str, Any]) ->
         return _answer_learn(folder, args, question)
     if choose.REASON_OF in question:
         return _answer_reason(folder, args, question)
+    if proposal_ask.is_proposal(question):
+        return _answer_proposal(folder, args, question)
     return _answer_choice(folder, args, question)
+
+
+def _answer_proposal(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
+    """提案を選ぶ質問に回答する。1 件ずつ聞く利用者の回答は、全部そろうまで質問を待ちのままにする。"""
+    try:
+        found = proposal_ask.read_answer(question, args.option, args.note)
+        if _only_choices():
+            answer = proposal_ask.keep_step(folder, question, found, args.by)
+        else:
+            answer = proposal_ask.whole_answer(question, found)
+            if args.option is None or args.option in proposal_ask.WHOLE:  # 人の書いたままの回答を残す
+                answer |= {"option": args.option, "note": args.note}
+    except proposal_ask.Unread as exc:
+        return result.emit(result.stopped(TOOL, "invalid", str(exc)))
+    except proposal_ask.Conflict as exc:
+        return result.emit(result.stopped(TOOL, "precondition", str(exc)))
+    if answer is None:
+        numbers = "・".join(map(str, found))
+        return _emit_question(question, f"提案 {numbers} への回答を残した。続けて次の提案を選ぶ", applied=True)
+    return _settle(folder, args.id, store.ANSWERED, {**_answer_value(args, None, None), **answer})
 
 
 def _answer_choice(folder: Path, args: argparse.Namespace, question: dict[str, Any]) -> int:
@@ -614,7 +651,9 @@ def _show_question(folder: Path, question: dict[str, Any]) -> int:
         text += f"\n\n{verify.answer_guide(question['id'], _only_choices(), kids.is_for_guardian(question))}"
     if question[files.REVISION] and question["state"] == store.WAITING:
         text += f"\n\n回答するときは、読んだ版として `--revision {question[files.REVISION]}` を付ける"
-    return _emit_question(question, text)
+    if proposal_ask.is_proposal(question) and question["state"] == store.WAITING:
+        text += f"\n\n{proposal_ask.where_to_answer(question, _proposal_step(question))}"
+    return _emit_question(question, text, **window.of(os.environ).asking(question))
 
 
 def main(argv: list[str]) -> int:
