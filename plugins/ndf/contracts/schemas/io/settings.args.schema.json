@@ -23,11 +23,15 @@
         },
         "--file": {
           "type": "string",
-          "description": "決定をまとめて渡す JSON のファイル（decisions に key・reason・premises）。1 つでも記録できなければ、どれも書かない"
+          "description": "決定をまとめて渡す JSON のファイル（decisions に key・reason・premises・facts）。1 つでも記録できなければ、どれも書かない"
         },
         "--choice": {
           "type": "string",
           "description": "人が今の値を選んだ質問の ID。AI の会話の中から、人が決めるキーと、変えるには人に聞く値を記録するときに必要。使用済みでもよい"
+        },
+        "--facts": {
+          "type": "string",
+          "description": "決めるときに見たリポジトリの事実の JSON（例: {\"release\": \"some\"}）。decisions の食い違いの facts を写す。前提に残り、事実が変わるまで同じ食い違いを出さない。今の事実と違えば断る"
         },
         "--by": {
           "type": "string",

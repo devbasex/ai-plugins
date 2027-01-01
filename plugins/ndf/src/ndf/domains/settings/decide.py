@@ -9,6 +9,7 @@ AI の会話の中では、人が決めるキー・人が決めた値・決め�
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from functools import cached_property
 from pathlib import Path
@@ -31,15 +32,31 @@ from ndf.domains.settings.upgrades import change_record, with_fresh
 
 # 設計の承認を根拠にした決定の、質問の名前
 DESIGN = "design_approval"
+# 決めるときに見た、リポジトリの事実を渡すオプション
+FACTS_OPTION = "--facts"
 STOPS = (upgrades.UpgradeError, settings.SettingsError, contracts.ContractError, GitError, start_point.StartPointError)
 
 
 class Asked(NamedTuple):
-    """記録を頼まれた決定 1 つ。"""
+    """記録を頼まれた決定 1 つ。`facts` は、決めるときに見たリポジトリの事実（前提の名前 → 値）。"""
 
     key: str
     reason: Optional[str]
     premises: Sequence[str] = ()
+    facts: Mapping[str, Any] = {}
+
+
+class Order(NamedTuple):
+    """`ndf settings decide` の引数のうち、決めることを渡すもの。`facts` は、`key` を決めるときに見た事実の JSON。"""
+
+    key: Optional[str] = None
+    reason: Optional[str] = None
+    file: Optional[str] = None
+    facts: Optional[str] = None
+
+
+# リポジトリの事実を集め、`Survey.facts` に置く処理
+ReadFacts = Callable[[Survey], object]
 
 
 def asked_decisions(path: Path) -> list[Asked]:
@@ -56,6 +73,30 @@ def asked_decisions(path: Path) -> list[Asked]:
     if twice:
         raise write.Refused("invalid", f"同じキーを 2 回渡している: {'・'.join(twice)}")
     return rows
+
+
+def _facts_in(text: str) -> dict[str, Any]:
+    """`--facts` の JSON の object。形が違えば `Refused`。"""
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as exc:
+        raise write.Refused("invalid", f"{FACTS_OPTION} が JSON の形でない（{exc}）") from exc
+    if not isinstance(data, dict):
+        raise write.Refused("invalid", f"{FACTS_OPTION} が JSON の object でない")
+    return data
+
+
+def _ordered(order: Order, choice: Optional[str]) -> list[Asked]:
+    """引数で頼まれた決定。組み合わせが違えば `Refused`。"""
+    key, reason, file, facts = order
+    alone = key is not None and file is None and (reason is not None or choice is not None)
+    if not alone and (key is not None or file is None or reason is not None):
+        raise write.Refused("invalid", f"<キー> と --reason（か {setting_choice.CHOICE_OPTION}）の組か、--file のどちらか 1 つを渡す")
+    if file is None:
+        return [Asked(str(key), reason, facts={} if facts is None else _facts_in(facts))]
+    if facts is not None:
+        raise write.Refused("invalid", f"{FACTS_OPTION} は <キー> と一緒に渡す。--file では、JSON の facts に書く")
+    return asked_decisions(Path(file))
 
 
 # --- 作業の前の値 ---
@@ -159,7 +200,11 @@ class Recorder:
             **{"set": now.value.set, "value": now.value.value, **part},
             **({core.EXISTING: True} if existing else {}),
             **{"at": jsonl.now(), scopes.NDF_VERSION: identity.version_of(identity.ROOT), core.DEFINITION: now.definition},
-            core.PREMISES: {**self._premises(found, asked.premises), **self._matched_paths(found, now.value)},
+            core.PREMISES: {
+                **self._premises(found, asked.premises),
+                **self._seen_facts(found, asked.facts),
+                **self._matched_paths(found, now.value),
+            },
         }
 
     def refusal(self, found: settings.Definition, new: core.Value, priors: Iterable[core.Prior]) -> Optional[str]:
@@ -200,6 +245,20 @@ class Recorder:
             raise write.Refused("refused", f"{found.key} の前提 {'・'.join(personal)} は PC か個人の設定なので、リポジトリの記録に入れない")
         return got
 
+    def _seen_facts(self, found: settings.Definition, seen: Mapping[str, Any]) -> dict[str, Any]:
+        """決めるときに見た事実。今の値を調べられない事実と、今の値と違うものは断る。"""
+        now = self.survey.facts
+        unread = [name for name in seen if name not in now]
+        if unread:
+            usable = "・".join(now) or "無い"
+            raise write.Refused(
+                "invalid", f"{found.key} の前提の事実 {'・'.join(unread)} は、調べていないか読めない。今使えるのは {usable}"
+            )
+        wrong = [f"{name} は {value} でなく {now[name]}" for name, value in seen.items() if value != now[name]]
+        if wrong:
+            raise write.Refused("refused", f"{found.key} の前提の事実が、実際と違う: {'、'.join(wrong)}。今の事実を見て決め直す")
+        return dict(seen)
+
     def _matched_paths(self, found: settings.Definition, value: core.Value) -> dict[str, str]:
         """今、当たるファイルがある値のパス。後で当たらなくなると見直すために、前提に残す。初めから当たらないパスは残さない。"""
         now = self.survey.path_premises(path_premise_names(found.key, value))
@@ -239,25 +298,21 @@ def shown_decisions(root: Path, keys: Iterable[str]) -> list[dict[str, Any]]:
     return [decision_item(after.judged(settings.definition(key))) for key in keys]
 
 
-def record_decisions(root: Path, asked: Sequence[Asked], by: Optional[str], choice: Optional[str]) -> dict[str, Any]:
+def record_decisions(root: Path, asked: Sequence[Asked], by: Optional[str], choice: Optional[str], read: ReadFacts) -> dict[str, Any]:
     """`asked` の全部を確かめてから記録する。"""
     survey = Survey(root)
+    if any(one.facts for one in asked):
+        read(survey)
     recorder = Recorder(survey, by)
     put_rows(survey, {one.key: recorder.row(one, choice) for one in asked})
     items = shown_decisions(root, [one.key for one in asked])
     return result.result(scopes.TOOL, result.OK, f"設定の決定を {len(items)} 個のキーで記録した", items, scopes.stamp())
 
 
-def decide_keys(
-    root: Path, key: Optional[str], reason: Optional[str], file: Optional[str], by: Optional[str], choice: Optional[str] = None
-) -> dict[str, Any]:
+def decide_keys(root: Path, order: Order, by: Optional[str], choice: Optional[str], read: ReadFacts) -> dict[str, Any]:
     """引数の決定を記録する。`choice` は、人が今の値を選んだ質問の ID。断る理由があれば、何も書かずに止まる。"""
     try:
-        alone = key is not None and file is None and (reason is not None or choice is not None)
-        if not alone and (key is not None or file is None or reason is not None):
-            raise write.Refused("invalid", f"<キー> と --reason（か {setting_choice.CHOICE_OPTION}）の組か、--file のどちらか 1 つを渡す")
-        asked = asked_decisions(Path(file)) if file is not None else [Asked(str(key), reason)]
-        return record_decisions(root, asked, by, choice)
+        return record_decisions(root, _ordered(order, choice), by, choice, read)
     except setting_choice.Refused as exc:
         return write.refused_result(write.Refused("refused", f"{exc}。何も記録していない"))
     except (write.Refused, *STOPS) as exc:

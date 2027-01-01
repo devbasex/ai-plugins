@@ -24,6 +24,8 @@
      | そのほか | `ndf settings schema <キー>` の `choices` のすべて |
 
    - `changes` で `loosens` が真の値は、承認が減ると書き添える
+   - 食い違いを見たうえで今の値のままと決めたら、`ndf settings decisions` がその食い違い（`state_mismatch`）に付けた `facts` を、
+     `ndf settings decide <キー> --facts '<facts の JSON>'` で前提に残す。同じ食い違いは、その事実が変わるまで出ない
 5. **変更を Pull Request で入れる。** worktree で書いてコミットし、ふだんの Pull Request と同じに出す
    - 設定を変える PR 自身は、変える前の設定で扱われる。今の設定で承認が必要なら、この PR にも必要になる
 

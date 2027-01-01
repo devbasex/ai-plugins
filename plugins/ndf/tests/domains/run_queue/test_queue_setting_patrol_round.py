@@ -15,7 +15,7 @@ from typing import Any, Optional
 import pytest
 from git_sandbox import isolate_git, sh
 from ndf.contracts import limits
-from ndf.core import settings, upgrades
+from ndf.core import setting_questions, settings, upgrades
 from ndf.core.setting_decisions import UNDECIDED, record_home
 from ndf.domains.ask import cli as ask_cli
 from ndf.domains.project import cli as project_cli
@@ -25,10 +25,11 @@ from ndf.domains.records import jsonl
 from ndf.domains.run import ai
 from ndf.domains.run.spend import Spend
 from ndf.domains.settings import cli as settings_cli
+from ndf.domains.settings import findings
 from ndf.domains.settings.decisions import Survey
 from phase_world import World
 
-PHASE, STRATEGY, ACCOUNT = "project.phase", "project.branch_strategy", "project.accountability"
+PHASE, TEST, STRATEGY, ACCOUNT = "project.phase", "project.test", "project.branch_strategy", "project.accountability"
 ISSUE_KEYS = limits.value("queue.setting-issue", "count")
 RECORD = ".ndf/upgrades.json"
 # 偽の AI が書く値の案
@@ -109,11 +110,12 @@ class Patrol:
         more = [] if note is None else ["--note", note]
         self.run(ask_cli.main, "answer", question["id"], "--option", label or question["options"][0]["label"], *more)
 
-    def decide(self, *keys: str) -> None:
-        """`keys` を今の値のままと決めて記録する。"""
+    def decide(self, *keys: str, facts: Optional[dict[str, Any]] = None) -> None:
+        """`keys` を、見た事実 `facts` を前提に、今の値のままと決めて記録する。"""
         path = self.world.base / "decisions.json"
         path.write_text(
-            json.dumps({"decisions": [{"key": key, "reason": "既定で足りる", "premises": []} for key in keys]}), encoding="utf-8"
+            json.dumps({"decisions": [{"key": key, "reason": "既定で足りる", "premises": [], "facts": facts or {}} for key in keys]}),
+            encoding="utf-8",
         )
         self.run(settings_cli.main, "decide", "--file", str(path))
 
@@ -183,6 +185,8 @@ def patrol(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.Captu
     monkeypatch.delenv("CLAUDE_CODE_ENTRYPOINT", raising=False)
     made = Patrol(tmp_path, capsys, monkeypatch)
     monkeypatch.setattr(ai, "call_without_tools", made.ai)
+    read = findings.read_repo_facts
+    monkeypatch.setattr(findings, "read_repo_facts", lambda seen, deadline, *_: read(seen, deadline, made.world.hub, "o/r"))
     monkeypatch.setattr(strategy_measure, "default_api", lambda *_args: _without_history)
     made.world.commit("README.md", "auth/login.py", text="作り物の見本\n")
     made.world.push()
@@ -276,6 +280,37 @@ def test_段階の食い違いは_7714_の質問で_1_回だけ聞き_値は書�
     assert (got["asks"], got["issue"], got["left"]) == ([], None, [])
     row = json.loads((patrol.world.top / RECORD).read_text(encoding="utf-8"))["decisions"][PHASE]
     assert row["value"] == "early" and row["by"]["kind"] == "human"
+
+
+def test_段階を今のままにすると回答すると_見た事実が前提に残り_変わったときだけまた聞く(patrol: Patrol) -> None:
+    patrol.world.commit(".ndf/project.json", text=json.dumps({"version": 1, "phase": "initial"}))
+    patrol.decide_all_but()
+    patrol.round()
+    patrol.release()
+    patrol.round()
+    patrol.answer("phase", next(one["label"] for one in patrol.question("phase")["options"] if "initial" in one["label"]))
+    patrol.round()
+    patrol.work_issue()
+    row = json.loads((patrol.world.top / RECORD).read_text(encoding="utf-8"))["decisions"][PHASE]
+    assert (row["value"], row["premises"]) == ("initial", {"release": "some"})
+    assert (patrol.round()["asks"], patrol.got["issue"]) == ([], None)
+    patrol.world.commit("docs/guide.md")  # 前提に残していない事実が変わっても、段階は聞かない
+    patrol.world.push()
+    assert patrol.round()["asks"] == []
+    patrol.world.hub.answers["repos/o/r/deployments"] = [{"created_at": "2026-12-20T00:00:00Z"}]
+    patrol.round()
+    assert patrol.asked() == ["phase"]
+
+
+def test_決めた後_見回りが始めて見る前に事実が変わっても_記録の前提と比べて聞く(patrol: Patrol) -> None:
+    patrol.world.commit("test_a.py")
+    patrol.decide_all_but(TEST)
+    patrol.decide(TEST, facts={"tests": ["python"]})
+    patrol.world.commit("a_test.go")
+    patrol.world.push()
+    patrol.round()
+    (asked,) = patrol.asked()
+    assert asked in setting_questions.owning_questions(TEST, setting_questions.question_table().values())
 
 
 # --- 量と重なり、失敗 ---

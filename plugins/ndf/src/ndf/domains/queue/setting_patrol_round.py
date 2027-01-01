@@ -88,7 +88,7 @@ class _Round:
         self.spent = Spend()
         survey = Survey(top)
         facts = findings.read_repo_facts(survey, self.deadline, self.read, repo)
-        self.place = drafts.Place(survey, facts, sv.premise_values(facts), self.deadline, self.read, repo)
+        self.place = drafts.Place(survey, facts, survey.facts, self.deadline, self.read, repo)
 
     @property
     def survey(self) -> Survey:
@@ -101,7 +101,7 @@ class _Round:
                 self._settle(asked, question)
                 del self.book.asks[ident]
                 self.book.save(self.folder)  # 回答の選択は 1 回しか使えないので、写すたびに残す
-        self.place = self.place._replace(survey=Survey(self.top))  # 回答で変わった PC の設定を読み直す
+        self.place = self.place._replace(survey=Survey(self.top, self.place.coarse))  # 回答で変わった PC の設定を読み直す
         states = [*self.survey.judged_in(True), *self.survey.judged_in(False)]
         every = findings.all_findings(self.survey, self.place.facts, self.deadline, self.read)
         names = {key for one in every for key in one.keys}
@@ -153,6 +153,14 @@ class _Round:
             self._take(answering.settle_gaps(question, asked.gaps), question, {key: gap.now for key, gap in asked.gaps.items()}, True)
         elif asked.material is not None:
             self._take(answering.settle_answers([answering.Answered(question, asked.material)]), question, asked.material.now)
+        self._keep_seen(asked.facts, question["id"])
+
+    def _keep_seen(self, facts: Mapping[str, Any], ident: str) -> None:
+        """質問 `ident` の回答から決まったことに、人が見た前提を添える。"""
+        book = self.book
+        book.outcomes = {key: one._replace(facts=facts) if one.ident == ident else one for key, one in book.outcomes.items()}
+        if book.phase is not None and book.phase.ident == ident:
+            book.phase = book.phase._replace(facts=facts)
 
     def _record_setup(self, question: Mapping[str, Any]) -> str:
         """「NDF の設定を行うか」への回答を記録する。どちらでもない文での回答は、断りとは記録しない。"""
@@ -284,7 +292,7 @@ class _Round:
 
     def _done_keys(self, one: sv.Finding, closed: Collection[str], rows: Mapping[str, Any]) -> set[str]:
         """見つけたことのキーのうち、もう扱ったもの。`closed` は聞き直さないキー、`rows` はキー → 決定の記録。"""
-        return {key for key in one.keys if key in closed or (one.kind == sv.MISMATCH and self._accepted(key, rows))}
+        return {key for key in one.keys if key in closed or (one.kind == sv.MISMATCH and self._accepted(key, rows, one.facts))}
 
     def _see(self, rows: Mapping[str, Any]) -> None:
         """決定の記録ごとに、初めて見たときの前提を覚え書きに残す。記録が新しくなったら、今の前提で残し直す。"""
@@ -293,9 +301,12 @@ class _Round:
             key: known[key] if key in known and known[key][0] == row["at"] else (row["at"], self.place.coarse) for key, row in rows.items()
         }
 
-    def _accepted(self, key: str, rows: Mapping[str, Any]) -> bool:
-        """今の値に決めてあり、決めたときから前提が変わっていないか。"""
+    def _accepted(self, key: str, rows: Mapping[str, Any], facts: Mapping[str, Any]) -> bool:
+        """今の値に決めてあり、決めたときから前提が変わっていないか。食い違いの事実 `facts` を記録の前提に残した決定は、調べが照らして
+        変わったものだけを返すので、覚え書きでは見ない。"""
         if key not in rows or core.value_in(rows[key]) != self.survey.now(settings.definition(key)).value:
+            return False
+        if not facts.keys().isdisjoint(rows[key][core.PREMISES]):
             return False
         return same_facts(self.book.seen[key][1], self.place.coarse)
 
@@ -413,7 +424,7 @@ class _Round:
 
     def _put(self, one: pick.Ask, question: Mapping[str, Any], **kept: Any) -> None:
         ident = drafts.put_ask(self.main, question)["id"]
-        self.book.asks[ident] = Asked(one.question, one.keys, **kept)
+        self.book.asks[ident] = Asked(one.question, one.keys, facts=self.place.coarse, **kept)
         self.book.save(self.folder)
 
     def _issue(self, picked: Optional[pick.Issue], found: Sequence[sv.Finding]) -> Optional[dict[str, Any]]:
@@ -427,7 +438,11 @@ class _Round:
         used = [] if picked is None else list(picked.findings)
         items = [item for one in used if (item := _open_item(one)) is not None]
         said = list(dict.fromkeys(self.book.context[key].said for key in keys if key in self.book.context))
-        load = Load(keys, used, now, self.book.outcomes, phase, said, list(dict.fromkeys(items)))
+        mismatched: dict[str, dict[str, Any]] = {}
+        for one in found:
+            for key in one.keys:
+                mismatched.setdefault(key, {}).update(one.facts)
+        load = Load(keys, used, now, self.book.outcomes, phase, said, list(dict.fromkeys(items)), mismatched)
         title, body = issue_text(load, self.told.at)
         return {"title": title, "body": body, "keys": [*keys, *([PHASE] if phase is not None else [])], "items": list(load.items)}
 

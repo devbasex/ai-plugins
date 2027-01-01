@@ -57,12 +57,13 @@ class Evidence(NamedTuple):
 
 
 class Finding(NamedTuple):
-    """見つけたこと 1 件。`keys` は当たったキー（知らないキーと旧いキーでは、書いてある名前）。"""
+    """見つけたこと 1 件。`keys` は当たったキー（知らないキーと旧いキーでは、書いてある名前）。`facts` は、食い違いで設定と比べた事実の、前提の名前 → 今の値。"""
 
     kind: str
     keys: tuple[str, ...]
     text: str
     evidence: tuple[Evidence, ...] = ()
+    facts: Mapping[str, Any] = {}
 
 
 @dataclass(frozen=True)
@@ -170,7 +171,9 @@ def _state_mismatches(given: Given, values: Mapping[str, Any], looked: Collectio
         keys = tuple(key for key, names in open_facts.items() if names)
         if keys:
             shown = set().union(*open_facts.values())
-            yield Finding(MISMATCH, keys, rule["text"], tuple(trace for name in hits if name in shown for trace in hits[name]))
+            traces = tuple(trace for name in hits if name in shown for trace in hits[name])
+            # もう前提にある事実も渡す。決め直すと、決定の行ごと置き換わるため
+            yield Finding(MISMATCH, keys, rule["text"], traces, {name: values[name] for name in hits if name in values})
 
 
 def _applies(rule: Mapping[str, Any], given: Given, looked: Collection[str]) -> bool:
