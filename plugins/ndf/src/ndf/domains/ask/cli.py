@@ -220,12 +220,7 @@ def _open_question(args: argparse.Namespace) -> int:
     if isinstance(source, str) and source in _NDF_ONLY:
         return result.emit(result.stopped(TOOL, "invalid", f"質問を出していない: {_NDF_ONLY[source]}"))
     request = verify.is_request(given)
-    bad = shape.problems(given, shape.REQUEST) if request else shape.problems(given)
-    question = given
-    if not bad:
-        question, bad = prepare.prepared(given, Path.cwd(), {})
-        bad += choose.options_problem(given) if not request and _only_choices() else []
-        bad += [] if request else setting_choice.setting_problems(given)
+    question, bad = _prepared(given, request)
     said = wording.check(given, args.language, Path.cwd())
     if bad or said.stops:
         return _report_bad([*bad, *said.stops])
@@ -236,6 +231,17 @@ def _open_question(args: argparse.Namespace) -> int:
     if setting_choice.is_choice(question):
         question = setting_choice.with_writes_shown(question)
     return _read_and_ask(question, said.notices, args.language)
+
+
+def _prepared(given: Any, request: bool) -> tuple[Any, list[dict[str, str]]]:
+    """NDF が項目を補った質問か検証リクエスト（`request` が真）と、直す所。形が合わなければ、補わずに直す所だけを返す。"""
+    if bad := shape.problems(given, shape.REQUEST) if request else shape.problems(given):
+        return given, bad
+    question, bad = prepare.prepared(given, Path.cwd(), {})
+    if request:
+        return question, bad
+    unfit = choose.options_problem(given) if _only_choices() else []
+    return question, [*bad, *unfit, *setting_choice.setting_problems(given)]
 
 
 def _questions_here(every: bool) -> list[dict[str, Any]]:
