@@ -120,3 +120,48 @@ def test_衝突を解く途中で止まっても_流し直すと続きから解�
     data = drive(repo, outside)
     assert data["status"] == "done", data.get("reason")
     assert "<<<<<<<" in outside.seen[1]
+
+
+def _source(name: str) -> str:
+    return json.dumps({"contexts": [{"id": "c", "name": name}], "terms": []})
+
+
+@pytest.mark.parametrize("assembled", [False, True])
+def test_用語集の元データの衝突も_AI_に解かせて続きへ進む(repo: Path, other: Path, assembled: bool) -> None:
+    if assembled:
+        _assembled(repo, other)
+    outside = Colliding(repo, other, "words.json", _source, [_source("both")])
+    data = drive(repo, outside)
+    assert (data["status"], data["conflicts"], data["repairs"]) == ("done", 1, 0), data.get("reason")
+    assert "<<<<<<<" in outside.seen[0]
+
+
+@pytest.mark.parametrize("assembled", [False, True])
+def test_衝突を解いた後の用語集の元データが読めなければ_理由を添えて直す工程へ渡す(repo: Path, other: Path, assembled: bool) -> None:
+    if assembled:
+        _assembled(repo, other)
+    outside = Colliding(repo, other, "words.json", _source, ["{壊れた", _source("both")])
+    data = drive(repo, outside)
+    assert (data["status"], data["conflicts"], data["repairs"]) == ("done", 1, 1), data.get("reason")
+    assert outside.seen[1] == "{壊れた"
+    assert "用語集の元データが読めない" in outside.prompts[2] and "words.json" in outside.prompts[2]
+
+
+def test_衝突していない用語集の元データが壊れていれば_AI_を呼ばずに理由を出して止まる(repo: Path, other: Path) -> None:
+    (other / "words.json").write_text("{壊れた")
+    _assembled(repo, other)
+    outside = Fake(repo)
+    data = drive(repo, outside)
+    assert data["status"] == "stopped"
+    assert "読むためのまとめの文書を組み立てられない" in data["reason"] and "words.json" in data["reason"]
+    assert outside.prompts == []
+
+
+def test_ほかのファイルの衝突を解く間に_用語集の元データが壊れていれば止まる(repo: Path, other: Path) -> None:
+    _assembled(repo, other)
+    outside = Colliding(repo, other, ".ndf/project.json", lambda name: _project(name, workflow={"assembled_docs": "release"}), [])
+    (other / "words.json").write_text("{壊れた")  # マージ先が壊し、衝突せずに入る
+    data = drive(repo, outside)
+    assert data["status"] == "stopped"
+    assert "読むためのまとめの文書を組み立てられない" in data["reason"]
+    assert outside.seen == []

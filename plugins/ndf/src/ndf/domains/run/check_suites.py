@@ -15,7 +15,7 @@ from typing import Any, Optional
 
 from ndf.adapters.git import Git, GitError
 from ndf.core import json_pointer, places
-from ndf.domains.run import destination, doc_checks, prior
+from ndf.domains.run import destination, doc_checks, prior, terms
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import changed_files
 from ndf.domains.run.flow import Job
@@ -36,10 +36,13 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
 def suite_failures(job: Job, seconds: float) -> list[str]:
     """設定の検査を流し、落ちたものごとの見出しと出力を返す。飛ばした suite と理由は記録に残す。
 
-    変えた設定のファイルが JSON として読めなければ、検査を流さずにその理由を返す（#8105）。"""
+    変えた設定のファイルが JSON として読めないか（#8105）、衝突を解いた用語集の元データが読めなければ（#8125）、検査を流さずにその理由を返す。"""
     broken = destination.broken_settings(job.tree)
     if broken:
         return ["## 設定のファイルが JSON として読めない\n" + "\n".join(broken)]
+    unresolved = terms.unresolved_sources(job.tree)
+    if unresolved:
+        return [f"## 衝突を解いた用語集の元データが読めない\n{unresolved}"]
     project = destination.config_in(job.tree)
     suites = means.local_checks(project)
     if not suites:
