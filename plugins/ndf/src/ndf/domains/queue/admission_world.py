@@ -145,7 +145,7 @@ class AdmissionOps:
     def _guarded_since(self: Any, main: str, number: int) -> Optional[str]:
         """守りを入れた時に既に開発中だった `ndf run` の、守りの効き始めの時刻。ほかは None（`issue_gate.put_gate`）。"""
         data = record.read(self._run_folder(main), number)
-        return None if data is None or issue_gate.MARK not in data else data[issue_gate.MARK][issue_gate.SINCE]
+        return None if data is None or record.ISSUE_APPROVAL not in data else data[record.ISSUE_APPROVAL][record.SINCE]
 
 
 def _listed_issue(issues: Tracker, number: int, listed: Optional[Mapping[str, Any]]) -> _Issue:
