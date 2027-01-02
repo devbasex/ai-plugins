@@ -393,3 +393,26 @@ SCRIPTED = {"name": "script", "command": "cd app && ./check.sh all"}
 def test_arguments_added_to_the_declared_command(command, kind, scoped_kind):
     assert weight.classify(command, [SCRIPTED]) == kind
     assert weight.classify(command, [SCRIPTED], scoped=True) == scoped_kind
+
+
+# --- 足した語がファイル名の形でなければ、対象を絞ったとみなさない（#8140） ---
+
+NPM = {"name": "npm", "runner": "npm", "command": "npm test"}
+
+
+@pytest.mark.parametrize(
+    ("command", "kind"),
+    [
+        ("./check.sh all fast", "scope"),
+        ("./check.sh all a b c d", "scope"),
+        ("./check.sh all tests/a.py fast", "scope"),  # 1 つでも違えば待つ
+        ("./check.sh all tests/a.py -- fast", "scope"),  # `--` は値を取らない
+        ("./check.sh all tests/a.py::test_b --tb short", None),  # 選択肢とその値は対象に数えない
+        ("npm test unit", "scope"),  # `runner` と `command` の両方に当たる
+        ("npm test src/a.test.ts", None),
+        ("npm test -- src/a.test.ts", None),
+        ("npm run dev", None),  # `runner` だけに当たる
+    ],
+)
+def test_words_added_to_the_declared_command_must_all_be_file_names(command, kind):
+    assert weight.classify(command, [SCRIPTED, NPM]) == kind

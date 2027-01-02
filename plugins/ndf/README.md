@@ -149,7 +149,8 @@ ndf run 120 --reject "端数の扱いを切り捨てに"   # 却下: 理由を�
 `lint_slots` を書かなければ、型検査と lint は待たずに流れます。AI が打つものと検査の工程が打つものは、同じ本数で数えます。
 対象になるのは、suite の `command` と、その語を順にすべて含むコマンド（`npm run typecheck -w apps/web` など）と、`runner` を打つコマンド（`npx tsc --noEmit -p .` など）です。`npm run typecheck:web` のように別の名前のスクリプトは対象になりません。
 PHP では、`php vendor/bin/phpunit` と、`php artisan test`（`runner` が `phpunit` の suite があるとき）も対象です。`composer test` のような `composer <名前>` は、`composer.json` の `scripts` に書いたコマンドが対象なら待ちます。
-`ndf test-slot run -- '<コマンド>'` で明示して流すと、`test.suites` に無いコマンド（スクリプトに包んだテストなど）も、テストの順番を待ちます。待たないのは、上の表の軽いテストだけです。`lint_slots` の対象でない静的解析も、明示して流すとテストの順番を待ちます。
+`ndf test-slot run -- '<コマンド>'` で明示して流すと、`test.suites` に無いコマンド（スクリプトに包んだテストなど）も、テストの順番を待ちます。待たないのは、上の表の軽いテストだけです。軽いテストをほかのコマンドと `&&` などでつなぐと待ちます（`cd` などと、`| tail` のように出力を受けるだけのコマンドは数えません）。
+`command` の後ろに語を足したコマンド（`npm test unit` など）は、対象の語がすべてファイル名の形（`src/a.test.ts` など）でなければ待ちます。`lint_slots` の対象でない静的解析も、明示して流すとテストの順番を待ちます。
 設定が誤っていると、待たせずに流します。`ndf test-slot run -- '<コマンド>'` を打つと、直す箇所が出ます。
 
 ## Hooks
