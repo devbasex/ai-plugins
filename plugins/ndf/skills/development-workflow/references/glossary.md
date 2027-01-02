@@ -44,7 +44,7 @@
 | 開発版のデプロイ | 開発版と分かる版数での公開か、クラウド検証環境への反映。提示して進めてよい | — | [release](../../release/SKILL.md) の「リリース種別」 |
 | リリース完了の確認 | 公開が済んだことを、リリース先の状態から読み取れる値 | `release` の結果 JSON の `items[]` | [completion-check.md](../../release/references/completion-check.md) の「用語」 |
 | スタックしたチェック | 実行が終わったのに pending のまま残った CI のチェック。1 度だけ再実行し、再び残れば止まる | `ndf ci watch`、`items` の `rerun` / `stuck` | [waiting.md](waiting.md) の「Pull Request の CI とマージ」 |
-| コピー | 元のファイルをそのまま別の場所へ置いたもの。承認資料の `issues/approval-*.md`。以前の NDF が置いたラッパーの起動の部品の複製は、片付けが消す | `issues/approval-*.md` | [relay.md](relay.md) の「始め方」 |
+| コピー | 元のファイルをそのまま別の場所へ置いたもの。承認資料の `issues/approval-*.md` | `issues/approval-*.md` | [approval-request.md](approval-request.md) |
 | 抜粋 | 呼ぶ側が要る部分だけを Skill の本文から取り出したもの | `EXCERPTS.md` | [EXCERPTS.md](../../EXCERPTS.md) |
 | リリースコマンド | リポジトリが `.ndf/release.json`（リリースの設定）に書き、`release` がリリース種別に合わせて走らせる 1 つのコマンド | `steps[]`、出力の `コマンド: <name> → <終了コード>` | [release-steps.md](../../release/references/release-steps.md) |
 

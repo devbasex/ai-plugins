@@ -227,10 +227,9 @@ class _Done:
 def test_relay_no_longer_places_the_copy(action, tmp_path, monkeypatch, capsys):
     # #5214 の受け入れ条件 5: 中継の複製とエントリポイントを置く・消す・見るサブコマンドは無い（導入は ndf self install）
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
-    monkeypatch.setenv("XDG_BIN_HOME", str(tmp_path / "bin"))
     assert action not in cli.COMMANDS and action not in cli.HANDLERS
     assert cli.main([action]) == causes.exit_code("invalid")
-    assert not (tmp_path / "claude").exists() and not (tmp_path / "bin").exists()
+    assert not (tmp_path / "claude").exists()
 
 
 @pytest.mark.parametrize(

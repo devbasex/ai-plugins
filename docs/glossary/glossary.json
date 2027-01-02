@@ -8919,12 +8919,6 @@
       "source": "plugins/ndf/skills/install-wrapper/SKILL.md"
     },
     {
-      "term": "古いエントリポイント",
-      "context": "ndf-relay",
-      "meaning": "NDF 11.2 までの relay.py・relay.root・relay.version・ndf-relay と、それを呼ぶ 10.x の claude 関数のシェルの設定。ndf self install・uninstall が片付ける",
-      "source": "plugins/ndf/skills/install-wrapper/SKILL.md"
-    },
-    {
       "term": "打った時点の使用率",
       "context": "ndf-relay",
       "meaning": "コマンドを打った時刻以後に使用率の API から取れた値。自分の取得でも、ほかのプロセスが同じ時間に取った結果でもよい。一覧と最初のセグメントの選択はこれだけを使う",

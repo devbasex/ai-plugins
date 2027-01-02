@@ -111,8 +111,8 @@ from pathlib import Path
 
 import pytest
 
-from ndf.contracts import facts, limits
-from ndf.domains.entry import legacy, place as places
+from ndf.contracts import limits
+from ndf.domains.entry import place as places
 from self_support import FakeUv, advance_ctime, files_under, last_result, put
 
 
@@ -152,11 +152,11 @@ def test_rc_line_and_body_quote_paths_as_one_literal():
 
 def test_shipped_ndf_sh_allows_path_and_function_but_counts_added_lines(tmp_path):
     sh = put(tmp_path / "ndf.sh", places.rc_body(tmp_path / "x", True))
-    assert places.shipped_form(sh, "ndf.sh") == (True, 0)
+    assert places.sh_form(sh.read_text()) == (True, 0)
     put(sh, places.rc_body(tmp_path / "y", False))
-    assert places.shipped_form(sh, "ndf.sh") == (True, 0)
+    assert places.sh_form(sh.read_text()) == (True, 0)
     put(sh, places.rc_body(tmp_path / "y", False) + "export SECRET_TOKEN=abc\n")
-    got = places.shipped_form(sh, "ndf.sh")
+    got = places.sh_form(sh.read_text())
     assert got == (False, 1) and "SECRET" not in repr(got)
 
 
@@ -177,11 +177,6 @@ def test_bin_owner_kinds(box):
     assert places.bin_owner(link, tools, places.receipt_of(tools)).kind == "absent"
     put(link, "#!/bin/sh\necho mine\n", 0o755)
     assert places.bin_owner(link, tools, places.receipt_of(tools)).kind == "other"
-    relay = box / "claude" / "ndf" / "relay.py"
-    put(link, facts.row("entry-legacy", "bin-ndf")["shipped"][-1].replace("{copy}", str(relay)), 0o755)
-    assert places.bin_owner(link, tools, places.receipt_of(tools)).kind == "legacy"
-    put(link, link.read_text() + "echo more\n", 0o755)
-    assert places.bin_owner(link, tools, places.receipt_of(tools)).kind == "other"
     link.unlink()
     FakeUv()(["tool", "install"], places.Place(tools, bins, None, box / "ndf.sh", (), box / "l", None), {})
     assert places.bin_owner(link, tools, places.receipt_of(tools)).kind == "ndf-cli"
@@ -199,7 +194,7 @@ def test_install_in_devbase_passes_dirs_to_uv_and_writes_nothing_under_claude(de
     assert home.parent == rc / ".ndf" / "python"
     record = json.loads((rc / ".ndf" / "python.json").read_text())
     assert [r["name"] for r in record["installed"]] == [home.name] and "pending" not in record
-    assert places.shipped_form(rc / "ndf.sh", "ndf.sh") == (True, 0) and "function claude" in (rc / "ndf.sh").read_text()
+    assert places.sh_form((rc / "ndf.sh").read_text()) == (True, 0) and "function claude" in (rc / "ndf.sh").read_text()
     assert got["out"]["status"] == "ok" and got["out"]["metrics"] == {
         "ndf_path": str(rc / ".ndf" / "bin" / "ndf"),
         "dry_run": False,
@@ -257,16 +252,15 @@ def test_precondition_writes_nothing_under_ndf(devbase, monkeypatch, capsys, cas
     assert uv.named("tool install") == [] and files_under(rc / ".ndf") == before and not (rc / "ndf.sh").exists()
 
 
-def test_uv_failure_stops_without_sweeping_and_closes_pending(devbase, box, capsys):
+def test_uv_failure_stops_without_shell_settings_and_closes_pending(devbase, box, capsys):
     rc, uv = devbase
     uv.fail = "tool install"
-    relay = put(box / "claude" / "ndf" / "relay.py", facts.row("entry-legacy", "relay-py")["shipped"][-1].replace("{code}", "2"), 0o755)
     assert entry_cli.main(["install"]) != 0
     out = last_result(capsys)["out"]
     # uv の診断（失敗の模擬）は転記せず（資格情報を写さない）、終了コードと ndf self の打ち直しを出す
     assert out["cause"]["kind"] == "deps_missing" and "失敗の模擬" not in out["summary"]
     assert "終了コード 1" in out["summary"] and "self install を打ち直す" in out["summary"]
-    assert relay.exists() and not (rc / "ndf.sh").exists()
+    assert not (rc / "ndf.sh").exists()
     assert "pending" not in json.loads((rc / ".ndf" / "python.json").read_text())
 
 
@@ -335,37 +329,17 @@ def test_uninstall_keeps_everything_of_uv_when_install_path_is_users(devbase, ca
     out = last_result(capsys)["out"]
     items = out["items"]
     assert uv.named("tool uninstall") == [] and home.exists() and link.exists() and not (rc / "ndf.sh").exists()
-    assert {"path": str(link), "action": "kept", "reason": "NDF が置いたものではないので uv の撤去を打たない"} in items
+    assert {"path": str(link), "action": "kept", "reason": entry_cli.NOT_OURS} in items
     assert f"{link} は NDF が置いたものではない。別の場所へ動かす" in out["summary"]
-
-
-def test_uninstall_drops_blocker_that_old_sweep_removed(devbase, monkeypatch, capsys):
-    rc, uv = devbase
-    entry_cli.main(["install"])
-    link = rc / ".ndf" / "bin" / "ndf"
-    link.unlink()
-    put(link, "#!/bin/sh\necho old\n", 0o755)
-    real_owner, real_sweep = places.bin_owner, legacy.sweep
-    monkeypatch.setattr(
-        places,
-        "bin_owner",
-        lambda path, tool_dir, receipt: places.Owner("legacy", None) if path == link else real_owner(path, tool_dir, receipt),
-    )
-
-    def sweep(environ, mode, replaced=frozenset(), tool_dir=None):
-        out = real_sweep(environ, mode, replaced, tool_dir)
-        if mode == "apply":  # 古いエントリポイントの片付けが、撤去を妨げた前のバージョンの ndf を消した
-            link.unlink()
-            out.append(legacy.Leftover(link, "removed", "片付けの模擬"))
-        return out
-
-    monkeypatch.setattr(legacy, "sweep", sweep)
-    capsys.readouterr()
-    assert entry_cli.main(["uninstall"]) != 0
-    out = last_result(capsys)["out"]
-    # 予告の kept は外れ、片付けの removed だけが残る。案内は移動を求めず、そのまま打ち直させる
-    assert {i["action"] for i in out["items"] if i["path"] == str(link)} == {"removed"}
-    assert "片付けで消えたので" in out["summary"] and "動かす" not in out["summary"]
+    # uv の環境を残したので、完了ではなく部分完了（incomplete）で返り、環境が kept に載る
+    env = rc / ".ndf" / "tools" / "ndf-cli"
+    assert env.exists() and (str(env), "kept") in {(i["path"], i["action"]) for i in items}
+    assert out["cause"]["kind"] == "incomplete" and [g["name"] for g in out["gaps"]] == [str(env)]
+    # 打ち直しは、撤去を打ったプラグインの bin/ndf の絶対パスで案内する（残した環境の中のファイルは案内しない）
+    assert f"{entry_cli._rerun_command()} self uninstall" in out["summary"] and str(env) + "/bin" not in out["summary"]
+    rows = [i for i in items if i["path"] not in {str(env), str(link), str(rc / ".ndf-self.lock")}]
+    removed, kept = (sum(1 for i in rows if i["action"] == action) for action in ("removed", "kept"))
+    assert f"{removed} 件を消し、{kept} 件を残した" in out["summary"]
 
 
 def test_uninstall_failure_of_uv_keeps_python(devbase, capsys):
@@ -399,35 +373,6 @@ def test_uninstall_failure_of_uv_that_removed_everything_does_not_claim_leftover
     assert entry_cli.main(["uninstall"]) != 0
     out = last_result(capsys)["out"]
     assert "残っていないことを確かめた" in out["summary"] and "kept のものが残った" not in out["summary"]
-
-
-def test_uninstall_leaves_old_script_at_install_path_to_old_sweep(devbase, monkeypatch, capsys):
-    rc, uv = devbase
-    entry_cli.main(["install"])
-    link = rc / ".ndf" / "bin" / "ndf"
-    link.unlink()
-    put(link, "#!/bin/sh\necho old\n", 0o755)
-    real = places.bin_owner
-    monkeypatch.setattr(
-        places, "bin_owner", lambda path, tool_dir, receipt: places.Owner("legacy", None) if path == link else real(path, tool_dir, receipt)
-    )
-    capsys.readouterr()
-    assert entry_cli.main(["uninstall"]) != 0
-    out = last_result(capsys)["out"]
-    env = rc / ".ndf" / "tools" / "ndf-cli"
-    assert uv.named("tool uninstall") == [] and link.exists() and env.exists()
-    assert {"path": str(link), "action": "kept", "reason": entry_cli.UV_KEEP["legacy"]} in out["items"]
-    # uv の環境を残したので、完了ではなく部分完了（incomplete）で返り、環境が kept に載る
-    assert (str(env), "kept") in {(i["path"], i["action"]) for i in out["items"]}
-    assert out["cause"]["kind"] == "incomplete" and [g["name"] for g in out["gaps"]] == [str(env)]
-    # 打ち直しは、撤去を打ったプラグインの bin/ndf の絶対パスで案内する（残した環境の中のファイルは案内しない）
-    assert f"{entry_cli._rerun_command()} self uninstall" in out["summary"] and str(env) + "/bin" not in out["summary"]
-    # 片付けの対象外の場所にある前のバージョンの ndf は、一律に動かさせず、使っていないことを確かめさせる
-    assert f"{link}（前のバージョンの ndf）" in out["summary"] and "使っていないことを確かめてから動かす" in out["summary"]
-    rows = [i for i in out["items"] if i["path"] != str(env) and i["path"] != str(link) and i["path"] != str(rc / ".ndf-self.lock")]
-    removed = sum(1 for i in rows if i["action"] == "removed")
-    kept = sum(1 for i in rows if i["action"] == "kept")
-    assert f"{removed} 件を消し、{kept} 件を残した" in out["summary"]
 
 
 def test_uninstall_without_receipt_tells_not_to_move_env(devbase, capsys):
@@ -630,6 +575,16 @@ def test_status_reports_ndf_ndf_sh_and_rc(devbase, capsys):
     items = {i["path"]: i for i in last_result(capsys)["out"]["items"]}
     assert items[str(link)]["action"] == "present" and items[str(rc / "ndf.sh")]["action"] == "present"
     assert "claude 関数あり" in items[str(rc / "ndf.sh")]["reason"]
+
+
+@pytest.mark.parametrize("where", ["devbase", "plain"])
+def test_install_status_uninstall_leave_only_the_lock_and_records(where, box, request, capsys):
+    # #8142: 導入・状態の表示・撤去を順に流すと、どれも 0 で終わり、置いた ndf・ndf.sh・起動ファイルの 1 行が残らない
+    request.getfixturevalue(where)
+    assert [entry_cli.main([command]) for command in ("install", "status", "uninstall")] == [0, 0, 0]
+    left = [p for p in box.rglob("*") if os.path.lexists(p) and not p.is_dir()]
+    assert not [p for p in left if p.name in {"ndf", "ndf.sh"}]
+    assert not [p for p in left if p.is_file() and places.RC_MARKER in p.read_text(encoding="utf-8")]
 
 
 def test_own_root_ok_uses_the_launchers_candidates(tmp_path, monkeypatch):
