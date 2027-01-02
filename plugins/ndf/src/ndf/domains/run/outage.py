@@ -29,7 +29,7 @@ from ndf.adapters.github_limits import GitHubError
 from ndf.adapters.redmine import Kind, RedmineError
 from ndf.contracts import limits
 from ndf.core import tracker
-from ndf.core.json_files import read_json, write_json
+from ndf.core.json_files import delete_by_number, path_by_number, read_by_number, write_json
 from ndf.domains.relay import account_effective, account_registry
 from ndf.domains.run import lock, stops
 
@@ -131,25 +131,24 @@ def wait_connected(reached: Callable[[], bool], pause: Callable[[float], None]) 
 @contextmanager
 def noted(folder: Path, number: int, place: str) -> Iterator[None]:
     """この間、Issue `number` が `place` に接続できずに待っているマーカーを置く。"""
-    path, pid = folder / FOLDER / f"{number}.json", os.getpid()
+    path, pid = path_by_number(folder / FOLDER, number), os.getpid()
     owner = {"pid": pid, "start": process_start.recorded_start(pid), "host": socket.gethostname()}
     write_json(path, {**owner, "place": place, "since": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     try:
         yield
     finally:
-        path.unlink(missing_ok=True)
+        delete_by_number(folder / FOLDER, [number])
 
 
 def waiting_marks(folder: Path) -> dict[int, dict[str, Any]]:
     """今まさに接続が戻るのを待っている Issue → 進めているプロセスと待ち（記録の項目 `pid`・`pid_start`・`host`・`waiting` の形）。
     マーカーを書いたプロセスが動いていなければ入れない。"""
     out = {}
-    for path in (folder / FOLDER).glob("*.json"):
-        found = read_json(path)
-        if found is None or found["host"] != socket.gethostname() or process_start.still_running(found["pid"], found["start"]) is False:
+    for number, found in read_by_number(folder / FOLDER).items():
+        if found["host"] != socket.gethostname() or process_start.still_running(found["pid"], found["start"]) is False:
             continue
         held = {"kind": KIND, "issues": [], "since": found["since"], "place": found["place"], "reason": lost_text(found["place"])}
-        out[int(path.stem)] = dict(pid=found["pid"], pid_start=found["start"], host=found["host"], waiting=held)
+        out[number] = dict(pid=found["pid"], pid_start=found["start"], host=found["host"], waiting=held)
     return out
 
 

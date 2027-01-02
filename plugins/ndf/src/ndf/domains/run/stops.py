@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, Optional, Sequence
 
 from ndf.adapters import claude
-from ndf.core.json_files import read_json, write_json
+from ndf.core.json_files import delete_by_number, path_by_number, read_by_number, write_json
 from ndf.domains.run import record
 
 FOLDER = "stops"
@@ -120,7 +120,7 @@ def raised_at(exc: BaseException) -> Optional[str]:
 
 
 def _path(folder: Path, number: int) -> Path:
-    return folder / FOLDER / f"{number}.json"
+    return path_by_number(folder / FOLDER, number)
 
 
 def write(folder: Path, numbers: Sequence[int], note: dict[str, Any], detail: str) -> None:
@@ -131,15 +131,9 @@ def write(folder: Path, numbers: Sequence[int], note: dict[str, Any], detail: st
 
 def unset(folder: Path, numbers: Sequence[int]) -> None:
     """Issue `numbers` の止まりの記録を消す（同じ番号で始め直した）。"""
-    for number in numbers:
-        _path(folder, number).unlink(missing_ok=True)
+    delete_by_number(folder / FOLDER, numbers)
 
 
 def read(folder: Path, numbers: Sequence[int] = ()) -> dict[int, dict[str, Any]]:
     """止まりの記録を Issue の番号ごとに読む。`numbers` を渡せばその Issue だけ。書きかけ・壊れたものは読まない。"""
-    out: dict[int, dict[str, Any]] = {}
-    for path in sorted((folder / FOLDER).glob("*.json")):
-        got = read_json(path) if path.stem.isdigit() else None
-        if isinstance(got, dict) and got.get("kind") in KINDS and (not numbers or int(path.stem) in numbers):
-            out[int(path.stem)] = got
-    return out
+    return {number: note for number, note in read_by_number(folder / FOLDER, numbers).items() if note.get("kind") in KINDS}

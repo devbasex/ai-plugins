@@ -15,7 +15,7 @@ from ndf.domains.run import flow
 FINISHED, RUNNING, FAILED, WAITING, PENDING, SKIPPED = "done", "running", "failed", "waiting", "pending", "skipped"
 
 
-def _path(data: Mapping[str, Any]) -> list[dict[str, Any]]:
+def _step_route(data: Mapping[str, Any]) -> list[dict[str, Any]]:
     """通る工程の定義を、通る順に返す。直す工程には `repairs` を付ける。このバージョンに無いモードの記録なら、分かる所だけ。"""
     path = [dict(flow.load("mode"))]
     if "mode" not in data:
@@ -91,7 +91,7 @@ def _step_row(data: Mapping[str, Any], step: Mapping[str, Any], place: int, issu
 def step_rows(data: Mapping[str, Any], issue_state: Optional[str], now: Optional[datetime] = None) -> list[dict[str, Any]]:
     """記録 `data` の工程ごとの経過。`issue_state` は Issue の状態（`report.status_row` の `result`。落ちたプロセスの記録は `lost`）。"""
     times = data["times"]
-    path = [p for p in _path(data) if "repairs" not in p or any(t["step"] == p["id"] for t in times)]
+    path = [p for p in _step_route(data) if "repairs" not in p or any(t["step"] == p["id"] for t in times)]
     known = {p["id"] for p in path}
     path += [{"id": i, "label": i, "repairs": True} for i in dict.fromkeys(t["step"] for t in times) if i not in known]
     at = next((i for i, p in enumerate(path) if p["id"] == data.get("step")), 0)

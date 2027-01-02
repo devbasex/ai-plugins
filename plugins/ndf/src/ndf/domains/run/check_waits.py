@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any, Optional, Union
 
 from ndf import process_start
-from ndf.core.json_files import read_json, write_json
+from ndf.core.json_files import path_by_number, read_json, write_json
 
 FOLDER = "check-waits"
 # 記録の `waiting` の種類（`order.waiting_text` が読む。記録には書かず、`ndf supervisor --status` がこのファイルから読む）
@@ -23,13 +23,9 @@ KIND = "check_wait"
 RELEASE = "release-merge"
 
 
-def _wait_file(folder: Path, name: Union[int, str]) -> Path:
-    return folder / FOLDER / f"{name}.json"
-
-
 def teller(folder: Path, name: Union[int, str]) -> Callable[[Optional[str]], None]:
     """待ちの理由を書く関数。理由を渡せば書き（待ち始めた時刻は最初の 1 回のまま）、None を渡せば消す。"""
-    path = _wait_file(folder, name)
+    path = path_by_number(folder / FOLDER, name)
 
     def tell(reason: Optional[str]) -> None:
         if reason is None:
@@ -45,7 +41,7 @@ def teller(folder: Path, name: Union[int, str]) -> Callable[[Optional[str]], Non
 
 def checks_waiting(folder: Path, name: Union[int, str]) -> Optional[dict[str, Any]]:
     """`name` が今まさに必須のチェックを待っていれば、待ち（種類・待ち始めた時刻・理由）。待っていない・書いたプロセスが終わっていれば None。"""
-    found = read_json(_wait_file(folder, name))
+    found = read_json(path_by_number(folder / FOLDER, name))
     if found is None or process_start.still_running(found["pid"], found["start"]) is False:
         return None
     return {"kind": KIND, "issues": [], "since": found["since"], "reason": found["reason"]}

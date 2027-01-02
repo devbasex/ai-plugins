@@ -9,20 +9,16 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from ndf.core.json_files import read_json, write_json
+from ndf.core.json_files import path_by_number, read_json, write_json
 
 FOLDER = "issue-checks"
 
 
-def _note_path(folder: Path, number: int) -> Path:
-    return folder / FOLDER / f"{number}.json"
-
-
 def read_checks(folder: Path, number: int) -> dict[str, Any]:
     """Issue `number` の覚え。まだ無ければ空。`folder` は `ndf run` の記録の保存先。"""
-    kept = read_json(_note_path(folder, number))
+    kept = read_json(path_by_number(folder / FOLDER, number))
     return {} if kept is None else kept
 
 
 def write_checks(folder: Path, number: int, kept: dict[str, Any]) -> None:
-    write_json(_note_path(folder, number), kept)
+    write_json(path_by_number(folder / FOLDER, number), kept)
