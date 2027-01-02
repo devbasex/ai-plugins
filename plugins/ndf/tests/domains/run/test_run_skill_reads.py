@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 
@@ -19,8 +19,9 @@ ROOT = skill_files.root()
 ANSWER = {"summary": "s", "pr_title": "t", "blocked": None, "unmet": [], "unmet_code": False, "approval_material": None}
 
 
-def _used(name: str, ago: timedelta = timedelta(0), **given: str) -> dict[str, Any]:
-    at = (datetime.now(timezone.utc) - ago).strftime("%Y-%m-%dT%H:%M:%S.999Z")
+def _used(name: str, ago: Optional[timedelta] = None, **given: str) -> dict[str, Any]:
+    """Tool の呼び出しの行。`ago` が無ければ、時刻は `_run` の子が呼び出しの間に付ける（前に付けると、呼び出しの開始より古くなる）。"""
+    at = None if ago is None else (datetime.now(timezone.utc) - ago).isoformat()
     block = {"type": "tool_use", "id": "1", "name": name, "input": given}
     return {"type": "assistant", "timestamp": at, "message": {"content": [{"type": "text", "text": "読む"}, block]}}
 
@@ -34,7 +35,8 @@ def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *rows: dict[str, Any],
         talk = observe.transcript_path({"CLAUDE_CONFIG_DIR": str(config)}, cwd.resolve(), argv[argv.index("--session-id") + 1])
         path = talk.with_suffix("") / sub if sub else talk
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+        now = datetime.now(timezone.utc).isoformat()
+        path.write_text("".join(json.dumps({**row, "timestamp": row["timestamp"] or now}) + "\n" for row in rows), encoding="utf-8")
         return claude.ClaudeReply(True, ANSWER, "{}", 0.0, launched=True)
 
     monkeypatch.setattr(account, "pick_account", lambda *a, **k: None)
