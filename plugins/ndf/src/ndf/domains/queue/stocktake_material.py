@@ -117,6 +117,15 @@ def _filed_material(desk: Desk, want: Request) -> Material:
     return Material(rows, _digests(missing, rows), is_filed=True, is_same=True)
 
 
+def _candidate_digests(
+    desk: Desk, want: Request, candidates: Sequence[dict[str, Any]], rows: list[dict[str, Any]], since: str
+) -> dict[int, str]:
+    """差分の棚卸しの候補のうち、AI に見積を付けさせる番号と要約値。起点より前に作られた Issue の見積は、見直しで付ける（`ndf issues rank` と同じ）。"""
+    readable = {r["number"] for r in rows if r["result"] == reading.READABLE}
+    due = [i for i in candidates if i["number"] in readable and (i["number"] in want.ranks or i["created_at"] > since)]
+    return _digests(_unestimated(desk, due), rows)
+
+
 def _diff_material(desk: Desk, want: Request) -> Material:
     """差分の棚卸しの候補。残りが確かめる行だけの Issue は、人が承認したもののほかは入れない。"""
     skip = frozenset(want.awaiting) - frozenset(want.approved)
@@ -128,17 +137,13 @@ def _diff_material(desk: Desk, want: Request) -> Material:
     got = backlog_cli.gather_candidates(desk.source, desk.folder, asked)
     found = {i["number"]: i for i in got.result["items"]}
     by_number = {i["number"]: i for i in got.view.issues}
-    handed = _handed_rows(desk, [by_number[n] for n in found])
-    rows = [{**row, **{key: found[row["number"]][key] for key in _CANDIDATE}} for row in handed]
+    candidates = [by_number[n] for n in found]
+    rows = [{**row, **{key: found[row["number"]][key] for key in _CANDIDATE}} for row in _handed_rows(desk, candidates)]
     has_milestones = _has_milestones(got.view)
     moves = _moves(desk, want) if has_milestones and (rows or got.seen) else None  # 候補が無ければ AI を呼ばない
     digests: dict[int, str] = {}
     if not has_milestones or moves is not None:
-        since = got.result["metrics"]["since"]
-        readable = {r["number"] for r in rows if r["result"] == reading.READABLE}
-        # 起点より前に作られた Issue の見積は、見直しで付ける（`ndf issues rank` と同じ）
-        due = [by_number[n] for n in found if n in readable and (n in want.ranks or by_number[n]["created_at"] > since)]
-        digests = _digests(_unestimated(desk, due), rows)
+        digests = _candidate_digests(desk, want, candidates, rows, got.result["metrics"]["since"])
     current = _digests_now(got.view.issues)
     judged = _known_operations(desk, found, current)
     return Material(rows, digests, has_milestones=has_milestones, moves=moves, judged=judged, unchanged=got.seen, current=current)
