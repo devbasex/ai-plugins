@@ -1,0 +1,1 @@
+- 順位の算出（Skill の手順 2C）は `ndf supervisor` が済ませた。`ndf issues rank` を実行せず、plan に `rank`・`rejected`・`reschedule` を書かない。手順 2B の見積の段階は、次の番号の Issue にだけ付けて `estimates` に返す（基準は Skill の `references/ranking.md`。要約値は書かない）。記録は `ndf supervisor` が書き、次の棚卸しの順位に使う: {targets}

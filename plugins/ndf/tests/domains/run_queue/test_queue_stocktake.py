@@ -86,6 +86,11 @@ class Stocktaking(Fake):
         return [c for c in self.calls if c[0] == "stocktake"]
 
 
+def _pass_interval(monkeypatch: pytest.MonkeyPatch) -> None:
+    """続いた版上げをまとめる間隔が過ぎたことにする。"""
+    monkeypatch.setattr(stocktake, "releases_interval", lambda: 0.0)
+
+
 def test_版上げの後に前のバージョンを起点に差分の棚卸しを_1_回だけ流し_結果を_status_と_wait_に出す(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -93,10 +98,11 @@ def test_版上げの後に前のバージョンを起点に差分の棚卸し�
     plan.turn(tmp_path, world, [MAIN])
     assert world.started() == []  # バージョンが出るまでは流さない
     world.version = "v1.0.1"
+    monkeypatch.setattr(status, "stopping_runs", lambda main, entry: 0)
+    _pass_interval(monkeypatch)
     state = plan.turn(tmp_path, world)
     assert world.started() == [("stocktake", "v1.0.0")]
     assert shape.slots_used(state) == 1  # 流している棚卸しも同時に流す数に数える
-    monkeypatch.setattr(status, "stopping_runs", lambda main, entry: 0)
     (item,) = [i for i in status.state_result("queue", tmp_path, None)["items"] if i["kind"] == stocktake.KIND]
     assert item["result"] == "running"
     world.active = False  # 棚卸しが終わった
@@ -114,7 +120,50 @@ def test_版上げの後に前のバージョンを起点に差分の棚卸し�
     assert (items[0]["fixed"], items[0]["closed"]) == (3, 1)
 
 
-def test_棚卸しは空いたスロットだけを使い_流れている_ndf_run_を止めない(tmp_path: Path) -> None:
+def _release(state: dict[str, Any], version: str) -> None:
+    """バージョン `version` が出たのを測った周を写す。"""
+    looked = {"repos": {MAIN: {"metrics": {"version": version}}}}
+    stocktake.note_releases(state, looked)
+    events.note_looked(state, looked)
+
+
+def test_間隔の中で続いた版上げは_最初の起点の_1_回にまとめ_流している間の版上げも次の回が拾う(monkeypatch: pytest.MonkeyPatch) -> None:
+    world, state = Stocktaking(), shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    for version in ("v1.0.0", "v1.0.1", "v1.0.2", "v1.1.0"):
+        _release(state, version)
+        stocktake.observe(world, state, MAIN, entry)
+    assert entry[shape.STOCKTAKE_RUN] is None
+    (item,) = stocktake.status_items(MAIN, entry)
+    assert item["result"] == "queued" and "v1.1.0" in item["reason"]
+    _pass_interval(monkeypatch)
+    stocktake.observe(world, state, MAIN, entry)
+    assert entry[shape.STOCKTAKE_RUN]["since"] == "v1.0.0"
+    stocktake.settle_launch(state, MAIN, None)
+    world.active = True
+    _release(state, "v1.1.1")  # 棚卸しを流している間に出た
+    stocktake.observe(world, state, MAIN, entry)
+    assert entry[shape.STOCKTAKE_RUN]["state"] == shape.RUNNING
+    world.active = False
+    stocktake.observe(world, state, MAIN, entry)
+    assert (entry[shape.STOCKTAKE_RUN]["state"], entry[shape.STOCKTAKE_RUN]["since"]) == (stocktake.DUE, "v1.1.0")
+
+
+def test_まとめる間隔は最初の版上げから数える() -> None:
+    world, state = Stocktaking(), shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    first = datetime.now(timezone.utc) - timedelta(seconds=stocktake_run.releases_interval() - 60)
+    held = {"since": "v1.0.0", "version": "v1.0.9", "at": first.isoformat(timespec="seconds")}
+    entry[shape.STOCKTAKE_HELD] = held
+    stocktake.observe(world, state, MAIN, entry)
+    assert (entry[shape.STOCKTAKE_RUN], entry[shape.STOCKTAKE_HELD]) == (None, held)
+    entry[shape.STOCKTAKE_HELD] = {**held, "at": (first - timedelta(seconds=120)).isoformat(timespec="seconds")}
+    stocktake.observe(world, state, MAIN, entry)
+    assert (entry[shape.STOCKTAKE_RUN]["since"], entry[shape.STOCKTAKE_HELD]) == ("v1.0.0", None)
+
+
+def test_棚卸しは空いたスロットだけを使い_流れている_ndf_run_を止めない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _pass_interval(monkeypatch)
     world = Stocktaking(concurrency=1)
     world.answers = [answer(queue=[1, 2])] + [answer() for _ in range(5)]
     plan.turn(tmp_path, world, [MAIN])

@@ -431,7 +431,12 @@ def test_ほかの計画の棚卸しの後は_その計画が見た所を差分�
     assert a.world.since == [seen.commit]
 
 
-def test_バージョンごとの棚卸しは_同じバージョンを_2_つの計画で重ねない(places: Places, tmp_path: Path) -> None:  # noqa: F811
+def test_バージョンごとの棚卸しは_同じバージョンを_2_つの計画で重ねない(
+    places: Places,  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(stocktake, "releases_interval", lambda: 0.0)
     main = places.repo("main", {"sub_patrols": {TOOL: {STOCKTAKE: {}}}})
     project = json.loads((Path(__file__).parents[5] / ".ndf/project.json").read_text(encoding="utf-8"))
     here = places.repo("sub", project=project)  # バージョンを持つ、このリポジトリの設定
