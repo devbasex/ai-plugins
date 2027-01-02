@@ -210,7 +210,7 @@ worktree（抑制コメントのキーはメインディレクトリ）・チー
 | `ci` | Ci か Unknown か null | — | — | 任意 | CI の必須のチェック |
 | `docs` | Docs か Unknown か null | — | — | 任意 | 差分の文書のファイルの分け方（文書・振る舞いを決める文書・テストが読む文書とそのテスト） |
 | `issues` | Issues か Unknown か null | — | — | 任意 | 課題の保存先（primary と others）。人が書き、解析（M7）は書かない |
-| `materials` | Materials か Unknown か null | — | — | 任意 | 材料の設定（見直しと大整理が読むニーズとシーズの調査の読み先・後回しのマイルストーン・原因の型・裏付けの計測） |
+| `materials` | Materials か Unknown か null | — | — | 任意 | 材料の設定（Vision への提案が読む利用の記録・市場・環境と、後回しのマイルストーン・原因の型・大整理の裏付けの計測） |
 | `phase` | string | — | `"initial"`・`"early"`・`"production"` | 任意 | リポジトリのフェーズ。initial（初期開発）は使うのが作る人だけ。early（立ち上げ）は作る人のほかに使う人が出てきた。production（運用中）は多くの人が業務で使っている。無ければ未設定で、ndf run と ndf supervisor は production と同じに扱う |
 | `test` | Test か Unknown か null | — | — | 任意 | テストの戦略（suites）。テストのコマンドの SSOT |
 | `toolchain` | Toolchain | — | — | 任意 | このリポジトリの CI が何で回すか。検査（ndf check の規則 toolchain）が読む。キーごとに独立して効き、無いキーは突き合わせない。NDF 自身が動く条件は配るコントラクト（contracts/data/toolchain.json）が持つ |
@@ -246,7 +246,7 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
-| `lint_slots` | object | — | — | 任意 | 静的解析（`test.suites` のうち `kind` が `lint` の suite）の同時の本数。テストとは別に数える。書かなければ静的解析を待たせない |
+| `lint_slots` | object | — | — | 任意 | 静的解析（`test.suites` のうち `kind` が `lint` の suite）の同時の本数。テストとは別に数える。書かなければ、hook と検査の工程は静的解析を待たせない（`ndf test-slot run` で明示して流した静的解析は、テストの本数で待つ） |
 | `test_slots`（メインディレクトリから読む） | object | — | — | 任意 | テストを流す前に、ほかのテストが終わるのとメモリの空きを待つ決まり |
 | `version` | integer | — | `1` | 任意 | 設定の形のバージョン。書かなくてよい |
 
@@ -360,7 +360,7 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `features.design_first` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | 次の工程から | ndf run が着手のときに、設計書か画面モックを実装より先に作るかを判定し、結果と理由を Issue の本文に残し、作る前の承認を分けるか。先に作る Issue は設計の承認だけを求め、先に作らない Issue は prototype なら承認を求めず、ほかは要求の承認を求める。本文に判定があれば、それに従う。実装の後は、設計書の章と画面モックを実装に合わせて整えさせ、整うまで PR を出さず、本番へ入れる前の承認の資料に Issue ごとに並べる。light と hotfix の Issue では、どれも行わない。Off ならどれも行わない |
 | `features.issue_approval` | `true` | ユーザー・所有PC・起動ごと | 小さい方 | 次の起動から | ndf run が、ほかの人の書いた Issue の文を、AI へ渡す前とマージの前に確かめるか。既定は On。本人（NDF が使う GitHub の利用者）の文はそのまま使い、メンバー（nd-factory が置く、チームの一覧にいる人）の文は、確かめの AI が範囲の中と見たものだけを承認なしで取り入れ、他人（ほかの人）の文は、本人が承認するまで使わない。題と本文は、着手・AI へ渡す所・マージの直前で確かめ、承認の無い内容があれば、AI へ渡さず、マージもせずに止まる。計画が流す棚卸しも、AI が選んだ確かめ待ちの Issue を確かめへ回し、通るまで本人に付けない。コメントは、本人が決めるものを 1 つの Issue につき 1 件の質問で聞き、渡すと決めたものだけを渡す（渡せないものがあっても開発は止めない）。マージの前には 2 つのことも確かめ、当たれば止まって本人に聞く。取り入れた文のある Issue の変更が守りのファイル（CI・権限・NDF とエージェントの設定）に触れているときと、取り入れた文を書いた人がメンバーの一覧から外れたときである。取り入れた文・使わなかった書き換え・渡していないコメントの件数は PR の本文に載せる。Off なら、どれも確かめず、今の題と本文をそのまま使い、コメントは本人のものだけを渡して、ほかは件数だけを出す。リポジトリと個人設定には置けない（作業する AI が書き換えて、守りを外せないようにするため） |
 | `features.safety_check` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | ndf safety check が、作るものの宛て先・量・費用・禁じた手口を調べるか（守りの検査）。ビギナーモードかどうかに関わらず効く。Off なら調べず、結果を返さない |
-| `features.vision_proposals` | `false` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | Vision（.ndf/mvv.md）に近づく提案を作れるようにするか。On なら ndf discover --aspect vision が、実績との差から根拠のそろった提案を 3 件まで作って返し、ndf supervisor が 2 週間に 1 回（queue.proposal_interval_seconds）提案を作って 1 つの質問で人に聞き、人が「作る」と選んだものだけを Issue にする。Off なら --aspect vision は使えず、ndf supervisor は提案を作らず、ほかの動きは変わらない |
+| `features.vision_proposals` | `true` | ユーザー・所有PC・リポジトリ・個人設定・起動ごと | 小さい方 | すぐ | Vision（.ndf/mvv.md）に近づく提案を作れるようにするか。On なら ndf discover --aspect vision が、実績との差から根拠のそろった提案を 3 件まで作って返し、ndf supervisor が 2 週間に 1 回（queue.proposal_interval_seconds）提案を作って 1 つの質問で人に聞き、人が「作る」と選んだものだけを Issue にする。Off なら --aspect vision は使えず、ndf supervisor は提案を作らず、ほかの動きは変わらない |
 
 - `<ai_step>` は `run.steps` の `write_tests`・`build`・`switch_build`・`docs`・`write_design`・`need_review`・`review_criteria`・`split`・`split_built`・`review`・`switch_deploy`・`read_guides`・`review_docs`・`fix`・`fix_docs`・`fix_commit`・`resolve`
 - `<plain_step>` は `run.steps` の `check`・`check_docs`・`preview`・`pr`・`verify`・`approve_merge`・`merge`

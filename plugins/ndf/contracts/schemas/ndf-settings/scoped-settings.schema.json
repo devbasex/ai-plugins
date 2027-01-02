@@ -1130,7 +1130,7 @@
         },
         "vision_proposals": {
           "type": "boolean",
-          "default": false,
+          "default": true,
           "description": "Vision（.ndf/mvv.md）に近づく提案を作れるようにするか。On なら ndf discover --aspect vision が、実績との差から根拠のそろった提案を 3 件まで作って返し、ndf supervisor が 2 週間に 1 回（queue.proposal_interval_seconds）提案を作って 1 つの質問で人に聞き、人が「作る」と選んだものだけを Issue にする。Off なら --aspect vision は使えず、ndf supervisor は提案を作らず、ほかの動きは変わらない",
           "x-ndf": {
             "public": "choice",
@@ -1139,7 +1139,7 @@
             "merge": "min",
             "applies": "now",
             "since": "13.0.3",
-            "on_since": null,
+            "on_since": "13.0.9",
             "issue": 7960,
             "description_en": "Whether ndf discover --aspect vision and ndf supervisor may draft up to three evidence-backed proposals that close the gap to the product vision; only the ones a person chooses become issues"
           }

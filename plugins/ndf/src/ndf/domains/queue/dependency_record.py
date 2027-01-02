@@ -54,12 +54,11 @@ class Record:
 
 def read_dependencies(main: Path) -> Record:
     """リモートの記録。まだ無ければ空の記録、読めなければ `NoteError`。"""
-    top, remote = git.Git(main).main_and_remote()
-    note = ref_notes.fetch_notes(git.Git(top), remote, REF).get("")
+    note = ref_notes.fetch_one(main, REF)
     if note is None:
         return Record()
     try:
-        return Record(note.sha, **json.loads(note.text.partition("\n")[2]))
+        return Record(note.sha, **note.data())
     except (ValueError, TypeError) as exc:
         raise ref_notes.NoteError(f"依存の巡回の記録 {note.sha} を読み取れない: {exc}") from exc
 

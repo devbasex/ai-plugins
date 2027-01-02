@@ -18,6 +18,8 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from packaging.utils import canonicalize_name
+
 from ndf import identity
 from ndf.checks.model import SCRIPT_PREFIXES, SRC_DIR, CheckError, Finding, Scope, Source, module_rel, string_constants
 
@@ -103,12 +105,12 @@ def _declared_dists(project: dict[str, Any]) -> set[str]:
     """`pyproject.toml` の値から、定義した依存（グループを含む）の正規化したパッケージ（distribution）の名前。"""
     specs = list(project["project"]["dependencies"])
     specs += [s for group in project["dependency-groups"].values() for s in group]
-    return {_normalize(re.split(r"[<>=!~;\[ ]", s, maxsplit=1)[0]) for s in specs}
+    return {canonicalize_name(re.split(r"[<>=!~;\[ ]", s, maxsplit=1)[0]) for s in specs}
 
 
 def _tops_from(dists: set[str], packages: Mapping[str, list[str]]) -> frozenset[str]:
     """パッケージ（distribution）の名前と、最上位のモジュール → 持つパッケージの対応表（`packages_distributions()` の形）から最上位の名前を求める。"""
-    installed = {top for top, owners in packages.items() if any(_normalize(o) in dists for o in owners)}
+    installed = {top for top, owners in packages.items() if any(canonicalize_name(o) in dists for o in owners)}
     # 入れていない依存（`--no-dev` の環境の開発用の依存）は、依存の名前から最上位のモジュールの名前を推す
     return frozenset(installed | {d.replace("-", "_") for d in dists})
 
@@ -123,10 +125,6 @@ def pythonpath_tops(plugin_root: Path) -> frozenset[str]:
         section = section[key] if isinstance(section, dict) and key in section else ()
     dirs = section if isinstance(section, list) else ()
     return frozenset(f.stem for d in dirs for f in (plugin_root / d).glob("*.py"))
-
-
-def _normalize(dist: str) -> str:
-    return re.sub(r"[-_.]+", "-", dist).lower()
 
 
 def undeclared_imports(scope: Scope) -> list[Finding]:

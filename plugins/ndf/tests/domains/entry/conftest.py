@@ -47,7 +47,7 @@ def box(tmp_path, monkeypatch):
     """利用者の環境（HOME・設定ディレクトリ）を tmp の下へ寄せ、入れ元の確かめを通す。"""
     home = tmp_path / "home"
     home.mkdir()
-    for name in ("HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_BIN_HOME", "DEVBASE_SHELLRC_DIR", "ZDOTDIR",
+    for name in ("HOME", "CLAUDE_CONFIG_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "DEVBASE_SHELLRC_DIR", "ZDOTDIR",
                  "NDF_SELF_PATH", "NDF_SHARED_CONFIG_DIR"):  # fmt: skip
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(home))

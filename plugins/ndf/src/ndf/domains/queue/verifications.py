@@ -24,11 +24,10 @@ from __future__ import annotations
 import os
 from collections.abc import Callable, Collection, Mapping
 from datetime import datetime
-from pathlib import Path
 from typing import Any, NamedTuple, Optional, Protocol
 
 from ndf import slot_pool
-from ndf.core import places
+
 from ndf.domains.ask import brief, files, store, verify
 from ndf.domains.ask.other_target import Contents
 from ndf.domains.queue import acceptance_rows
@@ -84,12 +83,12 @@ def retract_requests(main: str, number: int, why: str, left: Collection[int] = (
     for question in waiting[number] if number in waiting else ():
         request = question["request"]
         if not left or (verify.STEPS in request and not set(left) & set(request[verify.STEPS])):
-            store.settle(places.resolve("ndf-ask", Path(main)), question["id"], store.RETRACTED, {"reason": why})
+            store.settle(store.ask_folder(main), question["id"], store.RETRACTED, {"reason": why})
 
 
 def _requests_from(main: str) -> list[dict[str, Any]]:
     """リポジトリ `main` から出した検証リクエスト（出した順）。"""
-    folder = places.resolve("ndf-ask", Path(main))
+    folder = store.ask_folder(main)
     names = os.listdir(folder) if folder.is_dir() else []
     found = [q for n in names if (q := files.question_at(folder, n)) is not None]
     return sorted((q for q in found if q.get("kind") == verify.KIND and q["repo"] == main), key=lambda q: q["asked_at"])
@@ -180,16 +179,11 @@ def _finish_steps(issues: Issues, number: int, body: str, request: Mapping[str, 
         issues.put_steps(number, section)
 
 
-def keep_result(main: str, ident: str, applied: Mapping[str, Any]) -> None:
-    """Issue を変えた結果を残す。以後のサイクルはこの回答を読まない。"""
-    files.publish_record(files.question_file(places.resolve("ndf-ask", Path(main)), files.APPLIED, ident), applied)
-
-
 def apply_once(
     main: str, question: Mapping[str, Any], change: Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
 ) -> Optional[Mapping[str, Any]]:
     """回答した `question` で Issue を変える `change` を 1 回だけ行い、結果を残して返す。先に済んでいるか、ほかのプロセスが変えている間なら None。"""
-    folder, ident = places.resolve("ndf-ask", Path(main)), question["id"]
+    folder, ident = store.ask_folder(main), question["id"]
     held = slot_pool.try_lock(files.question_file(folder, files.APPLYING, ident))
     if held is None:
         return None
@@ -197,7 +191,7 @@ def apply_once(
         if files.question_file(folder, files.APPLIED, ident).exists():
             return None
         applied = change(main, question)
-        keep_result(main, ident, applied)
+        store.keep_applied(main, ident, applied)
         return applied
     finally:
         held.release()

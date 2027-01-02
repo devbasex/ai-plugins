@@ -22,9 +22,9 @@ from pathlib import Path
 from typing import Any, Callable, Mapping, NamedTuple
 
 from ndf import identity
-from ndf.contracts import facts, worker_paths
-from ndf.domains.entry import legacy
-from ndf.domains.entry.legacy import Leftover
+from ndf.contracts import worker_paths
+from ndf.domains.entry import installed
+from ndf.domains.entry.installed import Item
 from ndf.domains.relay import signals
 
 # `ndf.sh` の 1 行目。NDF が置いた `ndf.sh` かを確かめる
@@ -163,7 +163,7 @@ def rc_line(rc_file: Path) -> str:
 
 def read_text(path: Path) -> str | None:
     """リンクをたどらずに開いた通常のファイルの本文。読めない・リンク・特殊なファイルは None。"""
-    got = legacy._read_nofollow(path)
+    got = installed.read_nofollow(path)
     return None if got is None else got.data.decode("utf-8", errors="replace")
 
 
@@ -206,35 +206,10 @@ def _body_diff(lines: list[str], claude: bool) -> int:
     return diff
 
 
-# `shipped` の種類のうち、実行ファイルの保存先のスクリプト（表 `entry-legacy` の `where` が `bin` の行。名前で行を決める）
-BIN_SCRIPT = "bin-script"
-
-
-def _old_row(path: Path, kind: str) -> str | None:
-    """`shipped` の種類（表の行のファイルの名前か `bin-script`）に当たる表 `entry-legacy` の行の id。"""
-    name = path.name if kind == BIN_SCRIPT else kind
-    found = [r["id"] for r in facts.rows(legacy.TABLE) if r["name"] == name and (kind != BIN_SCRIPT or r["where"] == "bin")]
-    return found[0] if found else None
-
-
-def _sh_form(text: str) -> tuple[bool, int]:
+def sh_form(text: str) -> tuple[bool, int]:
     """読み込み済みの `ndf.sh` の本文が、配った 2 つの形（claude 関数あり・なし）のどちらかと同じかと、近いほうと違う行の数。"""
     best = min(_body_diff(text.splitlines(), claude) for claude in (True, False))
     return best == 0, best
-
-
-def shipped_form(path: Path, kind: str) -> tuple[bool, int]:
-    """中身が NDF の配った形と同じかと、違う行の数。読めないファイルは `(False, 0)`。中身は返りに入れない。"""
-    text = read_text(path)
-    if text is None:
-        return False, 0
-    if kind == RC_NAME:
-        return _sh_form(text)
-    rid = _old_row(path, kind)
-    if rid is None:
-        return False, 0
-    environ = os.environ
-    return legacy.shipped_lines(text, rid, legacy.known_paths(environ, legacy.config_dirs(environ)))
 
 
 class Receipt(NamedTuple):
@@ -242,38 +217,35 @@ class Receipt(NamedTuple):
 
     state: str
     paths: tuple[Path, ...]
-    entries: legacy.Entrypoints | None
+    entries: installed.Entrypoints | None
 
 
 def receipt_of(tool_dir: Path) -> Receipt:
     """`<tool_dir>/ndf-cli` の導入記録の `install-path` を読む（記録を開くのはこの 1 回だけ）。"""
-    if not os.path.lexists(tool_dir / legacy.UV_TOOL):
+    if not os.path.lexists(tool_dir / installed.UV_TOOL):
         return Receipt("no-env", (), None)
-    entries = legacy.uv_entrypoints(tool_dir)
+    entries = installed.uv_entrypoints(tool_dir)
     if entries is None:
         return Receipt("no-receipt", (), None)
     return Receipt("ok", tuple(Path(placed) for _, placed in entries.items), entries)
 
 
 class Owner(NamedTuple):
-    """実行ファイルのパスのオーナー（`absent`・`ndf-cli`・`legacy`・`other`）と `lstat` の識別情報（無ければ None）。"""
+    """実行ファイルのパスのオーナー（`absent`・`ndf-cli`・`other`）と `lstat` の識別情報（無ければ None）。"""
 
     kind: str
     ident: tuple[int, ...] | None
 
 
 def bin_owner(path: Path, tool_dir: Path, receipt: Receipt) -> Owner:
-    """`uv tool install --force` が上書きするパスのオーナー。NDF のもの（`ndf-cli`・`legacy`）でなければ `other`。"""
+    """`uv tool install --force` が上書きするパスのオーナー。uv の導入物（`ndf-cli`）でなければ `other`。"""
     try:
         st = os.lstat(path)
     except FileNotFoundError:
         return Owner("absent", None)
-    ident = legacy._inode_state(st)
-    if legacy.is_uv_link(path, tool_dir, receipt.entries):
+    ident = installed.inode_state(st)
+    if installed.is_uv_link(path, tool_dir, receipt.entries):
         return Owner("ndf-cli", ident)
-    regular = stat.S_ISREG(st.st_mode) and st.st_nlink == 1
-    if regular and shipped_form(path, BIN_SCRIPT)[0]:
-        return Owner("legacy", ident)
     return Owner("other", ident)
 
 
@@ -301,7 +273,7 @@ def _owner_mark() -> str:
 
 def _ndf_marker(path: Path) -> bool:
     """`owner.json` が、リンクでない通常のファイルで、NDF の書く中身か。"""
-    got = legacy._read_nofollow(path)
+    got = installed.read_nofollow(path)
     if got is None:
         return False
     try:
@@ -386,7 +358,7 @@ def _write_record(place: Place, data: dict[str, Any]) -> None:
 def _py_record(place: Place) -> dict[str, Any] | None:
     """`.ndf/python.json`。無ければ空の記録、読めない・リンク・形が違う（`installed`・`pending` の項目を含む）なら None。"""
     path = _py_record_path(place)
-    got = legacy._read_nofollow(path)
+    got = installed.read_nofollow(path)
     if got is None:
         return None if os.path.lexists(path) else {"installed": []}
     try:
@@ -451,19 +423,17 @@ def record_pythons(place: Place) -> list[PyDir]:
     return added
 
 
-def drop_pythons(place: Place, apply: bool, tool_gone: bool) -> list[Leftover]:
+def drop_pythons(place: Place, apply: bool, tool_gone: bool) -> list[Item]:
     """記録にある NDF の Python を消す（`tool_gone` が真のときだけ）。記録に無いもの・実体の違うものは残す。"""
     if not python_root_ok(place):
-        return [Leftover(place.python_dir, "kept", "リンクか通常のディレクトリでないので中を消さない")]
+        return [Item(place.python_dir, "kept", "リンクか通常のディレクトリでないので中を消さない")]
     data = _py_record(place)
     if data is None:
-        return [Leftover(_py_record_path(place), "kept", "Python の記録が読めないので消さない")]
+        return [Item(_py_record_path(place), "kept", "Python の記録が読めないので消さない")]
     recorded = [d for d in (_as_dir(row) for row in data["installed"]) if d is not None]
     names = {d.name for d in recorded}
     out = [
-        Leftover(place.python_dir / d.name, "kept", "NDF が作ったと記録していない")
-        for d in sorted(python_dirs(place))
-        if d.name not in names
+        Item(place.python_dir / d.name, "kept", "NDF が作ったと記録していない") for d in sorted(python_dirs(place)) if d.name not in names
     ]
     keep = []
     for d in recorded:
@@ -478,17 +448,17 @@ def drop_pythons(place: Place, apply: bool, tool_gone: bool) -> list[Leftover]:
     return out
 
 
-def _drop_one(path: Path, d: PyDir, apply: bool, tool_gone: bool) -> Leftover:
+def _drop_one(path: Path, d: PyDir, apply: bool, tool_gone: bool) -> Item:
     if not tool_gone:
-        return Leftover(path, "kept", "ツールの環境が残っているので消さない")
+        return Item(path, "kept", "ツールの環境が残っているので消さない")
     if _dir_id(path) != (d.dev, d.ino):
-        return Leftover(path, "kept", "記録と実体が違う（無いか置き換わった）ので消さない")
+        return Item(path, "kept", "記録と実体が違う（無いか置き換わった）ので消さない")
     if apply:
         try:
             shutil.rmtree(path)
         except OSError as exc:
-            return Leftover(path, "kept", f"消せない（{type(exc).__name__}）")
-    return Leftover(path, "removed", "NDF の uv が入れた Python")
+            return Item(path, "kept", f"消せない（{type(exc).__name__}）")
+    return Item(path, "removed", "NDF の uv が入れた Python")
 
 
 # --- シェルの設定（ndf.sh と rc の 1 行）
@@ -519,15 +489,15 @@ def _save_edits(place: Place, edits: list[dict[str, Any]]) -> None:
 
 
 def _sh_judge(place: Place) -> tuple[str, int, Any]:
-    """`ndf.sh` を 1 回だけ読んで判定する。状態・配った形と違う行の数と、読んだ本文と実体（`legacy._read_nofollow` の返り。
+    """`ndf.sh` を 1 回だけ読んで判定する。状態・配った形と違う行の数と、読んだ本文と実体（`installed.read_nofollow` の返り。
     無ければ None）を返す。置き換える直前に、この実体と同じかを確かめ直す。"""
     if not os.path.lexists(place.rc_file):
         return "absent", 0, None
-    got = legacy._read_nofollow(place.rc_file)
+    got = installed.read_nofollow(place.rc_file)
     text = None if got is None else got.data.decode("utf-8", errors="replace")
     if text is None or MARKER not in text:
         return "unmarked", 0, got
-    same, diff = _sh_form(text)
+    same, diff = sh_form(text)
     return ("ours" if same else "edited"), diff, got
 
 
@@ -537,10 +507,10 @@ def ndf_sh_state(place: Place) -> tuple[str, int]:
     return state, diff
 
 
-def _sh_kept(path: Path, state: str, diff: int) -> Leftover:
+def _sh_kept(path: Path, state: str, diff: int) -> Item:
     if state == "unmarked":
-        return Leftover(path, "kept", "NDF のマーカーが無い（利用者のファイル）ので書かない")
-    return Leftover(path, "kept", f"配った形と違う行が {diff} 行ある。NDF の行を手で外す")
+        return Item(path, "kept", "NDF のマーカーが無い（利用者のファイル）ので書かない")
+    return Item(path, "kept", f"配った形と違う行が {diff} 行ある。NDF の行を手で外す")
 
 
 def _file_acl_free(real: Path, acl_seen: dict[Any, AclSeen]) -> bool:
@@ -564,7 +534,7 @@ def _sh_usable(
     """
     try:
         st = os.lstat(place.rc_file)
-        if ident is not None and legacy._inode_state(st) != ident:
+        if ident is not None and installed.inode_state(st) != ident:
             return CHANGED
         if not stat.S_ISREG(st.st_mode) or st.st_uid != os.geteuid():
             return KEEP_SH
@@ -572,7 +542,7 @@ def _sh_usable(
             return KEEP_SH_WRITABLE
         if check_acl and not (_file_acl_free(place.rc_file, acl_seen) if reuse else _acl_free(place.rc_file, acl_seen)):
             return KEEP_SH
-        if ident is not None and legacy._inode_state(os.lstat(place.rc_file)) != ident:
+        if ident is not None and installed.inode_state(os.lstat(place.rc_file)) != ident:
             return CHANGED
     except OSError:
         return KEEP_SH
@@ -601,7 +571,7 @@ def _write_sh(rc_file: Path, body: str, got: Any) -> str | None:
     return None
 
 
-def _put_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> tuple[Leftover, tuple[int, ...] | None]:
+def _put_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> tuple[Item, tuple[int, ...] | None]:
     """`ndf.sh` を置き、その結果と、macOS で ACL を確かめずに残したとき（同じ中身）は本文を読んだ実体の識別情報を返す。
 
     既にあれば `_sh_usable` を満たすときだけ、元の権限と所有グループを保って置き換える（新しくは 0600）。今の中身が置く
@@ -613,29 +583,29 @@ def _put_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSee
     if state in ("unmarked", "edited"):
         return _sh_kept(place.rc_file, state, diff), None
     body = rc_body(place.bin_dir, claude)
-    done = Leftover(place.rc_file, "placed", "PATH" + (" と claude 関数" if claude else "（claude 関数なし）"))
+    done = Item(place.rc_file, "placed", "PATH" + (" と claude 関数" if claude else "（claude 関数なし）"))
     linux = hasattr(os, "listxattr")
     if got is not None:
         same = got.data == body.encode("utf-8")
         why = _sh_usable(place, acl_seen, check_acl=linux or not same)
         if why is not None:
-            return Leftover(place.rc_file, "kept", why), None
+            return Item(place.rc_file, "kept", why), None
         if same:
             return done, (None if linux else got.ident)
     if not apply:
         return (done if got is not None else done._replace(reason=done.reason + NEW_SH_PENDING)), None
     why = _write_sh(place.rc_file, body, got)
-    return (done if why is None else Leftover(place.rc_file, "kept", why)), None
+    return (done if why is None else Item(place.rc_file, "kept", why)), None
 
 
-def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> Leftover:
+def _place_sh(place: Place, claude: bool, apply: bool, acl_seen: dict[Path, AclSeen]) -> Item:
     """`ndf.sh` を置く（起動ファイルに 1 行を足さない経路。devbase と、今のシェルが ndf.sh を読めないときの置き直し）。"""
     return _put_sh(place, claude, apply, acl_seen)[0]
 
 
 def write_rc(
     place: Place, claude: bool, on_path: bool, apply: bool, acl_seen: dict[Path, AclSeen], shown: frozenset[Path] | None = None
-) -> list[Leftover]:
+) -> list[Item]:
     """`ndf.sh` を置くか消すかと、起動ファイルに 1 行を足すかを決め、`apply` ならそのとおりに変える。
 
     `shown` は変える前の表示で `placed`（足す）と示したパスの集まり。渡すと、足す先の実体と同じ実体を指す名前のどれかが
@@ -660,7 +630,7 @@ def _has_rc_line(data: bytes, line: str) -> bool:
     return any(_is_line(row, line) for row in data.splitlines(keepends=True))
 
 
-def _rc_plan(place: Place, line: str) -> tuple[list[Leftover], list[tuple[Path, Any, list[Path]]]]:
+def _rc_plan(place: Place, line: str) -> tuple[list[Item], list[tuple[Path, Any, list[Path]]]]:
     """各起動ファイルの実体を 1 回だけ読み、読めないもの（手で足す案内）と、足す先の (実体, 読んだ本文, 同じ実体のほかの名前) を返す。
 
     シンボリックリンクかハードリンクで同じ実体（デバイス番号と inode 番号）を指す起動ファイル（`.bash_profile` が `.bashrc`
@@ -668,13 +638,13 @@ def _rc_plan(place: Place, line: str) -> tuple[list[Leftover], list[tuple[Path, 
     実体のリンクの数が、起動ファイルの候補のうちその実体を指す名前の数より多いときは、表示に出せない名前の中身も変わるので
     足さず、共有先を確かめて手で足す案内を、把握した名前すべてに `kept` で出す（既に 1 行があれば変えないので計画に残す）。
     """
-    unreadable: list[Leftover] = []
+    unreadable: list[Item] = []
     plan: list[tuple[Path, Any, list[Path]]] = []
     first: dict[Any, list[Path]] = {}
     for real in dict.fromkeys(Path(os.path.realpath(rc)) for rc in place.shell_rcs):
-        got = legacy._read_nofollow(real) if os.path.lexists(real) else None
+        got = installed.read_nofollow(real) if os.path.lexists(real) else None
         if got is None and os.path.lexists(real):
-            unreadable.append(Leftover(real, "kept", f"読めない。次の 1 行を手で足す: {line}"))
+            unreadable.append(Item(real, "kept", f"読めない。次の 1 行を手で足す: {line}"))
             continue
         key = real if got is None else got.ident[:2]
         if key in first:
@@ -687,9 +657,9 @@ def _rc_plan(place: Place, line: str) -> tuple[list[Leftover], list[tuple[Path, 
     return unreadable, [p for p in plan if p not in hidden]
 
 
-def _kept_names(entries: list[tuple[Path, Any, list[Path]]], reason: str) -> list[Leftover]:
+def _kept_names(entries: list[tuple[Path, Any, list[Path]]], reason: str) -> list[Item]:
     """足す先（`_rc_plan` の計画の行）の実体と、同じ実体のほかの名前すべてを `kept` にする。"""
-    return [Leftover(name, "kept", reason) for real, _, aliases in entries for name in (real, *aliases)]
+    return [Item(name, "kept", reason) for real, _, aliases in entries for name in (real, *aliases)]
 
 
 def _needs_line(got: Any, line: str) -> bool:
@@ -699,13 +669,13 @@ def _needs_line(got: Any, line: str) -> bool:
 
 def _drop_unshown(
     plan: list[tuple[Path, Any, list[Path]]], line: str, shown: frozenset[Path]
-) -> tuple[list[Leftover], list[tuple[Path, Any, list[Path]]]]:
+) -> tuple[list[Item], list[tuple[Path, Any, list[Path]]]]:
     """足す先の実体を指す名前が 1 つでも表示（`shown`）で足すと示していなければ、その実体には足さず手で足す案内にする。"""
     unshown = [p for p in plan if _needs_line(p[1], line) and not {p[0], *p[2]} <= shown]
     return _kept_names(unshown, f"{KEEP_RC_UNSHOWN}: {line}"), [p for p in plan if p not in unshown]
 
 
-def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, shown: frozenset[Path] | None = None) -> list[Leftover]:
+def _add_lines(place: Place, apply: bool, sh: Item, verify: Any = None, shown: frozenset[Path] | None = None) -> list[Item]:
     """起動ファイルに 1 行を足す。各起動ファイルの実体はこのステップで 1 回だけ読み、その本文で足すかを決めて追記する。
 
     同じ実体を指す起動ファイルは 1 回だけ追記し、ほかの名前も同じ `action` で結果に出す（`_rc_plan`）。`verify` があれば
@@ -721,22 +691,22 @@ def _add_lines(place: Place, apply: bool, sh: Leftover, verify: Any = None, show
     adding = [real for real, got, _ in plan if _needs_line(got, line)]
     why = verify() if verify is not None and (adding or unreadable) else None
     if why is not None:
-        return [Leftover(sh.path, "kept", why)]
+        return [Item(sh.path, "kept", why)]
     edits = _rc_edits(place)
     out = list(unreadable)
     for real, got, aliases in plan:
         try:
             created = _append_rc_line(real, line, apply, got)
         except (Changed, FileExistsError):
-            item = Leftover(real, "kept", f"{CHANGED}。または次の 1 行を手で足す: {line}")
+            item = Item(real, "kept", f"{CHANGED}。または次の 1 行を手で足す: {line}")
         except OSError as exc:
-            item = Leftover(real, "kept", f"書けない（{type(exc).__name__}）。次の 1 行を手で足す: {line}")
+            item = Item(real, "kept", f"書けない（{type(exc).__name__}）。次の 1 行を手で足す: {line}")
         else:
             if created is not None:
                 edits = _record_edit(edits, real, created, got)
-            item = Leftover(real, "placed", f"足す 1 行: {line}")
+            item = Item(real, "placed", f"足す 1 行: {line}")
         out.append(item)
-        out.extend(Leftover(alias, item.action, f"{real} と同じ実体。{item.reason}") for alias in aliases)
+        out.extend(Item(alias, item.action, f"{real} と同じ実体。{item.reason}") for alias in aliases)
     if apply:
         _save_edits(place, edits)
     return [sh, *out]
@@ -759,7 +729,7 @@ def _record_edit(edits: list[dict[str, Any]], real: Path, created: dict[str, Any
 def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> dict[str, Any] | None:
     """実体の末尾へ 1 行を足す。足したら記録の項目（`created` と、作ったときは実体の識別 `file`）を、既にあれば None を返す。
 
-    `got` はこのステップで読んだ本文と実体（`legacy._read_nofollow` の返り。無いファイルは None）。既にあるファイルは、
+    `got` はこのステップで読んだ本文と実体（`installed.read_nofollow` の返り。無いファイルは None）。既にあるファイルは、
     リンクをたどらずに開いた実体が読んだときと同じかを確かめてから追記し、違えば `Changed`（読んだ後の保存で末尾の改行が
     変わっていても、既存の最終行に続けて書かない）。無いファイルは排他的に作り、既にあれば `FileExistsError`（作ったと記録しない）。
     """
@@ -774,7 +744,7 @@ def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> dict[str, A
         fd = os.open(real, os.O_WRONLY | os.O_CREAT | os.O_EXCL | nofollow, 0o666)
     else:
         fd = os.open(real, os.O_WRONLY | os.O_APPEND | nofollow)
-        if legacy._inode_state(os.fstat(fd)) != got.ident:
+        if installed.inode_state(os.fstat(fd)) != got.ident:
             os.close(fd)
             raise Changed(str(real))
     with os.fdopen(fd, "wb") as handle:
@@ -786,7 +756,7 @@ def _append_rc_line(real: Path, line: str, apply: bool, got: Any) -> dict[str, A
     return {"created": True, "file": [st.st_dev, st.st_ino]}
 
 
-def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen]) -> list[Leftover]:
+def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen]) -> list[Item]:
     """NDF の `ndf.sh` が配った形と同じなら消し、devbase でなければ起動ファイルから rc の 1 行を除く。"""
     out = []
     state, diff = ndf_sh_state(place)
@@ -795,19 +765,19 @@ def remove_rc(place: Place, apply: bool, acl_seen: dict[Path, AclSeen]) -> list[
     elif state == "ours":
         if apply:
             place.rc_file.unlink()
-        out.append(Leftover(place.rc_file, "removed", "配った形と同じ"))
+        out.append(Item(place.rc_file, "removed", "配った形と同じ"))
     if not place.devbase:
         out += _drop_lines(place, apply, acl_seen, dict(os.environ))
     return out
 
 
-def _drop_lines(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], environ: Mapping[str, str]) -> list[Leftover]:
+def _drop_lines(place: Place, apply: bool, acl_seen: dict[Path, AclSeen], environ: Mapping[str, str]) -> list[Item]:
     line = rc_line(place.rc_file)
     # 記録が作ったと書き、実体の識別が今の起動ファイルと同じものだけを、空になったら消してよい
     created = {e["path"]: _file_id(e.get("file")) for e in _rc_edits(place) if e.get("created") is True}
     out = []
     for real in _removal_rcs(place, environ):
-        got = legacy._read_nofollow(real)
+        got = installed.read_nofollow(real)
         if got is None or not _has_rc_line(got.data, line):
             continue
         out.append(_drop_line(real, got, line, apply, acl_seen, list(got.ident[:2]) == created.get(str(real))))
@@ -838,24 +808,24 @@ class Changed(OSError):
 
 def _same_as_read(real: Path, ident: tuple[int, ...]) -> None:
     try:
-        now = legacy._inode_state(os.lstat(real))
+        now = installed.inode_state(os.lstat(real))
     except FileNotFoundError as exc:
         raise Changed(str(real)) from exc
     if now != ident:
         raise Changed(str(real))
 
 
-def _drop_line(real: Path, got: Any, line: str, apply: bool, acl_seen: dict[Path, AclSeen], created: bool) -> Leftover:
-    """`got`（`legacy._read_nofollow` の読んだ本文と実体）から 1 行を除く。一時のファイルへ書き終えた後、置き換える直前（消すときは
+def _drop_line(real: Path, got: Any, line: str, apply: bool, acl_seen: dict[Path, AclSeen], created: bool) -> Item:
+    """`got`（`installed.read_nofollow` の読んだ本文と実体）から 1 行を除く。一時のファイルへ書き終えた後、置き換える直前（消すときは
     消す直前）に、読んだときと同じ実体かを確かめ直し、違えば残す。ハードリンクで共有する実体は、置き換えるとこの名前だけが
     別の実体になってリンクが切れるので、変えずに手で消す案内を出す（ACL の確認より先に見て、macOS で `ls` を起動しない）。"""
     st = os.stat(real)
     if st.st_uid == os.geteuid() and st.st_nlink > 1:
-        return Leftover(real, "kept", KEEP_RC_LINKED)
+        return Item(real, "kept", KEEP_RC_LINKED)
     if st.st_uid != os.geteuid() or not _acl_free(real, acl_seen):
-        return Leftover(real, "kept", KEEP_RC)
+        return Item(real, "kept", KEEP_RC)
     if not apply:
-        return Leftover(real, "removed", f"除く 1 行: {line}")
+        return Item(real, "removed", f"除く 1 行: {line}")
     rest = _rc_without(got.data, line)
     try:
         if created and not rest:
@@ -870,10 +840,10 @@ def _drop_line(real: Path, got: Any, line: str, apply: bool, acl_seen: dict[Path
                 guards=signals.Guards(_inherited_acl_guard, lambda: _same_as_read(real, got.ident)),
             )
     except Changed:
-        return Leftover(real, "kept", CHANGED)
+        return Item(real, "kept", CHANGED)
     except OSError:
-        return Leftover(real, "kept", KEEP_RC)
-    return Leftover(real, "removed", f"除く 1 行: {line}")
+        return Item(real, "kept", KEEP_RC)
+    return Item(real, "removed", f"除く 1 行: {line}")
 
 
 class InheritedAcl(PermissionError):

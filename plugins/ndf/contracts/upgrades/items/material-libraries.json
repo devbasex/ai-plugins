@@ -1,0 +1,9 @@
+{
+  "since": "13.0.9",
+  "gain": "無くした依存の置き換え候補の設定（`materials.seeds.libraries`）が残って、`ndf` のコマンドが止まることが無くなる",
+  "steps": "依存の置き換え候補を調べる手順を無くし、`.ndf/project.json` の `materials.seeds.libraries` を外した（依存の新しいバージョンと脆弱性は、依存の巡回が見る）。1. `ndf settings migrate --root <リポジトリ>` で、消す値の差分を見る。2. 利用者が差分を承認してから、`ndf settings migrate --root <リポジトリ> --apply <差分のハッシュ>` で消し、`.ndf/project.json` をベースブランチへマージする。`materials` のほかの設定は変わらない。3. `ndf settings upgrades --root <リポジトリ> --done material-libraries` で記録する",
+  "approval": true,
+  "keys": {
+    "project.materials": "23bc624f5bee"
+  }
+}

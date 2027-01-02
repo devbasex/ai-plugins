@@ -34,7 +34,7 @@ from ndf.domains.queue.proposal_asks import ABOUT
 from ndf.domains.queue.proposal_ledger import Ledger, Proposal, State
 from ndf.domains.queue.shape import ASPECT, DISCOVER_RUN, RUNNING, discovering, issue_name, proposing
 from ndf.domains.queue.sub_patrols import INTERVAL, PROPOSALS
-from ndf.domains.run import lock, ref_notes
+from ndf.domains.run import lock, record, ref_notes
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -45,10 +45,6 @@ KIND = KEY = PROPOSALS
 TAKEN = "ほかの計画が先に Vision への提案を始めた"
 # 選んだもの → 提案の状態
 _STATES = {proposal_ask.MAKE: State.CHOSEN, proposal_ask.LATER: State.LATER, proposal_ask.REJECT: State.DECLINED}
-
-
-def _utc_stamp() -> str:
-    return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
 def _date_of(at: str) -> str:
@@ -133,7 +129,7 @@ def _apply_answer(world: World, main: str, question: Mapping[str, Any]) -> tuple
     pairs = list(zip(question[ABOUT], _picks(question), strict=True))
     fresh = {row["id"]: pick for row, pick in pairs if _since_asked(ledger, row) == []}
     if fresh:
-        events = {ident: {"state": pick.state, "at": _utc_stamp(), "reason": pick.reason} for ident, pick in fresh.items()}
+        events = {ident: {"state": pick.state, "at": record.now(), "reason": pick.reason} for ident, pick in fresh.items()}
         ledger = _write_ledger(world, main, ledger, [p.with_event(events[p.id]) if p.id in events else p for p in ledger.proposals])
     filed, refused = [], []
     for row, pick in pairs:
@@ -143,7 +139,7 @@ def _apply_answer(world: World, main: str, question: Mapping[str, Any]) -> tuple
         elif pick.state == State.CHOSEN:
             number = world.file_proposal(main, row, question[files.ASKED_AT])
             if after[-1]["state"] == State.CHOSEN:
-                done = {"state": State.FILED, "at": _utc_stamp(), "reason": None}
+                done = {"state": State.FILED, "at": record.now(), "reason": None}
                 rows = [p.with_event(done, number) if p.id == row["id"] else p for p in ledger.proposals]
                 ledger = _write_ledger(world, main, ledger, rows)
             filed.append(number)
@@ -209,9 +205,9 @@ def _hindrance(world: World, state: Mapping[str, Any], main: str, entry: Mapping
     ledger = world.proposal_ledger(main)
     if ledger.in_state(State.ASKED):
         return _waiting_text(ledger, kept["asks"])
-    record = world.patrol_record(main, PROPOSALS)
-    kept["seen"] = "" if record is None else record.sha
-    at = _next_round(kept, None if record is None else record.at, ledger, interval if rule is None else rule.frequency[INTERVAL])
+    patrolled = world.patrol_record(main, PROPOSALS)
+    kept["seen"] = "" if patrolled is None else patrolled.sha
+    at = _next_round(kept, None if patrolled is None else patrolled.at, ledger, interval if rule is None else rule.frequency[INTERVAL])
     return None if at is None or at <= datetime.now(timezone.utc) else f"次の提案は {at.date().isoformat()} から"
 
 
@@ -278,7 +274,7 @@ def _ask_ended(world: World, main: str, got: Mapping[str, Any]) -> dict[str, Any
             print(f"{main} の提案を人に聞けない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             error, asked = f"提案を人に聞けない: {type(exc).__name__}: {exc}", False
     stops, dropped = ([], {}) if got["error"] else (got["errors"], got["dropped_counts"])
-    return {"at": _utc_stamp(), "error": error, "asked": asked, "stops": stops, "dropped": dropped}
+    return {"at": record.now(), "error": error, "asked": asked, "stops": stops, "dropped": dropped}
 
 
 def proposals_startable(main: str, entry: Mapping[str, Any], world: World) -> bool:
@@ -304,9 +300,9 @@ def settle_proposals_launch(state: dict[str, Any], main: str, failed: Optional[s
     """起動の結果を計画へ写す。起動できなければ、結果の出なかった回として次の時期にやり直す。"""
     entry = state["repos"][main]
     if failed is None:
-        entry[DISCOVER_RUN] = {"state": RUNNING, "at": _utc_stamp(), ASPECT: proposal_run.VISION}
+        entry[DISCOVER_RUN] = {"state": RUNNING, "at": record.now(), ASPECT: proposal_run.VISION}
     elif failed != TAKEN:
-        entry[KEY]["last"] = {"at": _utc_stamp(), "error": f"起動できない: {failed}", "asked": False, "stops": [], "dropped": {}}
+        entry[KEY]["last"] = {"at": record.now(), "error": f"起動できない: {failed}", "asked": False, "stops": [], "dropped": {}}
 
 
 # --- `--status` と知らせ ---

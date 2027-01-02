@@ -84,14 +84,15 @@ def test_wrong_actions_write_nothing(repo_dir, fake, run_issues, tmp_path):
 
 def test_create_marks_decisions_and_is_recorded(repo_dir, fake, run_issues, tmp_path):
     base = {"title": "新しい課題", "body": "本文", "sources": [{"kind": "issue", "value": "#1"}], "mvv_basis": "Value 3"}
-    plan = {"create": [{**base, "kind": "needs", "mvv_verdict": "follow"},
-                       {**base, "kind": "seeds", "title": "迷う課題", "mvv_verdict": "unsure"},
-                       {"kind": "needs", "title": "出典なし"}]}  # fmt: skip
+    plan = {"create": [{**base, "kind": "policy", "mvv_verdict": "follow"},
+                       {**base, "kind": "policy", "title": "迷う課題", "mvv_verdict": "unsure"},
+                       {"kind": "policy", "title": "出典なし"},
+                       {**base, "kind": "needs", "title": "見直しの調査の種類"}]}  # fmt: skip
     got = _apply(run_issues, tmp_path, plan)
     created = {c["title"]: c for c in got["metrics"]["created"]}
-    assert created["新しい課題"]["labels"] == ["needs"]
-    assert created["迷う課題"]["labels"] == ["seeds", "needs-decision"]
-    assert [r["title"] for r in got["metrics"]["create_rejected"]] == ["出典なし"]
+    assert created["新しい課題"]["labels"] == ["policy"]
+    assert created["迷う課題"]["labels"] == ["policy", "needs-decision"]
+    assert [r["title"] for r in got["metrics"]["create_rejected"]] == ["出典なし", "見直しの調査の種類"]
     made = fake.issues[created["新しい課題"]["number"]]
     assert "## 出典" in made["body"] and "Value 3" in made["body"]
     count = len(fake.issues)

@@ -2780,12 +2780,6 @@
       "source": "docs/ndf/requirements.md"
     },
     {
-      "term": "ループの記録",
-      "context": "ndf-loop",
-      "meaning": "開発ループの 1 回ごとの選定・承認ゲートの判定・バージョン・費用と秒・止まる条件の判定を持つ記録。メインディレクトリの .ndf/loop/<名>/loop.json が SSOT で、laps.md はそこから描画する",
-      "source": "plugins/ndf/skills/backlog-refinement/references/research.md"
-    },
-    {
       "term": "品質のクォータ",
       "context": "ndf-issue-upkeep",
       "meaning": "棚卸しの順位付けで、品質向上の Issue（定義したラベルの Issue）に先に割り当てる容量の割合。最低の件数を持ち、残りの容量を今の順位で埋める。.ndf/backlog.json の quality セクションで定義したときだけ効く",
@@ -4999,7 +4993,7 @@
     {
       "term": "見直し",
       "context": "ndf-issue-upkeep",
-      "meaning": "数スプリントに 1 回行う棚卸しの深さ。後回しを除く open の Issue の枝刈り・順位付け・マイルストーンの再編と、ニーズ・シーズの調査からの起票を行う（#2315）",
+      "meaning": "数スプリントに 1 回行う棚卸しの深さ。後回しを除く open の Issue の枝刈り・順位付け・マイルストーンの再編を行う（#2315）",
       "source": "docs/ndf/methodology.md"
     },
     {
@@ -5015,27 +5009,9 @@
       "source": "plugins/ndf/skills/backlog-refinement/references/overhaul.md"
     },
     {
-      "term": "ニーズの調査",
-      "context": "ndf-issue-upkeep",
-      "meaning": "定義した利用の記録と市場・競合から、利用者が求めている変更を探すこと（#2315）",
-      "source": "plugins/ndf/skills/backlog-refinement/references/review.md"
-    },
-    {
-      "term": "シーズの調査",
-      "context": "ndf-issue-upkeep",
-      "meaning": "定義した技術の構成・ライブラリの競合・周辺環境の変化から、取り入れられる変更を探すこと（#2315）",
-      "source": "plugins/ndf/skills/backlog-refinement/SKILL.md"
-    },
-    {
-      "term": "調査の記録",
-      "context": "ndf-issue-upkeep",
-      "meaning": "調査の項目ごとに出典と調べた日時を持つ結果。見直しのフェーズだけが読んで起票に使う（#2315）",
-      "source": "plugins/ndf/skills/design/references/external-survey.md"
-    },
-    {
       "term": "材料の設定",
       "context": "ndf-issue-upkeep",
-      "meaning": "プロジェクトがニーズとシーズの調査で読む先（プロダクトの種類と利用者・利用の記録と読む範囲・市場と競合・技術の構成・ライブラリの競合・周辺環境・後回しのマイルストーン）を書いたもの（#2315）",
+      "meaning": "プロジェクトが Vision への提案・課題発見・棚卸しで読む先（プロダクトの種類と利用者・利用の記録と読む範囲・市場と競合・周辺環境・後回しのマイルストーン・原因の型など）を書いたもの（#2315）",
       "source": "plugins/ndf/skills/development-workflow/references/project-analysis.md"
     },
     {
@@ -5055,12 +5031,6 @@
       "context": "ndf-issue-upkeep",
       "meaning": "1 回の棚卸しが扱う範囲。差分の棚卸し・見直し・大整理の 3 つ。`upkeep.py` の `--depth diff|review|overhaul`（#2315）",
       "source": "https://github.com/devbasex/ai-plugins/blob/8f14307d3537361843ffc2c550a2ce3ecea8b7fe/docs/specifications/ndf-backlog-refinement-depths.md"
-    },
-    {
-      "term": "調査の項目",
-      "context": "ndf-issue-upkeep",
-      "meaning": "調査を小さく分けたもの。側面と対象の組（例: `seeds.library:pytest`）。1 項目が 1 つの調査の記録になる（#2315）",
-      "source": "plugins/ndf/skills/backlog-refinement/references/review.md"
     },
     {
       "term": "付け直しの記録",
@@ -5409,7 +5379,7 @@
     {
       "term": "外部の調査",
       "context": "ndf-design",
-      "meaning": "設計の判断の前に、業界の事実上の標準・仕様、主要な製品の解き方、使える既存のライブラリとマネージドサービスを一次情報で調べ、設計文書に残す手順（#2519）。棚卸しのシーズの調査とは別のもの",
+      "meaning": "設計の判断の前に、業界の事実上の標準・仕様、主要な製品の解き方、使える既存のライブラリとマネージドサービスを一次情報で調べ、設計文書に残す手順（#2519）",
       "source": "plugins/ndf/skills/design/references/external-survey.md"
     },
     {
@@ -8916,12 +8886,6 @@
       "term": "シェルの設定のディレクトリ",
       "context": "ndf-relay",
       "meaning": "対話シェルが起動のたびに直下の *.sh を読み、作り直しても残るディレクトリ。環境変数 DEVBASE_SHELLRC_DIR が指す。NDF はその下へランチャーを入れ、PATH を足す ndf.sh を置く",
-      "source": "plugins/ndf/skills/install-wrapper/SKILL.md"
-    },
-    {
-      "term": "古いエントリポイント",
-      "context": "ndf-relay",
-      "meaning": "NDF 11.2 までの relay.py・relay.root・relay.version・ndf-relay と、それを呼ぶ 10.x の claude 関数のシェルの設定。ndf self install・uninstall が片付ける",
       "source": "plugins/ndf/skills/install-wrapper/SKILL.md"
     },
     {

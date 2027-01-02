@@ -92,6 +92,14 @@ def test_interrupted_run_exits_with_the_signal_code(monkeypatch, tmp_path):
         ("fakerun tests/test_a.py", records.LIGHT),
         ("fakerun a.py b.py c.py d.py | tail", records.LIGHT),
         ("fakerun a.py b.py c.py d.py e.py", slots.DIRECT),
+        # つないだコマンドは、`cd` などを除くすべてが軽いテストのときだけ待たない（#8140）
+        ("fakerun tests/test_a.py && ./all-tests.sh", slots.DIRECT),
+        ("./all-tests.sh; fakerun tests/test_a.py", slots.DIRECT),
+        ("fakerun tests/test_a.py | tail; ./all-tests.sh", slots.DIRECT),
+        ("fakerun tests/test_a.py || echo y | ./all-tests.sh", slots.DIRECT),  # 受けるのは軽いテストの出力でない
+        ("cd sub && fakerun tests/test_a.py", records.LIGHT),
+        ("FOO=1; fakerun a.py && fakerun b.py 2>&1 | grep x | tail", records.LIGHT),
+        ("(cd sub && fakerun tests/test_a.py) | tail", records.LIGHT),
     ],
 )
 def test_explicit_run_takes_a_slot_unless_it_is_a_light_test(project, monkeypatch, tmp_path, text, kind):

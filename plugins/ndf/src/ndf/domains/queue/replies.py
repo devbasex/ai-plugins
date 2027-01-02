@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
-from ndf.core import issue_body, places, tracker
+from ndf.core import issue_body, tracker
 from ndf.domains.ask import choose, files, intake, play, setting_choice, store, verify, window
 from ndf.domains.queue import elapsed, events, instructions, start_waits
 from ndf.domains.queue.setting_patrol_drafts import REPAIR_SOURCE
@@ -68,14 +68,10 @@ class Next(NamedTuple):
 # --- 質問の回答 -----------------------------------------------------------------------------
 
 
-def _ask_place(main: str) -> Path:
-    return places.resolve("ndf-ask", Path(main))
-
-
 def begin_cycle(state: Mapping[str, Any], main: str, entry: dict[str, Any]) -> None:
     """周の始めに、事象が計画に残った回答へ知らせたマーカーを書く。回答を反映する前に呼ぶ。"""
     entry[FAULTS], entry[ON_GITHUB] = {}, []
-    folder = _ask_place(main)
+    folder = store.ask_folder(main)
     for event in events.events_of(state):
         if KEY in event and event["repo"] == main and event[KEY]["key"] is not None:
             _mark_told(folder, event[KEY]["key"])
@@ -98,7 +94,7 @@ def keep_fault(entry: dict[str, Any], ident: str) -> Iterator[None]:
 
 def _untold(main: str) -> list[dict[str, Any]]:
     """リポジトリ `main` から出し、終わって、まだ知らせたマーカーの無い質問。"""
-    found = files.questions_without(_ask_place(main).parent, files.TOLD) if _ask_place(main).is_dir() else []
+    found = files.questions_without(store.ask_folder(main).parent, files.TOLD) if store.ask_folder(main).is_dir() else []
     return [q for q in found if q["repo"] == main and q["state"] != files.WAITING]
 
 
@@ -123,7 +119,7 @@ def _take_reply(folder: Path, ident: str) -> bool:
 
 def claimed(main: str, question: Mapping[str, Any]) -> Optional[dict[str, Any]]:
     """回答した質問をこの計画が受け取り、知らせの中身（`role` の前まで）を返す。会話が先に受け取っていれば None。"""
-    folder = _ask_place(main)
+    folder = store.ask_folder(main)
     if not _take_reply(folder, question["id"]):
         return None
     now = store.present_question(folder, question["id"])
@@ -148,7 +144,7 @@ def _question_row(main: str, question: Mapping[str, Any], answer: Mapping[str, A
 def note_replies(state: dict[str, Any], main: str, entry: dict[str, Any], window: Optional[Mapping[str, Any]], resting: bool) -> None:
     """届いた回答のうち、まだ知らせていないものを事象にする。キューを並べた後に呼ぶ。`window` は窓口の記録（`last_window`）、`resting` は計画の中断中か。"""
     talk = None if window is None else window["session"]
-    faults, folder = entry.pop(FAULTS), _ask_place(main)
+    faults, folder = entry.pop(FAULTS), store.ask_folder(main)
     known = {e[KEY]["key"] for e in events.events_of(state) if KEY in e}
     for question in _untold(main):
         ident = question["id"]

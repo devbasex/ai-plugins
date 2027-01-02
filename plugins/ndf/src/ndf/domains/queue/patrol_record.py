@@ -47,7 +47,7 @@ class Record:
 
 def _record_of(note: ref_notes.Note) -> Record:
     try:
-        return Record(note.sha, **json.loads(note.text.partition("\n")[2]))
+        return Record(note.sha, **note.data())
     except (ValueError, TypeError) as exc:
         raise ref_notes.NoteError(f"巡回の記録 {note.sha} を読み取れない: {exc}") from exc
 

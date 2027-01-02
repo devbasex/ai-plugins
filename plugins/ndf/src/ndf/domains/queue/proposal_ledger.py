@@ -10,13 +10,12 @@ import json
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timezone
 from enum import StrEnum, auto
 from pathlib import Path
 from typing import Any, Optional
 
 from ndf.adapters import git
-from ndf.domains.run import ref_notes
+from ndf.domains.run import record, ref_notes
 
 REF = f"refs/{ref_notes.NAMESPACE}/proposals"
 # ほかの PC が先に書いていたとき、読み直して書く回数
@@ -81,12 +80,11 @@ class Ledger:
 
 def read_ledger(main: Path) -> Ledger:
     """リモートの提案の台帳。まだ無ければ空の提案の台帳、読めなければ `NoteError`。"""
-    top, remote = git.Git(main).main_and_remote()
-    note = ref_notes.fetch_notes(git.Git(top), remote, REF).get("")
+    note = ref_notes.fetch_one(main, REF)
     if note is None:
         return Ledger()
     try:
-        rows = tuple(Proposal(**row) for row in json.loads(note.text.partition("\n")[2]))
+        rows = tuple(Proposal(**row) for row in note.data())
     except (ValueError, TypeError) as exc:
         raise ref_notes.NoteError(f"提案の台帳 {note.sha} を読み取れない: {exc}") from exc
     return Ledger(note.sha, rows)
@@ -110,7 +108,7 @@ def write_ledger(main: Path, seen: Ledger, proposals: Sequence[Proposal]) -> Opt
 def note_effect(main: Path, issue: int, state: State, reason: str, value: Optional[float] = None) -> None:
     """提案から作った Issue `issue` の効き目 `state` を、理由と測った値とともに提案の台帳へ足す（#7962）。効き目を待つ提案が無ければ
     （もう書いたか、提案から作っていない）何もしない。公開されるので、`reason` に見たものの中身を書かない。書けなければ `NoteError`。"""
-    event = {"state": state, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "reason": reason, "value": value}
+    event = {"state": state, "at": record.now(), "reason": reason, "value": value}
     for _ in range(_WRITE_TRIES):
         seen = read_ledger(main)
         waiting = {p.id for p in seen.in_state(State.FILED) if p.issue == issue}
