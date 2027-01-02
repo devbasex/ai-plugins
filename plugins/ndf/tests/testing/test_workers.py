@@ -46,6 +46,18 @@ def _given(command: str, tmp_path: Path, cpus: int = 2, environ: dict[str, str] 
         ("jest -i", "jest -i"),
         ("eslint --concurrency=8 .", "eslint --concurrency=2 ."),
         ("eslint .", "eslint ."),
+        ("vendor/bin/paratest", "vendor/bin/paratest --processes=2"),
+        ("php vendor/bin/paratest -p8 tests", "php vendor/bin/paratest -p2 tests"),
+        ("vendor/bin/paratest -p auto", "vendor/bin/paratest -p 2"),
+        ("vendor/bin/paratest --processes 1", "vendor/bin/paratest --processes 1"),
+        ("vendor/bin/paratest --max-processes=8", "vendor/bin/paratest --max-processes=2"),
+        ("php artisan test --parallel", "php artisan test --parallel --processes=2"),
+        ("php artisan test -p tests/Unit", "php artisan test -p --processes=2 tests/Unit"),
+        ("php artisan test --without-tty --parallel", "php artisan test --without-tty --parallel --processes=2"),
+        ("php artisan test --processes=8 --parallel", "php artisan test --processes=2 --parallel"),
+        ("php artisan test --parallel --processes=auto", "php artisan test --parallel --processes=2"),
+        ("php artisan test --parallel --processes=1", "php artisan test --parallel --processes=1"),
+        ("php artisan test --parallel -p8", "php artisan test --parallel --processes=2 -p8"),  # artisan は `-p8` の数を読まない
         # 実行器が見えないコマンドは、suite の runner の引数だけを書き換える
         ("npm run jest -- --maxWorkers=8", "npm run jest -- --maxWorkers=2"),
         ("./test.sh -n 8", "./test.sh -n 2"),
@@ -55,6 +67,7 @@ def _given(command: str, tmp_path: Path, cpus: int = 2, environ: dict[str, str] 
         ("docker compose exec -T web npx vitest run", "docker compose exec -T web npx vitest --maxWorkers=2 run"),
         ("docker compose run --rm app pytest -n auto", "docker compose run --rm app pytest -n 2"),
         ("docker compose run -e A=1 vitest yarn vitest run", "docker compose run -e A=1 vitest yarn vitest --maxWorkers=2 run"),
+        ("docker compose exec app php artisan test --parallel", "docker compose exec app php artisan test --parallel --processes=2"),
         ("docker compose run vitest yarn test", "docker compose run vitest yarn test"),  # サービスの名前
         # 語を見分けられないものは変えない
         ("pytest -n 8 - <<E\nx\nE", "pytest -n 8 - <<E\nx\nE"),
@@ -64,6 +77,20 @@ def _given(command: str, tmp_path: Path, cpus: int = 2, environ: dict[str, str] 
 )
 def test_written_and_missing_numbers_are_fitted_to_the_assigned_cpus(tmp_path, command, fitted):
     assert _given(command, tmp_path).command == fitted
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "php artisan test",
+        "php artisan test --filter=ParallelTest tests/Unit",
+        "php artisan horizon:supervisor --max-processes=8 --parallel",  # テストでない
+        "vendor/bin/phpunit --testsuite Unit",
+        "docker compose exec app php artisan test",
+    ],
+)
+def test_php_tests_that_are_not_parallel_are_not_rewritten(tmp_path, command):
+    assert _given(command, tmp_path).command == command
 
 
 def test_runners_read_the_number_from_the_environment(tmp_path):

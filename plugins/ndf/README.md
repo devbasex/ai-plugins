@@ -151,7 +151,8 @@ ndf run 120 --reject "端数の扱いを切り捨てに"   # 却下: 理由を�
 
 - 環境変数 `NDF_CHECK_CPUS` と、pytest（`-n auto`）と vitest が読む環境変数で渡します。`npm run` などの中で動いても効きます
 - コマンドに割り当てより大きい数（`pytest -n 8`・`playwright test --workers=8` など）が書いてあれば、割り当ての数に書き換えます
-- playwright と jest は環境変数を読まないので、数が無ければ `--workers=4` のように足します。コンテナの中で動く vitest にも足します
+- playwright・jest・paratest・`php artisan test --parallel` は環境変数を読まないので、数が無ければ `--workers=4`・`--processes=4` のように足します。コンテナの中で動く vitest にも足します。`--parallel`（`-p`）の無い `php artisan test` は変えません
+- `composer test` などの中で動く PHP の並列テストには、数が届きません。`test.suites[]` の `command` に `php artisan test --parallel` を直接書くか、スクリプトの中で `--processes` に環境変数 `NDF_CHECK_CPUS` の値を渡してください（`--processes=8` のように数を書くと、割り当てより多く動くことがあります）
 - `npm run` などの中で動く playwright と jest には、数が届きません。設定のファイルで `NDF_CHECK_CPUS` を読み、ワーカーの数に使ってください
 - vitest・playwright・jest では、設定のファイルに書いた数より、渡した数が優先されます。vitest の `fileParallelism: false` のように直列で流すと書いてあれば、渡しません。設定に書いた 2 以上の数を守らせるときは、`test.suites[]` の `command` にその数を書きます
 
