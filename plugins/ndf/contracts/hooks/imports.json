@@ -14,6 +14,7 @@
     "ndf.adapters.git",
     "ndf.adapters.git_isolated",
     "ndf.adapters.git_parse",
+    "ndf.adapters.login_files",
     "ndf.core",
     "ndf.core.production_merge",
     "ndf.core.settings",
