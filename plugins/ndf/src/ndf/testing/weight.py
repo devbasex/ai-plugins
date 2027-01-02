@@ -17,6 +17,8 @@ from pathlib import PurePosixPath
 
 # 並列の指定の語（この表を持つのはこのモジュールだけ）
 PARALLEL_FLAGS = ("-n", "--numprocesses", "-j", "--jobs", "--parallel", "--maxWorkers")
+# 直後の語を必ず値に取るもの。`--parallel` は値を取らない実行器（`php artisan test`）があるので、ほかの選択肢と同じに読む（#8240）
+_PARALLEL_VALUE_FLAGS = tuple(flag for flag in PARALLEL_FLAGS if flag != "--parallel")
 _SHORT_PARALLEL_FLAGS = tuple(flag for flag in PARALLEL_FLAGS if not flag.startswith("--"))
 # 後ろの語へコマンドの位置を渡すラッパーと起動の語
 WRAPPERS = frozenset({"env", "timeout", "nice", "nohup", "time", "exec", "command", "stdbuf", "ionice", "xargs"})
@@ -297,7 +299,7 @@ def _targets(args: Sequence[str]) -> list[str]:
     """
     out: list[str] = []
     after_option = False
-    for arg in _drop_values(args, PARALLEL_FLAGS):
+    for arg in _drop_values(args, _PARALLEL_VALUE_FLAGS):
         if arg.startswith("-") or "=" in arg:
             after_option = arg.startswith("-") and "=" not in arg
             continue

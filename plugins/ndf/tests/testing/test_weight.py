@@ -170,6 +170,19 @@ def test_targets_current_behavior(args, targets):
     assert weight._targets(args) == targets
 
 
+@pytest.mark.parametrize("args", [["--parallel", "tests/Unit/ATest.php"], ["tests/Unit/ATest.php", "--parallel"]])
+def test_file_next_to_parallel_is_a_target_and_judged_the_same(args):
+    """`--parallel` は値を取らないので、直後のファイルも対象に数える（#8240）。"""
+    assert weight._targets(args) == ["tests/Unit/ATest.php"]
+    assert weight.classify(["php", "artisan", "test", *args], [{"runner": "phpunit"}]) == "scope"
+
+
+@pytest.mark.parametrize("flag", ["-n", "--numprocesses", "-j", "--jobs", "--maxWorkers", "--parallel"])
+def test_number_after_a_parallel_flag_is_not_a_target(flag):
+    assert weight._targets([flag, "2", "tests/a.py"]) == ["tests/a.py"]
+    assert weight._targets(["tests/a.py", flag, "2"]) == ["tests/a.py"]
+
+
 def test_split_commands_drops_the_redirect_targets():
     text = "pytest -q > /w/r.txt; cat < in.txt >> out"
     assert weight.split_commands(text) == [["pytest", "-q"], ["cat"]]
