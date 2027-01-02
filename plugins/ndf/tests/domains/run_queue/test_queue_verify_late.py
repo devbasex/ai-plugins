@@ -237,7 +237,7 @@ def test_棚卸しの指示に_集め直す行は候補の番号だけが_もう
 
     def call_ai(prompt: str, *_args: Any) -> Any:
         seen.append(prompt)
-        return {}, Spend(), None
+        return {"pending": [], "summary": "済んだ"}, Spend(), None
 
     monkeypatch.setattr(stocktake_run, "call_ai", call_ai)
     hand(monkeypatch, row["issue"], stopped["issue"])

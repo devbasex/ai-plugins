@@ -10,6 +10,7 @@ from collections.abc import Collection, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, Optional
 
 import pytest
@@ -31,6 +32,7 @@ from ndf.domains.queue import (
     stocktake_material,
     stocktake_pulls,
     stocktake_run,
+    stocktake_seen,
     take_ready,
     trigger,
     wait,
@@ -215,10 +217,19 @@ def _no_pulls() -> stocktake_pulls.Settled:
     return stocktake_pulls.Settled([])
 
 
+class _NoMemory(stocktake_seen.Memory):
+    """前の棚卸しの記録が無く、記録も残さない。"""
+
+    def save(self, *_args: Any) -> None:
+        return
+
+
 def hand(monkeypatch: pytest.MonkeyPatch, *numbers: int, **more: Any) -> None:
     """AI に渡す候補の収集を、番号だけの候補に差し替える。"""
-    material = stocktake_material.Material([{"number": n} for n in numbers], **more)
-    monkeypatch.setattr(stocktake_material, "open_material", lambda *_args: None)
+    rows = [{"number": n, "result": "readable", "title": f"題 {n}", "body": ""} for n in numbers]
+    material = stocktake_material.Material(rows, **more)
+    desk = SimpleNamespace(memory=_NoMemory(Path("no-record")))
+    monkeypatch.setattr(stocktake_material, "open_material", lambda *_args: desk)
     monkeypatch.setattr(stocktake_material, "read_material", lambda *_args: material)
 
 

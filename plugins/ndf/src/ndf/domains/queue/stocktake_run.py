@@ -27,6 +27,9 @@
    見積の段階だけを付けさせる短い呼び出しに替え、渡す Issue が無ければ AI を呼ばない。マイルストーンが無ければ順位の手順を指示から外し、
    AI が返した見積の段階をスクリプトが記録する
 
+9. 前の棚卸しが見てから変わっていない Issue・判断待ち・操作だけかの判定・`human:` の行は、AI に渡さないか渡し直さない。見たものは、7 までと
+   PR の扱いが済んだ後に記録する（`stocktake_seen`。#8167）
+
 深さごとに AI（`Bash` で `ndf issues` を打つ）を 1 回呼び、直した件数・閉じた件数・人の判断待ち（承認の要る反映）を回答させる。
 承認の要る反映は無人の経路の決まりどおり行わせず、`ndf supervisor` が人の判断待ちを `ndf ask` の質問にする。
 
@@ -54,7 +57,7 @@ from ndf.contracts import limits, result
 from ndf.core import places, settings, tracker
 from ndf.core.converge.participants import READ_TOOLS
 from ndf.domains.backlog import cli as backlog_cli
-from ndf.domains.backlog import depth, state, sub_scope
+from ndf.domains.backlog import depth, reading, state, sub_scope
 from ndf.domains.backlog.cli_input import ndf_settings
 from ndf.domains.backlog.model import DIFF, OVERHAUL, REVIEW
 from ndf.domains.queue import (
@@ -65,13 +68,14 @@ from ndf.domains.queue import (
     stocktake_material,
     stocktake_operations,
     stocktake_pulls,
+    stocktake_seen,
     stocktake_unneeded,
     stocktake_wanted,
     take_ready,
     verify_plan,
 )
 from ndf.domains.queue.owner_world import not_owned_reason
-from ndf.domains.queue.shape import STOCKTAKE_LAST
+from ndf.domains.queue.shape import STOCKTAKE_LAST, STOCKTAKE_PENDING
 from ndf.domains.run import issue_admission, issue_gate, lock, operation, pulse, skill_files, trackers
 from ndf.domains.run.ai import Failed, Launch, call_ai, call_without_tools
 from ndf.domains.run.spend import Spend
@@ -147,6 +151,8 @@ Admit = Callable[[Collection[int]], stocktake_wanted.Admitted]
 Label = Callable[[Collection[int]], stocktake_operations.Labeled]
 # 前提が無くなったと AI が回答した `human:` の行 → 不要のマーカーを付けた結果
 Mark = Callable[[Sequence[Mapping[str, Any]]], stocktake_unneeded.Marked]
+# 確かめへ回せなかった番号と、計画へ渡す判断待ち → 見たものを記録する
+Keep = Callable[[Collection[int], Sequence[Mapping[str, Any]]], None]
 # 対応する Issue の無い PR の扱いを決めて反映した結果
 Pulls = Callable[[], stocktake_pulls.Settled]
 
@@ -155,13 +161,15 @@ class After(NamedTuple):
     """深さが止まらずに済んだ後に行うことの口。`assign` は担当者のいない実行できる Issue を本人に付け、`pulls` は対応する Issue の無い PR の扱いを
     決めて反映し、`label` は AI が操作だけと回答した Issue に運用の Issue のラベルを付け（None なら付けない）、
     `mark` は AI が前提が無くなったと回答した `human:` の行に不要のマーカーを付け（None なら付けない）、
-    `admit` は AI が選んだ確かめ待ちの Issue を確かめへ回す（None なら回さない）。"""
+    `admit` は AI が選んだ確かめ待ちの Issue を確かめへ回し（None なら回さない）、
+    `keep` は見たものを記録する（None なら記録しない。渡すのは、確かめへ回せなかった番号と、計画へ渡す判断待ち）。"""
 
     assign: Assign
     pulls: Pulls
     label: Optional[Label] = None
     mark: Optional[Mark] = None
     admit: Optional[Admit] = None
+    keep: Optional[Keep] = None
 
 
 def interval() -> float:
@@ -264,12 +272,16 @@ def _finish(after: After, rows: Sequence[Mapping[str, Any]]) -> tuple[dict[str, 
     if after.mark is not None:
         unneeded = after.mark([u for r in rows for u in r[UNNEEDED]])
         labeled |= {MARKED: unneeded.numbers, MARK_NOTE: unneeded.note}
-    checked = stocktake_wanted.Admitted([])
+    checked, unsettled = stocktake_wanted.Admitted([]), set[int]()
     if after.admit is not None:
-        checked = after.admit({n for r in rows for n in r[WANTED]})
+        wanted = {n for r in rows for n in r[WANTED]}
+        checked = after.admit(wanted)
+        unsettled = wanted - {c["issue"] for c in checked.rows}
         labeled |= {CHECKED: checked.rows, CHECK_NOTE: checked.note}
     assigned = after.assign({p["issue"] for r in rows for p in r["pending"]}, {c["issue"] for c in checked.rows if c["admitted"]})
     settled = after.pulls()
+    if after.keep is not None:
+        after.keep(unsettled, [p for r in rows for p in r["pending"]])
     charged = {ASSIGNED: assigned.numbers, ASSIGN_NOTE: assigned.note, PULLS: settled.rows, PULLS_NOTE: settled.note, **labeled}
     return charged, checked.spent + settled.spent
 
@@ -405,10 +417,11 @@ def ai_ask(
     ranks: Sequence[int] = (),
     scope: Optional[str] = None,
     left: Optional[Left] = None,
+    memories: Optional[list[stocktake_seen.Memory]] = None,
 ) -> Ask:
     """深さ 1 つを AI に流させる口。差分の棚卸しの秒は `queue.stocktake-run`、見直し・大整理は `ndf issues depth-limits` の秒。
     `ranks` は差分の棚卸しで順位を付けさせる、課題発見が起票した番号（#6576）、`scope` はサブリポジトリの棚卸しが見てよい範囲（#7103）、
-    `left` は条件待ちに残る行（None なら無い）。"""
+    `left` は条件待ちに残る行（None なら無い）、`memories` は深さごとの見たものを足す先（None なら足さない。#8167）。"""
     rows = Left() if left is None else left
 
     def ask(name: str, since: str, approved: Sequence[int]) -> tuple[dict[str, Any], Spend]:
@@ -417,8 +430,10 @@ def ai_ask(
             material = stocktake_material.read_material(desk, stocktake_material.Request(name, since, approved, ranks, rows.awaiting))
         except Exception as exc:
             raise Failed(f"AI に渡す候補を集められない: {type(exc).__name__}: {exc}") from exc
-        if material.issues == []:
-            return _not_called(material), Spend()
+        humans = desk.memory.new_humans(rows.humans, material.head) if name == DIFF and not material.is_same else []
+        # 変わっていない Issue を外して候補が無くなっただけなら、残る `human:` の行は前と同じく AI に見させる
+        if material.issues == [] and not (humans and material.unchanged):
+            return _with_past(_not_called(material), desk, material), Spend()
         seconds = limits.seconds(LIMIT) if name == DIFF else depth.depth_seconds(ndf_settings(), name)
         if material.is_filed:
             answer, spent, _account = call_without_tools(
@@ -429,7 +444,7 @@ def ai_ask(
             return {**_not_called(material), "fixed": kept.count, "summary": said}, spent
         with tempfile.TemporaryDirectory(prefix="ndf-stocktake-") as made:
             inputs = Path(made).resolve()
-            shown = _Shown(name, since, approved, ranks, scope, rows)
+            shown = _Shown(name, since, approved, ranks, scope, rows._replace(humans=humans))
             prompt = _prompt(shown, material, inputs)
             # Skill は、プラグインの中の plan の形（`src`）とコントラクト（`contracts`）も指す
             readable = (main, skill_files.root().parent, inputs)
@@ -438,9 +453,34 @@ def ai_ask(
         if material.digests:
             kept = stocktake_material.record_estimates(desk, material, answer[ESTIMATES] if ESTIMATES in answer else [])
             answer = {**answer, "summary": f"{answer['summary']}。{kept.note}"}
+        answer = _with_past(answer, desk, material)
+        if memories is not None:
+            desk.memory.looks.append(_look_of(answer, material, humans))
+            memories.append(desk.memory)
         return answer, spent
 
     return ask
+
+
+def _with_past(answer: dict[str, Any], desk: stocktake_material.Desk, material: stocktake_material.Material) -> dict[str, Any]:
+    """AI の回答に、前の棚卸しの判断を当てたもの: 渡し直さない判断待ちを除き、操作だけと見分けてある Issue を足す（#8167）。"""
+    pending = desk.memory.new_pending(answer["pending"], material.current)
+    notes = [answer["summary"]]
+    if material.unchanged:
+        notes.append(f"前の棚卸しから変わっていない Issue {len(material.unchanged)} 件は AI に渡さなかった")
+    if left := len(answer["pending"]) - len(pending):
+        notes.append(f"レフェリーへ渡してある判断待ち {left} 件は渡し直さなかった")
+    known = desk.memory.judged(material.current) if operation.HANDS_OVER else {}
+    found = {*(answer[OPERATIONS] if OPERATIONS in answer else []), *(n for n, is_operation in known.items() if is_operation)}
+    return {**answer, "pending": pending, OPERATIONS: sorted(found), "summary": "。".join(notes)}
+
+
+def _look_of(answer: Mapping[str, Any], material: stocktake_material.Material, humans: Sequence[Mapping[str, Any]]) -> stocktake_seen.Look:
+    """AI の回答から、記録する見たもの。操作だけかは、本文を渡した Issue だけを、判定したことにする。"""
+    handed = [] if material.issues is None else material.issues
+    readable = [r["number"] for r in handed if r["result"] == reading.READABLE] if operation.HANDS_OVER else []
+    judged = {**{n: n in answer[OPERATIONS] for n in readable}, **{n: material.judged[n] for n in readable if n in material.judged}}
+    return stocktake_seen.Look(material.current, handed, judged, humans, material.head)
 
 
 class _Shown(NamedTuple):
@@ -479,8 +519,8 @@ def _prompt(shown: _Shown, material: stocktake_material.Material, inputs: Path) 
     is_diff = shown.depth == DIFF
     rules = RANKING_RULES if material.has_milestones else NO_RANKING_RULES
     marked = operation.prompt_rules(OPERATION_RULES)
-    if marked and material.operations:
-        marked += f"\n- 次の Issue は運用の Issue と分かっているので、操作だけかを見分けない: {_numbers_or_none(material.operations)}"
+    if marked and material.judged:
+        marked += f"\n- 次の Issue は見分けが済んでいるので、操作だけかを見分けない: {_numbers_or_none(sorted(material.judged))}"
     return contracts.load_text(PROMPT).format(
         depth=shown.depth,
         skill=skill_files.root() / "backlog-refinement" / "SKILL.md",
@@ -489,7 +529,7 @@ def _prompt(shown: _Shown, material: stocktake_material.Material, inputs: Path) 
         ranks=_numbers_or_none(shown.ranks if is_diff else ()),
         scope=scope_line(shown.scope),
         checks=_json_or_none(_scheduled(shown.left.checks, material)),
-        humans=_json_or_none(list(shown.left.humans) if is_diff and not material.is_same else []),
+        humans=_json_or_none(shown.left.humans),
         candidates="手順 1 で集める" if material.issues is None else _json_or_none(material.issues),
         gathered="" if material.issues is None else contracts.load_text(GATHERED_RULES),
         ranking=contracts.load_text(rules).rstrip("\n").format(targets=_numbers_or_none(material.digests)),
@@ -518,20 +558,43 @@ def waiting_of(main: Path) -> Waiting:
     return lambda numbers: stocktake_wanted.waiting_among(trackers.open_tracker(main, lambda: hub_of(main)), numbers) if numbers else set()
 
 
-def assign_of(main: Path, waiting: Optional[Waiting] = None) -> Assign:
+def assign_of(main: Path, waiting: Optional[Waiting] = None, entry: Optional[Mapping[str, Any]] = None) -> Assign:
     """担当者のいない実行できる Issue を本人に付ける口。付けられなくても棚卸しの結果を失わず、理由を結果に残す。
-    `waiting` があれば、確かめ待ちの Issue には、確かめに通ったものを除いて付けない（#7674）。"""
+    `waiting` があれば、確かめ待ちの Issue には、確かめに通ったものを除いて付けない（#7674）。
+    `entry` は計画のリポジトリの項目で、前の棚卸しの判断待ちが決まっていない Issue にも付けない。"""
 
     def assign(skip: Collection[int], admitted: Collection[int]) -> take_ready.Assigned:
         def held(ready: Collection[int]) -> Collection[int]:
             return waiting({n for n in ready if n not in admitted}) if waiting is not None else ()
 
         try:
-            return take_ready.take_ready(trackers.open_tracker(main, lambda: hub_of(main)), main, os.environ, skip, held)
+            return take_ready.take_ready(
+                trackers.open_tracker(main, lambda: hub_of(main)), main, os.environ, {*skip, *awaiting_answer(main, entry)}, held
+            )
         except Exception as exc:  # noqa: BLE001 ネットワーク: 管理先のどの失敗でも、済んだ棚卸しの結果を失わずに知らせる
             return take_ready.Assigned([], f"担当者のいない Issue を本人に付けられない: {type(exc).__name__}: {exc}")
 
     return assign
+
+
+def awaiting_answer(main: Path, entry: Optional[Mapping[str, Any]]) -> set[int]:
+    """前の棚卸しの判断待ちを、レフェリーかオーナーがまだ決めていない Issue。変わっていない Issue は AI に渡さず、回答の判断待ちにも載らないので、
+    本人に付けないよう別に読む（#8167）。"""
+    rows = entry[STOCKTAKE_PENDING] if entry is not None and STOCKTAKE_PENDING in entry else []
+    return {r["issue"] for r in rows} | stocktake_asks.issues_asked(str(main))
+
+
+def keep_of(main: Path, memories: Sequence[stocktake_seen.Memory]) -> Keep:
+    """見たものを記録する口。書けなくても棚卸しの結果を失わず、次の棚卸しがもう一度見る。"""
+
+    def keep(unsettled: Collection[int], handed_over: Sequence[Mapping[str, Any]]) -> None:
+        try:
+            for memory in memories:
+                memory.save(unsettled, handed_over)
+        except (OSError, state.StateError) as exc:
+            print(f"{main} の棚卸しが見た Issue を記録できない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
+    return keep
 
 
 def label_of(main: Path, scope: Optional[str]) -> Label:
@@ -623,14 +686,17 @@ def main(main_dir: Path, entry: Optional[Mapping[str, Any]]) -> dict[str, Any]:
     held = waiting({r["issue"] for r in [*checks, *humans]})  # 行の文は本文の写しなので、確かめ待ちの Issue の分は AI に渡さない（#7674）
     checks, humans = ([r for r in rows if r["issue"] not in held] for rows in (checks, humans))
     awaiting = set() if entry is None else verify_plan.awaiting_checks(entry)
-    ask, pulls = ai_ask(main_dir, inputs[ACCOUNT], ranks, scope, Left(checks, humans, awaiting)), pulls_of(main_dir, inputs[ACCOUNT], entry)
+    memories: list[stocktake_seen.Memory] = []
+    ask = ai_ask(main_dir, inputs[ACCOUNT], ranks, scope, Left(checks, humans, awaiting), memories)
+    pulls = pulls_of(main_dir, inputs[ACCOUNT], entry)
     label = label_of(main_dir, scope) if operation.HANDS_OVER else None
     is_guarded = issue_gate.is_on(main_dir)
     after = After(
-        assign_of(main_dir, waiting if is_guarded else None),
+        assign_of(main_dir, waiting if is_guarded else None, entry),
         pulls,
         label,
         unneeded_of(main_dir, scope),
         admit_of(main_dir, scope) if is_guarded else None,
+        keep_of(main_dir, memories),
     )
     return stocktake(main_dir, ask, due_of(main_dir), lock.hold_stocktake, after, waiting)

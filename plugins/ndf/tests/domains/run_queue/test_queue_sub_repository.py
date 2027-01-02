@@ -80,7 +80,7 @@ def test_サブの棚卸しの指示は_流してよい範囲の中だけを見�
 
     def call_ai(prompt: str, *_args: object) -> tuple[dict[str, object], Spend, None]:
         prompts.append(prompt)
-        return {}, Spend(), None
+        return {"pending": [], "summary": "済んだ"}, Spend(), None
 
     monkeypatch.setattr(stocktake_run, "call_ai", call_ai)
     hand(monkeypatch, 1)

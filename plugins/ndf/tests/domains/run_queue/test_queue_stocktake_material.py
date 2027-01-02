@@ -79,9 +79,12 @@ class Board:
 
     def candidates(self) -> list[dict[str, Any]]:
         """棚卸しの AI に渡った候補。"""
+        return json.loads(self.candidates_text())
+
+    def candidates_text(self) -> str:
         (prompt,) = self.stocktakes
         (line,) = [row for row in prompt.splitlines() if row.startswith("- 候補の Issue（JSON）: ")]
-        return json.loads(line.partition(": ")[2])
+        return line.partition(": ")[2]
 
 
 @pytest.fixture
@@ -194,7 +197,7 @@ def test_残りが確かめる行だけの_Issue_は候補から外し_承認し
     assert [r["number"] for r in board.candidates()] == [2]
     board.stocktakes.clear()
     board.run("HEAD~1", [], [MINE], shape.new_entry())
-    assert [r["number"] for r in board.candidates()] == [MINE, 2]
+    assert [r["number"] for r in board.candidates()] == [MINE, 2]  # #2 は前の回に見たままでも、差分のパスに当たるので残る
 
 
 def test_運用の_Issue_のラベルがある候補は_操作だけかの見分けから外す(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
