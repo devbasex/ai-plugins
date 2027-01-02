@@ -14,18 +14,17 @@
 from __future__ import annotations
 
 import ast
-import fnmatch
 import re
 import tomllib
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
 
 from ndf import contracts
 from ndf.checks.model import SRC_DIR, CheckError, Finding, Scope, Source, Workflow, settings_path
-from ndf.contracts import facts
+from ndf.testing.related import is_test_file
 
 RULE = __name__.rsplit(".", 1)[-1]
 # 規則 budget のうち、ワークフローと設定だけで決まる CI のジョブの上限だけを当てる名前（`--only` で選ぶ）
@@ -113,19 +112,6 @@ def _budget_settings(scope: Scope) -> dict[str, Any]:
 
 def _tests_in(body: list[ast.stmt]) -> int:
     return sum(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith(TEST_PREFIX) for n in body)
-
-
-def is_test_file(rel: str) -> bool:
-    """表 `test-files` の役割がテストの項目（列 `role` を省いた項目）のどれかに当たるか。名前はファイル名全体、保存先はディレクトリの名前と比べる。"""
-    p = PurePosixPath(rel)
-    # 表の名前と、テストとして数えない役割（`conftest.py` などテストを支えるファイル）は、検査が領域を読まないため、
-    # 最上位の定数として持たない（const-fact）
-    for row in facts.rows("test-files"):
-        if "role" in row and row["role"] == "support":
-            continue
-        if fnmatch.fnmatchcase(p.name, row["pattern"]) if row["where"] == "name" else row["pattern"] in p.parts[:-1]:
-            return True
-    return False
 
 
 def count_tests(scope: Scope) -> int:
