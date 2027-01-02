@@ -10,7 +10,7 @@
   （`scripts/lib/validate_manifests.py` が確かめる規則）
 - `scripts/check-doc-staleness.py` が「記載: <古い版>（L<行>） / <正本>: <新しい版>」と報告した行の版数だけを置き換える。
   どこに版数を書くかの知識は検査の側にだけ置く（ここで行の形を二重に持たない）
-- 版の付け方の節の次の版の例（開発版・公開前の確認版）は、MINOR・MAJOR の上げで正式版が追いついたら次の MINOR へ送る
+- 版の付け方の節の次の版の例（開発版・公開前の確認版）は、正式版が追いついたら次の PATCH へ送る
   （検査の報告は新しい版数を持たないので、置き換えの前に節を検査の読み方で読んで決める）
 
 最後に 2 つの検査を打ち直し、残りがあれば 1 で終わる（版上げの PR を壊れたまま作らない）。
@@ -174,9 +174,10 @@ def load_checker(root: Path):
 
 
 def advance_next_version(root: Path) -> list[str]:
-    """版の付け方の節の次の版（開発版の行の基底）が現行版に追いつかれていたら、節の中のその版を次の MINOR にする。
+    """版の付け方の節の次の版（開発版の行の基底）が現行版に追いつかれていたら、節の中のその版を次の PATCH にする
+    （人が幅を挙げないバージョンは PATCH で出る。#8168）。
 
-    PATCH の上げでは次の版が現行版より新しいままなので、何も書かない。"""
+    次の版が現行版より新しいままなら、何も書かない。"""
     checker = load_checker(root)
     path = root / checker.VERSIONING_MD
     report = checker.Report()
@@ -188,11 +189,11 @@ def advance_next_version(root: Path) -> list[str]:
     rows = checker.parse_version_form_rows_and_examples(text)[0]["開発版"]
     if not rows or checker.base_of(rows[0][0]) > checker.base_of(version):
         return []
-    major, minor = version.split(".")[:2]
+    major, minor, patch = version.split("-")[0].split(".")
     planned = re.compile(rf"(?<=`){re.escape(rows[0][0].split('-')[0])}(?=[`-])")
     lines = text.splitlines(keepends=True)
     for number, _, _ in checker.section_lines(text.splitlines()) or []:
-        lines[number - 1] = planned.sub(f"{major}.{int(minor) + 1}.0", lines[number - 1])
+        lines[number - 1] = planned.sub(f"{major}.{minor}.{int(patch) + 1}", lines[number - 1])
     path.write_text("".join(lines), encoding="utf-8")
     return [checker.VERSIONING_MD]
 
