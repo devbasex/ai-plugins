@@ -16,7 +16,7 @@ from ndf.contracts import result
 from ndf.core import places, tracker
 from ndf.domains.hooks import out_of_scope
 from ndf.domains.ask import window
-from ndf.domains.run import after_merge, condition_route, detach, flow, lock, on_github, report, spend, transient
+from ndf.domains.run import after_merge, answered, condition_route, detach, flow, lock, on_github, release_held, report, spend, transient
 
 TOOL = cli.tool_of(f"{__package__}.cli")
 # 同時に進める数・AI に許す Tool・集計の最終工程を読む定義（どのモードの定義も同じ値を持つ）
@@ -50,6 +50,8 @@ def job_item(job: flow.Job) -> dict[str, Any]:
         row[out_of_scope.KEY] = list(found)
     if unwritten := data.get(after_merge.UNWRITTEN):  # マージの後の書き込みのうち、書けなかったもの（#7801）
         row[after_merge.UNWRITTEN] = unwritten
+    if said := data.get(answered.LAST_ANSWER):  # 人の最後の承認・却下と、回答した人（#8248）
+        row[answered.LAST_ANSWER] = said
     if job.restarted is not None:
         row["restarted"] = job.restarted
     if state == flow.PARTIAL:
@@ -90,12 +92,13 @@ def recorded_rows(folder: Path, numbers: Sequence[int] = ()) -> list[dict[str, A
 
 
 class ReleaseAsk(NamedTuple):
-    """`--release` の求め: 幅・`--approve` か・`--commit` の出すコミット（省けば None。#7020）・`--hotfix` の PR の番号（#7451）。"""
+    """`--release` の求め: 幅・`--approve` か・`--commit` の出すコミット（省けば None。#7020）・`--hotfix` の PR の番号（#7451）・承認した人の名前。"""
 
     level: str
     approve: bool
     commit: Optional[str]
     hotfix: tuple[int, ...] = ()
+    by: Optional[str] = None
 
 
 def _release(ask: ReleaseAsk, main: Path, jobs: Sequence[flow.Job]) -> tuple[dict[str, Any], str]:
@@ -105,6 +108,8 @@ def _release(ask: ReleaseAsk, main: Path, jobs: Sequence[flow.Job]) -> tuple[dic
     rows = recorded_rows(places.prepare("ndf-run", main))
     release = importlib.import_module("ndf.domains.run.release")
     given = {"hotfix": ask.hotfix} if ask.hotfix else {}
+    if ask.approve and not jobs:
+        release_held.keep_answerer(main, ask.by)
     out = release.release(ask.level, main, rows, ask.approve and not jobs, ask.commit, **given)
     pulls = {j.number: j.data["pr"] for j in jobs if j.data.get("pr") is not None} if "commit" in out else {}
     resumed = f"止まっていた v{out['version']} の版上げの残りを終えた。{out['next']}" if "next" in out else ""
@@ -192,6 +197,9 @@ def conclude(jobs: Sequence[flow.Job], notes: Sequence[str], main: Path, ask: Op
             metrics["release"], note = _release(ask, main, jobs)
         except Exception as exc:  # noqa: BLE001 外部コマンド: どの失敗でも、マージした Issue の結果を添えて止まる
             return _release_stop(exc, ask.level, summary, fields)
+        if ask.approve and not jobs:
+            said = answered.with_answerer("版上げを承認した", ask.by)
+            metrics["release"], summary = {**metrics["release"], answered.LAST_ANSWER: said}, f"{summary}。{said}"
         if note:
             summary, fields["warnings"] = f"{summary}。{note}", [*notes, note]
     return result.emit(result.result(TOOL, result.OK, summary, **fields), columns=COLUMNS)

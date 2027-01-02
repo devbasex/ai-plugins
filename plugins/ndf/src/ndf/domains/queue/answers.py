@@ -1,7 +1,7 @@
 """`ndf supervisor` の承認の回答: 人の承認・却下を、承認の対象と先頭のコミットを持つ決まった形で受け、判断の AI を通さずに計画へ書く（#6399）。
 
-    ndf supervisor --approve <Issue の番号か release> --head <先頭のコミット>
-    ndf supervisor --reject <Issue の番号か release> --head <先頭のコミット> --reason <理由>
+    ndf supervisor --approve <Issue の番号か release> --head <先頭のコミット> [--by <回答した人の名前>]
+    ndf supervisor --reject <Issue の番号か release> --head <先頭のコミット> --reason <理由> [--by <回答した人の名前>]
 
 回答の対象は、承認を待つ Issue（計画の `approvals`）か、承認を待つ版上げの PR（`release_run`）である。回答した先頭が、問うた材料の先頭
 （`approval.head`）と違えば、承認にせず理由を返す。先頭は 7 文字以上の前方一致で比べる。GitHub の上の承認かマージを待つもの（`on_github`）と、
@@ -55,6 +55,7 @@ from ndf.domains.queue.shape import (
     replace_row,
 )
 from ndf.domains.run import on_github, release_change
+from ndf.domains.run.answered import ANSWERED_BY
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -261,10 +262,10 @@ def proof_refusal(main: Path, entry: Mapping[str, Any], target: Target) -> Optio
     return approval_proof.approval_refusal(repo, int(target), head, issue_name(entry, int(target)))
 
 
-def approve_release(entry: dict[str, Any]) -> None:
-    """承認を待つ版上げを承認した版上げにし、同じ幅で続きを起動させる。"""
+def approve_release(entry: dict[str, Any], by: Optional[str] = None) -> None:
+    """承認を待つ版上げを、`by` が承認した版上げにし、同じ幅で続きを起動させる。"""
     run = entry[RELEASE_RUN]
-    approved = release_row(run["level"], APPROVED, **{APPROVED_HEAD: run["approval"].get("head")})
+    approved = release_row(run["level"], APPROVED, **{APPROVED_HEAD: run["approval"].get("head"), ANSWERED_BY: by})
     entry[RELEASE_RUN], entry["release"], entry[RELEASE_HELD] = approved, run["level"], None
 
 
@@ -282,14 +283,17 @@ def record_answer(entry: dict[str, Any], message: Mapping[str, Any]) -> Optional
     why = answer_refusal(entry, target, str(message["head"]))
     if why is not None:
         return why
+    by = message.get("by")  # 前のバージョンのコマンドが送った回答には無い
     if target != RELEASE:
-        replace_row(entry, ANSWERS, {"issue": target, "approved": bool(message["approved"]), "reason": message["reason"]})
+        row = {"issue": target, "approved": bool(message["approved"]), "reason": message["reason"], ANSWERED_BY: by}
+        replace_row(entry, ANSWERS, row)
         drop_row(entry, APPROVALS, int(target))
     elif message["approved"]:
-        approve_release(entry)
+        approve_release(entry, by)
     elif changes := release_change.parse_changes(str(message["reason"])):
         release_fixes.hold_for_fixes(entry, changes, message["reason"])
+        entry[RELEASE_STOP][ANSWERED_BY] = by
     else:  # PR は開いたまま残り、人が出すと回答するまで、もう一度問わず出さない
         entry[RELEASE_RUN], entry[RELEASE_ANSWER] = None, None
-        entry[RELEASE_STOP] = {"until": None, "evidence": message["reason"]}
+        entry[RELEASE_STOP] = {"until": None, "evidence": message["reason"], ANSWERED_BY: by}
     return None

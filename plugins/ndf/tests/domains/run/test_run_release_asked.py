@@ -13,6 +13,7 @@ import pytest
 from ndf.adapters.github_merge import MergeOutcome
 from ndf.core import places
 from ndf.domains.queue.world import World
+from ndf.domains.run import outcome, release_held
 from ndf.domains.run import release as run_release
 
 from . import test_run_release
@@ -81,3 +82,20 @@ def test_8168_手での移行が必要なバージョンだけ_版上げの承�
         assert premise.startswith("移行が要る:\n- 設定を消す（#5）\n")
     else:
         assert "migration" not in approval and "移行が要る" not in premise
+
+
+@pytest.mark.parametrize("by", ["山田", None], ids=["名前あり", "名前なし"])
+def test_8248_版上げを承認した人の名前は_承認を待つ記録と結果に出し_GitHub_へ書かない(
+    made: SimpleNamespace, capsys: pytest.CaptureFixture[str], by: str | None
+) -> None:
+    World(1).require_release_approval(str(made.work))
+    with pytest.raises(run_release.ApprovalWaiting):
+        run_release.release("patch", made.work)
+    assert outcome.conclude([], [], made.work, outcome.ReleaseAsk("patch", True, None, by=by), None) == 0
+    out = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    shown = f"回答した人: {by or '名前なし'}"
+    assert shown in out["summary"] and shown in out["metrics"]["release"]["last_answer"]
+    held = release_held.held_record(places.prepare("ndf-run", made.work) / release_held.APPROVAL_FILE)
+    assert held["answered_by"] == by
+    assert made.hub.prs and "山田" not in repr(vars(made.hub))
+    assert "山田" not in git_sandbox.sh(made.work, "log", "--all", "--format=%an %B")

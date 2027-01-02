@@ -19,7 +19,7 @@
         "usd_metered": {"$ref": "../../schemas/usage.schema.json#/$defs/usd_metered"},
         "tokens": {"$ref": "../../schemas/usage.schema.json#/$defs/tokens"},
         "used": {"$ref": "../../schemas/usage.schema.json#/$defs/used"},
-        "release": {"type": "object", "description": "--release の結果（ndf.domains.run.release の戻り値）"},
+        "release": {"type": "object", "description": "--release の結果（ndf.domains.run.release の戻り値）。--approve を添えたときは、承認した人の名前（--by）を last_answer に持つ（#8248）"},
         "relaunch": {
           "type": "object",
           "description": "NDF の導入に新しいバージョンがあり、新しい工程を始めずに終えたとき（cause.kind が relaunch）: 動いていたバージョン from・今有効な導入のバージョン to・その bin/ndf の entrypoint",
@@ -90,6 +90,7 @@
               }
             }
           },
+          "last_answer": {"type": "string", "description": "人の最後の承認・却下・やり直しの求めと、回答した人の名前（--by。省けば「名前なし」。#8248）。人が回答した Issue だけにある"},
           "restarted": {
             "type": "object",
             "description": "--restart で最初の工程からやり直したとき: 片付けたもの。消した作業場所 worktree・消したブランチ branch（手元とリモート）・閉じた PR の番号 closed_pr。無かったものは null",

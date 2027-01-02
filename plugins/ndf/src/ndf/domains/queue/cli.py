@@ -15,8 +15,8 @@
     ndf supervisor --take-back <番号…> [--receiver-gone]               # 渡した Issue を取り戻す
     ndf supervisor --clear-queue [--out-of-scope]                      # 打った所のリポジトリの待ちを空にする（判断の AI を通さない）
     ndf supervisor --rebuild                                           # 壊れて退避した計画の記録を、人が決めたことを引き継いで作り直せるようにする（#8065）
-    ndf supervisor --approve <番号|release> --head <コミット>             # 承認を待つ Issue か版上げの PR を承認する（判断の AI を通さない）
-    ndf supervisor --reject <番号|release> --head <コミット> --reason <理由>  # 却下する
+    ndf supervisor --approve <番号|release> --head <コミット> [--by <名前>]  # 承認を待つ Issue か版上げの PR を承認する（判断の AI を通さない）
+    ndf supervisor --reject <番号|release> --head <コミット> --reason <理由> [--by <名前>]  # 却下する
     ndf supervisor --pause [--within <秒>]                              # 中断する。流している ndf run は工程の境目で止まる
     ndf supervisor --resume [--detach]                                 # 中断した所から続ける（マシンの再起動の後も同じ）
     ndf supervisor --stop [--within <秒>]                               # 止める。ndf run を工程の境目で止め、スーパーバイザーと繰り返しを終わらせる
@@ -149,7 +149,7 @@ from ndf.domains.queue import (
 )
 from ndf.domains.queue.shape import APPROVE_OPTION, NEWER_VERSION, REJECT_OPTION, issue_name
 from ndf.domains.relay import queue_window, signals
-from ndf.domains.run import detach, flow, record, release_held, spend, status_signal
+from ndf.domains.run import answered, detach, flow, record, release_held, spend, status_signal
 from ndf.domains.settings import write
 
 if TYPE_CHECKING:
@@ -190,6 +190,7 @@ def _add_answer_options(p: argparse.ArgumentParser, one: Any) -> None:
         metavar="コミット",
         help="--approve・--reject の、回答する承認の材料の先頭のコミット（approval.head。7 文字以上の前方一致）",
     )
+    p.add_argument(answered.BY_OPTION, metavar="名前", help="--approve・--reject に回答した人の名前。計画と実行の記録と報告に出す")
     p.add_argument(
         "--guardian",
         action="store_true",
@@ -436,6 +437,12 @@ def _check_companions(parser: argparse.ArgumentParser, args: argparse.Namespace)
             (args.pulls, args.settle_pulls is not None),
             f"{stocktake_pulls.LIST_OPTION} か {stocktake_pulls.SETTLE_OPTION}",
         ),
+        (
+            answered.BY_OPTION,
+            args.by is not None,
+            (args.approve is not None, args.reject is not None),
+            f"{APPROVE_OPTION} か {REJECT_OPTION}",
+        ),
         ("--repo", args.repo, (args.export is not None,), "--export"),
     ):
         if given and not any(beside):
@@ -653,7 +660,7 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
         return result.emit(result.stopped(TOOL, "refused", f"{name} の承認を記録しない: {why}"))
     why = f"計画に {main} が無い" if entry is None else answers.answer_refusal(entry, target, args.head)
     message = {"kind": answers.ANSWER, "repo": str(main), "target": target, "head": args.head, "approved": approved}
-    message |= {"reason": args.reason, "at": record.now(), **_typed_in()}
+    message |= {"reason": args.reason, "by": args.by, "at": record.now(), **_typed_in()}
     if why is not None:
         _tell_refused(folder, message, why)
         return result.emit(result.stopped(TOOL, "precondition", f"{name} への回答を記録しない: {why}"))
@@ -664,7 +671,7 @@ def _send_answer(folder: Path, main: Path, args: argparse.Namespace) -> int:
     if sent is None:
         return _report_unsent(folder, "回答する")
     what = "承認" if approved else "却下"
-    summary = f"{name} の{what}を {sent} へ送った。判断を待たずに ndf run へ渡す"
+    summary = f"{name} の{what}を {sent} へ送った。判断を待たずに ndf run へ渡す。{answered.answerer(args.by)}"
     return result.emit(result.result(TOOL, result.OK, summary, metrics={"sent_to": sent}))
 
 

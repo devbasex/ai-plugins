@@ -86,6 +86,7 @@ from ndf.core import durable_locks, places, tracker
 from ndf.domains.ask import reflect
 from ndf.domains.project import phase_start
 from ndf.domains.run import (
+    answered,
     advance,
     assignees,
     detach,
@@ -186,6 +187,7 @@ def _parser() -> argparse.ArgumentParser:
         metavar="理由",
         help="承認を待つ Issue を却下し、理由を渡して実装からやり直す（hotfix・light は止まる）。止まった Issue なら承認を待っていなくても実装からやり直す",
     )
+    p.add_argument(answered.BY_OPTION, metavar="名前", help="--approve・--reject に回答した人の名前。実行の記録と結果に出す")
     p.add_argument("--report", action="store_true", help="何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件")
     p.add_argument(
         "--status", action="store_true",
@@ -403,9 +405,11 @@ def _check_target(parser: argparse.ArgumentParser, args: argparse.Namespace) -> 
         parser.error("--pull には PR の番号を渡し、--fix と一緒に渡さない")
 
 
-def _answer_of(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optional[tuple[bool, Optional[str]]]:
-    """回答の引数の組み合わせを確かめ、承認の回答（承認か・却下の理由）を返す。回答が無ければ None。"""
-    answer = (True, None) if args.approve else (False, args.reject) if args.reject is not None else None
+def _answer_of(parser: argparse.ArgumentParser, args: argparse.Namespace) -> Optional[answered.Reply]:
+    """回答の引数の組み合わせを確かめ、承認の回答（`answered.Reply`）を返す。回答が無ければ None。"""
+    answer = answered.Reply(args.approve, args.reject, args.by) if args.approve or args.reject is not None else None
+    if args.by is not None and answer is None and args.detached is None:  # --detach の起動し直しは、回答だけを外して渡す
+        parser.error("--by は --approve か --reject と一緒に渡す")
     if answer is not None and not args.issues and not (args.approve and args.release is not None):
         parser.error("--reject には Issue の番号を、--approve には Issue の番号か --release を渡す")
     if args.restart and (not args.issues or answer is not None or args.fix is not None):
@@ -494,5 +498,5 @@ def _main_body(argv: list[str]) -> int:
         parser.error(str(exc))
     except advance.Unproven as exc:
         return result.emit(result.stopped(TOOL, "refused", str(exc)))
-    ask = None if args.release is None else outcome.ReleaseAsk(args.release, args.approve, args.commit, tuple(args.hotfix))
+    ask = None if args.release is None else outcome.ReleaseAsk(args.release, args.approve, args.commit, tuple(args.hotfix), args.by)
     return outcome.conclude(jobs, notes, main_dir, ask, args.detached)

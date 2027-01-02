@@ -61,7 +61,7 @@ from ndf.domains.queue.priority import RANK, rank_of
 from ndf.domains.queue.scope import JUDGE_KEYS, assignee_of, is_issue, scope_of, tells_out_of_scope
 from ndf.domains.queue.shape import (
     APPROVE_OPTION, REJECT_OPTION, ANSWERS, APPROVALS, CUT_OFF, ESCALATED, FACTS, FINISHED, HOLDS, NEWER_VERSION, NOT_ADMITTED, ORDER, OWNED, DEBTS, STOPPING_BUGS, RELEASE_ANSWER, RELEASE_ASK, RELEASE_HELD,
-    RELEASE_RUN, RELEASE_STOP, REPEATED, STOCKTAKE_AT, STOCKTAKE_PENDING, UNBLOCK, VERIFYING, VERSIONED, WAITS,
+    RELEASE_RUN, RELEASE_STOP, REPEATED, STOCKTAKE_AT, STOCKTAKE_PENDING, UNBLOCK, VERIFYING, VERSIONED, WAITS, by_option, without_names,
 )  # fmt: skip
 from ndf.domains.release import ndf_settings
 from ndf.domains.worktree import mainlock, merged
@@ -652,7 +652,7 @@ class World(
             "reasons": looked["reasons"],
             "metrics": looked["metrics"],
             "wishes": [w["text"] for w in wishes],
-            "plan": {**{k: entry.get(k) for k in PLAN_KEYS}, **open_pulls.planned_material(entry)},
+            "plan": {**without_names({k: entry.get(k) for k in PLAN_KEYS}), **open_pulls.planned_material(entry)},
             "stocktake": stocktake,
             "issues": opened,
             "held": held,
@@ -798,9 +798,9 @@ class World(
             return on_github.Ended(True, f"PR {url} が外でマージされた")
         return None if pull.state == "open" else on_github.Ended(False, f"PR {url} がマージされずに閉じられた")
 
-    def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
-        """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。"""
-        self._start_issue(main, number, *([APPROVE_OPTION] if approved else [REJECT_OPTION, str(reason)]))
+    def answer(self, main: str, number: int, approved: bool, reason: Optional[str], by: Optional[str] = None) -> None:
+        """人の回答を添えて `ndf run` の続きを起動する。却下には理由（`plan` が必ず添える）を渡す。`by` は回答した人の名前。"""
+        self._start_issue(main, number, *([APPROVE_OPTION] if approved else [REJECT_OPTION, str(reason)]), *by_option(by))
 
     def pull_merged(self, main: str, number: int) -> bool:
         """PR がマージ済みか（失敗した版上げの理由の PR。#6384）。"""

@@ -414,7 +414,8 @@ def test_承認の材料は_ndf_run_の記録から読み_人の回答は_approv
     monkeypatch.setattr(world, "_start", lambda main, key, *args, **_kw: started.append(args))
     world.answer("/repo", 4, True, None)
     world.answer("/repo", 5, False, "文言を直す")
-    assert started == [("4", "--approve"), ("5", "--reject", "文言を直す")]
+    world.answer("/repo", 6, True, None, "山田")
+    assert started == [("4", "--approve"), ("5", "--reject", "文言を直す"), ("6", "--approve", "--by=山田")]
 
 
 def test_6983_Issue_の_ndf_run_の標準エラーは_番号ごとのファイルに前の回の分へ足して残す(

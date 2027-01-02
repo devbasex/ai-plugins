@@ -25,6 +25,7 @@ from ndf.domains.queue.scope import (
     narrowed,
 )
 from ndf.domains.run import flow, halt, queue_slot, report, stops, talks
+from ndf.domains.run.answered import ANSWERED_BY, BY_OPTION
 
 # `ndf run` の状態の語（`ndf run --status` の items の result）: 終わった（閉じていて流さなかったものを含む）・判断へ渡す止まり
 FINISHED = frozenset({flow.DONE, flow.PARTIAL, flow.CLOSED})
@@ -339,8 +340,24 @@ def release_state(entry: Mapping[str, Any]) -> Optional[str]:
 
 
 def kept_approval(run: Mapping[str, Any]) -> dict[str, Any]:
-    """起動した版上げの項目 `run` が持つ承認（`APPROVED_HEAD`）。承認していなければ空（#7740）。"""
-    return {APPROVED_HEAD: run[APPROVED_HEAD]} if APPROVED_HEAD in run else {}
+    """起動した版上げの項目 `run` が持つ承認（`APPROVED_HEAD`）と、回答した人の名前（`ANSWERED_BY`）。承認していなければ空（#7740）。"""
+    return {k: run[k] for k in (APPROVED_HEAD, ANSWERED_BY) if k in run} if APPROVED_HEAD in run else {}
+
+
+def by_option(by: Optional[str]) -> list[str]:
+    """`ndf run` へ渡す、回答した人の名前の引数。名前が無ければ空。"""
+    return [f"{BY_OPTION}={by}"] if by else []
+
+
+def without_names(plan: Mapping[str, Any]) -> dict[str, Any]:
+    """計画の項目の写しから、承認・却下に回答した人の名前を除く。判断の AI が Issue に書く文へ、名前を入れさせない（#8248）。"""
+
+    def unnamed(row: Mapping[str, Any]) -> dict[str, Any]:
+        return {k: v for k, v in row.items() if k != ANSWERED_BY}
+
+    singles = {k: unnamed(plan[k]) for k in (RELEASE_RUN, RELEASE_STOP) if plan.get(k) is not None}
+    given = plan.get(ANSWERS)  # 前の形の計画には無い
+    return {**plan, **singles, ANSWERS: given and [unnamed(a) for a in given]}
 
 
 def failed_pulls(reason: str) -> list[int]:

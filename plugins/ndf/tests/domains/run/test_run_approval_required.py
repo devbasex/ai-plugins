@@ -71,6 +71,33 @@ def test_reject_で理由を持って実装の工程へ戻り_もう一度承認
     assert "merge" not in held.calls and (70, False) not in held.drafts
 
 
+@pytest.mark.parametrize("answer", [["--approve"], ["--reject", "設計を見直す"]], ids=["承認", "却下"])
+@pytest.mark.parametrize("by", ["山田", None], ids=["名前あり", "名前なし"])
+def test_8248_回答した人の名前を記録と結果に出し_GitHub_と_AI_へ渡す文には入れない(
+    held: Fake, capsys: pytest.CaptureFixture[str], answer: list[str], by: str | None
+) -> None:
+    run_cli.main(["7"])
+    run_cli.main(["7", *answer, *(["--by", by] if by else [])])
+    assert f"回答した人: {by or '名前なし'}" in _last(capsys)["items"][0]["last_answer"]
+    job = flow.Job.open(7, held.main / ".ndf/run", held.main, held)
+    assert job.data["approvals"][-1]["by"] == by
+    written = [held.bodies, held.updated, held.notes, held.prompts, held.waited]
+    assert held.bodies and "山田" not in repr(written)
+    assert "山田" not in git(held.main, "log", "--all", "--format=%an %B")
+
+
+def test_8248_承認を待たない止まった_Issue_のやり直しにも名前を残し_実装の_AI_へ渡す理由には入れない(
+    held: Fake, capsys: pytest.CaptureFixture[str]
+) -> None:
+    held.failing = 99
+    assert run_cli.main(["7"]) != 0
+    assert _last(capsys)["items"][0]["result"] == flow.STOPPED
+    held.prompts.clear()
+    run_cli.main(["7", "--reject", "設計を見直す", "--by", "山田"])
+    assert "山田" in _last(capsys)["items"][0]["last_answer"]
+    assert "設計を見直す" in held.prompts[0] and "山田" not in repr(held.prompts)
+
+
 def test_指定の無い_Issue_は下書きにせず_承認を待たずにマージする(repo: Path) -> None:
     _with_phase(repo, "initial")
     outside = Fake(repo)
