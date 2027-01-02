@@ -20,6 +20,7 @@ WHOLE = {"name": "whole", "command": "whole-test"}
 STEP = {"seconds": 30}
 NOT_COVERED = "対象（paths）が変えたファイルを含まない"
 SAME = "同じ中身でもう通っている"
+SAME_COVERED = f"対象（paths）が{SAME}"
 
 
 class Checks(Fake):
@@ -51,9 +52,13 @@ def _settings(root: Path, *suites: dict[str, Any], **project: Any) -> None:
     _write(root, ".ndf/project.json", json.dumps({"test": {"suites": list(suites)}, **project}))
 
 
-def _push(root: Path) -> None:
+def _commit(root: Path) -> None:
     git(root, "add", "-A")
     git(root, "commit", "-m", "変更")
+
+
+def _push(root: Path) -> None:
+    _commit(root)
     git(root, "push")
 
 
@@ -105,7 +110,7 @@ def test_同じ中身で通った_suite_は流し直さず_中身が変われば
     _write(job.tree, "src/app.py", "1\n")
     outside.rerun(job)
     assert outside.rerun(job) == []
-    assert [row["reason"] for row in job.data[check_suites.SKIPPED]] == [SAME, SAME]
+    assert [row["reason"] for row in job.data[check_suites.SKIPPED]] == [SAME_COVERED, SAME]
     _write(job.tree, "src/app.py", "2\n")
     assert outside.rerun(job) == ["app-test", "whole-test"]
 
@@ -124,6 +129,60 @@ def test_git_が無視する設定でも_suite_の設定が変われば流す(jo
     outside.rerun(job)
     _settings(job.tree, {**APP, "needs": ["db"]}, WHOLE)
     assert outside.rerun(job) == ["app-test"]
+
+
+@pytest.fixture
+def passing(job: flow.Job, outside: Checks) -> flow.Job:
+    """対象のファイルを変えてコミットし、検査が通った後の Issue。"""
+    _write(job.tree, "src/app.py", "1\n")
+    _commit(job.tree)
+    assert outside.rerun(job) == ["app-test", "whole-test"]
+    return job
+
+
+def test_対象の外だけを変えたら_対象を書いた_suite_だけを飛ばす(passing, outside, capsys) -> None:
+    _write(passing.tree, "README.md", "1\n")
+    assert outside.rerun(passing) == ["whole-test"]
+    assert passing.data[check_suites.SKIPPED] == [{"name": "app", "reason": SAME_COVERED}]
+    assert f"app を飛ばす: {SAME_COVERED}" in capsys.readouterr().err
+    assert f"- app: {SAME_COVERED}" in check_suites.skipped_note(passing.data)
+
+
+@pytest.mark.parametrize("committed", [False, True], ids=["コミットしていない", "コミットした"])
+@pytest.mark.parametrize(
+    "change",
+    [
+        lambda src: (src / "app.py").write_text("2\n"),
+        lambda src: (src / "new.py").write_text("1\n"),
+        lambda src: (src / "app.py").unlink(),
+        lambda src: (src / "app.py").rename(src / "moved.py"),
+        lambda src: (src / "app.py").rename(src.parent / "app.py"),
+    ],
+    ids=["変更", "追加", "削除", "改名", "対象の外への改名"],
+)
+def test_通った後に対象のファイルが変われば流す(passing, outside, change, committed) -> None:
+    change(passing.tree / "src")
+    if committed:
+        _commit(passing.tree)
+    assert outside.rerun(passing) == ["app-test", "whole-test"]
+
+
+@pytest.mark.parametrize(
+    ("path", "ran"), [("README.md", ["whole-test"]), ("src/other.py", ["app-test", "whole-test"])], ids=["対象の外", "対象の中"]
+)
+def test_通った後にマージ先をマージしたら_対象のファイルが変わったときだけ流す(repo, passing, outside, path, ran) -> None:
+    _write(repo, path, "1\n")
+    _push(repo)
+    git(passing.tree, "fetch", "origin")
+    git(passing.tree, "merge", "-m", "main をマージする", "origin/main")
+    assert outside.rerun(passing) == ran
+
+
+def test_通った後に設定のファイルを変えたら_suite_の設定が同じでも流し_通れば次は飛ばす(passing, outside) -> None:
+    _settings(passing.tree, APP, WHOLE, branches={})
+    assert outside.rerun(passing) == ["app-test", "whole-test"]
+    _write(passing.tree, "README.md", "1\n")
+    assert outside.rerun(passing) == ["whole-test"]
 
 
 @pytest.mark.parametrize("fallen", ["終了コード 1", "30 秒で終わらない"])
