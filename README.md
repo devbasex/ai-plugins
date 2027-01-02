@@ -164,7 +164,7 @@ ndf settings set queue.assignee all --scope local
 
 | プラグイン名 | バージョン | できること | 詳細 |
 | --- | --- | --- | --- |
-| **ndf** | 14.0.0 | 開発の工程の Skill、専門のサブエージェント、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
+| **ndf** | 14.0.1 | 開発の工程の Skill、専門のサブエージェント、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
 | **playwright-kit** | 4.1.0 | Playwright による E2E テストの計画・スクリプトの作成・証跡のレポート | [README](./plugins/playwright-kit/README.md) |
 
 ndf に入るもの:
@@ -196,7 +196,7 @@ ndf に入るもの:
 
 ### NDF の Skill の一覧
 
-**NDFプラグイン v14.0.0** に入る Skill の内訳です。
+**NDFプラグイン v14.0.1** に入る Skill の内訳です。
 
 Skill の数は、AI ツールごとに違います。
 Claude Code向け core 51個、Codex向け core 45個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
