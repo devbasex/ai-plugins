@@ -7,7 +7,8 @@
 2. 別の AI が、その回答を、書いた AI が返した意図と比べ、伝わらなかった所を返す
 3. 文書を書いた AI が、その所を直す
 
-文書が無ければ AI を呼ばない。前に読ませたときから文書の中身が変わっていなければ、読み直さない。
+文書が無ければ AI を呼ばない。読ませるのは、まだ読ませていない文書と、前に読ませたときから中身・画像・意図のどれかが変わった文書だけにする。
+2 回目の読み直しでも、工程が実行し直されたときも同じで、読み直さない文書は、前の回答から見つけた伝わらない所をそのまま結果に残す（#8107）。
 """
 
 from __future__ import annotations
@@ -32,36 +33,64 @@ Guide = Mapping[str, Any]
 
 
 def read_guides(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """書いた文書を読ませ、伝わらない所を直させる。結果（回数・指摘・読んだ中身）は記録の `guides` の `read` に残す。"""
+    """書いた文書を読ませ、伝わらない所を直させる。結果（回数・指摘・文書ごとの読んだ中身）は記録の `guides` の `read` に残す。"""
     found = job.data.get(guides.KEY)
     if found is None or not found["written"]:
         job.skip()
         return
     written = found["written"]
-    if found["read"] is not None and found["read"]["seen"] == _guides_hash(job.tree, written):
+    now = _guide_hashes(job.tree, written)
+    past = _past_read(found)
+    seen = _same_hashes(past["seen"], now)
+    rows = [row for row in past["gaps"] if row["path"] in seen]
+    if seen == now:
+        job.save(**{guides.KEY: {**found, "read": {**past, "seen": seen, "gaps": rows}}})
         job.skip()
         return
-    rows: list[dict[str, Any]] = []
     for here in range(1, step["rounds"] + 1):
-        gaps = _gaps(job, step, written)
-        fixes = bool(gaps) and here < step["rounds"]
-        rows += [{**gap, "fixed": fixes} for gap in gaps]
-        if not fixes:
+        gaps = _gaps(job, step, [g for g in written if g["path"] not in seen])
+        rows += [{**gap, "fixed": False} for gap in gaps]
+        seen = now
+        if gaps and here < step["rounds"]:
+            _fix(job, step, gaps)
+            now = _guide_hashes(job.tree, written)
+            seen = _same_hashes(seen, now)
+            rows = [{**row, "fixed": row["fixed"] or row["path"] not in seen} for row in rows]
+        job.save(**{guides.KEY: {**found, "read": {"seen": seen, "rounds": here, "gaps": rows}}})
+        if seen == now:
             break
-        _fix(job, step, gaps)
-    job.save(**{guides.KEY: {**found, "read": {"seen": _guides_hash(job.tree, written), "rounds": here, "gaps": rows}}})
 
 
-def _guides_hash(tree: Path, written: Sequence[Guide]) -> str:
-    """文書の中身のハッシュ値。"""
-    return hashlib.sha256("\0".join((tree / g["path"]).read_text(encoding="utf-8") for g in written).encode()).hexdigest()
+def _past_read(found: Mapping[str, Any]) -> Mapping[str, Any]:
+    """前に読ませた結果。まだ読ませていないか、`seen` が全部の文書で 1 つのハッシュ値だった旧い記録なら、何も読ませていない値。"""
+    read = found["read"]
+    return read if read is not None and isinstance(read["seen"], dict) else {"seen": {}, "rounds": 0, "gaps": []}
+
+
+def _same_hashes(seen: Mapping[str, str], now: Mapping[str, str]) -> dict[str, str]:
+    """読ませたときのハッシュ値 `seen` のうち、今のハッシュ値 `now` と同じ文書の分。"""
+    return {path: digest for path, digest in seen.items() if now.get(path) == digest}
+
+
+def _guide_hashes(tree: Path, written: Sequence[Guide]) -> dict[str, str]:
+    """文書のパス → 読ませた回答と比べた結果を左右するもの（文書の中身・貼った画像・意図）のハッシュ値。"""
+    return {g["path"]: _guide_hash(tree, g) for g in written}
+
+
+def _guide_hash(tree: Path, guide: Guide) -> str:
+    text = (tree / guide["path"]).read_text(encoding="utf-8")
+    images = [(link, hashlib.sha256(source.read_bytes()).hexdigest()) for link, source in _images(tree, guide["path"], text)]
+    return hashlib.sha256(json.dumps([text, images, _intent(guide)], ensure_ascii=False).encode()).hexdigest()
+
+
+def _intent(guide: Guide) -> dict[str, Any]:
+    """書いた AI が返した意図（狙い・手順・よい状態）。"""
+    return {k: guide[k] for k in ("purpose", "steps", "good")}
 
 
 def _gaps(job: Job, step: Mapping[str, Any], written: Sequence[Guide]) -> list[dict[str, str]]:
     """文書を 1 本ずつ読ませ、回答を意図と比べて、伝わらなかった所（`path`・`body`）を返す。"""
-    told = [
-        {"path": g["path"], "intent": {k: g[k] for k in ("purpose", "steps", "good")}, "answer": _read_fresh(job, step, g)} for g in written
-    ]
+    told = [{"path": g["path"], "intent": _intent(g), "answer": _read_fresh(job, step, g)} for g in written]
     asked = {**step, **step["compare"]}
     prompt = job.prompt(asked, told=json.dumps(told, ensure_ascii=False, indent=2))
     answer, spent, account = job.outside.decide(prompt, job.tree, asked, definition_file(asked["schema"]))
@@ -81,15 +110,20 @@ def _read_fresh(job: Job, step: Mapping[str, Any], guide: Guide) -> dict[str, An
     return answer
 
 
-def _copy_images(tree: Path, path: str, text: str, room: Path) -> None:
-    """文書 `path` が貼った、作業場所の中の画像を、文書に書いたパスのまま開けるように `room` へ写す。文書より上の階層を指す画像は、名前だけで置く。"""
+def _images(tree: Path, path: str, text: str) -> list[tuple[str, Path]]:
+    """文書 `path` が貼った、作業場所の中にある画像の、文書に書いたパスと実物の組。"""
     base = (tree / path).parent
-    for link in dict.fromkeys(_IMAGE.findall(text)):
-        source, target = (base / link).resolve(), (room / link).resolve()
-        if source.is_file() and source.is_relative_to(tree.resolve()):
-            target = target if target.is_relative_to(room) else room / source.name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
+    found = [(link, (base / link).resolve()) for link in dict.fromkeys(_IMAGE.findall(text))]
+    return [(link, source) for link, source in found if source.is_file() and source.is_relative_to(tree.resolve())]
+
+
+def _copy_images(tree: Path, path: str, text: str, room: Path) -> None:
+    """文書 `path` が貼った画像を、文書に書いたパスのまま開けるように `room` へ写す。文書より上の階層を指す画像は、名前だけで置く。"""
+    for link, source in _images(tree, path, text):
+        target = (room / link).resolve()
+        target = target if target.is_relative_to(room) else room / source.name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
 
 
 def _fix(job: Job, step: Mapping[str, Any], gaps: Sequence[Mapping[str, str]]) -> None:
