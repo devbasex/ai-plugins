@@ -16,7 +16,7 @@ from ndf.domains.run import operation, spend, trackers
 from ndf.domains.run.issues import GitHubIssues
 from tickets_world import joined
 
-from .test_queue_stocktake import _held, _no_pulls, _none, records  # noqa: F401 fixture も持ち込む
+from .test_queue_stocktake import _held, _no_pulls, _none, hand, records  # noqa: F401 fixture も持ち込む
 from .test_queue_take_ready import ME, OTHER, Assigning, issue
 
 ANSWER = {"fixed": 0, "closed": 0, "pending": [], "summary": "済んだ", "blocked": None}
@@ -107,6 +107,7 @@ def _prompt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> str:
         return {}, spend.Spend(), None
 
     monkeypatch.setattr(stocktake_run, "call_ai", call_ai)
+    hand(monkeypatch, 1)
     stocktake_run.ai_ask(tmp_path, None)("diff", "v1.0.0", ())
     return seen[0]
 

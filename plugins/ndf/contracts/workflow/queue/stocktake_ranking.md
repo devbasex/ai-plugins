@@ -1,0 +1,1 @@
+- 順位は Skill の手順 2C（`ndf issues rank`）で算出する。上の承認した番号は `--approved` に渡す。順位待ちの番号は、ほかの Issue と同じ基準で順位を付ける。見積は `--scores` が記録するので、`estimates` には返さない

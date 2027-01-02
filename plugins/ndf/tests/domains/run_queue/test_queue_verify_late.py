@@ -19,6 +19,7 @@ from .test_queue_plan import MAIN, Fake, _close, answer  # noqa: F401 クリー�
 from .test_queue_stocktake import DONE, Stocktaking
 from .test_queue_verify import ENVIRONMENTS, LOGIN, RESTART, STATUS, _body
 from .test_queue_verify_cycle import Outside, Verifying, _dbos_closed, _entry, _run, _verify_issues  # noqa: F401 fixture も持ち込む
+from .test_queue_stocktake import hand
 
 LATE = TimedOut("claude が期限 1800 秒を超えた")
 
@@ -225,18 +226,24 @@ def test_場面ごとに分けても時間切れになった行は_行を分け�
     assert _after_stocktake(tmp_path, entry) == [101]
 
 
-def test_棚卸しの指示に_集め直しの時刻が入る(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_棚卸しの指示に_集め直す行は候補の番号だけが_もう集め直さない行は文ごと入る(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     entry, seen = _waiting_entry(RESTART), []
     _end(Verifying(), entry, _late(RESTART))
     (row,) = verify_plan.check_waits(entry)
+    stopped = {**row, "issue": row["issue"] + 1, "text": "check: 別の行", "stopped": True}
+    outside = {**stopped, "issue": 999, "text": "check: 候補の外の行"}
 
     def call_ai(prompt: str, *_args: Any) -> Any:
         seen.append(prompt)
         return {}, Spend(), None
 
     monkeypatch.setattr(stocktake_run, "call_ai", call_ai)
-    stocktake_run.ai_ask(tmp_path, None, checks=[row])("diff", "v1.0.0", ())
-    assert row["regather_at"] in seen[0]
+    hand(monkeypatch, row["issue"], stopped["issue"])
+    stocktake_run.ai_ask(tmp_path, None, left=stocktake_run.Left(checks=[row, stopped, outside]))("diff", "v1.0.0", ())
+    assert f'"waiting": [{row["issue"]}]' in seen[0] and row["text"] not in seen[0]
+    assert stopped["text"] in seen[0] and outside["text"] not in seen[0]
 
 
 @pytest.mark.parametrize("state", [verify_cycle.QUEUED, shape.RUNNING, shape.WAITING])

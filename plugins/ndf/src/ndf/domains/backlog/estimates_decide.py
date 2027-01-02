@@ -58,7 +58,7 @@ def _restored(row: Mapping[str, Any], cfg: Config) -> dict[str, Any]:
     }
 
 
-def _fresh(raw: Any, digest: str) -> bool:
+def matches_digest(raw: Any, digest: str) -> bool:
     """記録の見積が今の課題に合うか（辞書で、要約値が今の要約値と同じ）。"""
     return isinstance(raw, dict) and raw.get("digest") == digest
 
@@ -81,11 +81,11 @@ def _pick(n: int, src: Sources, cfg: Config, digests: Optional[Mapping[int, str]
         if not isinstance(raw, dict) or not raw.get("digest"):
             return None, NO_DIGEST, True
         # 見直しは、この回の入力も今の課題と照らす（候補の収集の後に本文が書き換わった古い見積で終えない）
-        return (None, STALE, True) if digests is not None and not _fresh(raw, digests[n]) else (raw, None, True)
+        return (None, STALE, True) if digests is not None and not matches_digest(raw, digests[n]) else (raw, None, True)
     key = str(n)
     if key in src.stored:
         raw = src.stored[key]
-        if digests is not None and not _fresh(raw, digests[n]):
+        if digests is not None and not matches_digest(raw, digests[n]):
             return None, STALE, False
         return raw, None, False
     for rows in (src.previous, src.tables):
@@ -132,7 +132,7 @@ def unscored(numbers: list[int], stored: Mapping[str, Any], digests: Mapping[int
     """記録の見積が無い課題と、見積を付けた後に要約値が変わった課題。記録が空（rank を打っていない）なら空。"""
     if not stored:
         return []
-    return [n for n in numbers if not _fresh(stored.get(str(n)), digests[n])]
+    return [n for n in numbers if not matches_digest(stored.get(str(n)), digests[n])]
 
 
 def overlay_sizes(

@@ -23,7 +23,7 @@ from ndf.domains.run.issue_history import Authorship, Comment, Version
 from ndf.domains.run.issue_members import Members
 from ndf.domains.run.spend import Spend
 
-from .test_queue_stocktake import _held, _no_pulls
+from .test_queue_stocktake import _held, _no_pulls, hand
 
 ME, MATE, GUEST = 1001, 1002, 1009
 NAMES = {ME: "octo-owner", MATE: "octo-member", GUEST: "octo-guest"}
@@ -134,6 +134,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
     monkeypatch.setattr(trackers, "open_tracker", lambda *_args: made.issues)
     monkeypatch.setattr(take_ready, "take_ready", made.take)
     monkeypatch.setattr(stocktake_run, "call_ai", made.call_ai)
+    hand(monkeypatch, *Issues.writers)
     monkeypatch.setattr(stocktake_run, "not_owned_reason", lambda _main, _number: None)  # ほかの計画は無い（#7902）
     monkeypatch.setattr(stocktake_run.issue_admission, "Desk", partial(Desk, check=made.check))
     monkeypatch.setattr(stocktake_run.lock, "hold_stocktake", _held)
@@ -145,7 +146,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> World:
 
 
 def test_確かめと人の行のうち_確かめ待ちの_Issue_の分は指示に載らない(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
-    rows = [{"issue": n, "text": f"{MARK}{n}"} for n in (MINE, FROM_MATE, FROM_GUEST, REWRITTEN)]
+    rows = [{"issue": n, "text": f"{MARK}{n}", "stopped": True} for n in (MINE, FROM_MATE, FROM_GUEST, REWRITTEN)]
     monkeypatch.setattr(stocktake_run.verify_plan, "check_waits", lambda entry: rows)
     monkeypatch.setattr(stocktake_run.stocktake_unneeded, "open_human_rows", lambda entry: rows)
     world.run(entry=shape.new_entry())

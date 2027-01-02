@@ -2,9 +2,9 @@
   "version": 1,
   "rules": {
     "copy-dup": {
-      "max": 431,
+      "max": 430,
       "measured": "2027-01-02",
-      "commit": "0a72636d323d1203629d9c13d8627da665c7bb3b"
+      "commit": "a3e10d9eb7a0a11bccc757b1d3d6679b55490388"
     },
     "copy-dup-body": {
       "max": 4,

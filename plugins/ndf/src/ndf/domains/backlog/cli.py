@@ -114,13 +114,18 @@ class Source(NamedTuple):
 Opener = Callable[[Source], Gate]
 
 
-def _tracker_source(a: argparse.Namespace) -> Source:
+def source_of(named: Optional[str] = None) -> Source:
+    """今の作業ディレクトリの Issue の読み書き先。`named` は `--repo` で名指ししたリポジトリ。"""
     main = _redmine_main()
     if main is None:
-        repo = _repo(a)
+        repo = named if named else Git(Path.cwd()).remote_repo()
         return Source(issues_gh, hub(repo), repo)
     ctx = ticket_context(main)
-    return Source(issues_redmine, ctx, a.repo if a.repo else f"redmine/{ctx.cfg.project}")
+    return Source(issues_redmine, ctx, named if named else f"redmine/{ctx.cfg.project}")
+
+
+def _tracker_source(a: argparse.Namespace) -> Source:
+    return source_of(a.repo)
 
 
 def _repo(a: argparse.Namespace) -> str:
@@ -169,28 +174,51 @@ def _candidate_item(issue: dict[str, Any], routes: set[str]) -> dict[str, Any]:
             "digest": model.snapshot_digest(issue)}  # fmt: skip
 
 
-def cmd_candidates(a: argparse.Namespace) -> dict[str, Any]:
-    src = _tracker_source(a)
+class Gathering(NamedTuple):
+    """候補の収集の求め。`add` は必ず候補に入れる番号、`everyone` は担当者の制約を外す指示、`skip` は候補に入れない番号。"""
+
+    since_ref: Optional[str]
+    add: list[int]
+    depth: str = model.DIFF
+    limit: int = int(limits.value(CANDIDATES, "count"))
+    everyone: bool = False
+    skip: frozenset[int] = frozenset()
+
+
+class Gathered(NamedTuple):
+    """候補の収集の結果 JSON と、棚卸しが見てよい Issue。"""
+
+    result: dict[str, Any]
+    view: charge.View
+
+
+def visible_issues(src: Source, everyone: bool = False) -> charge.View:
+    """棚卸しが見てよい、開いた Issue（流してよい範囲と担当者で絞る）。"""
+    return charge.view_of(src.issues, src.target, sub_scope.covered(_stocktake_scope(src), src.issues.open_issues(src.target)), everyone)
+
+
+def gather_candidates(src: Source, sd: Path, want: Gathering) -> Gathered:
+    """候補を集めて記録へ書く（手順 1）。`ndf supervisor` の棚卸しも同じ処理を使う（#8166）。"""
     repo = src.repo
-    sd = _sd(a, repo)
     carried, weak_carry = _carried(sd)
     scope = _stocktake_scope(src)
     in_scope = sub_scope.covered(scope, src.issues.open_issues(src.target))
-    view = charge.view_of(src.issues, src.target, in_scope, a.all_assignees)
+    view = charge.view_of(src.issues, src.target, in_scope, want.everyone)
     issues = view.issues
     by_num = {i["number"]: i for i in issues}
     stored = state.read(sd, "backlog-estimates", {})
-    since = collect.ref_time(Git(Path.cwd()), a.since_ref) if a.since_ref else None
+    since = collect.ref_time(Git(Path.cwd()), want.since_ref) if want.since_ref else None
     closed = tuple(src.issues.closed_since(src.target, since)) if since else ()
-    found = collect.collect(issues, Path.cwd(), collect.Ask(a.since_ref, a.add, carried, a.depth, closed, since), stored)
-    picked = sel.select(found.routes, a.limit, a.depth, {n: i["updated_at"] for n, i in by_num.items()}, weak_carry)
-    items = [_candidate_item(by_num[n], found.routes[n]) for n in picked.keep]
-    counts = sel.by_route(found.routes, picked.keep)
+    found = collect.collect(issues, Path.cwd(), collect.Ask(want.since_ref, want.add, carried, want.depth, closed, since), stored)
+    routes = {n: r for n, r in found.routes.items() if n not in want.skip}
+    picked = sel.select(routes, want.limit, want.depth, {n: i["updated_at"] for n, i in by_num.items()}, weak_carry)
+    items = [_candidate_item(by_num[n], routes[n]) for n in picked.keep]
+    counts = sel.by_route(routes, picked.keep)
     notes = found.notes + (
-        [f"--add の {picked.manual_over} 件が上限 {a.limit} 件を超えたが、すべて候補に残した"] if picked.manual_over else []
+        [f"--add の {picked.manual_over} 件が上限 {want.limit} 件を超えたが、すべて候補に残した"] if picked.manual_over else []
     )
-    metrics = {"repo": repo, "open": len(issues), "candidates": len(picked.keep), "limit": a.limit, "depth": a.depth,
-               "since_ref": a.since_ref, "since": since, "deferred": picked.deferred, "carry": picked.carry, "deferred_unscored": picked.unscored_only,
+    metrics = {"repo": repo, "open": len(issues), "candidates": len(picked.keep), "limit": want.limit, "depth": want.depth,
+               "since_ref": want.since_ref, "since": since, "deferred": picked.deferred, "carry": picked.carry, "deferred_unscored": picked.unscored_only,
                "carried": sorted(set(carried) & set(by_num)), "by_route": counts, "notes": notes}  # fmt: skip
     if scope is not None:
         notes.append(f"サブリポジトリなので、範囲（{scope}）の中の Issue だけを見た")
@@ -198,8 +226,13 @@ def cmd_candidates(a: argparse.Namespace) -> dict[str, Any]:
     state.write(sd, "backlog-candidates", {"metrics": metrics, "items": items})
     summary = f"候補 {len(picked.keep)} 件（open {len(issues)} 件中）: " + "・".join(f"{r} {c}" for r, c in counts.items() if c)
     if picked.deferred:
-        summary += f"。上限 {a.limit} 件を超えた {len(picked.deferred)} 件は次の回が持ち越しとして拾う"
-    return result.result(TOOL, result.OK, summary, items, metrics, warnings=view.notes)
+        summary += f"。上限 {want.limit} 件を超えた {len(picked.deferred)} 件は次の回が持ち越しとして拾う"
+    return Gathered(result.result(TOOL, result.OK, summary, items, metrics, warnings=view.notes), view)
+
+
+def cmd_candidates(a: argparse.Namespace) -> dict[str, Any]:
+    src = _tracker_source(a)
+    return gather_candidates(src, _sd(a, src.repo), Gathering(a.since_ref, a.add, a.depth, a.limit, a.all_assignees)).result
 
 
 # ---------------- rank ----------------
