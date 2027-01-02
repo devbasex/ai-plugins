@@ -67,12 +67,7 @@ def test_section(cwd: Path) -> dict[str, object]:
 
 def load_suites(cwd: Path) -> list[dict[str, object]]:
     """設定（`.ndf/project.json` の `test.suites`）のうちテストの suite。読めなければ空の一覧。"""
-    return [s for s in _suites(cwd) if weight.is_test_suite(s)]
-
-
-def load_lint_suites(cwd: Path) -> list[dict[str, object]]:
-    """設定（`.ndf/project.json` の `test.suites`）のうち静的解析の suite。読めなければ空の一覧。"""
-    return [s for s in _suites(cwd) if not weight.is_test_suite(s)]
+    return [s for s in all_suites(cwd) if weight.is_test_suite(s)]
 
 
 def composer_scripts(cwd: Path) -> weight.ScriptReader:
@@ -94,6 +89,7 @@ def folder_check(cwd: Path) -> weight.FolderCheck:
     return lambda path: os.path.isdir(cwd / path)
 
 
-def _suites(cwd: Path) -> list[dict[str, object]]:
+def all_suites(cwd: Path) -> list[dict[str, object]]:
+    """設定（`.ndf/project.json` の `test.suites`）の suite すべて。読めなければ空の一覧。"""
     suites = test_section(cwd).get("suites")
     return [s for s in suites if isinstance(s, dict)] if isinstance(suites, list) else []

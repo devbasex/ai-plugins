@@ -63,6 +63,7 @@ from ndf.adapters import run_log
 from ndf.contracts import limits
 from ndf.core import durable_locks as locks
 from ndf.core import durable_retry as retry_parts
+from ndf.core import durable_status
 from ndf.core import store_relocate, places
 from ndf.core import durable_sweep as sweeping
 from ndf.core.durable_retry import Failure as Failure
@@ -227,6 +228,10 @@ def _relocation_of(root: Path) -> store_relocate.Pair | None:
         return None
 
 
+def _at_new_place(value: Any) -> Any:
+    return value if _relocation is None else store_relocate.relocate(value, _relocation)
+
+
 def _serializer_class(base: type) -> type:
     class _RedactingSerializer(base):  # type: ignore[valid-type,misc]
         """耐久の記録（ワークフローの入力・ステップの出力・メッセージ・例外）へ書く値の秘密を伏せてから pickle にする（B8）。
@@ -243,8 +248,7 @@ def _serializer_class(base: type) -> type:
 
         def deserialize(self, serialized_data: str) -> Any:
             """読んだ値の中の旧位置のパスを新しい位置にする（前のバージョンの途中の実行を回復するため）。"""
-            value = super().deserialize(serialized_data)
-            return value if _relocation is None else store_relocate.relocate(value, _relocation)
+            return _at_new_place(super().deserialize(serialized_data))
 
         def name(self) -> str:
             return SERIALIZER_NAME
@@ -629,7 +633,7 @@ def check_file(path: Path) -> bool:
     if not path.exists():
         return True
     try:
-        conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=30)
+        conn = durable_status.open_readonly(path)
         try:
             return conn.execute("PRAGMA quick_check").fetchall() == [("ok",)]
         finally:
@@ -661,7 +665,7 @@ def schema_of(path: Path) -> int | None:
     """キーのファイルの表のバージョン（`dbos_migrations.version`）。ファイルが無ければ None、表が無ければ 0。"""
     if not path.exists():
         return None
-    conn = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=30)
+    conn = durable_status.open_readonly(path)
     try:
         row = conn.execute("SELECT version FROM dbos_migrations").fetchone()
     except sqlite3.OperationalError:  # noqa: NDF401 ファイル: 表の無いファイルは移行の前（バージョン 0）として扱う
@@ -713,11 +717,38 @@ def records_reader(database_url: str) -> Iterator[DBOSClient]:
         client.destroy()
 
 
+@contextmanager
+def status_reader(database_url: str) -> Iterator[DBOSClient | durable_status.Reader]:
+    """状態の表示のように、実行の ID と状態とイベントだけを読む読み手（`list_workflows`・`get_event`）。
+
+    DBOS を import すると約 0.2 秒かかるため、表のバージョンが `durable_status.SCHEMA` の SQLite のファイルは直に読む（#8206）。
+    表のバージョンが違うファイルと SQLite でない DB は、今までどおり DBOS で読む（`records_reader`）。
+    """
+    path = _status_path(database_url)
+    if path is None:
+        with records_reader(database_url) as client:
+            yield client
+    else:
+        with durable_status.reading(path, SERIALIZER_NAME, _at_new_place) as reader:
+            yield reader
+
+
+def _status_path(database_url: str) -> Path | None:
+    """`durable_status` が直に読める SQLite のファイル。表のバージョンが違うか、SQLite でなければ None。"""
+    path = locks.sqlite_path(database_url)
+    return path if path is not None and durable_status.knows(schema_of(path)) else None
+
+
 def unread_messages(database_url: str, workflow_id: str, topic: str) -> list[Any]:
     """耐久ワークフロー `workflow_id` へ送られ、読まれずに残った話題 `topic` のメッセージ（送った順）。DBOS を起動しない。
 
-    DBOS の公開の口に無いので、記録の DB のメッセージの表を DBOS の表の定義と復元の関数で読む。形が変わって読めなければ空にして
+    `status_reader` と同じく、表のバージョンが確かめたものなら DBOS を import せずに読む。
+    DBOS の公開の口に無いので、ほかは記録の DB のメッセージの表を DBOS の表の定義と復元の関数で読む。形が変わって読めなければ空にして
     標準のログへ出す（読み落としは前と同じ）。"""
+    path = _status_path(database_url)
+    if path is not None:
+        with durable_status.reading(path, SERIALIZER_NAME, _at_new_place) as reader:
+            return reader.unread_messages(workflow_id, topic)
     import sqlalchemy as sa
     from dbos._serialization import deserialize_value
 

@@ -117,10 +117,10 @@ Claude Code では `/ndf:<Skill 名>` と打って呼びます。**Skill** は�
 | 課題（GitHub の Issue や、Redmine などの課題管理ツールのチケット）を、実装からマージまで進める | `/ndf:development-workflow #<課題番号>` |
 | 変更をコミットして Pull Request を出す | `/ndf:pr` |
 | Pull Request を 2 つの AI にレビューさせ、指摘が出なくなるまで直す | `/ndf:cross-review <PR番号>` |
-| Pull Request に付いたレビューコメントに対応する | `/ndf:fix <PR番号>`（`/ndf:pr-review --fix <PR番号>` と同じ） |
-| Pull Request の本文に書いたテストの計画を流し、結果を Pull Request に書く | `/ndf:pr-tests <PR番号>` |
+| Pull Request に付いたレビューコメントに対応する | `/ndf:pr-review --fix <PR番号>` |
+| Pull Request の本文に書いたテストの計画を流し、結果を Pull Request に書く | `/ndf:quality-gates <PR番号>` |
 | 作業用の git worktree を用意する | `/ndf:worktree` |
-| マージの後に、メインディレクトリを最新にして worktree とブランチを片付ける | `/ndf:merged [PR番号]` |
+| マージの後に、メインディレクトリを最新にして worktree とブランチを片付ける | 端末で `ndf worktree merged [PR番号...]`（AI に「マージの後の片付けをして」と頼んでもよい） |
 
 呼ばなくても、依頼に合う Skill を AI が選んで使うことがあります（例: 「PR を作って」）。
 
@@ -164,7 +164,7 @@ ndf settings set queue.assignee all --scope local
 
 | プラグイン名 | バージョン | できること | 詳細 |
 | --- | --- | --- | --- |
-| **ndf** | 14.0.0 | 開発の工程の Skill、専門のサブエージェント、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
+| **ndf** | 14.0.2 | 開発の工程の Skill、専門のサブエージェント、hook、コマンド `ndf` | [README](./plugins/ndf/README.md) |
 | **playwright-kit** | 4.1.0 | Playwright による E2E テストの計画・スクリプトの作成・証跡のレポート | [README](./plugins/playwright-kit/README.md) |
 
 ndf に入るもの:
@@ -196,18 +196,18 @@ ndf に入るもの:
 
 ### NDF の Skill の一覧
 
-**NDFプラグイン v14.0.0** に入る Skill の内訳です。
+**NDFプラグイン v14.0.2** に入る Skill の内訳です。
 
 Skill の数は、AI ツールごとに違います。
-Claude Code向け core 51個、Codex向け core 45個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
-元Skills（51個）の内訳は次のとおりです。
-  - Pull Request とレビュー (4): pr, pr-review, fix, pr-tests
+Claude Code向け core 48個、Codex向け core 42個です（配る先は [manifests/skills.json](./plugins/ndf/manifests/skills.json) が決めます）。
+元Skills（48個）の内訳は次のとおりです。
+  - Pull Request とレビュー (2): pr, pr-review
   - 開発の進め方 (16): development-workflow, theme, requirements-design, design, document-rebuild, document-sources, document-drafting, tdd-cycle, refactoring, quality-gates, release, release-verification, out-of-scope, backlog-refinement, issue-discovery, layout-review
   - 原則と書き方 (6): ndf-policies, decision-request, problem-solving, logging-guidelines, document-style, ml-model-structure
   - 品質と実行環境 (6): qa-security-scan, docker-container-access, local-env, chrome-cdp, slack-post, official-skills-autoloader
   - 外部サービス (2): document-systems, url-login
   - 複数の AI によるレビューとリファクタリング (3): cross-review, cross-refactoring, external-ai
-  - 作業場所 (2): worktree, merged
+  - 作業場所 (1): worktree
   - 運用 (8): statusline, install-wrapper, restart, butler, satellite, account-relogin, session-transfer, repository-split
   - 設定 (4): ndf-setup, approval-settings, merge-settings, release-settings
 

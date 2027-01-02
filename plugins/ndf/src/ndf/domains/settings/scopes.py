@@ -147,9 +147,10 @@ def gone_text(found: Iterable[core.GoneValue], env: Mapping[str, str]) -> str:
 
 
 def gone_at(places: Iterable[Optional[Path]], env: Mapping[str, str]) -> Optional[str]:
-    """`places` を含む作業場所のどれかと、ユーザー・所有PC に外したキーがあれば、停止理由の文。無ければ None。"""
+    """`places` を含む作業場所のどれかと、ユーザー・所有PC に、残っていると止める外したキーがあれば、停止理由の文。無ければ None。"""
     # 同じファイルを 2 度並べない（どの場所から見ても、ユーザー・所有PC のファイルは同じ）
-    found = {(one.root, one.written.scope, one.gone.definition.key): one for at in places for one in core.gone_from(at, env)}
+    left = (one for at in places for one in core.gone_from(at, env) if one.gone.stops)
+    found = {(one.root, one.written.scope, one.gone.definition.key): one for one in left}
     return gone_text(found.values(), env) if found else None
 
 

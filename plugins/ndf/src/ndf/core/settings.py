@@ -157,11 +157,13 @@ class Unused(NamedTuple):
 
 
 class GoneKey(NamedTuple):
-    """公開の設定から外したキー（#7719）。`reason` は外した理由の種類、`then` は外した時点の既定（無かったキーでは None）。"""
+    """公開の設定から外したキー（#7719）。`reason` は外した理由の種類、`then` は外した時点の既定（無かったキーでは None）。
+    `stops` が偽のキーは、残っていてもコマンドを止めず、読まずに案内だけを出す（#8176）。"""
 
     definition: Definition
     reason: str
     then: Any
+    stops: bool = True
 
 
 class GoneValue(NamedTuple):
@@ -292,7 +294,7 @@ def gone_keys() -> dict[str, GoneKey]:
         key = ".".join((*key_prefix(file), *at))
         rules = Rules(scopes=(*HOST_SCOPES, REPO, LOCAL))
         found = Definition(key, file, at, at[0] in _declared()[file][1], {}, rules)
-        out[key] = GoneKey(found, row["reason"], row.get("then"))
+        out[key] = GoneKey(found, row["reason"], row.get("then"), "stops" not in row or row["stops"])
     return out
 
 

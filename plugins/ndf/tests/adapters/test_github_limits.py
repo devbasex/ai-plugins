@@ -286,7 +286,7 @@ def test_githubkit_sleeps_the_seconds_compared_with_the_budget_when_no_wait_is_t
 
 
 def test_githubkit_sleeps_the_seconds_compared_with_the_budget_when_the_decision_has_no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(github_limits, "RETRY_DEFAULT", lambda exc, count: RetryOption(count == 0, None))
+    monkeypatch.setattr("githubkit.retry.RETRY_DEFAULT", lambda exc, count: RetryOption(count == 0, None))
     assert _slept(monkeypatch, _primary({}), github_limits.SDK_DEFAULT_SLEEP) == [github_limits.SDK_DEFAULT_SLEEP]
     assert _slept(monkeypatch, _primary({}), github_limits.SDK_DEFAULT_SLEEP - 1) == []
 

@@ -427,7 +427,7 @@
 | 呼び方 | 引数 |
 | --- | --- |
 | `ndf test-slot report` | `--since`（string・任意・既定 `"7d"`）: 期間（既定 7d） |
-| `ndf test-slot run` | `--wait-limit`（integer・任意）: スロットとメモリを待つ上限の秒（既定は設定の値）<br>`command`（array of string・任意・位置）: -- の後ろにシェルのコマンド 1 つ |
+| `ndf test-slot run` | `--wait-limit`（integer・任意）: スロットとメモリを待つ上限の秒（既定は設定の値）<br>`--light`（boolean・任意）: 軽いテストとして数える（AI の Bash の hook が、軽いテストとほかのコマンドをつないだものに付ける）<br>`command`（array of string・任意・位置）: -- の後ろにシェルのコマンド 1 つ |
 
 ## `ndf tickets`
 

@@ -121,44 +121,37 @@ def test_command_before_a_heavy_composer_script_is_sent_back(project, ndf_bin, t
     assert out["permissionDecision"] == "deny" and "kill 12" in out["permissionDecisionReason"]
 
 
-def test_composer_script_that_runs_the_lint_is_wrapped_when_lint_waits(project, ndf_bin):
+def test_composer_script_that_runs_the_lint_is_wrapped_without_the_setting(project, ndf_bin):
     suites = [{"name": "stan", "runner": "phpstan", "kind": "lint", "command": "vendor/bin/phpstan analyse"}]
     (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites}}))
-    (project / ".ndf" / "resources.json").write_text(json.dumps({"lint_slots": {"max_runs": 1}}))
+    (project / ".ndf" / "resources.json").unlink()
     (project / "composer.json").write_text(json.dumps({"scripts": {"stan": "phpstan analyse"}}))
 
     assert _wrapped_words(bash_gate.decide(_payload(project, "composer stan"), str(ndf_bin), environ={}))
 
 
-def test_scoped_test_is_wrapped_only_when_the_setting_asks(project, ndf_bin, tmp_path, monkeypatch, capsys):
-    text = "fakerun tests/test_a.py"
-    assert bash_gate.decide(_payload(project, text), str(ndf_bin), environ={}) is None
-
-    _resources(project, {"max_runs": 1, "memory_floor_mib": 1, "scoped": True})
+@pytest.mark.parametrize("text", ["fakerun tests/test_a.py", "kill 12; git status && fakerun tests/test_a.py"])
+def test_light_test_is_wrapped_whole_and_runs_next_to_a_heavy_test(project, ndf_bin, tmp_path, monkeypatch, text):
+    # 前に別のコマンドが並んでいても断らず、つないだものも軽いテストとして数える（#8176）
     words = _wrapped_words(bash_gate.decide(_payload(project, text), str(ndf_bin), environ={}))
-    # 包んだ範囲のテストも、test-slot run の側でスロットを取る（ほかのテストが持てば流れない）
+    assert words == [str(ndf_bin), "test-slot", "run", "--light", "--", text]
     _no_wait(monkeypatch)
     with _whole_test_held(project):
-        assert command.main(words[2:]) == causes.exit_code("wait_timeout")
-    assert not (tmp_path / "ran.txt").exists()
+        assert command.main(words[2:-1] + [text.replace("kill 12; git status", "true")]) == 0
+    assert (tmp_path / "ran.txt").exists()
 
 
-@pytest.mark.parametrize("scoped", [False, True])
 @pytest.mark.parametrize(
-    ("text", "always"),
-    [("vitest run --shard=1/3", True), ("vitest run", True), ("vitest run a.test.ts", False)],
+    ("text", "options"),
+    [("vitest run --shard=1/3", []), ("vitest run", []), ("vitest run a.test.ts", ["--light"])],
 )
-def test_vitest_without_target_files_is_always_wrapped(project, ndf_bin, text, always, scoped):
+def test_vitest_without_target_files_is_heavy(project, ndf_bin, text, options):
     suites = [{"name": "unit", "runner": "vitest", "command": "npm test"}]
     (project / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": suites}}))
-    _resources(project, {"max_runs": 1, "memory_floor_mib": 1, "scoped": scoped})
 
     decided = bash_gate.decide(_payload(project, text), str(ndf_bin), environ={})
 
-    if always or scoped:
-        assert _wrapped_words(decided) == [str(ndf_bin), "test-slot", "run", "--", text]
-    else:
-        assert decided is None
+    assert _wrapped_words(decided) == [str(ndf_bin), "test-slot", "run", *options, "--", text]
 
 
 def test_folder_test_waits_even_when_tests_run_on_ci_only(project, ndf_bin, monkeypatch):
@@ -174,15 +167,14 @@ def test_folder_test_waits_even_when_tests_run_on_ci_only(project, ndf_bin, monk
 
 
 def test_queued_and_light_tests_can_be_counted_afterwards(project, ndf_bin, tmp_path, capsys):
-    for text in ("fakerun tests/test_a.py", "ls tests"):  # 軽いテストは記録に残し、テストでないコマンドは残さない
-        assert bash_gate.decide(_payload(project, text), str(ndf_bin), environ={}) is None
+    assert bash_gate.decide(_payload(project, "ls tests"), str(ndf_bin), environ={}) is None
     assert command.main(["run", "--", "fakerun tests/test_a.py"]) == 0
     assert command.main(["run", "--", "fakerun tests/unit"]) == 0
     capsys.readouterr()
 
     assert command.main(["report"]) == 0
     metrics = json.loads(capsys.readouterr().out)["metrics"]
-    assert (metrics["runs"], metrics["waited_runs"], metrics["light_runs"]) == (1, 0, 2)
+    assert (metrics["runs"], metrics["waited_runs"], metrics["light_runs"]) == (1, 0, 1)
 
 
 def test_whole_test_is_refused_with_a_reason_when_tests_run_on_ci_only(project, ndf_bin):
@@ -243,10 +235,10 @@ def test_a_declared_suite_command_is_wrapped_as_it_is(project, ndf_bin):
     "broken",
     [
         lambda project, ndf_bin: (project / ".ndf" / "resources.json").write_text("{"),
-        lambda project, ndf_bin: _resources(project, {"scoped": "yes"}),
+        lambda project, ndf_bin: _resources(project, {"max_runs": "1"}),
         lambda project, ndf_bin: ndf_bin.unlink(),
     ],
-    ids=["読めない設定", "誤った scoped", "ndf が無い"],
+    ids=["読めない設定", "誤った本数", "ndf が無い"],
 )
 def test_broken_slot_mechanism_lets_the_test_run_as_it_is(project, ndf_bin, broken):
     broken(project, ndf_bin)

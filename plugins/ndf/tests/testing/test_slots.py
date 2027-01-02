@@ -61,7 +61,7 @@ def test_three_tests_with_one_slot_run_one_by_one_and_two_are_counted_as_waited(
     assert (report["runs"], report["waited_runs"]) == (3, 2)
 
 
-def test_light_command_takes_no_slot(tmp_path):
+def test_light_command_takes_a_slot_next_to_a_running_heavy_test(tmp_path):
     with _gate(tmp_path, _limits(1)):
         with slots.gate(
             "pytest a.py",
@@ -70,7 +70,12 @@ def test_light_command_takes_no_slot(tmp_path):
                 suites=[{"runner": "pytest", "command": "pytest ."}], limits=_limits(1, wait=1), environ={}, directory=tmp_path
             ),
         ) as held:
-            assert held.index is None
+            assert held.index == 1
+
+
+def test_command_that_is_not_a_check_takes_no_slot(tmp_path):
+    with slots.gate("git status", tmp_path, options=slots.GateOptions(suites=[], environ={}, directory=tmp_path)) as held:
+        assert held.index is None
 
 
 def test_unmeasurable_memory_starts_at_once(tmp_path):

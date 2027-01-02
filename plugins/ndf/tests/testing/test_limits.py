@@ -74,9 +74,8 @@ def test_an_existing_resources_file_still_works_from_a_worktree(repo, place):
     git_sandbox.sh(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
     worktree = repo / ".worktrees" / "a"
     git_sandbox.sh(repo, "worktree", "add", "-q", str(worktree))
-    _write(repo if place == "main" else worktree, {"test_slots": {"max_runs": 5, "scoped": True}})
+    _write(repo if place == "main" else worktree, {"test_slots": {"max_runs": 5}})
     assert limits.load_limits(worktree).max_runs == 5
-    assert limits.load_scoped(worktree) is True
 
 
 def test_the_number_set_on_the_pc_is_used_by_the_next_test(repo, capsys):
@@ -103,17 +102,16 @@ def test_the_list_shows_the_default_decided_from_the_machine(repo, capsys):
 
 
 def test_the_repository_value_can_be_set_next_to_an_existing_one(repo, capsys):
-    _write(repo, {"test_slots": {"scoped": True}})
+    _write(repo, {"test_slots": {"memory_floor_mib": 4096}})
     assert _ndf_settings(capsys, "set", KEY, "3", "--scope", "repo", "--root", str(repo))["status"] == "ok"
-    assert (limits.load_limits(repo).max_runs, limits.load_scoped(repo)) == (3, True)
+    assert limits.load_limits(repo) == limits.Limits(3, 4096, 1800)
 
 
-def test_the_schema_describes_the_four_keys(capsys):
+def test_the_schema_describes_the_three_keys(capsys):
     found = {i["key"]: i for i in _ndf_settings(capsys, "schema")["items"] if i["key"].startswith(limits.KEY_PREFIX)}
     shapes = {key.removeprefix(limits.KEY_PREFIX): (i["type"], i.get("minimum"), i["default"]) for key, i in found.items()}
     assert shapes == {
         "max_runs": ("integer", 1, 2),
-        "scoped": ("boolean", None, False),
         "memory_floor_mib": ("integer", 1, 3 * GIB),
         "wait_limit_seconds": ("integer", 1, 1800),
     }
@@ -137,18 +135,14 @@ def test_broken_file_is_refused_once(tmp_path, text):
     assert len(err.value.items) == 1
 
 
-def test_lint_slots_are_off_without_the_section_and_count_one_by_default(tmp_path):
-    _write(tmp_path, {"test_slots": {"max_runs": 3}})
-    assert limits.load_lint_slots(tmp_path) is None
-    _write(tmp_path, {"lint_slots": {}})
-    assert limits.load_lint_slots(tmp_path) == limits.LintSlots(1, None)
-    _write(tmp_path, {"lint_slots": {"max_runs": 2, "suites": ["typecheck"]}})
-    assert limits.load_lint_slots(tmp_path) == limits.LintSlots(2, ("typecheck",))
-
-
-@pytest.mark.parametrize("section", [{"max_runs": 0}, {"suites": "typecheck"}, []])
-def test_wrong_lint_slots_are_refused_with_the_location_to_fix(tmp_path, section):
-    _write(tmp_path, {"lint_slots": section})
+@pytest.mark.parametrize("value", [{"cpu_percent": 0}, {"cpu_percent": 101}, {"test_cpus": "4"}])
+def test_wrong_cpu_setting_is_refused_with_the_location_to_fix(tmp_path, value):
+    _write(tmp_path, {"checks": value})
     with pytest.raises(limits.SlotConfigError) as err:
-        limits.load_lint_slots(tmp_path)
-    assert "lint_slots" in err.value.items[0]
+        limits.load_budget(tmp_path, limits.Limits(1, 1, 1))
+    assert next(iter(value)) in err.value.items[0] and "resources.json" in err.value.items[0]
+
+
+def test_removed_keys_left_in_the_file_are_not_read(tmp_path):
+    _write(tmp_path, {"test_slots": {"max_runs": 3, "scoped": "x"}, "lint_slots": {"max_runs": 0}})
+    assert limits.load_budget(tmp_path, limits.load_limits(tmp_path)).max_runs == 3

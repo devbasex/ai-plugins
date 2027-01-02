@@ -11,6 +11,8 @@ from __future__ import annotations
 import ast
 from typing import Any
 
+from ndf.checks import astwalk
+
 LOOPS = (ast.For, ast.AsyncFor, ast.While)
 COMPREHENSIONS = (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
 SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
@@ -62,7 +64,7 @@ def loop_calls(tree: ast.Module, calls: frozenset[str], modules: frozenset[str])
             stack += [(c, loop) for c in once] + [(c, node.lineno) for c in each]
             continue
         inner = None if isinstance(node, SCOPES) else loop
-        stack += [(c, inner) for c in ast.iter_child_nodes(node)]
+        stack += [(c, inner) for c in astwalk.children(node)]
     return sorted(found)
 
 
@@ -70,7 +72,7 @@ def elif_chains(tree: ast.Module, min_elif: int) -> list[int]:
     """`elif` が `min_elif` 本以上続く連鎖（NDF301）を、連鎖の先頭の `if` の行で返す。"""
     inner: set[int] = set()
     found = []
-    for node in ast.walk(tree):
+    for node in astwalk.nodes(tree):
         if not isinstance(node, ast.If) or id(node) in inner:
             continue
         count, cur = 0, node
@@ -102,7 +104,7 @@ def handlers(tree: ast.Module) -> tuple[list[Hit], dict[int, tuple[str, ...]]]:
     """`except` の兆候（NDF401）と、`except` の行ごとの受ける型を返す。"""
     hits: list[Hit] = []
     caught: dict[int, tuple[str, ...]] = {}
-    for node in ast.walk(tree):
+    for node in astwalk.nodes(tree):
         if isinstance(node, ast.ExceptHandler):
             caught[node.lineno] = caught_types(node)
             if _quiet(node.body):
@@ -130,7 +132,7 @@ def _empty_fallback(node: ast.AST) -> bool:
 def calls_and_fallbacks(tree: ast.Module, boundary_receivers: frozenset[str]) -> list[Hit]:
     """`contextlib.suppress`（NDF402）・空の既定への落とし（NDF501）・既定値つきの `.get`（NDF502）を返す。"""
     hits: list[Hit] = []
-    for node in ast.walk(tree):
+    for node in astwalk.nodes(tree):
         if _empty_fallback(node):
             hits.append((node.lineno, "NDF501"))
         if not isinstance(node, ast.Call):
@@ -146,7 +148,7 @@ def calls_and_fallbacks(tree: ast.Module, boundary_receivers: frozenset[str]) ->
 
 def long_functions(tree: ast.Module, max_lines: int) -> list[int]:
     """`def` の行から最後の行までが `max_lines` を超える関数（NDF701）の `def` の行。"""
-    return [n.lineno for n in ast.walk(tree) if isinstance(n, FUNCTIONS) and n.end_lineno - n.lineno + 1 > max_lines]
+    return [n.lineno for n in astwalk.nodes(tree) if isinstance(n, FUNCTIONS) and n.end_lineno - n.lineno + 1 > max_lines]
 
 
 def scan(tree: ast.Module, smells: dict[str, Any]) -> tuple[list[Hit], dict[int, tuple[str, ...]]]:

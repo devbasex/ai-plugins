@@ -14,6 +14,7 @@ from collections.abc import Iterator
 from typing import Any
 
 from ndf import contracts
+from ndf.checks import astwalk
 from ndf.checks.model import CheckError, Finding, Scope, Source, key_line
 from ndf.checks.spec_model import SCHEMA_SUFFIX
 from ndf.contracts import internal
@@ -111,13 +112,13 @@ def _is_time(spec: Any) -> bool:
 
 
 def _functions(tree: ast.Module) -> list[ast.AST]:
-    return [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+    return [n for n in astwalk.nodes(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
 
 
 def _kinds(function: ast.AST, writers: dict[str, int | None]) -> set[str]:
     """関数が書く内部データの種類: 書き込みの関数へ文字列で渡す種類。"""
     out: set[str] = set()
-    for node in ast.walk(function):
+    for node in astwalk.nodes(function):
         if not isinstance(node, ast.Call) or _name(node.func) not in writers:
             continue
         index = writers[_name(node.func)]
@@ -137,7 +138,7 @@ def _name(func: ast.AST) -> str:
 def _dict_keys(function: ast.AST) -> list[tuple[str, int]]:
     """関数の中の、辞書の文字列のキーと、添字への代入の文字列のキー。"""
     out = []
-    for node in ast.walk(function):
+    for node in astwalk.nodes(function):
         keys: list[ast.expr | None] = []
         if isinstance(node, ast.Dict):
             keys = node.keys

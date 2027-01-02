@@ -30,15 +30,15 @@
         },
         "runs": {
           "type": "integer",
-          "description": "順番に入った実行の数（report。待たずにすぐ取れたものも含む）"
+          "description": "順番に入った、軽いテストのほかの実行の数（report。待たずにすぐ取れたものも含む）"
         },
         "light_runs": {
           "type": "integer",
-          "description": "順番に入らずに流した軽いテストの数（report）"
+          "description": "軽いテストの数（report）"
         },
         "waited_runs": {
           "type": "integer",
-          "description": "待った実行の数（report）"
+          "description": "待った実行の数（report。軽いテストも数える）"
         },
         "memory_stopped": {
           "type": "integer",

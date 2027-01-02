@@ -9,8 +9,8 @@ Codex の 2 つです。Kiro CLI と agy へは配らず、cross-review / cross-
 
 | ランタイム | 公開 Skill | マニフェスト |
 | --- | --- | --- |
-| Claude Code | 51 個 | `.claude-plugin/plugin.json` |
-| Codex | 45 個 | `.codex-plugin/plugin.json` |
+| Claude Code | 48 個 | `.claude-plugin/plugin.json` |
+| Codex | 42 個 | `.codex-plugin/plugin.json` |
 
 Skill と hook が呼ぶ処理は、すべて 1 つのエントリポイント `bin/ndf` のサブコマンドです（下の「ndf コマンド」）。
 
@@ -22,7 +22,7 @@ plugins/ndf/
 ├── .codex-plugin/plugin.json    # Codex のマニフェスト（manifests/skills.json から作る）
 ├── bin/ndf                      # サブコマンドのエントリポイント（ndf <サブコマンド>）
 ├── bin/ndf-claude               # NDF を読み込んだ claude の起動
-├── skills/                      # 配る Skill の唯一の実体（51 個）
+├── skills/                      # 配る Skill の唯一の実体（48 個）
 ├── skills/AUTHORING.md          # Skill 執筆の規約
 ├── manifests/skills.json        # Skill ごとの配るランタイムの表
 ├── agents/                      # Claude Code のサブエージェント定義（専門 8 個）
@@ -126,32 +126,64 @@ ndf run 120 --reject "端数の扱いを切り捨てに"   # 却下: 理由を�
 待つ間に指定が不要になったら、ラベルか本文の文を消して `ndf run 120` を実行し直すと、ドラフトが外れます。
 人がドラフトにした PR は、`ndf run` が自動では外さず、マージの前に理由を示して止まります（人がマージする設定では、止まらずに人のマージを待ちます）。マージしてよければ、ドラフトを外して `ndf run 120` を実行し直します。
 
-### 同時に流すテストと静的解析の本数
+### 手元の検査に割り当てる CPU
 
-`ndf run` を並行して流すと、AI が打つテスト・型検査・lint が同じマシンの CPU とメモリを取り合います。同時に流す本数は、リポジトリの `.ndf/resources.json` で絞ります。
+`ndf run` を並行して流すと、AI が打つテスト・型検査・lint が同じマシンの CPU とメモリを取り合います。NDF は検査 1 本ごとに CPU を割り当て、合計を使えるコアの 70% までに収めます。超える分は、前の検査が終わるまで待ちます。設定を書かなくても働きます。
+
+| 検査 | 割り当てる CPU |
+| --- | --- |
+| 重いテスト（全体・フォルダー・5 つ以上のファイル・並列の指定があるもの・重さの分からないもの） | 4。`-n 2` のように書いた並列の数が少なければ、その数 |
+| 軽いテスト（ファイルを 4 つまで挙げたもの）・型検査・lint | 1 |
+| `.ndf/project.json` の `test.suites[]` に `cpus` を書いた重いテスト・型検査・lint | その数 |
+
+どの検査も、上限より 1 少ない数までしか使えません。軽い検査は、重いテストが流れていても、その終わりを待たずに始まります。
+
+| 使えるコア | 合計の上限 | 重いテスト 1 本 | 重いテストの横で軽い検査が使える CPU |
+| --- | --- | --- | --- |
+| 4 | 2 | 1 | 1 |
+| 8 | 5 | 4 | 1 |
+| 9 | 6 | 4 | 2 |
+| 16 | 11 | 4 | 7（重いテストが 2 本なら 3） |
+
+値は、リポジトリの `.ndf/resources.json` か PC ごとの設定（`ndf settings set resources.checks.cpu_percent 50 --scope pc`）で変えます。両方にあれば PC の値を使います（`checks.while_working` だけはリポジトリの値）。
 
 ```json
 {
-  "test_slots": {"max_runs": 1},
-  "lint_slots": {"max_runs": 1, "suites": ["typecheck"]}
+  "checks": {"cpu_percent": 50},
+  "test_slots": {"max_runs": 1}
 }
 ```
 
 | キー | 効くもの | 書かないとき |
 | --- | --- | --- |
-| `test_slots.max_runs` | 同時に流すテストの本数 | CPU とメモリから決める |
-| `test_slots.memory_floor_mib` | 使えるメモリの下限（MiB）。割ったら待つか止める。静的解析にも当たる | 全体の 10%（最小 2048） |
-| `test_slots.wait_limit_seconds` | 待ちの上限の秒。静的解析にも当たる | NDF の既定 |
-| `test_slots.scoped` | ファイルを 4 つまで挙げた、並列の指定の無い軽いテストも待たせるか（フォルダーを挙げたテストは、いつも待たせる） | `false` |
-| `lint_slots.max_runs` | 同時に流す静的解析（`.ndf/project.json` の `test.suites` のうち `kind` が `lint` の suite）の本数。テストとは別に数える | `1` |
-| `lint_slots.suites` | 待たせる suite の名前。重い型検査だけを書けば、軽い lint は待たない | 静的解析の suite すべて |
+| `checks.cpu_percent` | 検査全体で使ってよい CPU。使えるコアに対する割合（%） | `70` |
+| `checks.test_cpus` | 重いテスト 1 本に割り当てる CPU の数 | `4` |
+| `checks.free_cpu_percent` | 検査を始めるのに必要な、空いている CPU。割り当てに対する割合（%）。まだ効かない（#8210） | `100` |
+| `checks.outside_wait_seconds` | ほかの作業の負荷だけを理由に待つ上限（秒）。まだ効かない（#8210） | `600` |
+| `checks.hold_starts_seconds` | 検査の待ちがこの長さ（秒）を超える間、計画は新しい Issue を始めない。まだ効かない（#8212） | `600` |
+| `checks.while_working` | 実装と直しの途中で流す範囲。`whole` なら、全体の型検査を何度でも流せる。まだ効かない（#8211） | `touched` |
+| `test_slots.max_runs` | 同時に流す重いテストの本数。AI を同時に起動できる数も、この値から決まる | CPU とメモリから決める |
+| `test_slots.memory_floor_mib` | 使えるメモリの下限（MiB）。割ったら、どの検査も待つか止める | 全体の 10%（最小 2048） |
+| `test_slots.wait_limit_seconds` | どの検査にも当たる、待ちの上限の秒 | NDF の既定 |
 
-`lint_slots` を書かなければ、型検査と lint は待たずに流れます。AI が打つものと検査の工程が打つものは、同じ本数で数えます。
-対象になるのは、suite の `command` と、その語を順にすべて含むコマンド（`npm run typecheck -w apps/web` など）と、`runner` を打つコマンド（`npx tsc --noEmit -p .` など）です。`npm run typecheck:web` のように別の名前のスクリプトは対象になりません。
-PHP では、`php vendor/bin/phpunit` と、`php artisan test`（`runner` が `phpunit` の suite があるとき）も対象です。`composer test` のような `composer <名前>` は、`composer.json` の `scripts` に書いたコマンドが対象なら待ちます。
-`ndf test-slot run -- '<コマンド>'` で明示して流すと、`test.suites` に無いコマンド（スクリプトに包んだテストなど）も、テストの順番を待ちます。待たないのは、上の表の軽いテストだけです。軽いテストをほかのコマンドと `&&` などでつなぐと待ちます（`cd` などと、`| tail` のように出力を受けるだけのコマンドは数えません）。
-`command` の後ろに語を足したコマンド（`npm test unit` など）は、対象の語がすべてファイル名の形（`src/a.test.ts` など）でなければ待ちます。`lint_slots` の対象でない静的解析も、明示して流すとテストの順番を待ちます。
-設定が誤っていると、待たせずに流します。`ndf test-slot run -- '<コマンド>'` を打つと、直す箇所が出ます。
+AI の起動は、検査の CPU を数えません。検査が上限を使い切っていても待たずに起動し、同時に起動できる数も減りません。
+
+工程ごとに流す検査の範囲は、次の表のとおりに決めています。マージの前の行は今も効いています。ほかの行は、まだ一部の設定でしか効きません（#8211 ですべての設定に広げます）。
+
+| 時点 | 流すもの | だれが決めるか |
+| --- | --- | --- |
+| 実装・直しの途中 | 触った所のテストと、変えたファイルの静的解析（suite の scope_command）。範囲を絞れない型検査などは、1 まとまりの変更の終わりに 1 回 | AI への指示（while_working） |
+| 検査の工程 | 変更に関係する suite（paths が変えたファイルに当たるもの）を 1 回。同じ中身で通ったものは流さない | スクリプト |
+| レビューの直しの後 | 直した所に関係する suite だけ。直しの前に通り、paths の中身が変わっていないものは流さない | スクリプト |
+| マージの前 | 全体。手元か CI のどちらか一方で、ci.required_checks・test.ci.only・test.strategy の設定に従う | スクリプトと CI |
+
+検査かどうかは、`.ndf/project.json` の `test.suites` で見分けます。型検査と lint で対象になるのは、suite の `command` と、その語を順にすべて含むコマンド（`npm run typecheck -w apps/web` など）と、`runner` を打つコマンド（`npx tsc --noEmit -p .` など）です。`npm run typecheck:web` のように別の名前のスクリプトは対象になりません。
+PHP では、`php vendor/bin/phpunit` と、`php artisan test`（`runner` が `phpunit` の suite があるとき）も対象です。`composer test` のような `composer <名前>` は、`composer.json` の `scripts` に書いたコマンドで見分けます。
+`ndf test-slot run -- '<コマンド>'` で明示して流すと、`test.suites` に無いコマンド（スクリプトに包んだテストなど）も、重いテストとして数えます。軽いテストをほかのコマンドと `&&` などでつないだものも同じです（`cd` などと、`| tail` のように出力を受けるだけのコマンドは数えません）。
+`command` の後ろに語を足したコマンド（`npm test unit` など）は、対象の語がすべてファイル名の形（`src/a.test.ts` など）でなければ重いテストです。
+設定が誤っているか、順番の記録を読み書きできなければ、待たせずに流します。`ndf test-slot run -- '<コマンド>'` を打つと、設定の直す箇所が出ます。
+
+前のバージョンにあった `lint_slots` と `test_slots.scoped` は外しました。残っていても NDF は止まらず、読まずに動きます。消すには `ndf settings migrate --root <リポジトリ>` を打ちます。
 
 ## Hooks
 
@@ -313,33 +345,30 @@ agy models   # 認証確認
 
 Codex へ配る Skill のうち frontmatter が `disable-model-invocation: true` のものは、`ndf manifests render` が
 `skills/<name>/agents/openai.yaml` に `policy.allow_implicit_invocation: false` を書き、**Codex の暗黙起動 (モデルが自分で選んで起動する経路) を抑止**します。
-該当するのは次の 4 個です。頼みごとの文からは起動しないので、利用者が名前を指して起動します。
+該当するのは次の 1 個です。頼みごとの文からは起動しないので、利用者が名前を指して起動します。
 
 | Skill | すること | Codex での起動 |
 | --- | --- | --- |
-| `fix` | PR のレビューの指摘を直す | `$ndf:fix` |
 | `issue-discovery` | プロジェクトの MVV に照らして問題を洗い出し、Issue にする | `$ndf:issue-discovery` |
-| `merged` | マージの後の worktree とブランチを片付ける | `$ndf:merged` |
-| `pr-tests` | PR の本文のテストを流し、結果を PR に書く | `$ndf:pr-tests` |
 
 環境ブランチへ PR を出す手順（cherry-pick・deploy）は `ndf-policies` の
 `references/` にあり、本文で「利用者が明示して頼んだときだけ行う」と定めています。
 
-**プラグイン Skill は、プラグイン名を付けた `$ndf:<skill 名>` で起動します。`$fix` のように Skill 名だけを書いても起動しません**
+**プラグイン Skill は、プラグイン名を付けた `$ndf:<skill 名>` で起動します。Skill 名だけを書いても起動しません**
 （codex-cli 0.180.0 の `codex exec` で確かめました）。`$ndf:<skill 名>` で起動しないバージョンでは、SKILL.md の絶対パスを示して
 「このファイルを読んで従って」と頼みます。実体は Codex のプラグインキャッシュ（ワークスペースの外）にあります。
 
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/14.0.0/skills/fix/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/14.0.2/skills/issue-discovery/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  14.0.0  <path>
+# => ndf@ai-plugins  installed, enabled  14.0.2  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` とスラッシュコマンドで同じ役割を果たします。

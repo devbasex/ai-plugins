@@ -16,10 +16,11 @@ from __future__ import annotations
 
 import ast
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
-from functools import partial
+from functools import lru_cache, partial
 from typing import Any, Optional
 
 from ndf import contracts, identity
+from ndf.checks import astwalk
 from ndf.checks.model import RULES_PATH, CheckError, Finding, Scope, Source, module_name, module_rel
 from ndf.contracts import facts
 
@@ -71,13 +72,13 @@ def _reads_table(call: ast.Call) -> bool:
 
 def _table_reads(tree: ast.Module) -> list[int]:
     """保存先の表の列 `root`・`path` を読める呼び出しの行。"""
-    return sorted({n.lineno for n in ast.walk(tree) if isinstance(n, ast.Call) and _reads_table(n)})
+    return sorted({n.lineno for n in astwalk.nodes(tree) if isinstance(n, ast.Call) and _reads_table(n)})
 
 
 def _git_dir_reads(tree: ast.Module, args: Collection[str]) -> list[int]:
     """git の共通ディレクトリか worktree ごとの git ディレクトリを求める形の行。"""
     found = set()
-    for node in ast.walk(tree):
+    for node in astwalk.nodes(tree):
         if isinstance(node, ast.Constant) and isinstance(node.value, str) and node.value in args:
             found.add(node.lineno)
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
@@ -152,7 +153,7 @@ def _chains(tree: ast.Module) -> Iterator[list[tuple[str, Optional[str], ast.exp
             # つないだ部分は読み終えた。リテラルでない部分の中だけを続けて見る
             stack += [child for _, value, child in parts if value is None]
             continue
-        stack += ast.iter_child_nodes(node)
+        stack += astwalk.children(node)
 
 
 def _in_folders(path: str, folders: Collection[str]) -> bool:
@@ -163,13 +164,11 @@ def _listed(path: str, folders: Collection[str], files: Collection[str]) -> bool
     return path == SETTINGS_DIR or path in files or _in_folders(path, [f for f in folders if f != SETTINGS_DIR])
 
 
-def _own_paths(tree: ast.Module) -> Iterator[tuple[int, str, bool]]:
+@lru_cache(maxsize=1)  # 同じファイルに続けて当てる 2 つの形（`_shapes`）で、1 回だけ歩く
+def _own_paths(tree: ast.Module) -> list[tuple[int, str, bool]]:
     """直に書いた NDF のディレクトリのパスの `(行, パス, 起点があるか)`。"""
-    for parts in _chains(tree):
-        for line, text, based in _literal_paths(parts):
-            path = text.rstrip("/")
-            if path.split("/", 1)[0] in OWN_DIRS:
-                yield line, path, based
+    found = ((line, text.rstrip("/"), based) for parts in _chains(tree) for line, text, based in _literal_paths(parts))
+    return [(line, path, based) for line, path, based in found if path.split("/", 1)[0] in OWN_DIRS]
 
 
 def _unlisted_paths(tree: ast.Module, folders: Collection[str], files: Collection[str]) -> list[int]:

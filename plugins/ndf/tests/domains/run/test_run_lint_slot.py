@@ -1,4 +1,4 @@
-"""`ndf run` の型検査と lint のスロット（#6714）: 設定の `lint_slots` があるときだけ、AI と検査の工程の静的解析を同じ本数で待たせる。"""
+"""`ndf run` の型検査と lint（#6714・#8176）: AI と検査の工程の静的解析を、テストと同じ CPU の上限で数えて待たせる。"""
 
 from __future__ import annotations
 
@@ -17,7 +17,7 @@ from ndf.contracts import causes
 from ndf.domains.run import children, slot_waits
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.outside import Outside
-from ndf.testing import bash_gate, command, slots, wait_marks
+from ndf.testing import bash_gate, command, machine, slots, wait_marks
 
 SUITES = [
     {"name": "vitest", "runner": "vitest", "command": "npm test"},
@@ -40,7 +40,8 @@ def project(tmp_path: Path, ran: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     root = tmp_path / "project"
     (root / ".ndf").mkdir(parents=True)
     _suites(root)
-    _lint_slots(root, {"max_runs": 1})
+    _resources(root)
+    monkeypatch.setattr(machine, "cpu_count", lambda: 2)  # 割り当ての上限は 2。静的解析は 1 本ずつなので、2 本で埋まる
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     for name in ("npm", "npx", "ndf"):
@@ -59,9 +60,8 @@ def _suites(root: Path, **test: object) -> None:
     (root / ".ndf" / "project.json").write_text(json.dumps({"test": {"suites": SUITES, **test}}))
 
 
-def _lint_slots(root: Path, section: object | None) -> None:
-    lint = {} if section is None else {"lint_slots": section}
-    (root / ".ndf" / "resources.json").write_text(json.dumps({"test_slots": TEST_SLOTS, **lint}))
+def _resources(root: Path, **sections: object) -> None:
+    (root / ".ndf" / "resources.json").write_text(json.dumps({"test_slots": TEST_SLOTS, **sections}))
 
 
 def _decide(root: Path, text: str) -> dict | None:
@@ -90,9 +90,11 @@ def _no_wait(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.mark.parametrize("text", TYPECHECKS)
-def test_the_second_typecheck_waits_for_the_first_and_the_wait_is_not_counted(project, ran, tmp_path, monkeypatch, text):
+def test_a_typecheck_over_the_limit_waits_and_the_wait_is_not_counted(project, ran, tmp_path, monkeypatch, text):
     first = slots.gate(TYPECHECK, project)  # 別の `ndf run` の型検査
     first.__enter__()
+    second = slots.gate("npm run lint", project)
+    second.__enter__()
     seen: list = []
 
     def the_first_ends(_seconds: float) -> None:
@@ -106,6 +108,7 @@ def test_the_second_typecheck_waits_for_the_first_and_the_wait_is_not_counted(pr
         monkeypatch.setenv(wait_marks.ENV, env[wait_marks.ENV])
         assert _ai_runs(project, text) == 0
 
+    second.__exit__(None, None, None)
     assert seen == [(False, pytest.approx(600, abs=30))]
     assert ran.read_text().split() == shlex.split(text)[1:]
 
@@ -113,7 +116,7 @@ def test_the_second_typecheck_waits_for_the_first_and_the_wait_is_not_counted(pr
 def test_check_step_and_ai_count_the_same_slot(project, ran, tmp_path, monkeypatch):
     _no_wait(monkeypatch)
     outside = Outside(tmp_path, "o/r", "Read")
-    with slots.gate("npm run lint", project):  # 検査の工程が打つ lint
+    with slots.gate("npm run lint", project), slots.gate(TYPECHECK, project):  # 検査の工程が打つ静的解析
         assert _ai_runs(project, TYPECHECK) == causes.exit_code("wait_timeout")
         with pytest.raises(Failed) as stopped:
             outside.command(TYPECHECK, project, 30)
@@ -136,38 +139,30 @@ def test_lint_neither_waits_for_a_test_nor_holds_back_tests_and_ai_launches(proj
         taken.release()
 
 
-def test_without_the_setting_lint_runs_without_a_slot(project, ran, tmp_path):
-    _lint_slots(project, None)
+def test_without_the_setting_lint_takes_a_slot(project, ran, tmp_path):
+    (project / ".ndf" / "resources.json").unlink()
 
-    assert [_decide(project, text) for text in [*TYPECHECKS, "npm run lint"]] == [None] * 4
+    assert all(_decide(project, text) for text in [*TYPECHECKS, "npm run lint"])
     with slots.gate(TYPECHECK, project) as held:
-        assert held.index is None
+        assert held.index is not None
     assert Outside(tmp_path, "o/r", "Read").command(TYPECHECK, project, 30) is None and ran.exists()
-
-
-def test_only_the_named_suites_wait(project):
-    _lint_slots(project, {"suites": ["typecheck"]})
-
-    assert _decide(project, "npm run lint") is None
-    assert _decide(project, TYPECHECK) is not None
 
 
 def test_whole_lint_is_not_refused_when_tests_run_on_ci_only(project):
     _suites(project, ci={"only": True})
 
-    for text in [*TYPECHECKS, "npm run lint"]:
+    for text in [*TYPECHECKS, "npm run lint", "git status; npm run lint"]:
         out = _decide(project, text)
         assert out is not None and out["permissionDecision"] == "allow"
     test = _decide(project, "npm test")
     assert test is not None and test["permissionDecision"] == "deny"
 
 
-@pytest.mark.parametrize("broken", [{"max_runs": 0}, {"suites": "typecheck"}, "1"])
+@pytest.mark.parametrize("broken", [{"cpu_percent": 0}, {"test_cpus": "4"}, "1"])
 def test_broken_setting_stops_neither_the_ai_nor_the_check_step(project, ran, tmp_path, broken):
-    _lint_slots(project, broken)
+    _resources(project, checks=broken)
 
     assert _decide(project, TYPECHECK) is None
     assert Outside(tmp_path, "o/r", "Read").command(TYPECHECK, project, 30) is None and ran.exists()
     with launch_slot.held("claude", cwd=project) as env:  # AI の起動も止めない
         assert env
-    assert _decide(project, "npm test") is not None  # テストのスロットは効いたまま

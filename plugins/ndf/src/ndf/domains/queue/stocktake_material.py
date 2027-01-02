@@ -8,6 +8,8 @@
 
 候補は `ndf issues candidates` と同じ処理（`backlog.cli.gather_candidates`）で集める。Issue の本文は `ndf issues read` と同じ検証（`reading`）を通し、
 確かめ待ちの Issue の本文と、ほかの人の承認の無い書き換えを入れない（#7674）。見直しと大整理の候補は、AI が Skill の手順で集める。
+
+前の棚卸しが見てから変わらず、差分にも当たらない Issue は候補から外す（`stocktake_seen`。#8167）。
 """
 
 from __future__ import annotations
@@ -21,20 +23,23 @@ from ndf.adapters.git import Git
 from ndf.core import tracker as tracker_numbers
 from ndf.domains.backlog import charge, estimates_decide, estimates_keep, model, reading, state
 from ndf.domains.backlog import cli as backlog_cli
+from ndf.domains.backlog import selection_decide as sel
 from ndf.domains.backlog.approval import Gate, waiting_faults
 from ndf.domains.backlog.cli_input import ndf_settings
-from ndf.domains.queue import base_span, stocktake_operations
+from ndf.domains.queue import base_span, stocktake_operations, stocktake_seen
 from ndf.domains.run import operation
 from ndf.domains.run.issues_cli import ApprovalGate
 from ndf.domains.run.trackers import Tracker
 
 # 候補の行のうち、AI に渡す項目。`updated_at` と `digest` は反映（`ndf issues apply`）が照らす
 _CANDIDATE = ("routes", "updated_at", "digest")
+# 前の棚卸しが見たままの Issue でも、候補から外さない経路: 番号を渡されたものと、差分に当たるもの
+_ALWAYS = {sel.MANUAL, sel.DIFF_PATH, sel.DIFF_IDENTIFIER, sel.COMMIT_SUBJECT}
 _HANDED = ("number", "title", "result", "body")
 
 
 class Desk(NamedTuple):
-    """材料を読む口: メインディレクトリ・Issue の読み書き先・棚卸しの状態の保存先・管理先・承認の検証・見積の尺度。"""
+    """材料を読む口: メインディレクトリ・Issue の読み書き先・棚卸しの状態の保存先・管理先・承認の検証・見積の尺度・前の棚卸しの記録。"""
 
     main: Path
     source: backlog_cli.Source
@@ -42,6 +47,7 @@ class Desk(NamedTuple):
     tracker: Tracker
     gate: Gate
     config: model.Config
+    memory: stocktake_seen.Memory
 
 
 class Request(NamedTuple):
@@ -59,21 +65,27 @@ class Material(NamedTuple):
 
     `issues` は渡す Issue（深さが差分でなければ None）、`digests` は AI が `estimates` で返す見積を記録へ書く番号と要約値
     （順位を `ndf issues rank` で付けるなら空）、`is_filed` は差分が無く承認した番号も無いか（見積だけを求める）、`is_same` は差分が無いか、
-    `has_milestones` は順位を付けるマイルストーンがあるか、`operations` は運用の Issue と分かっている番号。"""
+    `has_milestones` は順位を付けるマイルストーンがあるか、`judged` は操作だけかの見分けが済んでいる番号 → 操作だけか
+    （ラベルの付いているものと、前回の判定が使えるもの）、`unchanged` は前の棚卸しが見たままなので外した番号、`current` は棚卸しが見てよい Issue の
+    今の要約値（`stocktake_seen.issue_digest`）、`head` はデフォルトブランチの先頭（差分の棚卸しだけ）。"""
 
     issues: Optional[list[dict[str, Any]]] = None
     digests: Mapping[int, str] = {}
     is_filed: bool = False
     is_same: bool = False
     has_milestones: bool = True
-    operations: Sequence[int] = ()
+    judged: Mapping[int, bool] = {}
+    unchanged: Sequence[int] = ()
+    current: Mapping[int, str] = {}
+    head: Optional[str] = None
 
 
 def open_material(main: Path, tracker: Tracker) -> Desk:
     """今の作業ディレクトリ（`ndf supervisor` がメインディレクトリで起動する）の材料を読む口。"""
     source = backlog_cli.source_of()
     config = model.config_from(ndf_settings(), None)
-    return Desk(main, source, state.state_dir(main, source.repo), tracker, ApprovalGate(tracker), config)
+    folder = state.state_dir(main, source.repo)
+    return Desk(main, source, folder, tracker, ApprovalGate(tracker), config, stocktake_seen.Memory(folder))
 
 
 def read_material(desk: Desk, want: Request) -> Material:
@@ -81,10 +93,11 @@ def read_material(desk: Desk, want: Request) -> Material:
     if want.depth != model.DIFF:
         return _deep_material(desk, want)
     git = Git(desk.main)
-    is_same = git.rev_parse(want.since) == base_span.refresh_base(git).head
+    head = base_span.refresh_base(git).head
+    is_same = git.rev_parse(want.since) == head
     if is_same and not want.approved:
         return _filed_material(desk, want)
-    return _diff_material(desk, want)._replace(is_same=is_same)
+    return _diff_material(desk, want)._replace(is_same=is_same, head=head)
 
 
 def _filed_material(desk: Desk, want: Request) -> Material:
@@ -100,7 +113,11 @@ def _filed_material(desk: Desk, want: Request) -> Material:
 def _diff_material(desk: Desk, want: Request) -> Material:
     """差分の棚卸しの候補。残りが確かめる行だけの Issue は、人が承認したもののほかは入れない。"""
     skip = frozenset(want.awaiting) - frozenset(want.approved)
-    asked = backlog_cli.Gathering(want.since, sorted({*want.ranks, *want.approved}), skip=skip)
+
+    def is_seen(issue: dict[str, Any], routes: set[str]) -> bool:
+        return not routes & _ALWAYS and desk.memory.is_unchanged(issue, lambda: _handed_rows(desk, [issue])[0])
+
+    asked = backlog_cli.Gathering(want.since, sorted({*want.ranks, *want.approved}), skip=skip, is_seen=is_seen)
     got = backlog_cli.gather_candidates(desk.source, desk.folder, asked)
     found = {i["number"]: i for i in got.result["items"]}
     by_number = {i["number"]: i for i in got.view.issues}
@@ -114,17 +131,20 @@ def _diff_material(desk: Desk, want: Request) -> Material:
         # 起点より前に作られた Issue の見積は、見直しで付ける（`ndf issues rank` と同じ）
         due = [by_number[n] for n in found if n in readable and (n in want.ranks or by_number[n]["created_at"] > since)]
         digests = _digests(_unestimated(desk, due), rows)
-    return Material(rows, digests, has_milestones=has_milestones, operations=_operations(desk, found))
+    current = _digests_now(got.view.issues)
+    judged = _known_operations(desk, found, current)
+    return Material(rows, digests, has_milestones=has_milestones, judged=judged, unchanged=got.seen, current=current)
 
 
 def _deep_material(desk: Desk, want: Request) -> Material:
-    """見直しと大整理の材料。候補は AI が集めるので、順位を付けるかと、見積の要る番号と、運用の Issue だけを決める。"""
+    """見直しと大整理の材料。候補は AI が集めるので、順位を付けるかと、見積の要る番号と、操作だけかの見分けが済んだ番号だけを決める。"""
     view = backlog_cli.visible_issues(desk.source)
     has_milestones = _has_milestones(view)
     missing = [] if has_milestones else _unestimated(desk, view.issues)
     waiting = waiting_faults(desk.gate, [i["number"] for i in missing])
     digests = {i["number"]: model.snapshot_digest(i) for i in missing if i["number"] not in waiting}
-    return Material(None, digests, has_milestones=has_milestones, operations=_operations(desk, [i["number"] for i in view.issues]))
+    current = _digests_now(view.issues)
+    return Material(None, digests, has_milestones=has_milestones, judged=_known_operations(desk, current, current), current=current)
 
 
 def _has_milestones(view: charge.View) -> bool:
@@ -150,9 +170,17 @@ def _handed_rows(desk: Desk, issues: Sequence[dict[str, Any]]) -> list[dict[str,
     return [{key: row[key] for key in _HANDED if key in row} for row in page.items]
 
 
-def _operations(desk: Desk, numbers: Collection[int]) -> list[int]:
-    """`numbers` のうち、運用の Issue のラベルが付いている番号。トグルがオフなら読まない。"""
-    return stocktake_operations.labeled_among(desk.tracker, numbers) if operation.HANDS_OVER else []
+def _digests_now(issues: Iterable[dict[str, Any]]) -> dict[int, str]:
+    """前の棚卸しと比べる、Issue ごとの今の要約値。"""
+    return {i["number"]: stocktake_seen.issue_digest(i) for i in issues}
+
+
+def _known_operations(desk: Desk, numbers: Collection[int], current: Mapping[int, str]) -> dict[int, bool]:
+    """`numbers` のうち、操作だけかの見分けが済んでいるもの。トグルがオフなら読まない。"""
+    if not operation.HANDS_OVER:
+        return {}
+    before = desk.memory.judged({n: current[n] for n in numbers})
+    return {**before, **dict.fromkeys(stocktake_operations.labeled_among(desk.tracker, numbers), True)}
 
 
 class Noted(NamedTuple):

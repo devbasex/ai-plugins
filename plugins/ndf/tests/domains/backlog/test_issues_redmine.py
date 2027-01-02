@@ -257,7 +257,7 @@ def _plan(tmp_path, plan: dict) -> str:
 def test_candidates_read_the_open_tickets_of_the_configured_project(redmine_world: World, redmine_cli) -> None:
     redmine_world.fake.add(1, "開いている")
     redmine_world.fake.add(2, "閉じている", status=5)
-    got = redmine_cli("candidates")
+    got = redmine_cli("candidates", "--depth", "review")
     assert got["status"] == "ok", got
     assert [i["number"] for i in got["items"]] == [1] and got["metrics"]["repo"] == "redmine/sample"
 
@@ -267,10 +267,10 @@ def test_ほかの人の担当のチケットは_指示が無ければ見ずに�
     fake.add(1, assigned_to_id=fake.user)
     fake.add(2)
     fake.add(3, assigned_to_id=77, assigned_to_name="alice")
-    assert [i["number"] for i in redmine_cli("candidates")["items"]] == [1, 2]
+    assert [i["number"] for i in redmine_cli("candidates", "--depth", "review")["items"]] == [1, 2]
     got = redmine_cli("apply", "--plan", _plan(tmp_path, {"actions": [_act(redmine_world, 3, "ルートコーズ", {"body": "新しい文"})]}))
     assert got["cause"]["kind"] == "precondition" and _puts(redmine_world) == []
-    assert [i["number"] for i in redmine_cli("candidates", "--all-assignees")["items"]] == [1, 2, 3]
+    assert [i["number"] for i in redmine_cli("candidates", "--depth", "review", "--all-assignees")["items"]] == [1, 2, 3]
 
 
 def test_read_は_チケットの人の書いた部分だけを返し_ほかの人のチケットと書き換えた文を伏せる(

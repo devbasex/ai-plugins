@@ -10,7 +10,7 @@ from collections import defaultdict
 from collections.abc import Mapping
 from typing import Any
 
-from ndf.checks import imports
+from ndf.checks import astwalk, imports
 from ndf.checks.facts import CONST, assigned_to
 from ndf.checks.model import Finding, Scope, Source
 from ndf.checks.smells import dotted
@@ -41,7 +41,7 @@ def number_constants(tree: ast.Module) -> dict[str, int]:
 
 def foreign_names(src: Source, module: str) -> set[str]:
     """モジュールが読む、ほかのモジュールの名前（完全な名前）。import した名前と、import したモジュールの属性を集める。"""
-    nodes = list(ast.walk(src.tree))
+    nodes = astwalk.nodes(src.tree)
     bound = {pair for node in nodes if isinstance(node, SCOPES) for pair in imports.bindings(node, module, src.is_package).items()}
     full: dict[str, set[str]] = defaultdict(set)
     for name, target in bound:

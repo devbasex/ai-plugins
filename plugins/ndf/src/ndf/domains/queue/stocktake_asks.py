@@ -40,6 +40,8 @@ _TREATMENTS = {
     EARLIER: _Treatment("次の棚卸しが Issue を直近のマイルストーンへ移す", "前倒しして直近のマイルストーンへ移してよいか"),
     LATER: _Treatment("次の棚卸しが Issue を直近から次のマイルストーンへ移す", "後ろ倒しして直近から次のマイルストーンへ移してよいか"),
 }
+# レフェリーが判断待ちに決めたことを Issue に残す行で、判断待ちを指す語
+PENDING = "棚卸しの判断待ち"
 # 承認できる反映の種類 → 承認した後に次の棚卸しが行うこと
 AFTER = {kind: treatment.after for kind, treatment in _TREATMENTS.items()}
 # 残した質問の、承認を渡す Issue の番号の項目（`ask.schema.json` の `question`）
@@ -103,6 +105,13 @@ def _target_issue(kept: Mapping[str, Any]) -> Optional[int]:
         return int(held["issue"])
     got = _ISSUE.match(kept["question"])
     return None if got is None else int(got[1])
+
+
+def issues_asked(main: str) -> set[int]:
+    """棚卸しの質問が、まだ回答を待っている Issue の番号。"""
+    folder = store.ask_folder(main)
+    found = [_target_issue(files.kept_row(folder, q["id"])) for q in _stocktake_asked(main) if q["state"] == files.WAITING]
+    return {n for n in found if n is not None}
 
 
 def take_approved(main: str) -> list[int]:

@@ -24,7 +24,7 @@ from ruamel.yaml.comments import CommentedMap
 from ruamel.yaml.error import YAMLError
 
 from ndf import contracts, identity
-from ndf.checks import imports
+from ndf.checks import astwalk, imports
 from ndf.contracts import limits
 
 RULES_PATH = Path(__file__).with_name("rules.json")
@@ -331,14 +331,16 @@ def source_imports(src: Source, module: str) -> list[imports.Import]:
 
 
 def _docstrings(tree: ast.Module) -> set[int]:
-    owners = [tree, *(n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))]
+    owners = [tree, *(n for n in astwalk.nodes(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)))]
     return {id(o.body[0].value) for o in owners if o.body and isinstance(o.body[0], ast.Expr) and isinstance(o.body[0].value, ast.Constant)}
 
 
 def string_constants(tree: ast.Module) -> list[tuple[int, str]]:
     """文字列の定数（docstring を除き、f 文字列の文字の部分を含む）を行とともに返す。"""
     docs = _docstrings(tree)
-    return [(n.lineno, n.value) for n in ast.walk(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs]
+    return [
+        (n.lineno, n.value) for n in astwalk.nodes(tree) if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs
+    ]
 
 
 def contained(root: Path, rel: str | Path) -> Path:

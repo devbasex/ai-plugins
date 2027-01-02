@@ -1,0 +1,7 @@
+{
+  "term": "CPU の割り当て",
+  "context": "ndf-ci-test",
+  "meaning": "手元の検査 1 本が使ってよい CPU の数。重いテストは 4、軽いテストと静的解析は 1 が既定で、suite の cpus で変えられる",
+  "code": "cpus",
+  "source": "docs/ndf/detail/ci.md"
+}

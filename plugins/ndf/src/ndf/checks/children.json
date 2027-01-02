@@ -126,6 +126,7 @@
         "ndf.core.durable_locks",
         "ndf.core.durable_sweep",
         "ndf.core.durable_retry",
+        "ndf.core.durable_status",
         "ndf.core.durable_calls"
       ],
       "needs": [

@@ -4,7 +4,7 @@
 
 リポジトリの `.ndf/` に置く設定（人が決める設定のファイル）である。SSOT は保存先の表（`contracts/domains/ndf-files.json` の種類 `ndf_settings` の行）と設定のスキーマで、読み手は表の `keys` に無いキーを読まない。範囲のチームは git が追跡するファイル、個人は追跡しないファイルである
 
-消した設定の項目は、改名表（`contracts/data/ndf-settings-renames.json`）が持つ。消した項目が残る設定は、読む側があれば項目の名前を示して止まる。前のバージョンが必須にしていた項目（行の `stops` が false）だけは、止めずに除いて読む（指示書の設定は読むコマンドが無く止まらない）。消すのは `ndf settings migrate --root <リポジトリ>` で、差分を示し、承認してから `--apply <差分のハッシュ>` を付けて書く
+消した設定の項目は、改名表（`contracts/data/ndf-settings-renames.json`）が持つ。消した項目が残る設定は、読む側があれば項目の名前を示して止まる。行の `stops` が false の項目だけは、止めずに除いて読む（指示書の設定は読むコマンドが無く止まらない）。消すのは `ndf settings migrate --root <リポジトリ>` で、差分を示し、承認してから `--apply <差分のハッシュ>` を付けて書く
 
 ## `.ndf/ask.json`（ask）
 
@@ -239,27 +239,32 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 
 ## `.ndf/resources.json`（resources）
 
-メインディレクトリ（既定ブランチの worktree）（抑制コメントのキーはメインディレクトリ）・チーム・内部（予告なく変えてよい）・[resources.schema.json](../../contracts/schemas/ndf-settings/resources.schema.json)。読む工程: `ndf test-slot・ndf run`（テストを流す前に、順番とメモリの空きを待つとき）・`AI の CLI の起動`（同時に動かす AI の数とメモリの下限を決めるとき）・`ndf run・ndf test-slot`（AI と検査の工程が静的解析を打つとき（lint_slots は作業場所から根へ向かって見つかる .ndf/ から読む））
+メインディレクトリ（既定ブランチの worktree）（抑制コメントのキーはメインディレクトリ）・チーム・内部（予告なく変えてよい）・[resources.schema.json](../../contracts/schemas/ndf-settings/resources.schema.json)。読む工程: `ndf test-slot・ndf run`（テストと静的解析を流す前に、CPU の割り当てとメモリの空きを待つとき）・`AI の CLI の起動`（同時に動かす AI の数とメモリの下限を決めるとき）
 
-同じマシンで同時に流すテストと静的解析（型検査と lint）の本数と、空きを待つ条件。`ndf run` の AI が打つものと検査の工程が打つものを、同じ上限で数える。マシンの性能で決まる値なので、テストの値は所有PC に書いた値がリポジトリの値より優先する
+同じマシンで同時に流すテストと静的解析（型検査と lint）が使う CPU の合計と、空きを待つ条件。`ndf run` の AI が打つものと検査の工程が打つものを、同じ上限で数える。マシンの性能で決まる値なので、所有PC に書いた値がリポジトリの値より優先する（途中で流す範囲 `checks.while_working` だけはリポジトリの値）
 
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
-| `lint_slots` | object | — | — | 任意 | 静的解析（`test.suites` のうち `kind` が `lint` の suite）の同時の本数。テストとは別に数える。書かなければ、hook と検査の工程は静的解析を待たせない（`ndf test-slot run` で明示して流した静的解析は、テストの本数で待つ） |
-| `test_slots`（メインディレクトリから読む） | object | — | — | 任意 | テストを流す前に、ほかのテストが終わるのとメモリの空きを待つ決まり |
+| `checks`（メインディレクトリから読む） | object | — | — | 任意 | 手元の検査（テストと静的解析）に割り当てる CPU と、工程ごとに流す範囲。工程ごとに流す検査の表は、下の `x-ndf-stages` にある |
+| `test_slots`（メインディレクトリから読む） | object | — | — | 任意 | 重いテストの本数と、どの検査にも当たるメモリの空き・待つ時間の決まり |
 | `version` | integer | — | `1` | 任意 | 設定の形のバージョン。書かなくてよい |
 
-例: `{"test_slots": {"max_runs": 2, "scoped": true}, "lint_slots": {"max_runs": 1, "suites": ["typecheck"]}}`
+例: `{"checks": {"cpu_percent": 50}, "test_slots": {"max_runs": 2}}`
 
 スコープを持つキー（注釈 `x-ndf`）:
 
 | キー | 既定 | 置けるスコープ | 重ね方 | 効く時点 | 説明 |
 | --- | --- | --- | --- | --- | --- |
-| `resources.test_slots.max_runs`（本） | マシンの CPU とメモリから決まる | 所有PC・リポジトリ | 所有PC を優先 | すぐ | このマシンで同時に流すテストの本数。超えた分は、前のテストが終わるまで待つ。AI の起動も同じスロットで数えるので、減らすと同時に動かせる AI の数も減る |
-| `resources.test_slots.scoped` | `false` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 4 つまでのファイルに絞った軽いテストも、順番を待たせるか。false なら、全体テストや、フォルダーか 5 つ以上のファイルを挙げたテストなど、重いテストだけを待たせる |
-| `resources.test_slots.memory_floor_mib`（MiB） | マシンの CPU とメモリから決まる | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 残しておくメモリの量。使えるメモリがこれを下回る間は、新しいテストと AI の起動を待たせ、流れているテストを止めることもある |
-| `resources.test_slots.wait_limit_seconds`（秒） | `1800` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | テストの順番とメモリの空きを待つ時間の上限。超えたら、テストを流さずに諦める |
+| `resources.checks.cpu_percent`（%） | `70` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 検査全体で使ってよい CPU。使えるコアに対する割合で、端数は切り捨て、最小は 2 コア（9 コアなら 6 コア）。超える分は、前の検査が終わるまで待つ |
+| `resources.checks.test_cpus`（CPU） | `4` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 重いテスト 1 本に割り当てる CPU の数。コマンドに書いた並列の数（`-n 2` など）がこれより少なければ、その数。軽いテストと静的解析は 1 で、`test.suites[].cpus` に書けば変えられる。どの検査も、全体の上限より 1 少ない数を超えない |
+| `resources.checks.free_cpu_percent`（%） | `100` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 検査を始めるのに必要な、空いている CPU。割り当てに対する割合。0 ならほかの作業の負荷を見ない。この値を読む処理はまだ無く、書いても動きは変わらない（#8210 で使う） |
+| `resources.checks.outside_wait_seconds`（秒） | `600` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | ほかの作業の負荷だけを理由に、検査を待たせる時間の上限。この値を読む処理はまだ無く、書いても動きは変わらない（#8210 で使う） |
+| `resources.checks.hold_starts_seconds`（秒） | `600` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 検査の待ちがこの長さを超えて続く間、計画は新しい Issue を始めない。この値を読む処理はまだ無く、書いても動きは変わらない（#8212 で使う） |
+| `resources.checks.while_working` | `"touched"` | リポジトリ | 上書き | すぐ | 実装と直しの途中で AI が流す検査の範囲。この値を読む処理はまだ無く、書いても動きは変わらない（#8211 で使う） |
+| `resources.test_slots.max_runs`（本） | マシンの CPU とメモリから決まる | 所有PC・リポジトリ | 所有PC を優先 | すぐ | このマシンで同時に流す重いテストの本数。超えた分は、前のテストが終わるまで待つ。CPU の上限（`checks.cpu_percent`）に空きがあっても、この本数は超えない。AI の起動の上限もこの値から決まるので、減らすと同時に動かせる AI の数も減る |
+| `resources.test_slots.memory_floor_mib`（MiB） | マシンの CPU とメモリから決まる | 所有PC・リポジトリ | 所有PC を優先 | すぐ | 残しておくメモリの量。使えるメモリがこれを下回る間は、新しいテスト・静的解析・AI の起動を待たせ、流れているテストや静的解析を止めることもある |
+| `resources.test_slots.wait_limit_seconds`（秒） | `1800` | 所有PC・リポジトリ | 所有PC を優先 | すぐ | テストと静的解析が、順番とメモリの空きを待つ時間の上限。超えたら、流さずに諦める |
 
 ## `.ndf/review.json`（review）
 

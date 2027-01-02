@@ -54,6 +54,8 @@ def test_broken_previous_candidates_stop_instead_of_reading_empty(repo_dir, fake
 
 def test_deferred_candidates_are_picked_up_by_the_next_run(repo_dir, fake, run_issues):
     # #1640: 上限を超えて持ち越した候補が、次の回の candidates で carried として拾われる（--add で渡さない）
+    _sd(repo_dir).mkdir(parents=True)
+    (_sd(repo_dir) / "estimates.json").write_text(json.dumps({"99": {"number": 99}}))  # 見積の欠けで候補に入る
     for n in (1, 2, 3):
         fake.issue(n)
     first = run_issues("candidates", "--repo", "acme/widgets", "--limit", "1")

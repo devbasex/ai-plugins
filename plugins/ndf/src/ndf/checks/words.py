@@ -173,7 +173,9 @@ def pattern(words: Mapping[str, str], standalone: Set[str] = frozenset()) -> re.
 
 
 def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
-    """プラグインの下のすべての文字のファイルから、禁止する語（移行中の語を除く）を行ごとに拾う。"""
+    """プラグインの下のすべての文字のファイルから、禁止する語（移行中の語を除く）を行ごとに拾う。
+
+    正規表現は、禁止する語のどれかを含む行だけに当てる（全部の行に当てると、この検査の時間の半分を占める。#8177）。"""
     conf = rules["words"]
     banned = _shared_banned(scope, conf)
     found_pattern = pattern(banned.reasons, banned.standalone)
@@ -183,7 +185,7 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     found = []
     for src in _text_sources(scope, conf):
         allowed = _examples(conf["examples"], scope.plugin_rel(src))
-        for no, line in enumerate(src.text.splitlines(), 1):
+        for no, line in _lines_with(src.text, banned.reasons):
             found += _line_findings(matcher, src, no, line, allowed)
     return found
 
@@ -191,7 +193,7 @@ def check(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
 def migrating(scope: Scope, rules: dict[str, Any]) -> list[Finding]:
     """移行中の語の出現を 1 件ずつ拾う（件数はラチェットが基準と比べる）。除き方は `check` と同じ。
 
-    移行中の語のどれかを含む行だけに正規表現を当てる（ファイル全体に当てるより速い）。正規表現にはほかの禁止する語も入れ、
+    移行中の語のどれかを含む行だけに正規表現を当てる。正規表現にはほかの禁止する語も入れ、
     移行中の語を含む長い廃止した語（`banned-word` が行ごとに落とす語）の中の出現を数えない。
     """
     conf = rules["words"]

@@ -11,6 +11,7 @@
 - 同じ応答について知らせた秒は応答（`extensions` の `BLOCKED`）に残し、それより長く待つとき（打ち直しの回数で延ばした
   待ち）だけ知らせ直す。フック・打ち直しの判断・失敗の写しが同じ待ちで記録を書き直さない（PR 4265 の r2-2）
 - 拒否の理由（`reasons_of`）は応答の本文の全体から読み、切り詰めない
+- githubkit は使う関数の中で import する（GitHub に接続しない呼び出しの起動で読まない。#8206）
 """
 
 from __future__ import annotations
@@ -23,17 +24,18 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Iterator, Mappin
 from contextlib import asynccontextmanager, contextmanager
 from datetime import timedelta
 from http import HTTPStatus
-from typing import Any, NamedTuple, Optional
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional
 
 import httpx
-from githubkit import GitHub as Client
-from githubkit.exception import GitHubException, RateLimitExceeded, RequestError, RequestFailed, SecondaryRateLimitExceeded
-from githubkit.retry import RETRY_DEFAULT, RetryOption
-from githubkit.throttling import BaseThrottler
 
 from ndf.adapters import write_gate
-from ndf.adapters.write_gate import WriteGate
+from ndf.adapters.write_gate import BaseThrottler, WriteGate
 from ndf.contracts import limits, routing
+
+if TYPE_CHECKING:
+    from githubkit import GitHub as Client
+    from githubkit.exception import GitHubException, RateLimitExceeded, RequestError, RequestFailed
+    from githubkit.retry import RetryOption
 
 # 上限に当たったスロット（`GitHubError.quota`）
 REST, GRAPHQL = "rest", "graphql"
@@ -248,6 +250,8 @@ def share(gate: WriteGate, response: httpx.Response, seconds: float) -> None:
 
 def limit_of_failure(exc: RequestFailed, now: float) -> Optional[Limit]:
     """githubkit の失敗（`SecondaryRateLimitExceeded` も通常の `RequestFailed` も）の二次レート制限。"""
+    from githubkit.exception import SecondaryRateLimitExceeded
+
     response = exc.response
     known = isinstance(exc, SecondaryRateLimitExceeded)
     return limit_of(response.status_code, response.headers, rest_message(response.raw_response.text), now, known)
@@ -386,6 +390,9 @@ class RetryWithin:
         self.every = every
 
     def __call__(self, exc: GitHubException, retry_count: int) -> RetryOption:
+        from githubkit.exception import RateLimitExceeded, RequestFailed, SecondaryRateLimitExceeded
+        from githubkit.retry import RETRY_DEFAULT, RetryOption
+
         if self.gate is not None and isinstance(exc, RequestFailed):
             limit = limit_of_failure(exc, time.time())
             if limit is not None:
@@ -429,6 +436,8 @@ def failure_of(exc: RequestFailed | RequestError | write_gate.Busy, label: str, 
     """githubkit の失敗の写し。上限（`RateLimitExceeded`）と二次レート制限（本文で見分けた通常の 403 も）は回復までの秒を、
     HTTP の拒否は状態を添える。`detail_body` なら拒否の文へ応答の本文の先頭 300 字を足す。理由の全文は `reasons` が持つ。
     順番の待ちが予算に収まらない（`write_gate.Busy`）なら、送っていないので `busy_failure` で写す（決定 10）。"""
+    from githubkit.exception import RateLimitExceeded, RequestFailed
+
     if isinstance(exc, write_gate.Busy):
         return busy_failure(exc.seconds, label)
     if not isinstance(exc, RequestFailed):

@@ -11,7 +11,7 @@
         "name": "pytest-ndf",
         "runner": "pytest",
         "command": "uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf plugins/ndf/tests -q -n 4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit-ndf.xml",
-        "scope_command": "uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf {paths} -q -n 4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit-ndf.xml",
+        "scope_command": "uv run --frozen --project plugins/ndf pytest -c plugins/ndf/pyproject.toml --rootdir plugins/ndf {paths} -q -n auto --maxprocesses=4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit-ndf.xml",
         "junit": ".ndf/tmp/junit-ndf.xml",
         "needs": [],
         "paths": [
@@ -25,7 +25,7 @@
         "name": "pytest",
         "runner": "pytest",
         "command": "uv run --frozen --project . --all-extras pytest . -q -n 4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit.xml",
-        "scope_command": "uv run --frozen --project . --all-extras pytest {paths} -q -n 4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit.xml",
+        "scope_command": "uv run --frozen --project . --all-extras pytest -c pytest.ini {paths} -q -n auto --maxprocesses=4 -o junit_family=xunit1 --junitxml=.ndf/tmp/junit.xml",
         "junit": ".ndf/tmp/junit.xml",
         "needs": [],
         "paths": [
@@ -306,6 +306,14 @@
         {
           "name": "Skill の使われた回数",
           "command": "python3 scripts/count-skill-usage.py",
+          "scope": {
+            "aggregate_only": true,
+            "days": 90
+          }
+        },
+        {
+          "name": "ほかのリポジトリでの NDF の使われ方",
+          "command": "python3 scripts/count-outside-usage.py devbasex/nd-factory",
           "scope": {
             "aggregate_only": true,
             "days": 90

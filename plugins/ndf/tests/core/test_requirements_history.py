@@ -449,9 +449,8 @@ def test_release_docs_stops_when_the_recorded_commits_cannot_be_fetched(tmp_path
     assert caught.value.cause == "precondition"
 
 
-def test_release_docs_starts_git_once_per_step_regardless_of_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    git_sandbox.isolate_git(tmp_path, monkeypatch)
-    rel = _Release(tmp_path)
+def _launches(monkeypatch: pytest.MonkeyPatch) -> list[list[str]]:
+    """これより後に起動した git の、サブコマンドと `--batch` の指定を、起動ごとに記録する一覧。"""
     started: list[list[str]] = []
     launch = git._launch
 
@@ -460,6 +459,13 @@ def test_release_docs_starts_git_once_per_step_regardless_of_counts(tmp_path: Pa
         return launch(spawn, args, cwd, env, **io_options)
 
     monkeypatch.setattr(git, "_launch", counted)
+    return started
+
+
+def test_release_docs_starts_git_once_per_step_regardless_of_counts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    git_sandbox.isolate_git(tmp_path, monkeypatch)
+    rel = _Release(tmp_path)
+    started = _launches(monkeypatch)
     history.release_docs(git.Git(rel.clone), "origin", rel.mapping(), frozenset({7, 8, 9}), REPO, rel.base)
     # 有無の確かめ・取得・git log・ツリーの一覧・内容の読み出しが各 1 回（HEAD の解決を除く）。merge-base は打たない
     assert sorted(map(tuple, started)) == sorted(
@@ -571,3 +577,35 @@ def test_an_old_deletion_shared_with_the_release_does_not_replace_the_heads_dele
     blobs = _Objects({"v1": b"V1", "v2": b"V2", f"b:{SINGLE}": b"V1", f"a1:{SINGLE}": b"V2", f"r:{NEW7}": b"V2"})
     got = _pick(touches, parents, blobs, heads=("r",), fallback=("s",), tip="s")
     assert got == {7: history.Deleted(SINGLE, "a1", b"V2")}
+
+
+def _only_the_release_holds_the_new_form(repo: Path) -> tuple[dict, str]:
+    """PR の head が旧い形を消し、本番へ入れたコミットだけが新しい形を持つ履歴。（対応の記録, 起点）を返す。"""
+    _write(repo, _doc(7, "v1\n"))
+    base = _commit(repo, "base")
+    git_sandbox.sh(repo, "checkout", "-q", "-b", "work")
+    (repo / SINGLE).unlink()
+    head = _commit(repo, "delete")
+    git_sandbox.sh(repo, "checkout", "-q", "main")
+    (repo / SINGLE).unlink()
+    (repo / "issues/7").mkdir(parents=True)
+    _write(repo, _doc(7, "別の内容\n"), NEW7)
+    return {"commit": _commit(repo, "release"), "runs": [{"head": head, "base": base}]}, base
+
+
+def test_release_docs_reads_the_new_form_only_the_released_tree_holds(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    mapping, base = _only_the_release_holds_the_new_form(repo)
+    started = _launches(monkeypatch)
+    docs = history.release_docs(git.Git(repo), "origin", mapping, frozenset({7}), REPO, base)
+    assert _bodies(docs) == {7: (mapping["commit"], _doc(7, "別の内容\n"))}
+    # 消えた旧い形と本番のツリーの本文を、同じ 1 回の起動で読む
+    assert started.count(["cat-file", "--batch"]) == 1
+
+
+def test_release_docs_stops_when_the_released_content_is_not_in_the_repository(repo: Path) -> None:
+    mapping, base = _only_the_release_holds_the_new_form(repo)
+    blob = git_sandbox.sh(repo, "rev-parse", f"{mapping['commit']}:{NEW7}", strip=True)
+    (repo / ".git/objects" / blob[:2] / blob[2:]).unlink()
+    with pytest.raises(RequirementsError, match=f"{NEW7} の内容が手元に無い。`git fetch` の後で") as caught:
+        history.release_docs(git.Git(repo), "origin", mapping, frozenset({7}), REPO, base)
+    assert caught.value.cause == "precondition"
