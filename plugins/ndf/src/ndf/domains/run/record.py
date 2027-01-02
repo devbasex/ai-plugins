@@ -46,6 +46,8 @@ PREFIX = "run-issue-"
 _ID = re.compile(rf"^{PREFIX}(\d+)-(\d+)$")
 # 即時修正の記録の項目（`quickfix`）。この項目のある記録の番号は、Issue でなく PR の番号
 QUICK_FIX = "quick_fix"
+# 記録の項目: Issue の承認の守りの効き始め。`since` は、守りを入れた時に既に開発中だった実行を初めて扱った時刻で、始めから守る実行なら None
+ISSUE_APPROVAL, SINCE = "issue_approval", "since"
 # 期間を過ぎて実行を消した Issue の最後の記録を残す表（DBOS の表ではない。`retention`。#5889）
 ARCHIVE = "ndf_run_archive"
 # 実行の記録が壊れて止まるときの文。`ndf run --rebuild` を打つまで、どのコマンドも同じ文で止まる（#8064）

@@ -558,9 +558,12 @@ def stop_unstarted(job: Job, step: str, exc: Exception) -> None:
 
 
 def reset_record(job: Job) -> None:
-    """終わった Issue の記録を、使用量と、題と本文を確かめた覚え（`ISSUE_CHECKS`）だけを引き継いで始めからに戻す（開いている Issue をもう一度流す。#6059・#6099・#6351）。"""
+    """終わった Issue の記録を、使用量と、題と本文を確かめた覚え（`ISSUE_CHECKS`）だけを引き継いで始めからに戻す（開いている Issue をもう一度流す。#6059・#6099・#6351）。
+
+    題と本文を読む口（`Outside.gates`）を置いた後なら、始めから守る実行として、守りの効き始めも入れる。口が記録から読むため（#8208）。"""
     kept = {k: job.data[k] for k in (*SPENT, "accounts", ISSUE_CHECKS) if k in job.data}
-    job.data = {**first_record(job.number), **kept}
+    guarded = {record.ISSUE_APPROVAL: {record.SINCE: None}} if job.number in job.outside.gates else {}
+    job.data = {**first_record(job.number), **kept, **guarded}
 
 
 def _finish_unrun(job: Job, **values: Any) -> None:
