@@ -3,6 +3,7 @@
 設計・実装・失敗の直し・文書の工程の指示へ、用語集の保存先と使い方（`guide`）を載せる。AI が新しい語を用語集の元データ
 （設定の `source` か `terms_dir`）へ足したら、工程の後に NDF が `ndf records glossary render` と同じ口で人が読む文書を作り直す（`render_after`）。
 用語集の設定（`.ndf/glossary.json`）が無いリポジトリでは、用語集を使わずに進む。設定が読めなければ `Failed` で止まる。
+マージ先と衝突してマーカーの残る設定は、作業ブランチの先頭の中身で読む（`destination.settings_or_head`。#8105）。
 
 まとめの文書を版上げで組み立てる設定（`records.assembled`。#6835）では、まとめの文書（断片から組み立てる文書と用語集の文書）を
 作り直さない。版上げの PR だけが組み立てて入れる。代わりに AI を呼ぶ前に、読むための最新のまとめの文書をコミットに入らない
@@ -17,20 +18,22 @@ from pathlib import Path
 from typing import Optional
 
 from ndf.core import places
-from ndf.domains.records import assembled, glossary
+from ndf.domains.records import assembled, doc_parts, glossary
 from ndf.domains.records import doc_parts_decide as dpd
 from ndf.domains.records import glossary_decide as gd
+from ndf.domains.run import destination
 from ndf.domains.run.outside import Failed
 
 NONE = "用語集は無い。語は Issue と既存の文書に合わせる"
 
 
-def _glossary_layout(tree: Path) -> Optional[gd.Layout]:
+def glossary_layout(tree: Path) -> Optional[gd.Layout]:
     """用語集の保存先。設定が無ければ None（用語集を使わない）、読めなければ `Failed`。"""
-    if not glossary.settings_file(tree).is_file():
+    settings = destination.settings_or_head(glossary.FILE, tree)
+    if settings is None:
         return None
     try:
-        return glossary.layout(tree)
+        return glossary.layout_from_settings(settings)
     except glossary.GlossaryError as exc:
         raise Failed(f"用語集の設定が読めない: {exc}") from exc
 
@@ -38,7 +41,7 @@ def _glossary_layout(tree: Path) -> Optional[gd.Layout]:
 def release_assembled(tree: Path) -> bool:
     """まとめの文書を版上げで組み立てる設定か。設定が読めなければ `Failed`。"""
     try:
-        return assembled.enabled(tree)
+        return doc_parts.mode_in(destination.project_or_head(tree)) == doc_parts.RELEASE
     except dpd.PartsError as exc:
         raise Failed(f"まとめの文書の置き方の設定が読めない: {exc}") from exc
 
@@ -50,7 +53,7 @@ def view_dir(tree: Path) -> str:
 
 def guide(tree: Path) -> str:
     """工程の指示に載せる用語集の使い方（1 行）と、まとめの文書を版上げで組み立てる設定ならまとめの文書の扱い。"""
-    lay = _glossary_layout(tree)
+    lay = glossary_layout(tree)
     words = NONE if lay is None else _glossary_guide(tree, lay)
     if not release_assembled(tree):
         return words
@@ -87,15 +90,15 @@ def render_after(tree: Path) -> Iterator[None]:
     まとめの文書を版上げで組み立てる設定では作り直さず、中に入る前に読むための最新のまとめの文書を組み立てる（`assembled.view`）。"""
     if release_assembled(tree):
         try:
-            assembled.view(tree)
+            assembled.view(tree, glossary_layout(tree))
         except (glossary.GlossaryError, gd.RenderError, dpd.PartsError) as exc:
             raise Failed(f"読むためのまとめの文書を組み立てられない: {exc}") from exc
         yield
         return
-    lay = _glossary_layout(tree)
-    before = _source_texts(tree, lay)
+    lay = glossary_layout(tree)
+    before = None if destination.broken_settings(tree) else _source_texts(tree, lay)  # 壊れた設定を直したら、必ず作り直す
     yield
-    if lay is None or _source_texts(tree, lay) == before:
+    if lay is None or _source_texts(tree, lay) == before or destination.broken_settings(tree):  # 壊れた設定は検査が直させる
         return
     try:
         glossary.render(tree, check=False)

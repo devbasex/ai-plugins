@@ -15,7 +15,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from pathlib import Path
-from typing import NamedTuple
+from typing import NamedTuple, Optional
 
 from ndf.adapters.git import Git
 from ndf.core import branch_strategy, places
@@ -33,17 +33,15 @@ def enabled(root: Path) -> bool:
     return doc_parts.assembled_mode(root) == doc_parts.RELEASE
 
 
-def _glossary_files(root: Path) -> dict[str, str]:
-    """用語集の元データから作る文書のパス → 本文。用語集の設定が無ければ空。"""
-    if not glossary.settings_file(root).is_file():
-        return {}
-    lay = glossary.layout(root)
-    return gd.render_files(glossary.load(root, lay), lay)
+def _glossary_files(root: Path, lay: Optional[gd.Layout]) -> dict[str, str]:
+    """用語集の元データから作る文書のパス → 本文。用語集の保存先 `lay` が無ければ空。"""
+    return {} if lay is None else gd.render_files(glossary.load(root, lay), lay)
 
 
 def summary_paths(root: Path) -> list[str]:
     """まとめの文書のパス（根からの相対）。"""
-    return sorted({*(row["path"] for row in doc_parts.build_docs(root, check=True)), *_glossary_files(root)})
+    lay = glossary.layout(root) if glossary.settings_file(root).is_file() else None
+    return sorted({*(row["path"] for row in doc_parts.build_docs(root, check=True)), *_glossary_files(root, lay)})
 
 
 def paths_at(git: Git, commit: str, tracked: Iterable[str]) -> frozenset[str]:
@@ -74,21 +72,22 @@ def guard(root: Path, base: str, head: str) -> list[dict[str, str]]:
     return [{"path": p, "reason": reason} for p in changed if p in known]
 
 
-def view(root: Path) -> Path:
-    """断片と用語集の元データから組み立てた最新のまとめの文書を、コミットに入らない場所へ書き、その場所を返す。"""
+def view(root: Path, lay: Optional[gd.Layout]) -> Path:
+    """断片と用語集の元データから組み立てた最新のまとめの文書を、コミットに入らない場所へ書き、その場所を返す。
+
+    `lay` は用語集の保存先（用語集を使わなければ None）。作業場所の設定は衝突して読めないことがあるので、呼び手が渡す。"""
     out = places.prepare("ndf-tmp", root) / VIEW
     doc_parts.build_docs(root, check=False, into=out)
-    for rel, text in _glossary_files(root).items():
+    for rel, text in _glossary_files(root, lay).items():
         (out / rel).parent.mkdir(parents=True, exist_ok=True)
         (out / rel).write_text(text, encoding="utf-8")
     return out
 
 
-def _glossary_doc(root: Path, path: str) -> bool:
+def _glossary_doc(lay: Optional[gd.Layout], path: str) -> bool:
     """`path` が用語集の元データから作る文書の保存先に当たるか（元データを読まずに、設定の保存先だけで見る）。"""
-    if not glossary.settings_file(root).is_file():
+    if lay is None:
         return False
-    lay = glossary.layout(root)
     return path == lay.document or (Path(path).parent.as_posix() == lay.document_dir and path.endswith(".md"))
 
 
@@ -107,11 +106,13 @@ class Touched(NamedTuple):
     glossary: list[str]
 
 
-def touched(root: Path, git: Git, since: str, ours: str, theirs: str) -> Touched:
-    """`since` から `ours` へ PR が変えたファイルのうち、マージ先 `theirs` にあり、まとめの文書になりうるもの。マージの前に読む。"""
+def touched(git: Git, since: str, ours: str, theirs: str, lay: Optional[gd.Layout]) -> Touched:
+    """`since` から `ours` へ PR が変えたファイルのうち、マージ先 `theirs` にあり、まとめの文書になりうるもの。マージの前に読む。
+
+    `lay` は用語集の保存先（用語集を使わなければ None）。"""
     changed = [p for p in git.changed_files(since, ours) if p.endswith(".md")]
     there = [p for p, blob in zip(changed, git.blobs(*(f"{theirs}:{p}" for p in changed))) if blob is not None]
-    words = [p for p in there if _glossary_doc(root, p)]
+    words = [p for p in there if _glossary_doc(lay, p)]
     return Touched([p for p in there if p.startswith(f"{doc_parts.ROOT}/") and p not in words], words)
 
 

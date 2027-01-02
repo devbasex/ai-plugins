@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
@@ -40,9 +41,15 @@ def assembled_mode(root: Path) -> str:
     if not path.is_file():
         return UNTRACKED
     try:
-        value = json_pointer.value_of(jsonfile.read_object(path), SETTING, UNTRACKED)
+        project = jsonfile.read_object(path)
     except jsonfile.JsonFileError as exc:
         raise dp.PartsError(str(exc)) from exc
+    return mode_in(project)
+
+
+def mode_in(project: Mapping[str, Any]) -> str:
+    """読んだ `.ndf/project.json` の中身 `project` の、まとめの文書の置き方。値が違えば `PartsError`。"""
+    value = json_pointer.value_of(project, SETTING, UNTRACKED)
     if value not in (RELEASE, UNTRACKED):
         raise dp.PartsError(f"{SETTING} は {RELEASE} か {UNTRACKED}: {value!r}")
     return str(value)

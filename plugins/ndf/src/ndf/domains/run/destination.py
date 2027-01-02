@@ -15,7 +15,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.adapters.git import Git, GitError
+from ndf.adapters.git import Git, GitError, nul_paths
 from ndf.core import approval_route, branch_strategy, places
 from ndf.domains.run import flow
 from ndf.domains.run.flow import Action, Job
@@ -31,6 +31,44 @@ def config_in(tree: Path) -> dict[str, Any]:
     """作業場所 `tree` の `.ndf/project.json` の中身。無ければ空。"""
     path = places.file_path("project", tree)
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
+
+
+def settings_or_head(row: str, tree: Path) -> Optional[dict[str, Any]]:
+    """作業場所 `tree` の設定のファイル（表 `ndf-files` の行 `row`）の中身。JSON として読めなければ作業ブランチの先頭の中身。無ければ None。
+
+    マージ先と衝突したファイルには、AI が解くまで衝突マーカーが残る。その間と、解いた後も壊れているファイルを直す間に使う（#8105）。"""
+    path, rel = places.file_path(row, tree), places.file_relpath(row)
+    if not path.is_file():
+        return None
+    try:
+        return dict(json.loads(path.read_text(encoding="utf-8")))
+    except ValueError:  # 衝突の途中か、解き損ねたファイル。検査（`broken_settings`）が理由を添えて直させる
+        committed = Git(tree).blobs(f"HEAD:{rel}")[0]
+    try:
+        return None if committed is None else dict(json.loads(committed))
+    except ValueError as exc:
+        raise Failed(f"作業場所の {rel} も、作業ブランチの先頭の {rel} も JSON として読めない: {exc}") from exc
+
+
+def project_or_head(tree: Path) -> dict[str, Any]:
+    """`.ndf/project.json` の `settings_or_head`。無ければ空。"""
+    found = settings_or_head("project", tree)
+    return {} if found is None else found
+
+
+def broken_settings(tree: Path) -> list[str]:
+    """作業場所 `tree` でコミットの前に変わった `.ndf/` の直下の設定のうち、JSON として読めないファイルと理由（#8105）。"""
+    settings = f":(glob){Path(places.file_relpath('project')).parent.as_posix()}/*.json"
+    found = []
+    for rel in nul_paths(Git(tree).run("diff", "--name-only", "--no-renames", "-z", "HEAD", "--", settings)):
+        path = tree / rel
+        if not path.is_file():  # 消した
+            continue
+        try:
+            json.loads(path.read_text(encoding="utf-8"))
+        except ValueError as exc:
+            found.append(f"{rel}: {exc}")
+    return sorted(set(found))
 
 
 def main_base(main: Path, git: Git, remote: str) -> str:

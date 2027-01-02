@@ -34,7 +34,12 @@ def check_commands(project: Mapping[str, Any]) -> list[str]:
 
 
 def suite_failures(job: Job, seconds: float) -> list[str]:
-    """設定の検査を流し、落ちたものごとの見出しと出力を返す。飛ばした suite と理由は記録に残す。"""
+    """設定の検査を流し、落ちたものごとの見出しと出力を返す。飛ばした suite と理由は記録に残す。
+
+    変えた設定のファイルが JSON として読めなければ、検査を流さずにその理由を返す（#8105）。"""
+    broken = destination.broken_settings(job.tree)
+    if broken:
+        return ["## 設定のファイルが JSON として読めない\n" + "\n".join(broken)]
     project = destination.config_in(job.tree)
     suites = means.local_checks(project)
     if not suites:
