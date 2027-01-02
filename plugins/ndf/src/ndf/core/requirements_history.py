@@ -404,7 +404,7 @@ def _read_history(
     """`log`（`name_status_log` の結果）から番号ごとの最終版を選び、`extra` の指定のオブジェクトと一緒に `cat-file` の起動 1 回以下で読む。
 
     2 つ目の値は、読んだ指定ごとの（種類・中身）で、履歴の本文と `extra` の指定を含む。同じ指定は 1 回だけ読む。
-    `extra` は、最終版の無い番号があるときだけ読む。
+    `extra` は、最終版が見つかったかによらず読む（消えた旧い形があっても、本番へ入れたコミットが新しい形を持つことがある）。
     """
     with local.object_reader() as reader:
         # 番号のパスだけに絞ってから `Touch` を作る
@@ -420,9 +420,8 @@ def _read_history(
             return got
 
         deleted = final_version(touches, parents, numbers, starts, recorded)
-        if numbers - deleted.keys():
-            more = [name for name in dict.fromkeys(extra) if name not in read]
-            read.update(zip(more, reader(*more)))
+        more = [name for name in dict.fromkeys(extra) if name not in read]
+        read.update(zip(more, reader(*more)))
         return deleted, read
 
 
