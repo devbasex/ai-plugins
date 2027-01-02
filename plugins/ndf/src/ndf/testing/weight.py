@@ -9,6 +9,7 @@ hook の `strict` がラッパーの表を読むため、標準ライブラリ�
 
 from __future__ import annotations
 
+import itertools
 import re
 import shlex
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
@@ -96,8 +97,45 @@ def commands_before(text: str, is_heavy: Callable[[str], bool]) -> list[list[str
         if any(is_heavy(" && ".join(map(shlex.join, [*moves, words]))) for words in pipeline):
             return before
         moves += [words for words in pipeline if words[0] == "cd"]
-        before += [words for words in pipeline if words[0] not in SHELL_ONLY and not all("=" in w for w in words)]
+        before += [words for words in pipeline if not _is_shell_only(words)]
     return []
+
+
+def _is_shell_only(words: Sequence[str]) -> bool:
+    """シェルの状態を変えるか文字を出すだけの単純コマンド（`SHELL_ONLY`・変数の代入）か。"""
+    return words[0] in SHELL_ONLY or all("=" in word for word in words)
+
+
+def only_tests(text: str, is_test: Callable[[str], bool]) -> bool:
+    """テストがあり、ほかの単純コマンドが、`_is_shell_only` のものと、テストの出力をパイプで受けるものだけか（#8140）。
+
+    `is_test` には、`commands_before` の `is_heavy` と同じく、前に並ぶ `cd` を付けた 1 つの単純コマンドを渡す。
+    """
+    moves: list[list[str]] = []
+    found = passes_output = False  # passes_output: 直前の単純コマンドが、テストの出力を渡すか
+    for words, piped in _piped_commands(text):
+        if is_test(" && ".join(map(shlex.join, [*moves, words]))):
+            found = passes_output = True
+        elif not (piped and passes_output):
+            if not _is_shell_only(words):
+                return False
+            passes_output = False
+            moves += [words] if words[0] == "cd" else []
+    return found
+
+
+def _piped_commands(text: str) -> Iterator[tuple[list[str], bool]]:
+    """単純コマンドを、前のコマンド（`( … )` の組を含む）の出力をパイプで受けるかと組にして順に返す。"""
+    tokens = _tokens(text)
+    if tokens is None:
+        return
+    separators = ""
+    for is_separator, group in itertools.groupby(tokens, lambda token: set(token) <= _SEPARATOR_CHARS):
+        if is_separator:
+            separators = "".join(group).strip("()\n")
+            continue
+        for words in _group_tokens(list(group)):
+            yield words, separators in ("|", "|&")
 
 
 def _split_pipelines(text: str) -> list[list[list[str]]]:
@@ -237,6 +275,7 @@ def classify(
     `suites` は設定のうちテストの suite（`kind` が `lint` でないもの）を渡す。
     フォルダーか、`LIGHT_FILES` を超える数のファイルを挙げたテストは `scope` にする（#7784）。
     設定の `command` の後ろに引数を足したコマンドは、足した語を `runner` の後ろの語と同じに読む（#8106）。
+    ただし、足した対象の語にファイル名の形でないものがあれば、対象を絞ったとみなさず `scope` にする（#8140）。
     `scoped` が真なら、残りの軽い範囲のテストも `scope` にする（#6374）。
     `scripts` を渡すと、`composer <名前>` を `scripts` の中身のコマンドで判定する（#7736）。
     `folders` を渡すと、パスに見えない語（`tests` など）もフォルダーかを確かめる。
@@ -362,10 +401,13 @@ def _classify_words(words: list[str], suites: list[Mapping[str, object]], scoped
     if any(_declared_args(words, s) == [] for s in suites):
         return WHOLE
     for suite in suites:
-        for args in (_declared_args(words, suite), _runner_args(words, suite)):
-            kind = None if args is None else _classify_args(args, suite.get("runner"), scoped, folders)
+        runner, added = suite.get("runner"), _declared_args(words, suite)
+        for args in (added, _runner_args(words, suite)):
+            kind = None if args is None else _classify_args(args, runner, scoped, folders)
             if kind:
                 return kind
+        if added is not None and not _all_file_names(added, runner):
+            return SCOPE
     return None
 
 
@@ -423,6 +465,12 @@ def _names_many(args: Sequence[str], runner: object, folders: FolderCheck) -> bo
         folders = _folders_from(".", None)
     paths = {target.split("::")[0] for target in targets}
     return not paths or len(paths) > LIGHT_FILES or any(_is_folder(p, folders) for p in paths)
+
+
+def _all_file_names(args: Sequence[str], runner: object) -> bool:
+    """対象の語がすべてファイル名の形か。`--` は値を取らないので、後ろの語を選択肢の値と読まない。"""
+    words = [arg for arg in _drop_values(args, _VALUE_FLAGS) if arg != "--"]
+    return all(_is_file_name(target.split("::")[0]) for target in _runner_targets(words, runner))
 
 
 def _is_folder(path: str, folders: FolderCheck) -> bool:

@@ -102,18 +102,19 @@ def _stopped_from(exc: slots.Stopped, again: dict | None = None) -> int:
 
 def _slot_kind(command: str, cwd: Path, scoped: bool) -> str | None:
     """スロットの記録の種類。None（待たせない）は、`scoped` が偽のときの軽いテストだけ（#8106）。
+    ほかのコマンドとつないだものは、`cd` などと、軽いテストの出力を受けるものを除くすべてが軽いテストのときだけ待たせない（#8140）。
 
     設定に無いコマンドは重さが分からないが、明示して流したものなので AI の直接の実行（direct）として待たせる。
     静的解析は、設定の `lint_slots` があればそのスロットを取る（#6714）。
     """
     suites, scripts, folders = declared.load_suites(cwd), declared.composer_scripts(cwd), declared.folder_check(cwd)
 
-    def is_test(scoped: bool) -> bool:
-        return weight.classify(command, suites, scoped=scoped, scripts=scripts, folders=folders) is not None
+    def is_test(text: str, scoped: bool = True) -> bool:
+        return weight.classify(text, suites, scoped=scoped, scripts=scripts, folders=folders) is not None
 
-    if is_test(scoped):
+    if is_test(command, scoped):
         return slots.DIRECT
-    return limits_mod.lint_kind(command, cwd) or (None if is_test(True) else slots.DIRECT)
+    return limits_mod.lint_kind(command, cwd) or (None if weight.only_tests(command, is_test) else slots.DIRECT)
 
 
 def _run(command: str, wait_limit: int | None) -> int:

@@ -100,7 +100,7 @@
     "lint_slots": {
       "type": "object",
       "additionalProperties": false,
-      "description": "静的解析（`test.suites` のうち `kind` が `lint` の suite）の同時の本数。テストとは別に数える。書かなければ静的解析を待たせない",
+      "description": "静的解析（`test.suites` のうち `kind` が `lint` の suite）の同時の本数。テストとは別に数える。書かなければ、hook と検査の工程は静的解析を待たせない（`ndf test-slot run` で明示して流した静的解析は、テストの本数で待つ）",
       "properties": {
         "max_runs": {
           "type": "integer",

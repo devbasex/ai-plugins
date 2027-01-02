@@ -246,7 +246,7 @@ worktree・チーム・公開・[release.schema.json](../../contracts/schemas/nd
 | キー | 型 | 既定値 | 取りうる値 | 必須か | 説明 |
 | --- | --- | --- | --- | --- | --- |
 | `$schema` | string | — | — | 任意 | 編集のときの補完に使うスキーマの位置。読み手は参照しない |
-| `lint_slots` | object | — | — | 任意 | 静的解析（`test.suites` のうち `kind` が `lint` の suite）の同時の本数。テストとは別に数える。書かなければ静的解析を待たせない |
+| `lint_slots` | object | — | — | 任意 | 静的解析（`test.suites` のうち `kind` が `lint` の suite）の同時の本数。テストとは別に数える。書かなければ、hook と検査の工程は静的解析を待たせない（`ndf test-slot run` で明示して流した静的解析は、テストの本数で待つ） |
 | `test_slots`（メインディレクトリから読む） | object | — | — | 任意 | テストを流す前に、ほかのテストが終わるのとメモリの空きを待つ決まり |
 | `version` | integer | — | `1` | 任意 | 設定の形のバージョン。書かなくてよい |
 
