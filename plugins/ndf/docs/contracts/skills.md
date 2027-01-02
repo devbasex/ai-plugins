@@ -25,14 +25,12 @@
 | `document-style` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 文書の書き方の規則 |
 | `document-systems` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 文書の保存先（Google Drive・Notion・Confluence・SharePoint・リポジトリ）ごとの読み書きの手順を持つ。gwscli（gws しか無い環境では gws）での Google Drive の操作と Notion のページの書き方も持つ |
 | `external-ai` | 内部（予告なく変えてよい） | 引数を受けない | — | `runtime-policy` | — | none | 外部の AI ランタイム（codex・agy・kiro）を呼ぶ手順 |
-| `fix` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `review` | — | none | 人が打つエントリポイント。pr-review --fix と同じく、Pull Request のレビューの指摘を振り分けて直す |
 | `install-wrapper` | 内部（予告なく変えてよい） | `install`<br>`uninstall`<br>`status` | — | — | — | none | Claude Code の中継（ラッパー）を入れる・外す・状態を見る |
 | `issue-discovery` | 内部（予告なく変えてよい） | `(--aspect (design\|bug\|nonfunctional\|development))?( ?--place [^ ]+)?` | — | `mvv` | — | none | 人が打つエントリポイント。ndf discover でプロジェクトの MVV に照らして 4 つの観点（設計・不具合・非機能・開発）を調べ、根拠のそろった問題だけを起票し、起票した Issue と落とした候補を理由とともに報告する |
 | `layout-review` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 画面の配置をレビューする手順 |
 | `local-env` | 内部（予告なく変えてよい） | 引数を受けない | — | `local-env`・`scoped-settings` | — | none | 所有PC の中にローカル検証環境（Web アプリ・スマートフォンのアプリの Web で動く形・GAS の検証用のスプレッドシート）を作り、立ち上げ・確かめ・停止の手順を持つ |
 | `logging-guidelines` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | ログのレベルの選び方と、秘密と個人の情報をログに出さない規則 |
 | `merge-settings` | 内部（予告なく変えてよい） | 引数を受けない | — | `project` | — | none | 承認した PR がマージされない理由を示し、マージする主体を人に選んでもらって書く |
-| `merged` | 内部（予告なく変えてよい） | （引数なし）<br>`[1-9][0-9]*` | — | `worktree` | — | none | 人が打つエントリポイント。ndf worktree merged でメインディレクトリへベースブランチを fast-forward でマージし、マージ済みの Pull Request の作業場所とブランチを片付けてから ndf worktree sweep を打つ。引数は Pull Request の番号（省いてよい） |
 | `ml-model-structure` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 機械学習の学習と推論のコードの置き方 |
 | `ndf-policies` | 内部（予告なく変えてよい） | 引数を受けない | — | `worktree` | — | none | ブランチの運用と Pull Request の運用の基準。利用者が明示して頼んだときだけ行う、環境ブランチへの cherry-pick とデプロイの Pull Request の手順も参照に持つ |
 | `ndf-setup` | 内部（予告なく変えてよい） | 引数を受けない | — | `project` | — | none | リポジトリで NDF を使い始めるときの設定（段階・ブランチ戦略）を、人に選んでもらって書く |
@@ -40,7 +38,6 @@
 | `out-of-scope` | 内部（予告なく変えてよい） | 引数を受けない | — | `issue-items` | — | none | 範囲外の指摘を課題として起票する |
 | `pr` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `worktree` | — | none | 今のブランチから Pull Request を作る |
 | `pr-review` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `review` | — | report | Pull Request かブランチをレビューし、承認か変更の要求を判定する。`--fix` では Pull Request のレビューの指摘を振り分けて直し、返信して決着させる |
-| `pr-tests` | 内部（予告なく変えてよい） | （引数なし）<br>`[1-9][0-9]*` | — | — | — | none | 人が打つエントリポイント。Pull Request の本文のテストの計画を流し、結果を Pull Request のコメントに書く。引数は Pull Request の番号（無ければ今のブランチの Pull Request） |
 | `problem-solving` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 不具合の根本原因を切り分ける手順と、調べた手段を示さずに「無い」と書かないための規則 |
 | `qa-security-scan` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | セキュリティの検査を流して結果をまとめる |
 | `quality-gates` | 内部（予告なく変えてよい） | （引数なし）<br>`[1-9][0-9]*` | — | `project` | — | none | テスト・静的解析・型の検査をまとめて流す。引数に Pull Request の番号を受けたとき（無ければ今のブランチの Pull Request）は、その本文のテストの計画を流し、結果を Pull Request のコメントに書く |
