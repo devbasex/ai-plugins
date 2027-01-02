@@ -346,12 +346,6 @@ def _paths(numbers: Iterable[int]) -> dict[str, int]:
     return {path: n for n in numbers for path in issue_docs.requirements_pair(n)}
 
 
-def _relevant(touches: Iterable[Touch], numbers: Iterable[int]) -> tuple[list[Touch], dict[str, int]]:
-    """`touches` を番号のパスの変更だけに絞り、絞った変更と `_paths` の表を返す。"""
-    wanted = _paths(numbers)
-    return _within(touches, wanted, lambda t: t.path), wanted
-
-
 def _within(items: Iterable[_T], wanted: Mapping[str, int], path: Callable[[_T], str]) -> list[_T]:
     """`items` のうち、パス（`path` で取り出す）が `wanted`（`_paths` の表）にあるものだけを返す。パスの絞り込みはここだけで行う。"""
     return [item for item in items if path(item) in wanted]
@@ -378,11 +372,7 @@ def final_version(
     `touches` は調べる履歴をすべて読み終えたもの、`parents` はその範囲のすべてのコミットの親。`read` は `Git.objects` の形で
     1 回だけ呼ぶ。`touches` に番号のパス以外の変更があっても読まない。
     """
-    return _choose(_History(_relevant(touches, numbers)[0], parents, numbers, read, starts.tip), numbers, starts)
-
-
-def _choose(history: _History, numbers: frozenset[int], starts: Starts) -> dict[int, Deleted]:
-    """`final_version` の選び方。`history` は番号のパスに絞った変更から作ったもの。"""
+    history = _History(_within(touches, _paths(numbers), lambda t: t.path), parents, numbers, read, starts.tip)
     out: dict[int, Deleted] = {}
     for number in sorted(numbers):
         history.check_octopus(number, starts)
@@ -459,8 +449,7 @@ def _read_history(
             read.update(zip(names, got))
             return got[: len(specs)]
 
-        history = _History(touches, parents, numbers, objects_with_extra, starts.tip)
-        deleted = _choose(history, numbers, starts)
+        deleted = final_version(touches, parents, numbers, starts, objects_with_extra)
         # 削除の記録が無い番号の指定は `also` で組み立て済みなので、`after` には渡さない
         left = numbers - deleted.keys() - rest
         later = list(dict.fromkeys(after(local, frozenset(left)))) if left else []
