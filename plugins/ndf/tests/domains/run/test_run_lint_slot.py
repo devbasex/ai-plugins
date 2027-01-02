@@ -14,7 +14,7 @@ import pytest
 from ndf import slot_pool
 from ndf.adapters import launch_slot
 from ndf.contracts import causes
-from ndf.domains.run import children, test_waits
+from ndf.domains.run import children, slot_waits
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.outside import Outside
 from ndf.testing import bash_gate, command, slots, wait_marks
@@ -102,7 +102,7 @@ def test_the_second_typecheck_waits_for_the_first_and_the_wait_is_not_counted(pr
         first.__exit__(None, None, None)
 
     _swap_time(monkeypatch, sleep=the_first_ends)
-    with children.owned_by_issue(tmp_path / "records", 6714), test_waits.call_marks() as (env, _paused):
+    with children.owned_by_issue(tmp_path / "records", 6714), slot_waits.call_marks() as (env, _paused):
         monkeypatch.setenv(wait_marks.ENV, env[wait_marks.ENV])
         assert _ai_runs(project, text) == 0
 

@@ -55,7 +55,7 @@ from ndf import process_start
 from ndf.adapters.git import Git, GitError
 from ndf.core import tracker
 from ndf.core.json_files import read_json, write_json
-from ndf.domains.run import check_waits, halt, lock, outage, pulse, queue_slot, record, regenerate, test_waits
+from ndf.domains.run import check_waits, halt, lock, outage, pulse, queue_slot, record, regenerate, slot_waits
 from ndf.domains.run.merge_hold import BASE_HOLD, base_hold, fixes_base, hold_owner, owner_lives
 from ndf.domains.run.flow import RELAUNCHED, RUNNING, WAITING, Job, approved, check_version, now
 
@@ -468,7 +468,7 @@ def waiting_text(waiting: Mapping[str, Any], at: datetime, shown: Callable[[int]
         return f"{_issue_list(waiting['issues'], shown)} のマージを待っている（{spent}）"
     if waiting["kind"] == RESOLVE:
         return f"{_issue_list(waiting['issues'], shown)} が衝突を解き終えるのを待っている（先にマージすると、また衝突させる。{spent}）"
-    if waiting["kind"] == test_waits.KIND:  # 子のテストがテストのスロットを待っている（#6374）
+    if waiting["kind"] == slot_waits.KIND:  # 子のテストがテストのスロットを待っている（#6374）
         return f"テストのスロットの待機（{spent}）" + (f"。使っている実行: {waiting['reason']}" if waiting["reason"] else "")
     if waiting["kind"] == queue_slot.KIND:  # AI の工程へ戻る前に、返したスロットを取り直す（#6641）。空きの有無を分ける（#7000）
         return f"{_SLOT_TEXT[waiting.get(queue_slot.ROOM)]}（{spent}）"

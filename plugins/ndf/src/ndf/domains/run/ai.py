@@ -33,7 +33,7 @@ from ndf.contracts import facts, limits, result
 from ndf.domains.records.usage_decide import parse_time
 from ndf.domains.relay import account_budget, account_decide, observe
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import account, ai_samples, children, outage, pulse, secretary, talk_form_decide, talks, test_waits
+from ndf.domains.run import account, ai_samples, children, outage, pulse, secretary, slot_waits, talk_form_decide, talks
 from ndf.domains.run.spend import Spend, of_reply, session_total, since
 from ndf.testing import bash_gate
 
@@ -454,7 +454,7 @@ def _launch(
     # 新しい組で起動して組を Issue ごとに記録し、ndf run が止まる・落ちた後に残った AI を止められるようにする（#5882）
     # 子のテストがスロットを待った秒は、時間の上限に数えない（#6374）
     with account_budget.holding_key(store, picked.key) if picked and picked.key else nullcontext(), children.launches() as started:
-        with test_waits.call_marks() as (wait_env, paused), _talk_kept(call, env, cwd, paused, launch.session) as (kept, beat):
+        with slot_waits.call_marks() as (wait_env, paused), _talk_kept(call, env, cwd, paused, launch.session) as (kept, beat):
             env.update(wait_env)
             options = claude.LaunchOptions(env=env, chosen=picked is not None, started=started, beat=beat, paused=paused)
             return claude.call_claude(claude.claude_args(kept), prompt, seconds, cwd, options)
@@ -503,7 +503,7 @@ def _talk_beat(env: Mapping[str, Optional[str]], cwd: Path, paused: Optional[Cal
 
     def look() -> None:
         nonlocal tested
-        if test_waits.is_testing():
+        if slot_waits.is_testing():
             tested = pulse.clock()
         pulse.seen(("ai", *_activity(folder, cwd), waited(), tested))
 
