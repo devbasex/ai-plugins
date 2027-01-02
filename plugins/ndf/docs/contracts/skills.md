@@ -53,7 +53,6 @@
 | `restart` | 内部（予告なく変えてよい） | （引数なし）<br>`.*` | — | `handoff` | — | block | 再開のコマンドで claude を再起動する（中継の下では応答の末尾の ndf-next ブロックで切り替える） |
 | `satellite` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | nd-factory のセッションを外の会話から監視して報告し、頼まれた介入と、フロントでしかできない設定を利用者の Chrome で代行する |
 | `session-transfer` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 動いている計画の Issue を、別のセッション・別の PC へ渡すか受け取る（手順は development-workflow の references/session-transfer.md） |
-| `skill-stats` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | Skill の使われ方を集計する |
 | `slack-post` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | 利用者の Chrome の Slack の画面を CDP で操作し、利用者の投稿として送る |
 | `statusline` | 内部（予告なく変えてよい） | `status`<br>`set`<br>`restore` | — | — | — | none | Claude Code の statusline を切り替える・戻す・状態を見る |
 | `tdd-cycle` | 内部（予告なく変えてよい） | 引数を受けない | — | — | — | none | テストを先に書いて実装する手順 |

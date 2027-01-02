@@ -489,6 +489,23 @@ def test_利用の記録は_集計だけを出すコマンドの出力を_伏せ
     assert {"使われ方（個人）", "使われ方（失敗）"} <= {m.name for m in got.missing}
 
 
+def test_利用統計のコマンドが書いた使われない機能の数を_同じ回の材料に毎回載せる(repo: Path) -> None:
+    script = """import json, pathlib
+n = len(pathlib.Path("calls").read_text()) if pathlib.Path("calls").exists() else 0
+pathlib.Path("calls").write_text("x" * (n + 1))
+pathlib.Path("unused.json").write_text(json.dumps({"counted_at": "2027-01-02T00:00:00+00:00", "unused": n}))
+print(f"pr {n} 回")
+"""
+    (repo / "count.py").write_text(script, encoding="utf-8")
+    row = {"name": "集計", "command": "python3 count.py", "scope": {"aggregate_only": True}}
+    watched = {"enabled": False, "file": "unused.json"}
+    _configure(repo, materials={"needs": {"usage": [row]}}, workflow={"health": {"items": {"unused-features": watched}}})
+    for turn in range(2):
+        got = pr.RealOutside(repo).gather(10)
+        assert (got.metrics[pm.UNUSED_COUNT], got.usage) == (turn, {"集計": f"pr {turn} 回\n"})
+        assert not {pm.METRICS[pm.UNUSED_COUNT], "使われ方"} & {m.name for m in got.missing}
+
+
 def test_外の変化を調べる_AI_には_Web_の_Tool_だけと設定の相手だけを渡す(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     seen: list[tuple[str, Path, Any]] = []
 
