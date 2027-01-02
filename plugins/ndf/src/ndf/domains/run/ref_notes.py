@@ -7,8 +7,10 @@ ref がまだ指すことを条件にするので、同時に書いても 1 つ�
 
 from __future__ import annotations
 
+import json
 from collections.abc import Sequence
-from typing import NamedTuple, Optional
+from pathlib import Path
+from typing import Any, NamedTuple, Optional
 
 from ndf import identity
 from ndf.adapters import git, outward
@@ -36,6 +38,10 @@ class Note(NamedTuple):
 
     sha: str
     text: str
+
+    def data(self) -> Any:
+        """メッセージの 2 行目から後の JSON の値。JSON でなければ `ValueError`。"""
+        return json.loads(self.text.partition("\n")[2])
 
 
 def commit_note(g: git.Git, message: str, parent: Optional[str]) -> str:
@@ -77,6 +83,12 @@ def fetch_notes(g: git.Git, remote: str, prefix: str) -> dict[str, Note]:
     """リモートの `prefix`（`/` で終わる）の下の記録を手元の同じ名前へ写し、`prefix` を除いた名前 → 記録で返す。読めなければ `NoteError`。
     `prefix` に ref の名前そのものを渡せば、その 1 つを空の名前で返す。"""
     return fetch_all(g, remote, [prefix])[prefix]
+
+
+def fetch_one(main: Path, ref: str) -> Optional[Note]:
+    """リポジトリ `main` のリモートの ref 1 つ `ref` の記録。無ければ None、読めなければ `NoteError`。"""
+    top, remote = git.Git(main).main_and_remote()
+    return fetch_notes(git.Git(top), remote, ref).get("")
 
 
 def fetch_all(g: git.Git, remote: str, prefixes: Sequence[str]) -> dict[str, dict[str, Note]]:
