@@ -23,6 +23,7 @@ from ndf.domains.ask import store, window
 from ndf.domains.queue import (
     asked_issue,
     events,
+    patrol_record,
     plan,
     shape,
     starts,
@@ -37,12 +38,13 @@ from ndf.domains.queue import (
     trigger,
     wait,
 )
+from ndf.domains.queue.sub_patrols import Patrol
 from ndf.domains.run import lock, spend
 from ndf.domains.run.ai import Failed
 
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
 
-DONE = {"since": "v1.0.0", "depths": [{"depth": "diff"}], "fixed": 3, "closed": 1, "error": None,
+DONE = {"since": "v1.0.0", "depths": [{"depth": "diff", "error": None}], "fixed": 3, "closed": 1, "error": None,
         "pending": [{"issue": 12, "action": "やらない", "reason": "目的が無くなった", "depth": "diff"}]}  # fmt: skip
 
 
@@ -147,6 +149,116 @@ def test_間隔の中で続いた版上げは_最初の起点の_1_回にまと�
     world.active = False
     stocktake.observe(world, state, MAIN, entry)
     assert (entry[shape.STOCKTAKE_RUN]["state"], entry[shape.STOCKTAKE_RUN]["since"]) == (stocktake.DUE, "v1.1.0")
+
+
+CRASHED = {**stocktake_run.empty_result(None), "error": "結果を出さずに落ちた"}
+DIFF_FAILED = {**CRASHED, "since": "v1.0.0", "depths": [{"depth": "diff", "error": "AI が失敗した"}]}
+
+
+def _seen_v1(monkeypatch: pytest.MonkeyPatch) -> tuple[Stocktaking, dict[str, Any], dict[str, Any]]:
+    """v1.0.0 まで測った計画。"""
+    _pass_interval(monkeypatch)
+    state = shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    _release(state, "v1.0.0")
+    return Stocktaking(), state, entry
+
+
+def _since_of(world: Stocktaking, state: dict[str, Any], version: str) -> str:
+    """バージョン `version` が出た後に待たせた棚卸しの起点。"""
+    _release(state, version)
+    stocktake.observe(world, state, MAIN, state["repos"][MAIN])
+    return str(state["repos"][MAIN][shape.STOCKTAKE_RUN]["since"])
+
+
+def _end(world: Stocktaking, state: dict[str, Any], got: dict[str, Any]) -> None:
+    """待たせている棚卸しを起動し、結果 `got` で終わらせる。すぐには流し直さない。"""
+    stocktake.settle_launch(state, MAIN, None)
+    world.result = dict(got)
+    stocktake.observe(world, state, MAIN, state["repos"][MAIN])
+    assert state["repos"][MAIN][shape.STOCKTAKE_RUN] is None
+
+
+def _end_busy(world: Stocktaking, state: dict[str, Any]) -> None:
+    """待たせている棚卸しを起動し、ほかが流していて始められず、そのロックが外れて待たせ直すまで進める。"""
+    stocktake.settle_launch(state, MAIN, None)
+    world.result = {**CRASHED, lock.BUSY: {"reason": "ほかが流している", stocktake_run.SAME: False}}
+    stocktake.observe(world, state, MAIN, state["repos"][MAIN])
+    assert state["repos"][MAIN][shape.STOCKTAKE_RUN]["state"] == stocktake.DUE
+
+
+def test_issue_8223_順位を付けるためだけの棚卸しは_失敗した回の起点も見て_失敗しても起点を進めない(monkeypatch: pytest.MonkeyPatch) -> None:
+    world, state, entry = _seen_v1(monkeypatch)
+    entry[shape.STOCKTAKE_RUN] = stocktake.rank_row(entry, "c9", "順位を付ける")
+    assert entry[shape.STOCKTAKE_RUN]["since"] == "c9"
+    _end_busy(world, state)
+    _end(world, state, DIFF_FAILED)
+    assert _since_of(world, state, "v1.0.1") == "v1.0.0"  # 順位のための回の起点 c9 には進まない
+    _end(world, state, DIFF_FAILED)
+    assert stocktake.rank_row(entry, "c9", "順位を付ける")["since"] == "v1.0.0"
+
+
+@pytest.mark.parametrize("failed", [DIFF_FAILED, CRASHED])
+def test_issue_8223_失敗が続いてもいちばん古い起点から見て_成功した後は新しい起点に進む(
+    monkeypatch: pytest.MonkeyPatch, failed: dict[str, Any]
+) -> None:
+    world, state, _ = _seen_v1(monkeypatch)
+    assert _since_of(world, state, "v1.0.1") == "v1.0.0"
+    _end(world, state, failed)
+    assert _since_of(world, state, "v1.0.2") == "v1.0.0"
+    _end(world, state, failed)
+    assert _since_of(world, state, "v1.0.3") == "v1.0.0"
+    _end(world, state, DONE)
+    assert _since_of(world, state, "v1.0.4") == "v1.0.3"
+
+
+def test_issue_8223_起動できなかった後の次の回も同じ起点から見る(monkeypatch: pytest.MonkeyPatch) -> None:
+    world, state, entry = _seen_v1(monkeypatch)
+    _since_of(world, state, "v1.0.1")
+    stocktake.settle_launch(state, MAIN, "起動の失敗")
+    stocktake.observe(world, state, MAIN, entry)
+    assert entry[shape.STOCKTAKE_RUN] is None  # 次の時期までは流し直さない
+    assert _since_of(world, state, "v1.0.2") == "v1.0.0"
+
+
+@pytest.mark.parametrize("error", [None, "大整理が止まった"])
+def test_issue_8223_全体の棚卸しが成功するか_差分を見終えていれば_古い起点を使わない(
+    monkeypatch: pytest.MonkeyPatch, error: Optional[str]
+) -> None:
+    world, state, _ = _seen_v1(monkeypatch)
+    _since_of(world, state, "v1.0.1")
+    _end(world, state, DIFF_FAILED)
+    _since_of(world, state, "v1.0.2")
+    depths = [{"depth": "diff", "error": None}, {"depth": "overhaul", "error": error}]
+    _end(world, state, {**DONE, "depths": depths, "error": error})
+    assert _since_of(world, state, "v1.0.3") == "v1.0.2"
+
+
+def test_issue_8223_リリースを持たないリポジトリも失敗した回の起点から見る(monkeypatch: pytest.MonkeyPatch) -> None:
+    world, state = Stocktaking(has_versions=False), shape.initial()
+    entry = state["repos"][MAIN] = shape.new_entry()
+    past = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat(timespec="seconds")
+    entry[shape.STOCKTAKE_SINCE] = {"at": past, "commit": "c0"}
+    stocktake.observe(world, state, MAIN, entry)
+    _end(world, state, CRASHED)
+    assert entry[shape.STOCKTAKE_SINCE]["commit"] == "c1"  # 間隔は失敗した回からも数える
+    entry[shape.STOCKTAKE_SINCE] = {"at": past, "commit": "c1"}
+    stocktake.observe(world, state, MAIN, entry)
+    assert entry[shape.STOCKTAKE_RUN]["since"] == "c0"
+
+
+@pytest.mark.parametrize(("done", "since"), [(None, "v1.0.0"), ("v1.0.0", "v1.0.0"), ("v1.0.2", "v1.0.2")])
+def test_issue_8223_記録を共有する棚卸しは_共有の済ませた所を手元の失敗より先に起点にする(
+    monkeypatch: pytest.MonkeyPatch, done: Optional[str], since: str
+) -> None:
+    world, state, _ = _seen_v1(monkeypatch)
+    seen = patrol_record.Record("sha", "2026-12-26T00:00:00+00:00", "ほかのマシン", commit=done)
+    monkeypatch.setattr(world, "sub_patrol", lambda *_args: Patrol(True), raising=False)
+    monkeypatch.setattr(world, "patrol_record", lambda *_args: seen, raising=False)
+    monkeypatch.setattr(world, "begin_patrol", lambda *_args: True, raising=False)
+    _since_of(world, state, "v1.0.1")
+    _end(world, state, DIFF_FAILED)
+    assert _since_of(world, state, "v1.0.3") == since
 
 
 def test_まとめる間隔は最初の版上げから数える() -> None:
