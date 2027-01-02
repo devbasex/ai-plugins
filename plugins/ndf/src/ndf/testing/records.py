@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import NamedTuple
@@ -116,20 +116,21 @@ def report(directory: Path, since_seconds: float, now: float | None = None, curr
     """
     now = time.time() if now is None else now
     rows = _rows_since(directory, since_seconds, now)
-    light = sum(1 for row in rows if row.get("kind") == LIGHT)
+    light = [row.get("kind") for row in rows].count(LIGHT)
+    results = [row.get("result") for row in rows]
     waited = [_waited_seconds(row) for row in rows]
     return {
         "runs": len(rows) - light,
         "light_runs": light,
         "waited_runs": sum(1 for w in waited if w > 0),
         "waited_seconds": round(sum(waited), 1),
-        "memory_stopped": sum(1 for row in rows if row.get("result") == MEMORY_STOPPED),
-        "gave_up": sum(1 for row in rows if row.get("result") == GAVE_UP),
+        "memory_stopped": results.count(MEMORY_STOPPED),
+        "gave_up": results.count(GAVE_UP),
         "oom_kill_increase": _oom_increase([row.get("oom_kill") for row in rows] + [current_oom]),
         "kinds": _group_totals(rows, "kind", lambda row: [slot_kind(row.get("kind"))]),
         "suites": _group_totals(rows, "suite", _suites_of),
-        "full_ratio": _time_share([span for row in rows if (span := _running_span(row))], now - since_seconds, now),
-        "waiting_ratio": _time_share([span for row in rows if (span := _waiting_span(row))], now - since_seconds, now),
+        "full_ratio": _time_share(map(_running_span, rows), now - since_seconds, now),
+        "waiting_ratio": _time_share(map(_waiting_span, rows), now - since_seconds, now),
     }
 
 
@@ -190,12 +191,12 @@ def _waiting_span(row: Mapping[str, object]) -> _Span | None:
     return None if end is None or waited <= 0 else _Span(end - waited, end, 1.0)
 
 
-def _time_share(spans: Sequence[_Span], start: float, end: float) -> float:
-    """`start` から `end` までのうち、重なる重みの合計が 1 以上だった時間の割合。重なった時間は 1 回だけ数える。"""
+def _time_share(spans: Iterable[_Span | None], start: float, end: float) -> float:
+    """`start` から `end` までのうち、重なる重みの合計が 1 以上だった時間の割合。重なった時間は 1 回だけ数え、None は除く。"""
     edges = sorted(
         (min(max(at, start), end), change)
         for one in spans
-        if one.end > one.start
+        if one is not None and one.end > one.start
         for at, change in ((one.start, one.weight), (one.end, -one.weight))
     )
     total = held = 0.0
