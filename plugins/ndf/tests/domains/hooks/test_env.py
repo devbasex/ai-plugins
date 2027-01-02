@@ -8,6 +8,7 @@ import os
 import shutil
 from pathlib import Path
 
+import pytest
 from ndf.domains.hooks import env, tables
 
 DAY = 86400.0
@@ -73,6 +74,19 @@ def test_prune_drops_markers_of_removed_installations(tmp_path):
     live = _ident(tmp_path, "live", "new-lock")
     assert env.prune(live, 100 * DAY) == [stale]
     assert list(live.roots_dir.glob("*.json")) == []
+
+
+# 現状固定（#8145）: 読めない根の目印の扱い
+@pytest.mark.parametrize("broken", [b"{", b"[1]", b"\xff"])
+def test_broken_marker_counts_as_absent(tmp_path, broken):
+    ident = _ident(tmp_path)
+    env.mark_root(ident)
+    (marker,) = ident.roots_dir.glob("*.json")
+    marker.write_bytes(broken)
+    stale = _venv(ident, env.lock_hash(ident.plugin_root), 0)
+    assert env.prune(ident, 100 * DAY) == [stale] and not marker.exists()
+    marker.write_bytes(broken)
+    assert env.mark_root(ident) is True and env.mark_root(ident) is False
 
 
 def test_prepare_does_not_rebuild_a_location_in_use(tmp_path):

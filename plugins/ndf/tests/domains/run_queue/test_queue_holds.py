@@ -97,6 +97,29 @@ def test_同じリポジトリの相手は_流し始めたら始まったとす�
     assert entry["queue"] == [5]
 
 
+# 現状固定（#8145）: Issue を 1 回で読む GraphQL の文と変数
+def test_待つ相手を読む_GraphQL_は_相手ごとに別名と変数を持つ() -> None:
+    assert issues.hold_query([("o/x", 1), ("p/y", 2)]) == (
+        "query($o0: String!, $n0: String!, $i0: Int!, $o1: String!, $n1: String!, $i1: Int!) {"
+        " h0: repository(owner: $o0, name: $n0) { issue(number: $i0) { state labels(first: 50) { nodes { name } }"
+        " closedByPullRequestsReferences(first: 1, includeClosedPrs: true) { totalCount } } }"
+        " h1: repository(owner: $o1, name: $n1) { issue(number: $i1) { state labels(first: 50) { nodes { name } }"
+        " closedByPullRequestsReferences(first: 1, includeClosedPrs: true) { totalCount } } } }",
+        {"o0": "o", "n0": "x", "i0": 1, "o1": "p", "n1": "y", "i1": 2},
+    )
+
+
+def test_着手の条件を読む_GraphQL_は_Issue_の後に検索を並べる() -> None:
+    query, values = issues.condition_query([(None, 1), ("p/y", 2)], ["repo:p/y is:open"], "o/x")
+    assert query == (
+        "query($o0: String!, $n0: String!, $i0: Int!, $o1: String!, $n1: String!, $i1: Int!, $q0: String!) {"
+        " c0: repository(owner: $o0, name: $n0) { issue(number: $i0) { state } }"
+        " c1: repository(owner: $o1, name: $n1) { issue(number: $i1) { state } }"
+        " s0: search(query: $q0, type: ISSUE, first: 1) { issueCount } }"
+    )
+    assert values == {"o0": "o", "n0": "x", "i0": 1, "o1": "p", "n1": "y", "i1": 2, "q0": "repo:p/y is:open"}
+
+
 def test_相手の状態は_閉じた_流している_閉じる_PR_があるのどれかで始まったと読む() -> None:
     refs = [("o/x", 1), ("o/x", 2), ("o/y", 3), ("o/y", 4)]
     query, values = issues.hold_query(refs)
