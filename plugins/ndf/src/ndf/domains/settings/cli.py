@@ -16,7 +16,7 @@
     ndf settings upgrades [--apply <ハッシュ> | --done <ID> | --decline <ID> --reason <理由>] [--root <リポジトリ>]
                                                                    新しいバージョンへの対応の項目を示し、記録する（`upgrades`。#6855）
 
-    ndf settings decisions [--state <状態>] [--scope repo|pc] [--root <リポジトリ>]
+    ndf settings decisions [<キーか区分>] [--state <状態>] [--scope repo|pc] [--root <リポジトリ>]
                                                                    キーごとの、決めた・まだ決めていない・決めなくてよいと数（`decisions`。#7718）と、
                                                                    食い違い・値の誤り・古いキーなどの見つけたこと（`findings`。#7911）
     ndf settings decide <キー> --reason <理由> [--facts <JSON>] | --file <JSON> [--choice <質問の ID>] [--by <名前>] [--root <リポジトリ>]
@@ -125,6 +125,11 @@ def _add_decision_commands(sub: argparse._SubParsersAction[argparse.ArgumentPars
         decisions.NAME,
         help="設定のキーごとに、だれがなぜ決めたかと、見つけた食い違い・値の誤り・古いキーと、まだ決めていない数を返す（書かない）",
     )
+    dl.add_argument(
+        "name",
+        nargs="?",
+        help="キーの名前（例: queue.concurrency）か、区分（最初の . の前。例: queue）。このキーだけを返す。数は絞る前のもの",
+    )
     dl.add_argument("--state", choices=setting_decisions.STATES, help="この状態のキーだけを返す。数は絞る前のもの")
     dl.add_argument("--scope", choices=[core.REPO, core.PC], default=core.REPO, help="repo はリポジトリの設定、pc は PC と個人の設定")
     dl.add_argument("--root", default=".", help="リポジトリの根。省けば今の場所")
@@ -195,7 +200,8 @@ def _on_decisions(root: Path, args: argparse.Namespace) -> dict[str, Any]:
     """設定の決定のサブコマンド（`decisions`・`decide`・`setup`）。"""
     deadline = time.monotonic() + limits.seconds(phase_facts.PHASE_LIMIT)
     if args.cmd == decisions.NAME:
-        return decisions.decision_list(root, args.scope, args.state, partial(findings.found_by_key, deadline=deadline))
+        look = partial(findings.found_by_key, deadline=deadline)
+        return decisions.decision_list(root, args.scope, args.state, look, args.name)
     if args.cmd == "decide":
         order = decide.Order(args.key, args.reason, args.file, args.facts)
         return decide.decide_keys(root, order, args.by, args.choice, partial(findings.read_repo_facts, deadline=deadline))

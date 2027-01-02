@@ -275,7 +275,7 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
 ## 守りに関わる設定は人が選ぶ
 
 **人が決めるキーの値は、AI が決めて書かない。** 承認・確かめ・外への公開・受ける Issue の範囲を緩められる設定なので、人が選んだ値だけを書く。
-どのキーかは `ndf settings decisions` の `decider`（`human`）が返す。`phase` と `branch_strategy` は下の手順で、ほかのキーは
+どのキーかは `ndf settings decisions <キー>` の `decider`（`human`）が返す。`phase` と `branch_strategy` は下の手順で、ほかのキーは
 [会話で人が値を指定したとき](#会話で人が値を指定したとき) の手順で聞く。
 例外は、新しいかほとんど空と決まった処理で確かめたリポジトリに、NDF が書く `phase` の `initial` だけである（`ndf project phase --setup`）。
 緩める変更にも、厳しくする変更にも、消すときにも当たる。AI の中から打った書き込みは、人が選んだ記録（`--choice <質問の ID>`）が無いか、
