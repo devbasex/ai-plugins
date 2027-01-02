@@ -115,11 +115,11 @@ def test_build_keeps_numbers_order_and_nesting():
     assert notes.unit == "ndf" and notes.version == "11.0.60" and notes.pulls == (4820, 4899)
     assert notes.block == (
         "<!-- ndf:release-notes ndf 11.0.60 #4820 #4899 -->\n"
+        "#### 移行が要る\n\n"
+        "- 前のバージョンで…（#4820）\n\n"
         "#### 利用者向けの変化\n\n"
         "- 再起動で…（#4820）\n  - 実行中の計画へ…\n    - 孫\n"
-        "- 並列の…（#4899）\n\n"
-        "#### 移行の手順\n\n"
-        "- 前のバージョンで…（#4820）\n"
+        "- 並列の…（#4899）\n"
         "<!-- ndf:release-notes-end -->"
     )
     assert notes.sha256 == nd.digest(notes.block)
@@ -129,7 +129,7 @@ def test_build_without_migration_has_no_heading_and_none_pull_is_title_line():
     a = _pull(1, "## 概要\n本文\n", title="セクションの無い PR")
     b = _pull(2, f"{CHANGES}\n無し\n", title="無しの PR")
     (notes,) = nd.build([_unit(a, b)]).notes
-    assert "#### 移行の手順" not in notes.block
+    assert "#### 移行が要る" not in notes.block
     assert "- セクションの無い PR（#1）\n- 無しの PR（#2）" in notes.block
 
 
@@ -297,7 +297,20 @@ def test_replace_blocks_missing_block_raises():
 def test_release_body_drops_markers_and_raises_headings():
     a = _pull(1, f"{CHANGES}\n- 変化\n  - 子\n\n{MIGRATION}\n- 操作\n")
     (notes,) = nd.build([_unit(a)]).notes
-    assert nd.release_body(notes.block) == "## 利用者向けの変化\n\n- 変化（#1）\n  - 子\n\n## 移行の手順\n\n- 操作（#1）"
+    assert nd.release_body(notes.block) == "## 移行が要る\n\n- 操作（#1）\n\n## 利用者向けの変化\n\n- 変化（#1）\n  - 子"
+
+
+def test_8168_移行が必要なバージョンだけ_Release_の本文の先頭に移行が要るの欄が出る():
+    needed = nd.build([_unit(_pull(1, "## 利用者向けの変化\n\n- 変化\n"), _pull(2, "## 移行の手順\n\n- 操作\n  - 子\n", "題"))]).notes[0]
+    assert nd.migration_of(needed.block) == "- 操作（#2）\n  - 子"
+    assert nd.release_body(needed.block).startswith("## 移行が要る\n\n- 操作（#2）\n  - 子\n\n## 利用者向けの変化\n\n- 変化（#1）")
+    plain = nd.build([_unit(_pull(1, "## 利用者向けの変化\n\n- 変化\n\n## 移行の手順\n\n- 無し\n"))]).notes[0]
+    assert nd.migration_of(plain.block) == "" and "移行が要る" not in nd.release_body(plain.block)
+
+
+def test_release_body_keeps_the_heading_of_a_block_built_before_8168():
+    old = f"{nd.START_MARK} ndf 1.0.0 #1 -->\n#### 利用者向けの変化\n\n- 変化\n\n#### 移行の手順\n\n- 操作\n{nd.END_MARK}"
+    assert nd.release_body(old) == "## 利用者向けの変化\n\n- 変化\n\n## 移行の手順\n\n- 操作"
 
 
 def test_release_body_without_migration_and_crlf():

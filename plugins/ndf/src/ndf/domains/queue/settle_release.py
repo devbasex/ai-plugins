@@ -1,6 +1,6 @@
 """`ndf supervisor` の判断の回答のうち、バージョンを出す扱いを計画へ写す（`settle` から分けた。#6121）。
 
-PATCH は出し、MINOR・MAJOR は質問（`RELEASE_ASK`）にする。ただし版上げが承認を待つなら、どの種別も問わずに起動する（#7138）。人の「まだ出さない」は止め（`RELEASE_STOP`）に残す（#6110）。
+PATCH は出し、MINOR・MAJOR は質問（`RELEASE_ASK`）にする。人に使われるものでは、人が挙げていない MINOR・MAJOR を PATCH にする（`_keep_to_patch`。#8168）。ただし版上げが承認を待つなら、どの種別も問わずに起動する（#7138）。人の「まだ出さない」は止め（`RELEASE_STOP`）に残す（#6110）。
 
 バージョンを出す回答も、人の要望が質問のバージョン（版上げの PR の承認待ちでは PR かバージョン）を挙げたときだけ受け取る。判断の AI が
 回答と読んでも、挙げていなければ出さない（#6010）。本番へ入れる前に承認が必要なリポジトリでは、版上げの PR が `ndf run --release` で
@@ -18,6 +18,7 @@ from contextlib import contextmanager
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Optional
 
+from ndf import contracts
 from ndf.domains.ask import brief
 from ndf.domains.ask.files import ASKED_AT
 from ndf.domains.queue import release_fixes, wish_runs
@@ -53,6 +54,10 @@ if TYPE_CHECKING:
 _VERSION = re.compile(r"(?<![\d.])\d+\.\d+\.\d+(?!\.?\d)")
 # 判断の AI が選べば自動で出すバージョン種別。ほかの種別は人に問う（#5904）
 AUTO_LEVEL = "patch"
+# 判断の AI が MINOR・MAJOR を選べる決まり（回答の `release_basis`）: ライブラリーと、リポジトリの自分の決まり。人に使われるもの（`product`）と、
+# 決まりを返さなかった回答では、人が挙げたときだけ上げる（#8168）
+PRODUCT = "product"
+FREE_BASES = frozenset(contracts.schema_enum("workflow/queue/judge.schema.json", "/properties/release_basis")) - {PRODUCT, None}
 # バージョンを出す質問が持つ、バージョン種別ごとの次のバージョン（回答の照らし合わせに使う）
 NEXT_VERSIONS = "next_versions"
 # 自動の PATCH を決めた直後の、待たせる理由の初めの値。`observe.read_release_hold` が測って書き換えるか外す（#6076）
@@ -365,6 +370,7 @@ def settle_release_answer(
 ) -> None:
     """バージョンを出す判断を計画へ写す。PATCH は出す。MINOR・MAJOR は質問（`release_ask`）にし、人の回答を受けたらそのバージョン種別で出す。
     本番へ入れる前に承認が必要なリポジトリでは、版上げが承認を待つので、どの種別も質問にせず起動する（同じリリースに 2 回問わない。#6010・#6011・#7138）。
+    人に使われるものと、決まり（`release_basis`）を返さなかった回答では、人が挙げていない MINOR・MAJOR を PATCH にし、問わない（#8168）。
     版数を持たないリポジトリ（`release_unversioned`）は幅を選ばず、出すかだけを決める。`ndf run --release` は幅を求めるので PATCH で起動する（#5919）。
     版上げの PR を作らないリポジトリ（`release_disabled`）では、AI が出すと回答しても出さない（#6010）。
 
@@ -455,12 +461,26 @@ def _settle_level(
         return
     if entry[RELEASE_ANSWER] is not None:
         return _retry_answered(entry, level)
+    if level is not None and answer.get("release_basis") not in FREE_BASES:
+        level = _keep_to_patch(entry, level, _wants_approval(answer, wishes) and says())
     if level not in (None, AUTO_LEVEL):
         if _approved_on_release(judged, wishes):
             return _plan_approved(entry, level)
         return _ask_release(world, main, entry, level, answer, errors)
     if level is not None:
         _plan_patch(world, main, entry, unversioned, replied, errors)
+
+
+def _keep_to_patch(entry: dict[str, Any], level: str, named: bool) -> str:
+    """人に使われるものの、人の回答でない判断の種別。人が挙げていなければ（`named` が偽）PATCH にし、問わない（#8168）。
+
+    版上げの承認を求める要望が種別も挙げていれば、その種別を人の回答として残し、後の判断が PATCH に戻さないようにする。
+    前のバージョンの NDF が出した「上げてよいか」の質問は、もう問わないので外す。"""
+    entry[RELEASE_ASK] = None
+    if not named:
+        return AUTO_LEVEL
+    entry[RELEASE_ANSWER] = level
+    return level
 
 
 def _plan_patch(world: World, main: str, entry: dict[str, Any], unversioned: bool, replied: bool, errors: list[str]) -> None:

@@ -379,6 +379,7 @@
             "links": {"type": "array", "items": {"$ref": "../../schemas/ask.schema.json#/$defs/link"}, "description": "承認の行のリンク: PR（必ず 1 つ）・Issue・差分・CI の結果。版上げの PR を作らないリリースは、出すコミットの差分と CI の結果だけ。サブリポジトリの Issue・PR はそのリポジトリで指す（#6487）"},
             "route": {"$ref": "../../schemas/approval-material.schema.json#/$defs/route"},
             "designs": {"$ref": "../../schemas/approval-material.schema.json#/$defs/designs"},
+            "migration": {"type": "string", "description": "リリースの承認: 手での移行が必要な変更の箇条（だれが・何を・どのコマンドで）。必要な変更を含むバージョンだけにある"},
             "brief": {"$ref": "../../schemas/approval-material.schema.json#/$defs/brief"},
             "headline": {"$ref": "../../schemas/ask.schema.json#/$defs/headline"},
             "behavior_change": {"$ref": "../../schemas/approval-material.schema.json#/$defs/behavior_change"},

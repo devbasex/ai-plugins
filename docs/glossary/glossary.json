@@ -3638,7 +3638,7 @@
     {
       "term": "バージョン種別",
       "context": "ndf-release",
-      "meaning": "版数のどの桁を上げるか（MAJOR / MINOR / PATCH）。リポジトリの決まりを先にし、無ければ、アプリ・CLI・プラグインは PATCH を既定に、使い方が変わる節目を MINOR、手での移行が必要なときを MAJOR とする。ほかのコードに読み込まれるライブラリーは Semantic Versioning 2.0.0 のとおり、機能の追加を MINOR とする。基準は release Skill の「バージョンの大小を決める」",
+      "meaning": "版数のどの桁を上げるか（MAJOR / MINOR / PATCH）。リポジトリの決まりを先にし、無ければ、人に使われるもの（アプリ・CLI・プラグイン）は PATCH だけにし、MINOR・MAJOR は人がその幅か次のバージョンを挙げたときだけにする。ほかのコードに読み込まれるライブラリーは Semantic Versioning 2.0.0 のとおり、機能の追加を MINOR とする。決まりは release Skill の「バージョンの大小を決める」",
       "source": "docs/ndf/detail/queue.md",
       "deprecated": [
         "上げ幅"
@@ -3653,7 +3653,7 @@
     {
       "term": "互換なしのフラグ",
       "context": "ndf-release",
-      "meaning": "要求の「影響」の表の「公開インタフェース」の行に書く、互換の経路を持たないことを示す語（互換なし / 互換の経路は持たない）。release-steps.py changed-plugins がバージョン種別の候補を MAJOR にする材料",
+      "meaning": "要求の「影響」の表の「公開インタフェース」の行に書く、互換の経路を持たないことを示す語（互換なし / 互換の経路は持たない）。要求の移行性の行が実装の PR の「移行の手順」になり、リリースノートの先頭の「移行が要る」に載る",
       "source": "plugins/ndf/skills/pr/SKILL.md"
     },
     {

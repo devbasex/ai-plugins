@@ -343,7 +343,9 @@ def _publish_commit(run: Run, version: str, tag: str, tagged: Optional[str]) -> 
     """`run.tip` に `tag` を送り（`tagged` が既にあれば送らない）、含む PR の変更点を本文にした GitHub Release を作って、URL を返す。"""
     if tagged is None:
         run.git.run("push", "--quiet", run.remote, f"{run.tip}:{git.TAGS}{tag}")
-    body = "\n\n".join(n.block for n in _change_notes(run, version, _pulls_since(run, run.store(run.git.workdir()))))
+    body = "\n\n".join(
+        n.block for n in _change_notes(run, version, gather.pull_facts(run.hub, _pulls_since(run, run.store(run.git.workdir()))))
+    )
     made = run.hub.rest("POST", f"/repos/{run.hub.repo}/releases", {"tag_name": tag, "name": f"{run.unit.name} v{version}", "body": body})
     return str(made["html_url"])
 
@@ -700,7 +702,7 @@ def _open_bump_pull(run: Run, version: str, numbers: list[int], measured: str) -
     CD は本文の変更点を GitHub Release の本文にし、コミットの `Ndf-Notes` の値と違えば止まるので、同じブロックから両方を書く。
     `report` の手順は送った後の作業場所で流す（手順が書いたファイルをコミットに入れない）。"""
     branch, title = run.formats.branch_of(version), included_decide.RELEASE_TITLE.format(unit=run.unit.name, version=version)
-    notes = _change_notes(run, version, numbers)
+    notes = _change_notes(run, version, gather.pull_facts(run.hub, numbers))
     path = worktrees.worktree_path(run.git.workdir(), f"run/release-v{version}")
     _remove_place(run, path)
     run.git.run("worktree", "add", "--quiet", "-B", branch, str(path), run.tip)
@@ -724,9 +726,9 @@ def _open_bump_pull(run: Run, version: str, numbers: list[int], measured: str) -
     return run.hub.pull(number)
 
 
-def _change_notes(run: Run, version: str, numbers: list[int]) -> Sequence[notes_decide.UnitNotes]:
-    """含む PR `numbers` の本文から組んだ、`version` の変更点のブロック。"""
-    bodies = tuple(notes_decide.PullBody(p.number, p.title, p.body) for p in gather.pull_facts(run.hub, numbers))
+def _change_notes(run: Run, version: str, pulls: Sequence[materials_decide.PullFact]) -> Sequence[notes_decide.UnitNotes]:
+    """含む PR `pulls` の本文から組んだ、`version` の変更点のブロック。"""
+    bodies = tuple(notes_decide.PullBody(p.number, p.title, p.body) for p in pulls)
     return assemble.compose_notes([notes_decide.UnitInput(run.unit.name, version, bodies)], Publisher(run.hub)).notes
 
 
@@ -815,7 +817,9 @@ def _release_material(run: Run, version: str, landing: gate.Landing, records: Se
         material |= design_rows.release_rows(run.hub.repo, landing.head, numbers, records)
     if step_settings.settled_on_staging(opened):
         material = gate.with_staging(material, _staged_issues(run, [f for f in facts if f.number not in designs]), tracker_of(run).ref)
-    return {"version": version, **material, "confirmations": release_checks.confirmations_note(tracker_of(run), version)}
+    moved = [told for n in _change_notes(run, version, facts) if (told := notes_decide.migration_of(n.block))]
+    needed = {gate_brief.MIGRATION: "\n".join(moved)} if moved else {}
+    return {**needed, "version": version, **material, "confirmations": release_checks.confirmations_note(tracker_of(run), version)}
 
 
 def _issues_closed_by(run: Run, facts: Sequence[materials_decide.PullFact]) -> dict[int, list[dict[str, Any]]]:

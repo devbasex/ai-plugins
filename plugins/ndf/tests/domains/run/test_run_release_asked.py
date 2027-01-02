@@ -66,3 +66,18 @@ def test_7037_承認の確認より後に届いた求めは_次の版上げに�
     monkeypatch.setattr(made.hub, "merge", late)
     run_release.release("patch", made.work)
     assert (places.resolve("ndf-run", made.work) / run_release.ASKED_FILE).is_file()
+
+
+@pytest.mark.parametrize("needed", [True, False])
+def test_8168_手での移行が必要なバージョンだけ_版上げの承認の材料の先頭に移行が要るの欄が出る(made: SimpleNamespace, needed: bool) -> None:
+    made.hub.bodies[5] = "## 利用者向けの変化\n\n- 速くなる\n" + ("\n## 移行の手順\n\n- 設定を消す\n" if needed else "")
+    World(1).require_release_approval(str(made.work))
+    with pytest.raises(run_release.ApprovalWaiting) as waiting:
+        run_release.release("patch", made.work)
+    approval = waiting.value.approval
+    premise = next(row["text"] for row in approval["brief"] if row["key"] == "premise")
+    if needed:
+        assert next(iter(approval.items())) == ("migration", "- 設定を消す（#5）")
+        assert premise.startswith("移行が要る:\n- 設定を消す（#5）\n")
+    else:
+        assert "migration" not in approval and "移行が要る" not in premise

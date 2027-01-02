@@ -25,6 +25,7 @@ def answer(**over: Any) -> dict[str, Any]:
         "blocked_by": [],
         "remove_blocked_by": [],
         "release": None,
+        "release_basis": "library",  # minor・major を選べるリポジトリ。人に使われるものの扱いは test_queue_release_basis が見る
         "release_answered": False,
         "release_until": None,
         "release_changes": [],

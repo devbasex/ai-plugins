@@ -7,6 +7,7 @@
 - 「利用者向けの変化」の件数の行と「利用者向けの変化なし」は、リリース対象のファイルの変化だけで決める。PR 本文の文は
   読まない（#2601）。その後に、単位の振り分けの 3 行と、単位ごとの `### <単位> <バージョン>` と変更点のブロック（含む PR の本文から
   組んだもの。`notes_decide`）を出す。ブロックは組んだものだけで、組まなかった材料（バージョンを上げない設定など）では出さない（#4882）
+- 手での移行が必要な変更を含むバージョンでは、先頭に「移行が要る」を出す（ブロックの同じ欄の写し。#8168）
 - 「指示書と設定の変化」は指示書と `.ndf/` の下の変化を並べる（設定の変更を人が見られる。#3110）
 - 対象のコミットの行に並べて「マージ先:」「設定のバージョン:」の行を書く（`material_lines`。#4795）
 - 「届き方」は承認の質問と同じ操作（`forms_decide.reach_line`。#4795）と、設定の届け先（`release.deliveries`）のうち
@@ -113,6 +114,12 @@ def _notes(facts: Facts) -> list[str]:
     return lines
 
 
+def _migration(facts: Facts) -> list[str]:
+    """手での移行が必要な変更を含むバージョンだけに出す、資料の先頭の欄（#8168）。"""
+    found = [told for n in facts.notes if (told := notes_decide.migration_of(n.block))]
+    return [f"## {notes_decide.MIGRATION_NEEDED}", *found, ""] if found else []
+
+
 def _instructions(paths: Sequence[str]) -> list[str]:
     return [f"- `{p}`" for p in paths] if paths else ["- 無し"]
 
@@ -150,6 +157,7 @@ def render(facts: Facts) -> str:
     lines = [
         f"# リリースの承認資料（{facts.channel}）",
         "",
+        *_migration(facts),
         *material_lines(facts.head, facts.base, facts.config_oid),
         "",
         "## 届き方",

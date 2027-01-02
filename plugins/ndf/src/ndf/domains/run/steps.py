@@ -472,6 +472,7 @@ def _pull_text(job: Job) -> tuple[str, str]:
     mode = f"Mode: {data['mode']}（{data['mode_reason']}）\n\n" if "mode" in data else ""
     told = [
         Part(f"{reviews.redacted_lines(data['summary'])}\n\n"),
+        Part(material.migration_note(data), keep=True),
         Part(material.pr_note(data)),
         Part(_outside_texts_note(job)),
         Part(debt.metrics_note(job)),

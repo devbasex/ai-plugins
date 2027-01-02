@@ -1,0 +1,6 @@
+{
+  "term": "移行が要る",
+  "context": "ndf-release",
+  "meaning": "利用者の手での移行が必要な変更を含むバージョンだけに、承認の資料とリリースノートの先頭へ出る欄の名前。だれが・何を・どのコマンドで行うかを書く。含む PR の本文の「移行の手順」から組む",
+  "source": "plugins/ndf/skills/release/references/release-steps.md"
+}
