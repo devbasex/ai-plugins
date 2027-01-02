@@ -17,7 +17,7 @@ import ndf
 from ndf.adapters import claude
 from ndf.contracts import limits
 from ndf.domains.queue import run_progress
-from ndf.domains.run import ai, children, order, pulse, test_waits
+from ndf.domains.run import ai, children, order, pulse, slot_waits
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.outside import Outside
 from ndf.testing import command as slot_command
@@ -91,7 +91,7 @@ class _SlowAnswer:
 def test_time_waited_for_the_test_slot_does_not_time_the_ai_out(tmp_path, monkeypatch):
     stopped: list = []
     monkeypatch.setattr(claude.process_group, "stop_group", lambda proc, **_: stopped.append(proc))
-    with children.owned_by_issue(tmp_path / "records", NUMBER), test_waits.call_marks() as (env, paused):
+    with children.owned_by_issue(tmp_path / "records", NUMBER), slot_waits.call_marks() as (env, paused):
         assert paused is not None
         with wait_marks.marking(env) as mark:  # AI のテストが 600 秒スロットを待った
             mark.done(600)
@@ -105,14 +105,14 @@ def test_time_waited_for_the_test_slot_does_not_time_the_ai_out(tmp_path, monkey
 
 def test_status_shows_waiting_for_a_test_only_while_the_test_waits(project, tmp_path):
     folder = tmp_path / "records"
-    with children.owned_by_issue(folder, NUMBER), test_waits.call_marks() as (env, _paused):
+    with children.owned_by_issue(folder, NUMBER), slot_waits.call_marks() as (env, _paused):
         with wait_marks.marking(env):
             with slots.gate("fakerun .", project, options=slots.GateOptions(environ=dict(os.environ))):
-                got = test_waits.waiting(folder, NUMBER)
-            assert got is not None and got["kind"] == test_waits.KIND
+                got = slot_waits.waiting(folder, NUMBER)
+            assert got is not None and got["kind"] == slot_waits.KIND
             assert order.waiting_text(got, datetime.now(timezone.utc)).startswith("テストのスロットの待機")
             assert str(project) in order.waiting_text(got, datetime.now(timezone.utc))  # スロットを使っている実行（#7737）
-        assert test_waits.waiting(folder, NUMBER) is None
+        assert slot_waits.waiting(folder, NUMBER) is None
 
 
 def test_folder_test_waiting_for_the_slot_is_not_judged_stalled(project, tmp_path, monkeypatch):
@@ -122,12 +122,12 @@ def test_folder_test_waiting_for_the_slot_is_not_judged_stalled(project, tmp_pat
     real_gate = slots.gate
 
     def looked_at_while_waiting(*args, **kwargs):
-        judged.append(run_progress.stalled_reason({**row, "waiting": test_waits.waiting(folder, NUMBER)}, now))
+        judged.append(run_progress.stalled_reason({**row, "waiting": slot_waits.waiting(folder, NUMBER)}, now))
         return real_gate(*args, **kwargs)
 
     monkeypatch.setattr(slots, "gate", looked_at_while_waiting)
     monkeypatch.chdir(project)
-    with children.owned_by_issue(folder, NUMBER), test_waits.call_marks() as (env, _paused):
+    with children.owned_by_issue(folder, NUMBER), slot_waits.call_marks() as (env, _paused):
         monkeypatch.setenv(wait_marks.ENV, env[wait_marks.ENV])
         assert slot_command.main(["run", "--", "fakerun tests/unit"]) == 0
 
@@ -161,7 +161,7 @@ class _AiStep:
 def ai_step(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[_AiStep]:
     step = _AiStep()
     monkeypatch.setattr(pulse, "clock", lambda: step.elapsed)
-    with children.owned_by_issue(tmp_path / "records", NUMBER), test_waits.call_marks() as (env, _), pulse.watch_step(step.moved):
+    with children.owned_by_issue(tmp_path / "records", NUMBER), slot_waits.call_marks() as (env, _), pulse.watch_step(step.moved):
         monkeypatch.setenv(wait_marks.ENV, env[wait_marks.ENV])
         beat = ai._talk_beat({"CLAUDE_CONFIG_DIR": str(tmp_path / "config")}, tmp_path)
         assert beat is not None
@@ -209,12 +209,12 @@ def test_a_test_whose_slot_owner_died_is_not_counted_as_movement(ai_step):
 
 def test_a_mark_left_by_a_dead_process_is_neither_waiting_nor_paused(tmp_path):
     # 待っていたプロセスが落ちて待ち終わりを書けなくても、ロックが解けるので待ちとして数え続けない
-    place = test_waits.marks_folder(tmp_path, NUMBER)
+    place = slot_waits.marks_folder(tmp_path, NUMBER)
     place.mkdir(parents=True)
     (place / f"{wait_marks.PREFIX}1-dead.json").write_text(json.dumps({"start": 0.0}))
 
     assert wait_marks.paused_seconds(place) == 0.0
-    assert test_waits.waiting(tmp_path, NUMBER) is None
+    assert slot_waits.waiting(tmp_path, NUMBER) is None
 
 
 def test_ai_allowed_to_use_bash_is_launched_with_the_bash_hook_only():

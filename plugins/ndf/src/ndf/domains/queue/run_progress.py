@@ -6,7 +6,7 @@
 `ndf run` が動いていれば、起動し直した後に工程を 1 つも記録していないので、同じく固まっているとみなす（#6424）。
 止まっていた長さは、記録の時刻と計画がその `ndf run` を起動した時刻の新しい方から数える。前の実行の古い記録の時刻で、流し直した
 直後の `ndf run` を固まっていると読まないためである（#6756）。
-工程の子がテストのスロットを待つ間（`test_waits`）は、子が待っていることをマーカーが示すので、止まりとしない（#6374）。
+工程の子がテストのスロットを待つ間（`slot_waits`）は、子が待っていることをマーカーが示すので、止まりとしない（#6374）。
 返したスロットを取り直すのを待つ間（`queue_slot`）も、渡すのは計画なので止まりとしない（#6641）。
 管理先か AI の API に接続できず、戻るのを待つ間（`outage`）も止まりとせず、計画の流しているものに残す（#7640）。
 """
@@ -20,7 +20,7 @@ from typing import Any, Callable, Optional
 from ndf.contracts import limits
 from ndf.domains.queue.judge_materials import unmet_text
 from ndf.domains.queue.shape import CHECK_MISSING, FINISHED, NEWER_VERSION, STALLED
-from ndf.domains.run import flow, outage, queue_slot, report, stops, test_waits
+from ndf.domains.run import flow, outage, queue_slot, report, slot_waits, stops
 
 # 動いている `ndf run` を止まりとして扱う、記録が変わらない秒
 STALL = "queue.stall"
@@ -50,10 +50,10 @@ def stalled_reason(row: Mapping[str, Any], now: datetime, alive: bool = False, s
 
 
 def _waits_known(row: Mapping[str, Any]) -> bool:
-    """工程の子がテストのスロットを待っているか（`test_waits`）、`ndf supervisor` のスロットを取り直すのを待っているか（`queue_slot`）、
+    """工程の子がテストのスロットを待っているか（`slot_waits`）、`ndf supervisor` のスロットを取り直すのを待っているか（`queue_slot`）、
     切れた接続が戻るのを待っているか（`outage`。#7640）。どれも、待つ長さに上限の無い待ちで、固まっているのではない。"""
     waiting = row.get("waiting")
-    return isinstance(waiting, Mapping) and waiting.get("kind") in (test_waits.KIND, queue_slot.KIND, outage.KIND)
+    return isinstance(waiting, Mapping) and waiting.get("kind") in (slot_waits.KIND, queue_slot.KIND, outage.KIND)
 
 
 def confirmed_faults(rows: Sequence[Mapping[str, Any]], notes: Mapping[int, Mapping[str, Any]]) -> dict[int, Mapping[str, Any]]:

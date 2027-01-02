@@ -41,9 +41,9 @@ from ndf.domains.run import (
     record,
     release_hold,
     skill_files,
+    slot_waits,
     start_conditions,
     stops,
-    test_waits,
     trackers,
 )
 from ndf.domains.run.ai import Called, Failed, Launch, Talked, call_ai, call_talk
@@ -287,7 +287,7 @@ class Outside:
         （#6714）。待った時間は `seconds` に数えない。待ちを諦めた・メモリで止めたら、
         落ちた検査でなく一時的な失敗（`Failed` の `transient`）にする。スロットの設定が壊れていれば、スロットを取らずに流す。"""
         pulse.seen(("command", None))  # 比べる元。スロットを長く待った後、コマンドを始めたことを動きに数える（#7594）
-        marks = {**os.environ, **test_waits.marks_env()}
+        marks = {**os.environ, **slot_waits.marks_env()}
         try:
             with wait_marks.marking(marks) as mark, slots.gate(command, worktree) as held:
                 mark.done(held.waited_seconds)
