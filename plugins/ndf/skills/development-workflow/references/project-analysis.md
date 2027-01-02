@@ -37,7 +37,7 @@ NDF を使い始めるときと、構成を変えた後に `ndf project check` �
 | 解析の記録が無いとき | 終了コード |
 | --- | --- |
 | 入力が変わっていないか、変わっても設定に響かない（依存のバージョンだけの更新など） | 0 |
-| 設定に合わない所がある。理由に `合わない項目:` と項目の名前が出る（CI のジョブ・テストの場所・compose のファイル・ブランチが無い、テストの実行器が増減した、設定に書いた素材のライブラリが依存から消えたなど） | 3 |
+| 設定に合わない所がある。理由に `合わない項目:` と項目の名前が出る（CI のジョブ・テストの場所・compose のファイル・ブランチが無い、テストの実行器が増減したなど） | 3 |
 | 決められない。理由が出る（履歴の浅い clone・設定がコミットされていない・解析が書いた設定ではない・入力は変わったが合わない所を示せない） | 1 |
 
 この判定は、解析器のバージョンと GitHub の必須のチェックの変化を見ない（設定にも Git の履歴にも残らないため）。
@@ -94,7 +94,7 @@ CI について測るのは、既定ブランチの必須のチェック（`ci.r
 | 項目 | 回答の `value` の形 | 決め方 |
 | --- | --- | --- |
 | `test`（P2） | `{"strategy"?, "ci"?: {"check"?, "junit_artifacts"?}, "suites": [{"name", "runner", "command", "scope_command"?, "junit"?, "container"?: {"service", "compose_files"}, "needs", "paths"?, "kind"?, "ci_jobs"?}]}` | 指示書・README の走らせ方の行を正とする。コンテナ越しなら `container` を書き、`scope_command` の `{paths}`（引用の外の、空白で区切った 1 語）にシェルの引用で守った範囲のパスの並びが入る。入るパスの種類は場所で違い、cross-refactoring の改修の範囲テストではテストのファイルのパス（計画の `test_targets` の `::` より前）、全体テストを CI に任せる戦略の着手前のテストでは `--scope` のテストの置く場所（ディレクトリかファイル）、静的解析の suite では変更したファイルのパスが入る。テストの `scope_command` はテストのファイルのパスを受けるコマンドで書く。ディレクトリしか受けないランナーは、範囲テストをファイルで受ける形と全体テストをディレクトリで走らせる形に分ける（unittest なら `scope_command` を `python3 -m unittest {paths}`、`command` を `python3 -m unittest discover -s <テストのディレクトリ>` にする。`python3 -m unittest tests/test_x.py tests/test_y.py` と `discover -s tests` はどちらも終了コード 0、`discover -s tests/test_x.py` は 1、テストの無いディレクトリを渡した `discover -s scripts/storylib` は 5 で終わる）。ファイルを受けない `scope_command` は、cross-refactoring の `init` がテストのファイルを入れた試走で見分けて改修の前に止める。`command` と `scope_command` はシェルで走らせる。`kind` は suite の種別で、`test`（既定）か `lint`（静的解析。整形の検査を含む）。静的解析の suite は変更したファイルのうち `paths` に当たるものにかかり、`paths` の要素には接頭辞のほかに glob（`*.sh` など）を書ける。テストの suite の `paths` には、テストのファイルがある場所に加えて、そのテストが確かめるコードの場所も書く。手元で全体テストを走らせる設定（`local-full` など）では、`ndf run` の検査の工程が、`paths` が変えたファイルを 1 つも含まない suite を飛ばすためである。テストのファイルがある場所だけを書くと、コードだけを変えたときにテストが流れない。コードの場所を決められなければ `paths` を書かない（いつも流れる）。`junit` はコマンドが JUnit XML を書く相対パス（pytest は `-o junit_family=xunit1 --junitxml=<パス>` をコマンドに書く。無ければ落ちたテストの見分けが全体の走らせ直しへ落ちる）。`strategy` は `local-full`（全体テストを手元で走らせる）/ `local-scoped-ci-whole`（範囲は手元、全体は CI に任せる。`ci.check` に待つチェック、`ci.junit_artifacts` に JUnit の成果物の名前の glob）/ `round-only`（パスでテストを選べない。suite の `command` をそのまま走らせる）。解析はテストの所要時間を測らないので、`strategy` は指示書・README に書かれたテストの方針から選ぶ。既定は、`scope_command` が無ければ `round-only`、あれば `local-full` である。`local-scoped-ci-whole` を選ぶのは、全体テストを CI に任せる方針が指示書・README に書かれているときだけで、その行を回答の `evidence` に挙げる。CI のテストに時間がかかると分かっただけでは選ばない。方針が所要時間を理由にしているときは、所要時間を確かめた出所（指示書の記述や CI の実行の画面）も `evidence` に挙げる。方針を確かめられないときは、既定のままにする。`ci_jobs` は suite と同じ検査を走らせる CI のジョブ（`<ワークフローのファイル>#<job id>` か `<ワークフローのファイル>`）で、ワークフローのファイルから回答する。CI テストの設定（`ci.only`）は回答しない。書き出しが、テストの suite の `ci_jobs` のファイルがリポジトリにあれば `true` を書き、条件を満たさなくなれば解析が書いた値を消す（人が書いた値は変えない）。設定が `true` なら、`strategy` が `local-scoped-ci-whole` でも手元では範囲テストも走らせず、合否を PR の CI の結果で決める。そのため、`ci_jobs` を書くと、手元で範囲テストを走らせる方針のリポジトリでも手元のテストが止まる。その方針を守るときは、書き出しの後に人が `.ndf/project.json` の `test.ci.only` に `false` を書く。書き出しは `false` を書き換えない。ただし、書き出しは `test` を `ci.only` も含めた 1 つの値として、解析が書いた値かどうかを見分ける。そのため `false` を書いた後は `test` 全体が人の書いた値になり、解析をやり直しても suite やコマンドは更新されない（食い違いは出力に `設定 <値> / 解析 <値>` の行で出る）。テストの走らせ方を変えたときは、`test` を人が書き直す |
-| `materials` | `{"product"?: {"kind", "users"?}, "needs"?: {"usage", "market"}, "seeds"?: {"libraries", "environment"}, "deferred_milestones", "cause_types"?, "code_measures"?, "failures"?}` | 棚卸しの見直しと大整理が読む材料の設定（`backlog-refinement` の `references/research.md`）。`code_measures` と `failures` は課題発見（`ndf discover`）も読む。候補は README の冒頭と直接の依存から出る。調べる依存（`seeds.libraries`）は候補から人が残すものだけにする。利用の記録（`needs.usage`）の読むコマンドと範囲（`scope.aggregate_only`・`days`・`mask`）・市場と競合・周辺環境・後回しのマイルストーンは人が書く。決められなければ `{"unknown": "<理由>"}` と書き、見直しはすべての側面を飛ばす |
+| `materials` | `{"product"?: {"kind", "users"?}, "needs"?: {"usage", "market"}, "seeds"?: {"environment"}, "deferred_milestones", "cause_types"?, "code_measures"?, "failures"?}` | Vision への提案（`ndf discover --aspect vision`。読む範囲は `issue-discovery` の `references/vision.md`）が `needs` と `seeds` を、棚卸しの見直しと大整理が残りを読む材料の設定。`code_measures` と `failures` は課題発見（`ndf discover`）も読む。根拠は README の冒頭と、依存のうち解析の SDK から出る。利用の記録（`needs.usage`）の読むコマンドと範囲（`scope.aggregate_only`・`days`・`mask`）・市場と競合・周辺環境・後回しのマイルストーンは人が書く。決められなければ `{"unknown": "<理由>"}` と書く |
 
 回答のファイルの例:
 
@@ -275,7 +275,7 @@ clone した全員と CI で同じ値のまま効き、変える Pull Request �
 ## 守りに関わる設定は人が選ぶ
 
 **人が決めるキーの値は、AI が決めて書かない。** 承認・確かめ・外への公開・受ける Issue の範囲を緩められる設定なので、人が選んだ値だけを書く。
-どのキーかは `ndf settings decisions` の `decider`（`human`）が返す。`phase` と `branch_strategy` は下の手順で、ほかのキーは
+どのキーかは `ndf settings decisions <キー>` の `decider`（`human`）が返す。`phase` と `branch_strategy` は下の手順で、ほかのキーは
 [会話で人が値を指定したとき](#会話で人が値を指定したとき) の手順で聞く。
 例外は、新しいかほとんど空と決まった処理で確かめたリポジトリに、NDF が書く `phase` の `initial` だけである（`ndf project phase --setup`）。
 緩める変更にも、厳しくする変更にも、消すときにも当たる。AI の中から打った書き込みは、人が選んだ記録（`--choice <質問の ID>`）が無いか、

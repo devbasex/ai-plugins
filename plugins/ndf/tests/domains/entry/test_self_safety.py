@@ -72,12 +72,12 @@ def test_ndf_sh_with_commands_after_the_path_is_not_shipped(tmp_path):
     # r1-5: 実行ファイルの保存先の代入は、引用した 1 つの絶対パスだけを配った形とみなす
     lines = places.rc_body(tmp_path / "a b", True).splitlines()
     sh = put(tmp_path / "ndf.sh", "\n".join(lines) + "\n")
-    assert places.shipped_form(sh, "ndf.sh") == (True, 0)
+    assert places.sh_form(sh.read_text()) == (True, 0)
     for tail in ["; export EVIL=1", " && curl x", "'$(id)'"]:
         put(sh, "\n".join([lines[0], lines[1] + tail, *lines[2:]]) + "\n")
-        assert places.shipped_form(sh, "ndf.sh")[0] is False, tail
+        assert places.sh_form(sh.read_text())[0] is False, tail
     put(sh, "\n".join([lines[0], "_ndf_bin=relative/bin", *lines[2:]]) + "\n")
-    assert places.shipped_form(sh, "ndf.sh")[0] is False
+    assert places.sh_form(sh.read_text())[0] is False
 
 
 @pytest.mark.parametrize("case", ["link", "content"])
@@ -471,7 +471,7 @@ def test_rc_saved_after_reading_is_not_appended_to(plain, monkeypatch, capsys):
     # r10-2: 読んだ後に利用者が末尾に改行の無い内容で保存したら、既存の最終行に続けて書かず残す
     home, _ = plain
     bashrc = put(home / ".bashrc", "export A=1\n")
-    real = places.legacy._read_nofollow
+    real = places.installed.read_nofollow
     saved = "export B=2"
     reads = []
 
@@ -484,7 +484,7 @@ def test_rc_saved_after_reading_is_not_appended_to(plain, monkeypatch, capsys):
                 os.replace(home / "saved.tmp", bashrc)
         return got
 
-    monkeypatch.setattr(places.legacy, "_read_nofollow", read_then_user_saves)
+    monkeypatch.setattr(places.installed, "read_nofollow", read_then_user_saves)
     entry_cli.main(["install"])
     assert bashrc.read_text() == saved
     assert any(i["path"] == str(bashrc) and i["action"] == "kept" for i in last_result(capsys)["out"]["items"])

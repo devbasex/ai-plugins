@@ -6,7 +6,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.core import places, upgrades
+from ndf.core import upgrades
 from ndf.domains.ask import files, store
 from ndf.domains.queue import setting_patrol_round as rounds
 from ndf.domains.queue.setting_patrol_book import load_book
@@ -50,14 +50,14 @@ class SettingPatrolOps:
 
     def settings_settled(self, main: str, ident: str) -> bool:
         """質問 `ident` に人が回答したか、取り下げられたか。"""
-        folder = places.resolve("ndf-ask", Path(main))
+        folder = store.ask_folder(main)
         question = store.question_of(folder, ident) if folder.is_dir() else None
         return question is not None and question["state"] != files.WAITING
 
     def settings_withdraw(self: Any, main: str, idents: Sequence[str], reason: str) -> list[str]:
         """見回りが出した質問のうち、回答の無いものを取り下げ、その ID を返す。人が取り下げた質問と違い、メインリポジトリとする計画が
         後から聞けるよう、覚え書きからも消す。調べが動いていない間だけ呼ぶ。"""
-        asks, folder = places.resolve("ndf-ask", Path(main)), self._run_folder(main)
+        asks, folder = store.ask_folder(main), self._run_folder(main)
         gone = [one for one in idents if _close_unanswered(asks, one, reason)]
         book = load_book(folder)
         book.asks = {ident: one for ident, one in book.asks.items() if ident not in gone}

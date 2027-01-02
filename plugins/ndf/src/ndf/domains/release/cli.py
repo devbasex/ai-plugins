@@ -234,8 +234,9 @@ def _unversioned_result(args: argparse.Namespace, strategy: branch_strategy.Stra
             hub := _hub(args, remote), _hands(args, hub), args.pr, args.production, strategy.section["release"], given
         )
     except record_unversioned.CommentLeft as exc:
-        kind = "infra_wait" if exc.retry_after is not None else "unknown"
-        return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after, items=[{"kind": "comment", "url": u} for u in exc.urls])
+        return result.stopped(
+            TOOL, exc.stop_kind, str(exc), retry_after=exc.retry_after, items=[{"kind": "comment", "url": u} for u in exc.urls]
+        )
     outputs = {
         "product_version": got.record.version,
         "included": list(got.record.included),
@@ -591,8 +592,7 @@ def _stopped_of(exc: Exception, command: Optional[str] = None) -> dict:
         # GitHub の誤りを停止の種類 `github` で返すサブコマンド（何も書かずに止まり、打ち直せる。#4882）
         if command in ("assemble", "notes"):
             return result.stopped(TOOL, "github", str(exc), retry_after=exc.retry_after)
-        kind = "infra_wait" if exc.retry_after is not None else "unknown"
-        return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
+        return result.stopped(TOOL, exc.stop_kind, str(exc), retry_after=exc.retry_after)
     if isinstance(exc, assemble.TooLong):
         return result.stopped(TOOL, "limit", str(exc), items=exc.items, outputs={"excess": exc.excess})
     if isinstance(exc, acceptance_record_decide.AcceptanceError):

@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
 from ndf.contracts import limits
+from ndf.core import places
 from ndf.domains.ask import files, shape
 from ndf.domains.ask.files import ANSWERED, RETRACTED, SETTLED, TIMEOUT, WAITING
 
@@ -40,6 +41,16 @@ class Woke(NamedTuple):
     question: dict[str, Any]
     why: str
     delivered: bool
+
+
+def ask_folder(main: str | Path) -> Path:
+    """リポジトリ `main` から出した質問の保存先。フォルダは作らない。"""
+    return places.resolve("ndf-ask", Path(main))
+
+
+def keep_applied(main: str, ident: str, applied: Mapping[str, Any]) -> None:
+    """Issue を変えた結果を残す。以後のサイクルはこの回答を読まない。"""
+    files.publish_record(files.question_file(ask_folder(main), files.APPLIED, ident), applied)
 
 
 def keep_question(folder: Path, question: Mapping[str, Any], repo: Path, session: Optional[str]) -> dict[str, Any]:

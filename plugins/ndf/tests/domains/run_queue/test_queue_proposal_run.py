@@ -473,7 +473,7 @@ def test_人が回答した回数は_このリポジトリの質問への_人の
         return {"state": "answered", "repo": str(repo_path), "answer": answer}
 
     rows = [asked(repo, False), asked(repo, True), asked(repo, None), asked(tmp_path, False)]
-    monkeypatch.setattr(pr.places, "resolve", lambda _name, _main: tmp_path)
+    monkeypatch.setattr(pr.store.places, "resolve", lambda _name, _main: tmp_path)
     monkeypatch.setattr(pr.store, "questions", lambda _folder, _every: rows)
     assert pr.RealOutside(repo).gather(10).metrics[pm.ANSWERS] == 1
 
@@ -574,17 +574,19 @@ def entry(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Outside:
 
 
 @pytest.mark.parametrize("more", [[], [dr.PLAN]])
-def test_トグルが_On_の_aspect_vision_は_提案の回だけを流し_材料を返して終わる(
+def test_設定が無くても_aspect_vision_は_提案の回だけを流し_材料を返して終わる(
     entry: Outside, more: list[str], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setenv("NDF_FEATURE_VISION_PROPOSALS", "true")
     monkeypatch.setattr(dr, "discover", lambda *_a: pytest.fail("4 つの観点を調べた"))
     assert dc.main(["--aspect", "vision", *more]) == 0
     got = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
     assert titles(got["metrics"]["proposals"]) == ["一覧の画面を速くする"] and "discover" not in got["metrics"]
 
 
-def test_トグルが_Off_なら_aspect_vision_は引数の誤りで_提案の回を呼ばない(entry: Outside, capsys: pytest.CaptureFixture[str]) -> None:
+def test_トグルを_Off_にすると_aspect_vision_は引数の誤りで_提案の回を呼ばない(
+    entry: Outside, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("NDF_FEATURE_VISION_PROPOSALS", "false")
     with pytest.raises(SystemExit) as stopped:
         dc.main(["--aspect", "vision"])
     assert (stopped.value.code, entry.called) == (2, [])

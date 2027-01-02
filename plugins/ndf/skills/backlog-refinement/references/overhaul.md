@@ -15,13 +15,23 @@
 | 1 | 分ける | 未完了の課題すべてを固定し、原因の型（`materials.cause_types`。無ければ用語集の「原因の型」A〜I）で分ける。件数で割って並列の worker で分担してよい | 開いたチケットを全件読み（`ndf issues read`。続きの読み方と確かめ待ちの Issue の扱いは [reading.md](reading.md)）、出力を作業ディレクトリに固定する |
 | 2 | 数える | 型ごとの件数・課題の集まる部品・マイルストーンごとの割合・月ごとの起票と完了 | 固定した一覧と分けた型から数える |
 | 3 | 裏付ける | 型に対応する観点（例外の扱い・ログ・入出力とデータの形・重複した実装・設定の保存先）をコードの横断で数える | `materials.code_measures` のコマンドを打つ |
-| 4 | 立てる | Issue 単位では直らない根本原因があれば、大方針の Issue（柱と受け入れ条件つき）を起票し、MVV 判定にかける | `ndf issues apply` の plan の `create`（`kind: policy`）・MVV の本文と照らす判定 |
+| 4 | 立てる | Issue 単位では直らない根本原因があれば、大方針の Issue（柱と受け入れ条件つき）を起票し、MVV 判定にかける | `ndf issues apply` の plan の `create`（`kind: policy`。下の「起票」）・MVV の本文と照らす判定 |
 | 5 | 付け直す | 大方針の MVV 判定が「従う」のときだけ、解消しうる課題を柱の子へ付け直し、マイルストーンを組み直す | `ndf issues apply` の plan の `reparent` |
 | 6 | 止める | 大方針の設計が終わるまで、該当の型の新しい課題を個別に直さず子として起票する、と大方針の本文に書く | 大方針の本文 |
 
 分け方・数え方・計測のサブコマンドは無い。分けた結果（`[{number, type, sub}]`）と数えた値は作業ディレクトリの JSON に書き、報告へ写す。
 
 分けられなかった課題は I（その他）に入れ、件数を報告に載せる。根本原因が見つからなければ起票せず、「見つからなかった」を報告する。
+
+## 起票
+
+キーと検査は [actions_decide.py](../../../src/ndf/domains/backlog/actions_decide.py) の冒頭にある。
+
+| 決まり | 中身 |
+| --- | --- |
+| 本文 | 出典（`sources`: URL・記録のパス・実行したコマンド）と、そのプロジェクトの MVV のどこに当たるか（`mvv_basis`）を持つ。どちらかが無ければ起票しない（`create_rejected`） |
+| ラベル | `policy` を `apply` が付ける |
+| MVV 判定 | 本文をプロジェクト MVV の本文（`.ndf/mvv.md`）と照らして判定し、結果を `mvv_verdict` に書く。`follow` 以外は `needs-decision` が付き、順位付けへ入れない（見積に `waiting_decision: true` を付ける） |
 
 ## 付け直しと戻し
 
@@ -47,6 +57,7 @@ ndf issues revert --run <run>   # <run> は apply の結果の run_id。戻せ�
 
 | キー | 中身 |
 | --- | --- |
+| `created` | 起票した大方針の番号 |
 | `types` | 型ごとの件数と割合 |
 | `measures` | 裏付けの計測の値 |
 | `root_cause` | 根本原因の有無と、大方針の番号（無ければ `null`） |

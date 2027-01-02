@@ -93,7 +93,7 @@ def test_split_commands_drops_redirects_and_separators():
         ("a 'b c' \"d\"", [["a", "b c", "d"]]),
         ("a\tb\r c", [["a", "b", "c"]]),
         ("FOO=1 a", [["FOO=1", "a"]]),
-        ("a # c", [["a"]]),  # 注釈は読まない
+        ("a # c", [["a"]]),  # コメントは読まない
         ("echo 'x", []),  # 閉じない引用は読めない
     ],
 )
@@ -393,3 +393,73 @@ SCRIPTED = {"name": "script", "command": "cd app && ./check.sh all"}
 def test_arguments_added_to_the_declared_command(command, kind, scoped_kind):
     assert weight.classify(command, [SCRIPTED]) == kind
     assert weight.classify(command, [SCRIPTED], scoped=True) == scoped_kind
+
+
+# --- 足した語がファイル名の形でなければ、対象を絞ったとみなさない（#8140） ---
+
+NPM = {"name": "npm", "runner": "npm", "command": "npm test"}
+
+
+@pytest.mark.parametrize(
+    ("command", "kind"),
+    [
+        ("./check.sh all fast", "scope"),
+        ("./check.sh all a b c d", "scope"),
+        ("./check.sh all tests/a.py fast", "scope"),  # 1 つでも違えば待つ
+        ("./check.sh all tests/a.py -- fast", "scope"),  # `--` は値を取らない
+        ("./check.sh all tests/a.py::test_b --tb short", None),  # 選択肢とその値は対象に数えない
+        ("npm test unit", "scope"),  # `runner` と `command` の両方に当たる
+        ("npm test src/a.test.ts", None),
+        ("npm test -- src/a.test.ts", None),
+        ("npm run dev", None),  # `runner` だけに当たる
+    ],
+)
+def test_words_added_to_the_declared_command_must_all_be_file_names(command, kind):
+    assert weight.classify(command, [SCRIPTED, NPM]) == kind
+
+
+# --- 行末のコメントと、前に付けた環境変数の代入・ラッパー（#8152） ---
+
+
+@pytest.mark.parametrize(
+    ("text", "commands"),
+    [
+        ("a # x\nb", [["a"], ["b"]]),  # コメントは改行の手前で終わる
+        ("# it's\na;# x\nb", [["a"], ["b"]]),  # コメントの中の引用符は読まない。区切りの直後の `#` もコメント
+        ('a \'# b\' "c \\" # d" e', [["a", "# b", 'c " # d', "e"]]),
+        ("a#b 'c'#d \\#e \\ #f", [["a#b", "c#d", "#e", " #f"]]),
+    ],
+)
+def test_comment_starts_only_at_the_head_of_a_word_and_ends_before_the_newline(text, commands):
+    assert weight.split_commands(text) == commands
+
+
+@pytest.mark.parametrize("command", ["pytest tests/a.py # x\n./b.sh", "pytest tests/a.py\n./b.sh"])
+def test_heavy_command_on_the_next_line_is_heavy(command):
+    suites = [{"runner": "vitest", "command": "./b.sh"}, {"runner": "pytest", "command": "pytest"}]
+    assert weight.classify(command, suites) == "whole"
+
+
+@pytest.mark.parametrize(
+    ("command", "kind"),
+    [
+        ("CI=1 npm test", "whole"),
+        ("CI=1 npm test unit", "scope"),
+        ("timeout 60 npm test unit", "scope"),
+        ("npm test unit", "scope"),
+        ("CI=1 timeout -k 5 60 env A=1 npm test", "whole"),
+        ("CI=1 npm test src/a.test.ts", None),
+        ("timeout 60 npm test src/a.test.ts", None),
+        ("CI=1 npm install", None),
+        ("CI=1 echo npm test", None),
+        ("CI=1", None),
+    ],
+)
+def test_declared_command_is_found_after_assignments_and_wrappers(command, kind):
+    assert weight.classify(command, [{"runner": "vitest", "command": "npm test"}]) == kind
+
+
+def test_declared_command_that_has_its_own_assignment_is_found():
+    suites = [{"runner": "vitest", "command": "CI=1 npm test"}]
+    assert weight.classify("CI=1 npm test unit", suites) == "scope"
+    assert weight.classify("A=1 CI=1 npm test unit", suites) == "scope"

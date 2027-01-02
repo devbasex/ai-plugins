@@ -26,7 +26,6 @@ SETTINGS = {
     "branch_strategy": TRUNK,
     "test": {"suites": [SUITE]},
     "ci": {"required_checks": ["unit"]},
-    "materials": {"seeds": {"libraries": [{"name": "requests"}]}},
     "analysis": {"written": {"test": "x"}},
 }
 PYPROJECT = '[project]\nname = "x"\nversion = "{version}"\ndependencies = [{deps}]\n'
@@ -122,7 +121,6 @@ def test_a_test_place_that_is_only_made_when_needed_is_not_a_mismatch(origin, ju
         ({".github/workflows/ci.yml": WORKFLOW.replace("unit:", "other:")}, ".github/workflows/ci.yml#unit"),
         ({"tests/test_a.py": None, "spec/test_a.py": ""}, "tests"),
         ({"package.json": json.dumps({"devDependencies": {"vitest": "3"}})}, "vitest"),
-        ({"pyproject.toml": PYPROJECT.format(version="1", deps='"httpx", "pytest"')}, "requests"),
         ({".ndf/project.json": _settings(branch_strategy=DEVELOP)}, "develop"),
         ({".ndf/project.json": _suite(container={"service": "app", "compose_files": ["compose.test.yml"]})}, "compose.test.yml"),
     ],

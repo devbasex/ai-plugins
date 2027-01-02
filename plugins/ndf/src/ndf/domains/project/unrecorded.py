@@ -202,16 +202,8 @@ def _drift(repo: git.Git, base: measure_repo.Tree, now: measure_repo.Tree, decl:
     kept = [old_inputs[p] for p in changed if p in old_inputs]
     if None in repo.blobs(*kept):
         return Findings([], ["設定を書いた時点の入力を読めない（一部のオブジェクトだけの clone）"])
-    old_deps, new_deps = measure_repo.dependencies(base), measure_repo.dependencies(now)
-    before, after = _test_view(base, old_deps), _test_view(now, new_deps)
-    old_names, new_names = set[str]().union(*old_deps.values()), set[str]().union(*new_deps.values())
-    libraries = {x["name"] for x in seq(value_of(decl, "/materials/seeds/libraries"))}
+    before, after = (_test_view(tree, measure_repo.dependencies(tree)) for tree in (base, now))
     stale = _test_drift(before, after, decl)
-    stale += [f"合わない項目: materials のライブラリが依存から消えた: {n}" for n in sorted((old_names - new_names) & libraries)]
-    moved = [
-        *(["test"] if before != after else []),
-        *(["materials"] if libraries and old_names != new_names else []),
-    ]
-    unsure = [f"入力が変わり、{k} が今も合うかを決められない（{'・'.join(changed)}）" for k in moved]
+    unsure = [f"入力が変わり、test が今も合うかを決められない（{'・'.join(changed)}）"] if before != after else []
     unsure += [f"変わった入力が設定に響くかを決められない: {p}" for p in changed if _may_affect(base, now, p)]
     return Findings(stale, unsure)

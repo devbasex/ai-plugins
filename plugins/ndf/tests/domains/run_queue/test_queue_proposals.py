@@ -162,9 +162,10 @@ class Desk:
 
 
 def _settings(root: Path, switch: bool = True, **queue: Any) -> None:
+    """トグルの既定は On なので、Off のときだけ設定に書く（#7963）。"""
     (root / NDF_DIR).mkdir(exist_ok=True)
     (root / MVV_AT).write_text(MVV, encoding="utf-8")
-    body = {"version": 1, "queue": queue, **({"features": {pr.FEATURE: True}} if switch else {})}
+    body = {"version": 1, "queue": queue, **({} if switch else {"features": {pr.FEATURE: False}})}
     (root / NDF_DIR / "settings.json").write_text(json.dumps(body), encoding="utf-8")
 
 

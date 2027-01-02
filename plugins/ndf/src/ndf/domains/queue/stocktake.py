@@ -51,7 +51,7 @@ from ndf.domains.queue.shape import (
     tried,
 )
 from ndf.domains.queue.sub_patrols import INTERVAL, STOCKTAKE
-from ndf.domains.run import lock, upgrade
+from ndf.domains.run import lock, record, upgrade
 
 if TYPE_CHECKING:
     from ndf.domains.queue.patrol_record import Record
@@ -270,7 +270,7 @@ def settle_launch(state: dict[str, Any], main: str, failed: Optional[str]) -> No
         return
     entry[STOCKTAKE_RUN] = None
     got = {**empty_result(run[SINCE]), "error": f"棚卸しを起動できない: {failed}"}
-    at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    at = record.now()
     entry[STOCKTAKE_LAST] = {**got, "at": at, **tried(entry.get(STOCKTAKE_LAST), got["error"], upgrade.OWN_VERSION)}
     events.note_stocktake(state, main, False, _depth_names(got), result_text(got, partial(issue_name, entry)), counts(got))
 

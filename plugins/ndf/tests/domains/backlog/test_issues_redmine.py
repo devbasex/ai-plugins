@@ -336,7 +336,7 @@ def test_apply_twice_does_not_write_twice(redmine_world: World, redmine_cli, tmp
 
 def test_apply_creates_tickets_without_labels_and_says_so(redmine_world: World, redmine_cli, tmp_path) -> None:
     redmine_cli("candidates")
-    create = {"kind": "needs", "title": "新しい必要", "body": "本文", "sources": ["x"], "mvv_basis": "Value 4", "mvv_verdict": "judge"}
+    create = {"kind": "policy", "title": "新しい必要", "body": "本文", "sources": ["x"], "mvv_basis": "Value 4", "mvv_verdict": "judge"}
     got = redmine_cli("apply", "--plan", _plan(tmp_path, {"create": [create]}))
     assert got["status"] == "ok" and len(got["metrics"]["created"]) == 1
     number = got["metrics"]["created"][0]["number"]

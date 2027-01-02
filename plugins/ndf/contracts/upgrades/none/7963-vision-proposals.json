@@ -1,0 +1,7 @@
+{
+  "since": "13.0.9",
+  "reason": "Vision への提案（features.vision_proposals）を既定で On にした。MVV のあるリポジトリでは、設定に何も書かなくても 2 週間に 1 回、提案が 1 つの質問で届く。止めるなら queue.proposal_interval_seconds を 0 にする（#7963）",
+  "keys": {
+    "features.vision_proposals": "3d78bb845f3c"
+  }
+}
