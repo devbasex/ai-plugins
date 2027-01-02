@@ -26,6 +26,8 @@ KEY_PREFIX = f"resources.{SECTION}."
 # 手元の検査の CPU の割り当てのキーの、項目の名前の前の部分（#8176）
 CHECKS_PREFIX = "resources.checks."
 CPU_PERCENT, TEST_CPUS = "cpu_percent", "test_cpus"
+# 計画が新しい Issue を始めなくなる、検査の待ちの長さの項目（#8212）
+HOLD_STARTS = "hold_starts_seconds"
 # 待ちの上限の項目と、書いていないときの方針（contracts/limits/）
 WAIT_KEY = "wait_limit_seconds"
 WAIT_POLICY = "test-slots.wait"
@@ -69,6 +71,11 @@ def load_budget(cwd: Path, limits: Limits) -> cpu_budget.Budget:
     found = _resolved(cwd, (CPU_PERCENT, TEST_CPUS), CHECKS_PREFIX)
     total = cpu_budget.total_cpus(machine.cpu_count(), found[CPU_PERCENT].value)
     return cpu_budget.Budget(total, found[TEST_CPUS].value, limits.max_runs)
+
+
+def load_hold_starts_seconds(cwd: Path) -> int:
+    """検査の待ちがこの秒を超えて続く間、計画は新しい Issue を始めない。誤った値は `SlotConfigError`。"""
+    return _resolved(cwd, (HOLD_STARTS,), CHECKS_PREFIX)[HOLD_STARTS].value
 
 
 def _resolved(cwd: Path, names: Iterable[str], prefix: str = KEY_PREFIX) -> dict[str, settings.Resolved]:

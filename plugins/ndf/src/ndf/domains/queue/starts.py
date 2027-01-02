@@ -48,6 +48,7 @@ from ndf.domains.queue.shape import (
     APPROVED,
     BASE_RED,
     BUSY,
+    CHECKS_BUSY,
     CI_WAITING,
     DISK,
     FAILED,
@@ -108,7 +109,8 @@ def _settle_slot(state: dict[str, Any], main: str, number: int, failed: Optional
 
 # キューの Issue を、空きスロットがあっても始めない理由の種類（`ndf supervisor --status` の `waits`。#6795）: 外している途中のリポジトリ・
 # 作業場所と記録の保存先の空きが下限を下回った・流している数とマージを待つ数の合計が上限（`concurrency.merge_limit`）に達した・ほかのリポジトリが起票して間もない・
-# 流してよい範囲の外・リポジトリの `ndf run` が作った開いている PR が上限（設定の `queue.open_pulls`）に達した（#6979）
+# 流してよい範囲の外・リポジトリの `ndf run` が作った開いている PR が上限（設定の `queue.open_pulls`）に達した（#6979）・
+# 手元の検査の待ちが長く続いている（計画の `checks_busy` をそのまま種類に使う。#8212）
 LEAVING, DISK_WAIT, MERGE_FULL, FOREIGN_WAIT, OUTSIDE = "leaving", "disk", "merge_full", "foreign", "outside_scope"
 FILTER_WAIT = FILTER_FAULT
 GONE_WAIT = GONE_KEYS
@@ -149,7 +151,7 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     人が急ぎと指定した Issue（#6820）と、PR を作らない確かめの Issue（#8033）は、達していても空きスロットがあれば始める。
 
     作業場所と記録の保存先の空きが下限を下回っているリポジトリ（計画の `disk`）は、キューの新しい Issue と課題発見を始めない。
-    流している `ndf run` の続きは止めない（#6751）。
+    検査の待ちが長く続くリポジトリ（計画の `checks_busy`。#8212）も同じ。流している `ndf run` の続きは止めない（#6751）。
 
     `ndf run` が作った開いている PR が上限に達したリポジトリ（`open_pulls.full`）は、キューから新しい Issue を始めない。
     デフォルトブランチを直す Issue・急ぎの Issue・確かめの Issue（#8030）は始め、空いたスロットは先に AI の工程へ戻る実行へ渡す（#6979）。
@@ -173,8 +175,8 @@ def plan_starts(state: Mapping[str, Any], world: World, resting: bool) -> list[t
     slots = free  # 急ぎの Issue と確かめの Issue に使える空きスロット
     # 流している数（limit - free）とマージを待つ数の合計は、上限まで（#6641）
     free = min(free, concurrency.merge_limit(limit) - (limit - free) - (ci_waiting(state) - given))
-    # 空きが下限を下回ったリポジトリ（#6751）と、対象のチケットの抽出条件を使えないリポジトリ（#7178）は新しく始めない
-    roomy = {main: entry for main, entry in ready.items() if not entry.get(DISK) and not entry.get(FILTER_FAULT)}
+    # 空きが下限を下回ったリポジトリ（#6751）・検査の待ちが長く続くリポジトリ（#8212）・対象のチケットの抽出条件を使えないリポジトリ（#7178）は新しく始めない
+    roomy = {main: entry for main, entry in ready.items() if not any(entry.get(key) for key in (DISK, CHECKS_BUSY, FILTER_FAULT))}
     queued = _queued_starts(state, {main: _pulls_capped(entry) for main, entry in roomy.items()}, free, slots, resumed_verify)
     free -= len(queued)
     queued += _urgent_starts(state, roomy, slots - len(queued), resumed_verify, queued)
@@ -359,6 +361,7 @@ def queue_holds(entry: Mapping[str, Any], number: int, own: Collection[str]) -> 
     exempt = {*urgent_issues(entry), fix_of(entry), *_adds_no_pull(entry)}  # 開いている PR の上限で待たせないもの
     kinds += [PULLS_FULL] if open_pulls.full(entry) and number not in exempt and not given else []
     kinds += [DISK_WAIT] if entry.get(DISK) and not given else []
+    kinds += [CHECKS_BUSY] if entry.get(CHECKS_BUSY) and not given else []
     kinds += [FILTER_WAIT] if entry.get(FILTER_FAULT) else []
     kinds += [GONE_WAIT] if entry.get(GONE_KEYS) else []
     kinds += [OUTSIDE] if number in outside_scope(entry, [number]) else []

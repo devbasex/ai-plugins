@@ -64,6 +64,7 @@
     "計画のリポジトリ/base_loose": "NoneType",
     "計画のリポジトリ/base_red": "NoneType",
     "計画のリポジトリ/blocked": "list",
+    "計画のリポジトリ/checks_busy": "NoneType",
     "計画のリポジトリ/ci_time": "NoneType",
     "計画のリポジトリ/ci_waiting": "list",
     "計画のリポジトリ/comparisons": "dict",

@@ -101,6 +101,7 @@ from ndf.domains.queue.shape import (
     BASE_RED,
     BUSY,
     CI_WAITING,
+    CHECKS_BUSY,
     DISK,
     FILTER_FAULT,
     GONE_KEYS,
@@ -147,6 +148,8 @@ from ndf.domains.run.spend import Spend
 AUTH_STOPPED = "auth_stopped"
 # ディスクの空きが下限を下回り、新しい Issue を始めないリポジトリの項目の result（#6751）
 DISK_LOW = "disk_low"
+# 検査の待ちが長く続き、新しい Issue と課題発見を始めないリポジトリの項目の result（#8212）
+CHECKS_BUSY_STOPPED = "checks_busy_stopped"
 # 対象のチケットの抽出条件を使えないので、新しい Issue を始めないリポジトリの結果（#7178）
 FILTER_STOPPED = "filter_stopped"
 # 公開の設定から外したキーが残っているので、判断も起動もしないリポジトリの結果（#7719）
@@ -491,6 +494,15 @@ def _auth_items(entries: Mapping[str, Mapping[str, Any]], runner: Optional[Mappi
     ]
 
 
+def _checks_busy_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """検査の待ちが長く続き、新しい Issue と課題発見を始めないリポジトリの項目（#8212）。前の形の計画には項目が無い。"""
+    return [
+        {"kind": CHECKS_BUSY, "name": main, "repo": main, "result": CHECKS_BUSY_STOPPED, "reason": entry[CHECKS_BUSY]}
+        for main, entry in entries.items()
+        if entry.get(CHECKS_BUSY)
+    ]
+
+
 def _disk_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, Any]]:
     """ディスクの空きが下限を下回り、新しい Issue を始めないリポジトリの項目（#6751）。"""
     return [
@@ -818,12 +830,13 @@ def _all_items(
     runner: Optional[Mapping[str, Any]],
     requests: list[dict[str, Any]],
 ) -> list[dict[str, Any]]:
-    """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・メインディレクトリの遅れ・検証リクエスト（`requests`）・設定の質問の項目。"""
+    """リポジトリごとの Issue とバージョンの項目と、認証・空き容量・検査の待ち・メインディレクトリの遅れ・検証リクエスト（`requests`）・設定の質問の項目。"""
     own = own_names(entries)
     items = [
         item for main, entry in entries.items() for item in _repo_items(main, entry, common + connections.wait_kinds(state, main), own)
     ]
-    stopped = _auth_items(entries, runner) + _disk_items(entries) + _filter_items(entries) + _gone_items(entries)
+    held = _disk_items(entries) + _checks_busy_items(entries)
+    stopped = _auth_items(entries, runner) + held + _filter_items(entries) + _gone_items(entries)
     return [_with_audience(item) for item in items + stopped + _behind_items(entries) + requests + _setting_items(entries)]
 
 
