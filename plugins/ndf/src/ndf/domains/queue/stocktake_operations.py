@@ -34,6 +34,15 @@ def visible_rows(tracker: Tracker, numbers: Collection[int], scope: Optional[str
     return [r for r in tracker.open_rows() if is_issue(r) and r["number"] in numbers and visible(r)]
 
 
+def _is_labeled(row: dict[str, Any]) -> bool:
+    return operation.LABEL in {label["name"] for label in row["labels"]}
+
+
+def labeled_among(tracker: Tracker, numbers: Collection[int]) -> list[int]:
+    """`numbers` のうち、もう運用の Issue のラベルが付いている開いた Issue。AI に見分けさせない（#8166）。"""
+    return sorted(r["number"] for r in tracker.open_rows() if r["number"] in numbers and _is_labeled(r)) if numbers else []
+
+
 def label_operations(tracker: Tracker, numbers: Collection[int], scope: Optional[str]) -> Labeled:
     """`numbers` のうち、棚卸しが見てよい、ラベルの無い Issue にラベルを付ける。`scope` は棚卸しが見てよい範囲（`sub_scope.stocktake_scope`）。"""
     if not numbers:
@@ -42,7 +51,7 @@ def label_operations(tracker: Tracker, numbers: Collection[int], scope: Optional
     def put(row: dict[str, Any]) -> None:
         tracker.add_label(row["number"], operation.LABEL)
 
-    rows = [r for r in visible_rows(tracker, numbers, scope) if operation.LABEL not in {label["name"] for label in r["labels"]}]
+    rows = [r for r in visible_rows(tracker, numbers, scope) if not _is_labeled(r)]
     done, failed = actions.each_number(rows, put)
     why = "・".join(f"{tracker.ref(f['number'])}（{f['error']}）" for f in failed)
     return Labeled(done, f"運用の Issue のラベルを付けられなかった Issue: {why}" if failed else None)

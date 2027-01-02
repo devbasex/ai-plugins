@@ -28,6 +28,7 @@ from ndf.domains.queue import (
     status,
     stocktake,
     stocktake_asks,
+    stocktake_material,
     stocktake_pulls,
     stocktake_run,
     take_ready,
@@ -212,6 +213,13 @@ def _none(skip: Collection[int], admitted: Collection[int]) -> take_ready.Assign
 
 def _no_pulls() -> stocktake_pulls.Settled:
     return stocktake_pulls.Settled([])
+
+
+def hand(monkeypatch: pytest.MonkeyPatch, *numbers: int, **more: Any) -> None:
+    """AI に渡す候補の収集を、番号だけの候補に差し替える。"""
+    material = stocktake_material.Material([{"number": n} for n in numbers], **more)
+    monkeypatch.setattr(stocktake_material, "open_material", lambda *_args: None)
+    monkeypatch.setattr(stocktake_material, "read_material", lambda *_args: material)
 
 
 def _ai(blocked: Optional[str] = None) -> tuple[list[tuple[str, str, tuple[int, ...]]], stocktake_run.Ask]:

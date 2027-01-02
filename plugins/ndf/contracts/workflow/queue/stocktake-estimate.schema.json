@@ -1,0 +1,143 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "workflow/queue/stocktake-estimate.schema.json",
+  "title": "ndf supervisor が流す見積だけの呼び出しの AI の回答",
+  "description": "順位待ちの Issue ごとの見積の段階（#8166）。記録は ndf supervisor が書く",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "estimates"
+  ],
+  "properties": {
+    "estimates": {
+      "type": "array",
+      "description": "見積の段階。1 件が 1 つの Issue",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "number",
+          "ubv",
+          "tc",
+          "rr_oe",
+          "size"
+        ],
+        "properties": {
+          "number": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "ubv": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "step",
+              "why",
+              "impact"
+            ],
+            "properties": {
+              "step": {
+                "type": "integer",
+                "description": "尺度の値"
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1,
+                "description": "根拠の 1 文"
+              },
+              "impact": {
+                "type": "string",
+                "description": "実害の目安の区分"
+              }
+            }
+          },
+          "tc": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "step",
+              "why"
+            ],
+            "properties": {
+              "step": {
+                "type": "integer",
+                "description": "尺度の値"
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1,
+                "description": "根拠の 1 文"
+              }
+            }
+          },
+          "rr_oe": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "step",
+              "why"
+            ],
+            "properties": {
+              "step": {
+                "type": "integer",
+                "description": "尺度の値"
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1,
+                "description": "根拠の 1 文"
+              }
+            }
+          },
+          "size": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "step",
+              "why"
+            ],
+            "properties": {
+              "step": {
+                "type": [
+                  "integer",
+                  "string"
+                ],
+                "description": "尺度の値か、尺度の最大を超える over"
+              },
+              "why": {
+                "type": "string",
+                "minLength": 1,
+                "description": "根拠の 1 文"
+              }
+            }
+          },
+          "mitigation": {
+            "type": "string",
+            "enum": [
+              "防いでいる",
+              "部分的",
+              "無い"
+            ],
+            "description": "退避策の状態"
+          },
+          "observed_harm": {
+            "type": "boolean",
+            "description": "本文に実害の観測があるか"
+          },
+          "depends_on": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "本文が前提とする Issue の番号"
+          },
+          "waiting_decision": {
+            "type": "boolean",
+            "description": "人の判断を待っているか"
+          }
+        }
+      }
+    }
+  }
+}

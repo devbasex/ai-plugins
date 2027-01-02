@@ -17,7 +17,7 @@ from tickets_world import joined
 from .test_queue_authors import Hub
 from .test_queue_plan import MAIN, Fake
 from .test_queue_start_waits import _status
-from .test_queue_stocktake import _held, _no_pulls, _none, records  # noqa: F401 fixture も持ち込む
+from .test_queue_stocktake import _held, _no_pulls, _none, hand, records  # noqa: F401 fixture も持ち込む
 from .test_queue_take_ready import ME, OTHER, issue
 
 ANSWER = {"fixed": 0, "closed": 0, "pending": [], "summary": "済んだ", "blocked": None}
@@ -167,6 +167,7 @@ def test_差分の棚卸しの指示にだけ_条件待ちに残る人の行を�
     monkeypatch.setattr(stocktake_run, "assign_of", lambda *_args: _none)
     monkeypatch.setattr(stocktake_run, "pulls_of", lambda *_args: _no_pulls)
     monkeypatch.setattr(stocktake_run, "waiting_of", lambda main: lambda numbers: set())
+    hand(monkeypatch, 5)
     stocktake_run.main(tmp_path, entry)
     assert len(seen) == 3 and [LIST in prompt for prompt in seen] == [True, False, False]
     assert done not in seen[0] and start_waits.NO_CONDITIONS not in seen[0]

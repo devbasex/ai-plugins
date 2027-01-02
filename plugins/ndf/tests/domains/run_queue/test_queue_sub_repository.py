@@ -22,6 +22,7 @@ from ndf.domains.settings import write
 from .test_queue_debt_patrol import Patrolling
 from .test_queue_discover import Discovering
 from .test_queue_plan import Fake
+from .test_queue_stocktake import hand
 
 _World = TypeVar("_World", bound=Fake)
 SCOPE = "label:nd-factory-needs"
@@ -82,6 +83,7 @@ def test_サブの棚卸しの指示は_流してよい範囲の中だけを見�
         return {}, Spend(), None
 
     monkeypatch.setattr(stocktake_run, "call_ai", call_ai)
+    hand(monkeypatch, 1)
     stocktake_run.ai_ask(clone, None, (), sub_scope.stocktake_scope(clone, os.environ))("diff", "v1.0.0", ())
     (line,) = [row for row in prompts[0].splitlines() if row.startswith("- 見てよい Issue: ")]
     assert seen in line and (SCOPE in line) is sub

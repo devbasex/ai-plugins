@@ -1,0 +1,1 @@
+- 手順 1 の候補の収集は `ndf supervisor` が済ませた。`ndf issues candidates` を実行せず、上の「候補の Issue」だけを調べて判断する。`routes` は候補へ入った経路、`digest` と `updated_at` は plan に写す値、`result` は `ndf issues read` と同じ区分である（`body` の無いものは確かめ待ち）。本文の記載項目の欠けも候補だけで調べ、開いた Issue の全件は読まない。候補の外の Issue は、重複・親子・依存を突き合わせるのに必要なものだけを `ndf issues read` で読む。上の `human:` の行は、候補の外の Issue のものも見る
