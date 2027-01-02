@@ -410,7 +410,7 @@ def apply_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
         with _keep_previous(f"決めることの質問 {question['id']} の回答で Issue を変えられない"), replies.keep_fault(entry, question["id"]):
             applied = world.apply_decision(main, question)
             start_waits.keep_baseline(entry[WAITS], applied["number"], applied["before"], applied["after"])
-            decisions.keep_applied(main, question["id"], applied)
+            store.keep_applied(main, question["id"], applied)
             if applied["earlier"] is not None:
                 replies.keep_elsewhere(entry, *decisions.row_of(question), applied["earlier"])
     for question in earlier_asks.unwritten_replies(entry):  # 先に人へ出ていた質問への回答（#7730）

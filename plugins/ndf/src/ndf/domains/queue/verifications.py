@@ -179,11 +179,6 @@ def _finish_steps(issues: Issues, number: int, body: str, request: Mapping[str, 
         issues.put_steps(number, section)
 
 
-def keep_result(main: str, ident: str, applied: Mapping[str, Any]) -> None:
-    """Issue を変えた結果を残す。以後のサイクルはこの回答を読まない。"""
-    files.publish_record(files.question_file(store.ask_folder(main), files.APPLIED, ident), applied)
-
-
 def apply_once(
     main: str, question: Mapping[str, Any], change: Callable[[str, Mapping[str, Any]], Mapping[str, Any]]
 ) -> Optional[Mapping[str, Any]]:
@@ -196,7 +191,7 @@ def apply_once(
         if files.question_file(folder, files.APPLIED, ident).exists():
             return None
         applied = change(main, question)
-        keep_result(main, ident, applied)
+        store.keep_applied(main, ident, applied)
         return applied
     finally:
         held.release()

@@ -48,6 +48,11 @@ def ask_folder(main: str | Path) -> Path:
     return places.resolve("ndf-ask", Path(main))
 
 
+def keep_applied(main: str, ident: str, applied: Mapping[str, Any]) -> None:
+    """Issue を変えた結果を残す。以後のサイクルはこの回答を読まない。"""
+    files.publish_record(files.question_file(ask_folder(main), files.APPLIED, ident), applied)
+
+
 def keep_question(folder: Path, question: Mapping[str, Any], repo: Path, session: Optional[str]) -> dict[str, Any]:
     """質問を残して返す。"""
     return files.publish_question(folder, question, shape.shape_version(), repo, session)

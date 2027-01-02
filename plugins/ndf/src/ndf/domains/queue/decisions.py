@@ -552,11 +552,6 @@ def _has_design_row(body: str) -> bool:
     return any("design" in c for c in start_conditions.read_conditions(body))
 
 
-def keep_applied(main: str, ident: str, applied: Mapping[str, Any]) -> None:
-    """Issue を変えた結果を残す。以後のサイクルはこの回答を読まない。"""
-    files.publish_record(files.question_file(store.ask_folder(main), files.APPLIED, ident), applied)
-
-
 def decided_line(condition: str, choice: str, reason: str) -> str:
     """レフェリーが決めたことと理由の 1 行（本文の `## 進行` に足す）。人が後から覆せることを添える（#6488）。"""
     return issue_body.progress_line(DECIDED, f"{condition} → {choice}（理由: {reason}。覆すときは Issue のコメントで戻す）")
