@@ -10,6 +10,7 @@ import sys
 from collections.abc import Iterator
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -22,7 +23,7 @@ from ndf.domains.run.ai import Failed
 from ndf.domains.run.outside import Outside
 from ndf.testing import command as slot_command
 from ndf.testing import limits as limits_mod
-from ndf.testing import slots, wait_marks
+from ndf.testing import machine, outside_load, slots, wait_marks
 from ndf.testing.limits import Limits
 
 NUMBER = 6374
@@ -113,6 +114,35 @@ def test_status_shows_waiting_for_a_test_only_while_the_test_waits(project, tmp_
             assert order.waiting_text(got, datetime.now(timezone.utc)).startswith("テストのスロットの待機")
             assert str(project) in order.waiting_text(got, datetime.now(timezone.utc))  # スロットを使っている実行（#7737）
         assert slot_waits.waiting(folder, NUMBER) is None
+
+
+@pytest.mark.parametrize("through", ["ai", "step"])
+def test_status_says_that_the_outside_load_is_high_while_it_is_the_reason(project, tmp_path, monkeypatch, through):
+    # AI が打つ検査（`ndf test-slot run`）も、検査の工程の検査も、外の負荷を理由に待つ間だけ、待つ理由にそう出る（#8210）
+    folder, now = tmp_path / "records", [1000.0]
+    shown: list[str] = []
+
+    def sleep(seconds: float) -> None:
+        now[0] += seconds
+        found = slot_waits.waiting(folder, NUMBER)
+        if found is not None:
+            shown.append(order.waiting_text(found, datetime.now(timezone.utc)))
+
+    clock = SimpleNamespace(time=lambda: now[0], monotonic=lambda: now[0], sleep=sleep)
+    monkeypatch.setattr(slots, "time", clock)
+    monkeypatch.setattr(outside_load, "time", clock)
+    monkeypatch.setattr(machine, "cpu_count", lambda: 9)
+    monkeypatch.setattr(machine, "cpu_use", lambda: {"machine": machine.CpuUse(9, now[0] * 8)})  # 9 コアのうち 8 コアが使われている
+    monkeypatch.setattr(limits_mod, "load_limits", lambda cwd, **_: Limits(1, 1, 1800))
+    monkeypatch.chdir(project)
+    with children.owned_by_issue(folder, NUMBER), slot_waits.call_marks() as (env, _paused):
+        if through == "ai":
+            monkeypatch.setenv(wait_marks.ENV, env[wait_marks.ENV])
+            assert slot_command.main(["run", "--", "fakerun ."]) == 0
+        else:
+            assert Outside(tmp_path, "o/r", "Read").command("fakerun .", project, 30) is None
+        assert slot_waits.waiting(folder, NUMBER) is None
+    assert slot_waits.OUTSIDE_TEXT in shown[-1] and shown[-1].startswith("テストのスロットの待機")
 
 
 def test_folder_test_waiting_for_the_slot_is_not_judged_stalled(project, tmp_path, monkeypatch):

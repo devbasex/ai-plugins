@@ -6,6 +6,7 @@
 生成物（コントラクトのページと引数のスキーマ。`spec_docs`）を書き、減った件数へラチェットの基準を下げてから検査する。
 `--ratchet-base` があれば、ラチェットの基準が、その commit の基準より上がっていないかも見る（CI はマージ先の先頭を渡す）。件数が
 基準を超えた規則は件数だけを出す（指摘の全件は `--only` に規則を渡したときに出す）。
+手元では、ほかの検査と同じ CPU の割り当てで順番を待つ（`slots.gate`。#8210）。`ndf test-slot run` と CI の中では待たない。
 結果 JSON（結果のコントラクト `ndf.contracts.result`）を標準出力の最後の 1 行に出す。違反は停止理由 check_failed、構文の誤りは\ninvalid、読めない（規則のデータ・git）は config_broken（止まる前の指摘は items に残す）で、終了コードは種類の終了コード（1・2・2）である。
 """
 
@@ -391,7 +392,38 @@ def _print_findings(found: list[Finding]) -> None:
         print(f"{f.rule}: {f.path}:{f.line}: {f.detail}", file=sys.stderr)
 
 
+def _cpu_seconds() -> float:
+    """このプロセスと、終わった子が使った CPU の秒。"""
+    used = os.times()
+    return used.user + used.system + used.children_user + used.children_system
+
+
 def main(argv: list[str]) -> int:
+    """CPU の割り当てを取って検査する。順番を待ちきれなければ、検査せずに停止理由を返す。設定が誤っていれば、割り当てを取らずに流す。"""
+    # スロットのモジュールは filelock に依存する。規則の表だけを読む根のテスト（NDF の依存を持たない環境）が import できるよう、ここで読む
+    from ndf import slot_pool
+    from ndf.testing import limits as test_limits
+    from ndf.testing import slots, wait_marks
+
+    args = _parser().parse_args(argv)
+    words = [identity.FINAL_NAME, TOOL]
+    try:
+        with wait_marks.marking() as mark:
+            # 静的解析として、設定の suite に無ければコマンドの名前で数える
+            options = slots.GateOptions(kind=slot_pool.LINT_KIND, name=" ".join(words), on_wait=mark.because)
+            with slots.gate([*words, *argv], Path.cwd(), options=options) as held:
+                mark.done(held.waited_seconds)
+                before = _cpu_seconds()
+                code = _run(args)
+                held.cpu_seconds = round(_cpu_seconds() - before, 1)
+                return code
+    except test_limits.SlotConfigError:
+        return _run(args)
+    except slots.Stopped as exc:
+        return result.emit(result.stopped(TOOL, exc.cause, exc.summary(), instance=exc.reason, next=result.command(TOOL, *argv)))
+
+
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="check", description="プラグインだけを見る検査")
     parser.add_argument("--only", action="append", metavar="RULE", help="この規則の指摘だけを違反にする（繰り返せる）")
     parser.add_argument(
@@ -400,7 +432,10 @@ def main(argv: list[str]) -> int:
         help="規約の生成物（コントラクトのページと引数のスキーマ）を書き、減った件数へラチェットの基準を下げてから検査する",
     )
     parser.add_argument("--ratchet-base", metavar="REF", help="ラチェットの基準が、この commit の基準より上がっていないかも見る")
-    args = parser.parse_args(argv)
+    return parser
+
+
+def _run(args: argparse.Namespace) -> int:
     written: list[str] | None = [] if args.write_spec else None
     measured: dict[str, Any] = {}
     try:

@@ -279,6 +279,8 @@ def test_settings_run_the_hook_that_wraps_the_test(project, ndf_bin):
 def test_slot_is_given_back_when_the_wrapper_process_is_killed(project, tmp_path, monkeypatch):
     # テストの途中で `ndf run`（とその AI）が落ちても、スロットは残らない（オーナーのロックはカーネルが解く）
     started = tmp_path / "started"
+    # 別のプロセスは本当のマシンの負荷を読むので、見ない設定にする（#8210）
+    (project / ".ndf" / "resources.json").write_text(json.dumps({"checks": {"free_cpu_percent": 0}}))
     script = f"echo $$ > {shlex.quote(str(started))}; echo up; exec sleep 600"
     fake = tmp_path / "bin" / "fakerun"
     fake.write_text(f"#!/bin/sh\n{script}\n")

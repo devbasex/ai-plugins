@@ -8,6 +8,7 @@
 - `marking`: 待ちの間のマーカーを置く（書く側。置けなくても実行は止めない）
 - `paused_seconds`: 保存先の待ちの秒の合計（AI の呼び出しの時間の上限に数えない分）
 - `waiting_since`: 今まさに待っている実行の、いちばん早い待ち始め（`ndf run --status` の「テストのスロットの待機」）
+- `has_reason`: 今まさに待っている実行に、ある理由で待つものがあるか
 - `has_running`: 待ち終わってスロットの下で流れている実行があるか（`ndf run` が AI の動きに数える）
 """
 
@@ -41,6 +42,11 @@ class Mark:
     lock: FileLock | None = None
     ended: bool = False
 
+    def because(self, reason: str) -> None:
+        """待つ理由（`check_waits` の語）を書く。理由が変わるたびに呼ぶ。"""
+        if self.path is not None and not self.ended:
+            _write(self.path, {"start": self.start, "reason": reason})
+
     def done(self, waited: float) -> None:
         """待ち終わり（待ち始めから `waited` 秒の後）を書く。"""
         if self.path is None or self.ended:
@@ -49,7 +55,7 @@ class Mark:
         _write(self.path, {"start": self.start, "end": self.start + max(0.0, waited)})
 
 
-def _write(path: Path, data: Mapping[str, float]) -> None:
+def _write(path: Path, data: Mapping[str, object]) -> None:
     try:
         slot_pool.write_json(path, data)
     except OSError as exc:
@@ -126,6 +132,11 @@ def waiting_since(folder: Path) -> float | None:
     """保存先で今まさにスロットを待っている実行の、いちばん早い待ち始め（UNIX 時刻）。待っている実行が無ければ None。"""
     starts = [start for path, start, end in _rows(folder) if end is None and _held(path)]
     return min(starts, default=None)
+
+
+def has_reason(folder: Path, reason: str) -> bool:
+    """保存先で今まさにスロットを待っている実行に、`reason` を理由に待つものがあるか。"""
+    return any(end is None and _held(path) and slot_pool.read_field(path, "reason") == reason for path, _start, end in _rows(folder))
 
 
 def has_running(folder: Path) -> bool:

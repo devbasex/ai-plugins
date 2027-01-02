@@ -23,6 +23,25 @@ log = logging.getLogger(__name__)
 STOP_TREE = "procs.stop-tree"
 
 
+class MeasuredPopen(subprocess.Popen):
+    """使った CPU の秒を測る `Popen`。終わった子と、子が終わりを待った子孫の分を `cpu_seconds` に入れる（回収する前と、測れないときは None）。
+
+    `getrusage` の子の合計は、同時に動くほかの子の分も足すので使わない。
+    """
+
+    cpu_seconds: float | None = None
+
+    def _try_wait(self, wait_flags: int) -> tuple[int, int]:
+        """`wait`・`communicate` が子を回収する所（CPython の `Popen` の内側の関数）。この関数を呼ばないバージョンでも、値が測れないだけで動く。"""
+        try:
+            pid, status, usage = os.wait4(self.pid, wait_flags)
+        except ChildProcessError:  # ほかで回収された子は、元の関数と同じく終了コード 0 とみなす
+            return self.pid, 0
+        if pid == self.pid:
+            self.cpu_seconds = round(usage.ru_utime + usage.ru_stime, 1)
+        return pid, status
+
+
 def read_status(fd: int, seconds: float) -> Optional[bytes]:
     """関所の起動の知らせを EOF まで読む。何も読まずに EOF なら b""（claude になった）、待ち切れたら None。"""
     deadline, got = time.monotonic() + seconds, b""

@@ -20,7 +20,7 @@ from ndf.adapters import git as git_adapter
 from ndf.contracts import limits
 from ndf.domains.queue import run_progress
 from ndf.domains.relay import observe
-from ndf.domains.run import ai, flow, keeping, lock, outside as outside_mod, prior, pulse, report, steps
+from ndf.domains.run import ai, flow, keeping, lock, prior, pulse, report, steps
 from ndf.domains.run.outside import Answer, Outside
 from ndf.testing import slots
 
@@ -116,6 +116,7 @@ class Checked(Watched):
     `TICK` 秒ごとに、`output` なら子の出力が、`cpu` なら子の CPU 時間が進む。`said` はその検査の結果、`stopped` は組を止めた回数。"""
 
     pid = 2**22 + 1  # 実在しないプロセスの番号
+    cpu_seconds = None
 
     def __init__(
         self, main: Path, monkeypatch: pytest.MonkeyPatch, minutes: Optional[int], output: bool = False, cpu: bool = False
@@ -125,8 +126,7 @@ class Checked(Watched):
         self.output, self.cpu, self.returncode = output, cpu, 0
         self.said: Optional[str] = None
         self.stopped = 0
-        fake = SimpleNamespace(**{**vars(subprocess), "Popen": lambda *args, **kwargs: self})
-        monkeypatch.setattr(outside_mod, "subprocess", fake)
+        monkeypatch.setattr(process_group, "MeasuredPopen", lambda *args, **kwargs: self)
         monkeypatch.setattr(process_group, "stop_group", lambda proc: setattr(self, "stopped", self.stopped + 1))
         monkeypatch.setattr(process_group, "tree_cpu_seconds", lambda pid: self.clock.elapsed if self.cpu else 1.0)
 
@@ -178,7 +178,7 @@ def test_テストのスロットを長く待った検査は_始めた時に動�
     monkeypatch.setattr(outside, "communicate", lambda timeout: ("", None))
 
     @contextmanager
-    def waited(*args: Any) -> Iterator[slots.Held]:
+    def waited(*args: Any, **kwargs: Any) -> Iterator[slots.Held]:
         outside.clock.elapsed += 1500  # スロットを待った秒
         yield slots.Held()
 

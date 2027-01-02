@@ -289,9 +289,12 @@ class Outside:
         pulse.seen(("command", None))  # 比べる元。スロットを長く待った後、コマンドを始めたことを動きに数える（#7594）
         marks = {**os.environ, **slot_waits.marks_env()}
         try:
-            with wait_marks.marking(marks) as mark, slots.gate(command, worktree) as held:
+            with (
+                wait_marks.marking(marks) as mark,
+                slots.gate(command, worktree, options=slots.GateOptions(on_wait=mark.because)) as held,
+            ):
                 mark.done(held.waited_seconds)
-                return self._command(command, worktree, seconds, {**({} if env is None else env), **held.env}, held)
+                return self._command(held.command or command, worktree, seconds, {**({} if env is None else env), **held.env}, held)
         except test_limits.SlotConfigError:
             return self._command(command, worktree, seconds, env, slots.Held())
         except slots.Stopped as exc:
@@ -300,7 +303,7 @@ class Outside:
     def _command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]], held: slots.Held) -> Optional[str]:
         """検査のコマンドを 1 本流す（スロットを持つなら、その下で）。"""
         with children.launches() as started:
-            proc = subprocess.Popen(
+            proc = process_group.MeasuredPopen(
                 command, shell=True, cwd=worktree, text=True, errors="replace", start_new_session=True,
                 env={**os.environ, **({} if env is None else env), **children.scratch_env()},
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, preexec_fn=held.preexec,
@@ -315,6 +318,7 @@ class Outside:
             if out is None:
                 process_group.stop_group(proc)
                 return f"{seconds:g} 秒で終わらない"
+        held.cpu_seconds = proc.cpu_seconds
         return None if proc.returncode == 0 else f"終了コード {proc.returncode}\n{out[-TAIL:]}"
 
     def open_preview(self, worktree: Path, kind: str) -> testenv.Entry:

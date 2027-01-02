@@ -5,7 +5,8 @@
 - `call_marks`: AI の呼び出しの間だけ保存先を子へ渡し、待った秒を返す関数を渡す（AI の時間の上限に数えない）
 - `marks_env`: 検査のコマンドが同じ保存先へマーカーを置くための環境
 - `is_testing`: 今の工程の子のテストがスロットの下で流れているか（AI の動きに数える。#8087）
-- `waiting`: 今まさに待っていれば、記録の `waiting` と同じ形の待ち（`ndf run --status` の「テストのスロットの待機」）
+- `waiting`: 今まさに待っていれば、記録の `waiting` と同じ形の待ち（`ndf run --status` の「テストのスロットの待機」）。外の負荷が高くて
+  待つなら、理由に書く（#8210）
 """
 
 from __future__ import annotations
@@ -19,11 +20,12 @@ from typing import Any, Optional
 
 from ndf import slot_pool
 from ndf.domains.run import children
-from ndf.testing import slots, wait_marks
+from ndf.testing import check_waits, slots, wait_marks
 
 FOLDER = "test-waits"
 # 記録の `waiting` の種類（`order.waiting_text` が読む。記録には書かず、`ndf run --status` がマーカーから読む）
 KIND = "test_slot"
+OUTSIDE_TEXT = "外の負荷（検査のほかの作業が使う CPU）が高いので、下がるのを待っている"
 
 
 def marks_folder(folder: Path, number: int) -> Path:
@@ -61,14 +63,17 @@ def is_testing() -> bool:
 
 
 def waiting(folder: Path, number: int) -> Optional[dict[str, Any]]:
-    """Issue `number` の子が今まさにテストのスロットを待っていれば、待ち（種類 `test_slot`・待ち始めた時刻・スロットを使っている実行の文）。待っていなければ None。"""
+    """Issue `number` の子が今まさにテストのスロットを待っていれば、待ち（種類 `test_slot`・待ち始めた時刻・待つ理由とスロットを使っている実行の文）。待っていなければ None。"""
     path = marks_folder(folder, number)
     since = wait_marks.waiting_since(path) if path.is_dir() else None
     if since is None:
         return None
+    holders = slot_pool.holders_text(slots.slots_location())
+    reasons = [OUTSIDE_TEXT] if wait_marks.has_reason(path, check_waits.OUTSIDE) else []
+    reasons += [f"使っている実行: {holders}"] if holders else []
     return {
         "kind": KIND,
         "issues": [],
         "since": datetime.fromtimestamp(since, timezone.utc).isoformat(timespec="seconds"),
-        "reason": slot_pool.holders_text(slots.slots_location()),
+        "reason": "。".join(reasons),
     }

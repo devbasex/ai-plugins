@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import json
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import NamedTuple
 
 from ndf import slot_pool
 from ndf.contracts import limits
@@ -19,6 +20,8 @@ KEEP_DAYS = "test-slots.keep-days"
 KEEP_ROWS = "test-slots.keep-rows"
 RECORD_LOCK = "test-slots.record-lock"
 SECONDS_PER_DAY = 86400
+# 割り当ての割合の合計を 1 と比べるときの、計算の誤差の幅
+_ROUNDING = 1e-9
 
 EVENTS_FILE = "events.jsonl"
 
@@ -29,6 +32,15 @@ MEMORY_STOPPED = "memory_stopped"
 INTERRUPTED = "interrupted"
 # 軽いテストの行の種類（#7784）。前のバージョンが書いた行は、待たずに流したもので、結果が not_queued である
 LIGHT = "light"
+# 行の種類 → スロットの種類。ほかはどれも重いテストとして数える
+_SLOT_KINDS = {LIGHT: slot_pool.LIGHT_KIND, slot_pool.LINT_KIND: slot_pool.LINT_KIND}
+# 流した suite の名前・そのときの割り当ての上限の項目（#8210）
+SUITES_KEY, LIMIT_KEY = "suites", "limit"
+
+
+def slot_kind(kind: object) -> str:
+    """検査の種類 `kind` の、スロットの種類（重いテスト・軽いテスト・静的解析）。"""
+    return _SLOT_KINDS[kind] if isinstance(kind, str) and kind in _SLOT_KINDS else slot_pool.TEST_KIND
 
 
 def now_iso(now: float) -> str:
@@ -96,8 +108,12 @@ def read_events(directory: Path) -> list[dict[str, object]]:
     return [row for row in map(_loads, lines) if row]
 
 
-def report(directory: Path, since_seconds: float, now: float | None = None, current_oom: int | None = None) -> dict[str, int | float]:
-    """期間の中で待った・止めた・諦めた回数と秒、軽いテストの数、OOM Killer の回数の増分を返す。`runs` は軽いテストを除いた本数。"""
+def report(directory: Path, since_seconds: float, now: float | None = None, current_oom: int | None = None) -> dict[str, object]:
+    """期間の中で待った・止めた・諦めた回数と秒、軽いテストの数、OOM Killer の回数の増分を返す。`runs` は軽いテストを除いた本数。
+
+    `kinds` と `suites` は、種類ごと・suite の名前ごとの、本数・使った CPU の秒・待った秒（#8210）。`full_ratio` は割り当てが上限に
+    達していた時間、`waiting_ratio` は空きを待つ検査があった時間の、期間に対する割合である。
+    """
     now = time.time() if now is None else now
     rows = _rows_since(directory, since_seconds, now)
     light = sum(1 for row in rows if row.get("kind") == LIGHT)
@@ -110,7 +126,84 @@ def report(directory: Path, since_seconds: float, now: float | None = None, curr
         "memory_stopped": sum(1 for row in rows if row.get("result") == MEMORY_STOPPED),
         "gave_up": sum(1 for row in rows if row.get("result") == GAVE_UP),
         "oom_kill_increase": _oom_increase([row.get("oom_kill") for row in rows] + [current_oom]),
+        "kinds": _group_totals(rows, "kind", lambda row: [slot_kind(row.get("kind"))]),
+        "suites": _group_totals(rows, "suite", _suites_of),
+        "full_ratio": _time_share([span for row in rows if (span := _running_span(row))], now - since_seconds, now),
+        "waiting_ratio": _time_share([span for row in rows if (span := _waiting_span(row))], now - since_seconds, now),
     }
+
+
+def _suites_of(row: Mapping[str, object]) -> list[str]:
+    names = row.get(SUITES_KEY)
+    return [name for name in names if isinstance(name, str)] if isinstance(names, list) else []
+
+
+def _group_totals(
+    rows: Sequence[Mapping[str, object]], label: str, names_of: Callable[[Mapping[str, object]], list[str]]
+) -> list[dict[str, object]]:
+    """`names_of` の名前ごとの集計（名前の順）。1 本に名前がいくつもあれば、それぞれに数える。CPU を測れなかった本数を `unmeasured_runs` に分ける。"""
+    groups: dict[str, list[Mapping[str, object]]] = {}
+    for row in rows:
+        for name in names_of(row):
+            groups.setdefault(name, []).append(row)
+    return [{label: name, **_total(groups[name])} for name in sorted(groups)]
+
+
+def _total(rows: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    measured = [seconds for row in rows if (seconds := _number(row, "cpu_seconds")) is not None]
+    return {
+        "runs": len(rows),
+        "cpu_seconds": round(sum(measured), 1),
+        "unmeasured_runs": len(rows) - len(measured),
+        "waited_seconds": round(sum(map(_waited_seconds, rows)), 1),
+    }
+
+
+def _number(row: Mapping[str, object], key: str) -> float | None:
+    """記録の行の数の項目。無いか、数でなければ None。"""
+    value = row.get(key)
+    return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+
+
+class _Span(NamedTuple):
+    """始まりと終わりの時刻と、その間の重み。同時にある重みの合計が 1 以上の時間を数える。"""
+
+    start: float
+    end: float
+    weight: float
+
+
+def _running_span(row: Mapping[str, object]) -> _Span | None:
+    """検査が流れていた間。重みは、割り当ての上限に対する割り当て。前のバージョンが書いた、項目の無い行は None。"""
+    start, ran = _number(row, "started_at"), _number(row, "ran_seconds")
+    cpus, limit = _number(row, "cpus"), _number(row, LIMIT_KEY)
+    if start is None or ran is None or cpus is None or not limit:
+        return None
+    return _Span(start, start + ran, cpus / limit)
+
+
+def _waiting_span(row: Mapping[str, object]) -> _Span | None:
+    """検査が空きを待っていた間。待った後に流れなければ、行の時刻を待ちの終わりとする。"""
+    started = _number(row, "started_at")
+    end = _parse_iso(row.get("at")) if started is None else started
+    waited = _waited_seconds(row)
+    return None if end is None or waited <= 0 else _Span(end - waited, end, 1.0)
+
+
+def _time_share(spans: Sequence[_Span], start: float, end: float) -> float:
+    """`start` から `end` までのうち、重なる重みの合計が 1 以上だった時間の割合。重なった時間は 1 回だけ数える。"""
+    edges = sorted(
+        (min(max(at, start), end), change)
+        for one in spans
+        if one.end > one.start
+        for at, change in ((one.start, one.weight), (one.end, -one.weight))
+    )
+    total = held = 0.0
+    for (at, change), (following, _) in zip(edges, edges[1:]):
+        held += change
+        if held >= 1 - _ROUNDING:
+            total += following - at
+    return round(total / (end - start), 3)
 
 
 def _waited_seconds(row: Mapping[str, object]) -> float:

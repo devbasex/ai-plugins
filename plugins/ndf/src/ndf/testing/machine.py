@@ -6,8 +6,11 @@ cgroup・OOM Killer の回数・OOM の優先度は Linux だけで働く。
 
 from __future__ import annotations
 
+import math
 import os
+import platform
 from pathlib import Path
+from typing import NamedTuple
 
 import psutil
 
@@ -15,6 +18,15 @@ MIB = 1024 * 1024
 CGROUP_ROOT = Path("/sys/fs/cgroup")
 # テストの OOM の優先度（決定 7）。OOM Killer が本体でなくテストを選ぶ
 TEST_OOM_SCORE_ADJ = 500
+# 使われた CPU に数えない psutil の項目: 空きの 2 つと、ほかの項目に入っているもの（guest は user、interrupt と dpc は system）
+_NOT_BUSY = frozenset({"idle", "iowait", "guest", "guest_nice", "interrupt", "dpc"})
+
+
+class CpuUse(NamedTuple):
+    """測る所 1 つの、コアの数 `cores` と、これまでに使われた CPU の秒 `seconds`。"""
+
+    cores: float
+    seconds: float
 
 
 def _read_int(path: Path) -> int | None:
@@ -91,14 +103,14 @@ def cgroup_memory_remaining(cgroups: tuple[Path, ...] | None = None) -> int | No
     return _smallest(remaining)
 
 
-def _cpu_quota(directory: Path) -> int | None:
-    """`cpu.max` の割り当ての CPU の数（切り上げ）。上限が無いか読めなければ None。"""
+def _cpu_quota(directory: Path) -> float | None:
+    """`cpu.max` の割り当ての CPU の数。上限が無いか読めなければ None。"""
     try:
         quota, period = (directory / "cpu.max").read_text(encoding="ascii").split()[:2]
     except (OSError, ValueError, UnicodeDecodeError):  # noqa: NDF401 ファイル: cpu.max を読めなければ上限が無いとして扱う
         return None
     if quota.isdigit() and period.isdigit() and int(period) > 0:
-        return -(-int(quota) // int(period))
+        return int(quota) / int(period)
     return None
 
 
@@ -138,10 +150,36 @@ def cpu_count(cgroups: tuple[Path, ...] | None = None) -> int:
         count = len(os.sched_getaffinity(0))
     except (AttributeError, OSError):
         count = os.cpu_count() or 1
-    quota = _smallest([_cpu_quota(d) for d in _resolve(cgroups)])
-    if quota is not None:
-        count = min(count, quota)
-    return max(1, count)
+    quotas = [math.ceil(quota) for d in _resolve(cgroups) if (quota := _cpu_quota(d)) is not None]
+    return max(1, min([count, *quotas]))
+
+
+def cpu_use(cgroups: tuple[Path, ...] | None = None) -> dict[str, CpuUse] | None:
+    """マシン全体と、CPU の上限を持つ cgroup ごとの、使われた CPU。マシン全体を読めなければ None（外の負荷を見ない）。
+
+    cgroup の名前にはホストの名前を付ける。スロットの保存先を分け合う別のコンテナの cgroup と取り違えないためである。
+    """
+    try:
+        times, cores = psutil.cpu_times(), psutil.cpu_count()
+    except (OSError, RuntimeError, AttributeError):  # noqa: NDF401 ファイル: psutil が /proc を読めなければ測れなかったとして扱う（I8）
+        return None
+    if not cores:
+        return None
+    found = {"machine": CpuUse(cores, sum(value for name, value in times._asdict().items() if name not in _NOT_BUSY))}
+    for directory in _resolve(cgroups):
+        quota, used = _cpu_quota(directory), _cgroup_cpu_seconds(directory)
+        if quota is not None and used is not None:
+            found[f"{platform.node()}:{directory}"] = CpuUse(quota, used)
+    return found
+
+
+def _cgroup_cpu_seconds(directory: Path) -> float | None:
+    """cgroup v2 の `cpu.stat` の、使われた CPU の秒。読めなければ None。"""
+    try:
+        rows = dict(line.split(" ", 1) for line in (directory / "cpu.stat").read_text(encoding="ascii").splitlines())
+        return int(rows["usage_usec"]) / 1_000_000
+    except (OSError, ValueError, KeyError):  # noqa: NDF401 ファイル: cpu.stat を読めなければ測れなかったとして扱う
+        return None
 
 
 def oom_kill_count(vmstat: Path = Path("/proc/vmstat")) -> int | None:

@@ -12,16 +12,18 @@
     ├── slot-0.json  slot-1.json …   # 今のオーナーの記述（started_at・worktree・pid・kind・cpus・weight_mib）
     ├── check-wait-….json  ….lock    # 順番を待つ検査の記述（`check_waits`）。待ち終われば消す
     ├── pool.lock                    # スロットを取る判定の排他
+    ├── cpu.json                     # 直近 1 分あまりの、使われた CPU の秒と割り当ての合計（`outside_load`）
     ├── stop.json                    # 最後にメモリで止めた時刻
     └── events.jsonl                 # スロットの記録（検査 1 本の終わりに 1 行）
 
 使い方（実行の関数は `Popen` の前後だけを包む）:
 
     with slots.gate(command, cwd) as held:          # 取れるまで待つ。諦めたら Stopped
-        proc = subprocess.Popen(command, env={**env, **held.env}, start_new_session=True,
-                                preexec_fn=held.preexec)    # exec の前に OOM の優先度を上げる
+        proc = MeasuredPopen(held.command, env={**env, **held.env}, start_new_session=True,
+                             preexec_fn=held.preexec)       # exec の前に OOM の優先度を上げる
         held.watch(proc)                            # メモリの監視を始める
         proc.wait()
+        held.cpu_seconds = proc.cpu_seconds         # 記録に残す、使った CPU の秒
                                                     # 出るときに監視が止めていれば Stopped
 """
 
@@ -41,9 +43,9 @@ from filelock import Timeout
 
 from ndf import identity, process_group, slot_pool
 from ndf.contracts import limits as policies
-from ndf.testing import check_kinds, check_waits, cpu_budget
+from ndf.testing import check_kinds, check_waits, cpu_budget, declared
 from ndf.testing import limits as limits_mod
-from ndf.testing import machine, records
+from ndf.testing import machine, outside_load, records, weight, workers
 from ndf.values import ACTIONS_ENV
 
 # 記録の結果（FINISHED など）は records の名前を slots からも読めるように再び公開する
@@ -170,9 +172,15 @@ class _MemoryMonitor:
 
 @dataclass
 class Held:
-    """スロットを持つ実行。重くない・入れ子・CI・保存先を使えないときは何もしない形（`index` が None）で返る。"""
+    """スロットを持つ実行。重くない・入れ子・CI・保存先を使えないときは何もしない形（`index` が None）で返る。
+
+    子は `command`（並列の数を割り当てに収めたコマンド。None なら渡したコマンドのまま）を `env` で起動する。呼び手は、子が使った
+    CPU の秒を `cpu_seconds` に入れる（測れなければ None のまま）。
+    """
 
     env: dict[str, str] = field(default_factory=dict)
+    command: str | None = None
+    cpu_seconds: float | None = None
     waited_seconds: float = 0.0
     index: int | None = None
     note: str = ""
@@ -214,10 +222,13 @@ class Held:
 
 @dataclass(frozen=True)
 class SlotContext:
-    """1 本の実行がスロットを取るときに使う値の組（保存先・作業場所・上限・CPU の割り当て・`gate` の周りの値）。"""
+    """1 本の実行がスロットを取るときに使う値の組（保存先・作業場所・コマンドと種類・流す suite の名前・上限・CPU の割り当て・`gate` の周りの値）。"""
 
     directory: Path
     cwd: Path
+    command: str | Sequence[str]
+    kind: str
+    suites: tuple[str, ...]
     limits: limits_mod.Limits
     budget: cpu_budget.Budget
     demand: cpu_budget.Demand
@@ -225,7 +236,7 @@ class SlotContext:
 
     def owner(self, started_at: float | None) -> dict[str, object]:
         """スロットの記述。"""
-        mine = {"kind": self.demand.kind, cpu_budget.CPUS_KEY: self.demand.cpus}
+        mine = {"kind": self.demand.kind, cpu_budget.CPUS_KEY: self.demand.cpus, records.SUITES_KEY: list(self.suites)}
         return {"started_at": started_at, "worktree": str(self.cwd), "pid": os.getpid(), **mine}
 
 
@@ -234,7 +245,8 @@ class GateOptions:
     """`gate` の周りの値（種類・設定・上限・環境変数・保存先・確かめる間隔・メモリの読み取り・中断の知らせ）。テストが差し替える。
 
     `kind` を渡すと判定を飛ばしてその種類でスロットを取る（None なら設定から判定する）。`suites` と `limits` は None なら
-    作業場所の設定から読む。`environ` と `directory` は None なら今の環境変数とそこから決まる保存先を使う。
+    作業場所の設定から読む。`environ` と `directory` は None なら今の環境変数とそこから決まる保存先を使う。`name` は、設定の suite に
+    当たらないコマンドを記録に残す名前、`on_wait` は待つ理由（`check_waits` の語）が変わるたびに呼ぶ関数。
     """
 
     kind: str | None = None
@@ -244,7 +256,10 @@ class GateOptions:
     directory: Path | None = None
     poll: float = POLL_SECONDS
     read_memory: ReadMemory = machine.available_mib
+    read_cpu: outside_load.ReadCpu = lambda: machine.cpu_use()
     interrupted: Callable[[], bool] = lambda: False
+    name: str | None = None
+    on_wait: Callable[[str], None] = lambda reason: None
 
 
 @contextmanager
@@ -272,12 +287,15 @@ def gate(
         return
     limits = options.limits or limits_mod.load_limits(cwd)
     budget = limits_mod.load_budget(cwd, limits)
-    demand = check_kinds.demand_of(command, cwd, kind, budget, options.suites)
+    suites = declared.all_suites(cwd) if options.suites is None else options.suites
+    demand = check_kinds.demand_of(command, cwd, kind, budget, suites)
+    names = [str(suite["name"]) for suite in check_kinds.suites_run_by(command, cwd, kind, suites) if "name" in suite]
     prepared = _prepare_directory(options, env)
     if isinstance(prepared, Held):
         yield prepared  # 保存先を使えない。スロットを取らずに走らせる（I8）
         return
-    yield from _held(SlotContext(prepared, cwd, limits, budget, demand, options), kind)
+    run_by = tuple(names or ([options.name] if options.name else []))
+    yield from _held(SlotContext(prepared, cwd, command, kind, run_by, limits, budget, demand, options), suites, env)
 
 
 def _skip_gate(env: Mapping[str, str]) -> bool:
@@ -297,22 +315,48 @@ def _prepare_directory(options: GateOptions, env: Mapping[str, str]) -> Path | H
     return directory
 
 
-def _record(directory: Path, cwd: Path, kind: str, held: Held, result: str) -> None:
+def _record(ctx: SlotContext, held: Held, result: str) -> None:
+    now = time.time()
     row = {
-        "at": records.now_iso(time.time()),
-        "worktree": str(cwd),
-        "kind": kind,
+        "at": records.now_iso(now),
+        "worktree": str(ctx.cwd),
+        "kind": ctx.kind,
         "waited_seconds": round(held.waited_seconds, 1),
         "available_mib": held.available_mib,
         "measured": held.measured,
         "oom_kill": machine.oom_kill_count(),
         "result": result,
+        records.SUITES_KEY: list(ctx.suites),
+        cpu_budget.CPUS_KEY: ctx.demand.cpus,
+        records.LIMIT_KEY: ctx.budget.total,
     }
+    if held.started_at:
+        row |= {"started_at": round(held.started_at, 1), "ran_seconds": round(now - held.started_at, 1), "cpu_seconds": held.cpu_seconds}
     try:
-        records.append_event(directory, row)
+        records.append_event(ctx.directory, row)
     except (OSError, Timeout) as exc:
         # 記録を書けなくても結果を変えない（I8）
         log.warning("スロットの記録を書けない", extra={"error": str(exc), "result": result})
+
+
+@dataclass
+class _Waiting:
+    """1 本の検査の待ち。順番の記述 `place`・外の負荷の測り `meter`（見ないなら None）と、それだけを理由に待った秒 `outside_seconds`。"""
+
+    place: check_waits.Wait
+    meter: outside_load.Meter | None
+    outside_seconds: float = 0.0
+    _outside_at: float | None = None
+
+    def is_outside(self) -> bool:
+        return self._outside_at is not None
+
+    def mark_outside(self, is_outside: bool) -> None:
+        """今の判定を足す。前の判定も外の負荷が理由なら、その間を待った秒に数える。"""
+        now = time.monotonic()
+        if self._outside_at is not None:
+            self.outside_seconds += now - self._outside_at
+        self._outside_at = now if is_outside else None
 
 
 def _acquire(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
@@ -323,7 +367,8 @@ def _acquire(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
     start = time.monotonic()
     deadline = start + ctx.limits.wait_limit_seconds
     taken: slot_pool.Taken | None = None
-    wait = check_waits.Wait(ctx.directory, ctx.demand.cpus, ctx.demand.is_big, time.time())
+    place = check_waits.Wait(ctx.directory, ctx.demand.cpus, ctx.demand.is_big, time.time())
+    wait = _Waiting(place, _meter(ctx))
     try:
         while True:
             taken = _try_once(ctx, held, taken, wait)
@@ -332,7 +377,7 @@ def _acquire(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            wait.place(check_waits.CPU if taken is None else check_waits.MEMORY)
+            _tell_reason(ctx, place, taken is not None, wait.is_outside())
             time.sleep(min(ctx.options.poll, remaining))
         _give_back(taken)
         return None
@@ -340,11 +385,42 @@ def _acquire(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
         _give_back(taken, quiet=True)
         raise
     finally:
-        wait.remove()
+        place.remove()
         held.waited_seconds = time.monotonic() - start
 
 
-def _try_once(ctx: SlotContext, held: Held, taken: slot_pool.Taken | None, wait: check_waits.Wait) -> slot_pool.Taken | None:
+def _tell_reason(ctx: SlotContext, place: check_waits.Wait, has_slot: bool, is_outside: bool) -> None:
+    """待つ理由を、順番の記述と呼び手へ知らせる。"""
+    reason = check_waits.MEMORY if has_slot else check_waits.OUTSIDE if is_outside else check_waits.CPU
+    place.place(reason)
+    ctx.options.on_wait(reason)
+
+
+def _meter(ctx: SlotContext) -> outside_load.Meter | None:
+    """外の負荷の測り。見ない設定か、測れなければ None。直近の標本が無ければ、標本を 1 つ足して少し待つ（ロックは持たない）。"""
+    if ctx.budget.free_percent == 0 or ctx.options.read_cpu() is None:
+        return None
+    meter = outside_load.Meter(ctx.directory, ctx.options.read_cpu)
+    if not meter.is_ready():
+        _note_cpu(ctx, meter)
+        time.sleep(outside_load.measure_seconds())
+    return meter
+
+
+def _note_cpu(ctx: SlotContext, meter: outside_load.Meter) -> None:
+    """今流れている検査の割り当ての合計を、標本に残す。できなくても検査を止めない。"""
+
+    def note(owners: Collection[Mapping[str, object]]) -> bool:
+        meter.note(ctx.budget.running(owners).assigned())
+        return False  # 判定の排他の中で書くだけで、スロットは取らない
+
+    try:
+        slot_pool.take_when(ctx.directory, note, 0, {})
+    except (OSError, Timeout) as exc:
+        log.warning("CPU の記録を残せない", extra={"error": str(exc)})
+
+
+def _try_once(ctx: SlotContext, held: Held, taken: slot_pool.Taken | None, wait: _Waiting) -> slot_pool.Taken | None:
     """待ちの 1 周分。中断を確かめ、スロットがまだ無ければ取る。取ったスロット（無ければ None）を返す。"""
     if ctx.options.interrupted():
         raise KeyboardInterrupt  # シグナルを受けた（受けたのが待ちに入る前でも、ここで抜ける）
@@ -357,11 +433,19 @@ def _give_back(taken: slot_pool.Taken | None, *, quiet: bool = False) -> None:
         taken.release(quiet=quiet)
 
 
-def _take_free_slot(ctx: SlotContext, held: Held, wait: check_waits.Wait) -> slot_pool.Taken | None:
-    """CPU の割り当てが上限に収まればスロットを取り、オーナーを仮に書く。空きが無い・判定の排他を待ちきれなければ None。"""
+def _take_free_slot(ctx: SlotContext, held: Held, wait: _Waiting) -> slot_pool.Taken | None:
+    """CPU の割り当てが上限に収まり、外の負荷も低ければスロットを取り、オーナーを仮に書く。始められない・判定の排他を待ちきれなければ None。"""
 
     def fits(owners: Collection[Mapping[str, object]]) -> bool:
-        return ctx.budget.admits(ctx.demand, ctx.budget.running(owners), check_waits.waiters(ctx.directory, wait.path), wait.since)
+        running, place = ctx.budget.running(owners), wait.place
+        assigned = running.assigned()
+        free = None if wait.meter is None else wait.meter.free(assigned)
+        waiting = check_waits.waiters(ctx.directory, place.path)
+        found = ctx.budget.verdict(ctx.demand, running, waiting, place.since, free, wait.outside_seconds)
+        wait.mark_outside(found.is_outside)
+        if wait.meter is not None:
+            wait.meter.note(assigned + (ctx.demand.cpus if found.starts else 0))
+        return found.starts
 
     try:
         taken = slot_pool.take_when(ctx.directory, fits, _weight_mib(ctx.demand.kind), ctx.owner(None))
@@ -409,28 +493,31 @@ def _take_slot(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
         return None
 
 
-def _held(ctx: SlotContext, kind: str) -> Iterator[Held]:
+def _held(ctx: SlotContext, suites: Sequence[Mapping[str, object]], env: Mapping[str, str]) -> Iterator[Held]:
     held = Held()
     monitor = _MemoryMonitor(
         ctx.directory, ctx.limits.memory_floor_mib, ctx.options.poll, ctx.options.read_memory, on_stop=held._stopped_by_memory
     )
     held._monitor = monitor
-    taken = _acquire_or_stop(ctx, held, kind)
+    taken = _acquire_or_stop(ctx, held)
     if taken is None:
         yield held  # 保存先へ書けない。スロットを取らずに走らせる（I8）
         return
     held.env = {HELD_ENV: str(slot_pool.slot_path(ctx.directory, taken.index))}
     result = INTERRUPTED
     try:
+        if isinstance(ctx.command, str):
+            given = workers.assign(ctx.command, ctx.demand.cpus, ctx.cwd, suites, env)
+            held.command, held.env = given.command, {**held.env, **given.env}
         yield held
         result = FINISHED
     finally:
-        result = _settle(ctx, held, kind, taken, result)
+        result = _settle(ctx, held, taken, result)
     if result == MEMORY_STOPPED:
         raise Stopped(MEMORY_STOPPED, held.waited_seconds, held.available_mib)
 
 
-def _acquire_or_stop(ctx: SlotContext, held: Held, kind: str) -> slot_pool.Taken | None:
+def _acquire_or_stop(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
     """スロットを取る。中断されたら記録して送り直し、諦めたら記録して `Stopped` を送る。
 
     None を返すのは保存先へ書けず、スロットを取らずに走らせる形（`held.note` に理由がある）のときだけ。
@@ -439,21 +526,25 @@ def _acquire_or_stop(ctx: SlotContext, held: Held, kind: str) -> slot_pool.Taken
         taken = _take_slot(ctx, held)
     except KeyboardInterrupt:
         # スロット・メモリの待ちの間にシグナルで中断された（取りかけたスロットは返してある）
-        _record(ctx.directory, ctx.cwd, kind, held, INTERRUPTED)
+        _record(ctx, held, INTERRUPTED)
         raise
     if taken is None and not held.note:
-        _record(ctx.directory, ctx.cwd, kind, held, GAVE_UP)
+        _record(ctx, held, GAVE_UP)
         raise Stopped(GAVE_UP, held.waited_seconds, held.available_mib)
     return taken
 
 
-def _settle(ctx: SlotContext, held: Held, kind: str, taken: slot_pool.Taken, result: str) -> str:
+def _settle(ctx: SlotContext, held: Held, taken: slot_pool.Taken, result: str) -> str:
     """実行の後始末。監視を止め、メモリを読み直し、スロットを返して記録を足す。記録した結果を返す。"""
     held._finish()
     if held.memory_stopped:
         result = MEMORY_STOPPED
     else:
         held.available_mib = ctx.options.read_memory()
+    if weight.has_container(ctx.command):
+        held.cpu_seconds = None  # コンテナの中で使った分は、子のプロセスの値に入らない
     taken.release(quiet=True)  # 記述を消せなくてもロックは返り、数えなくなる。流し終わった検査の結果を変えない（I8）
-    _record(ctx.directory, ctx.cwd, kind, held, result)
+    _record(ctx, held, result)
+    if ctx.budget.free_percent > 0:
+        _note_cpu(ctx, outside_load.Meter(ctx.directory, ctx.options.read_cpu))  # 割り当てが減ったことを、次の検査の判定に使う
     return result

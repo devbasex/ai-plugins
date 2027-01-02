@@ -1,0 +1,7 @@
+{
+  "path": "plugins/ndf/contracts/domains/check-runners.json",
+  "name": "pytest",
+  "kind": "not-a-violation",
+  "reason": "実行器ごとの、ワーカーの数の渡し方の表の 1 行。表に無い実行器には環境変数だけを渡し、どのリポジトリでも pytest を使うとは仮定しない",
+  "count": 2
+}

@@ -116,3 +116,19 @@ def test_explicit_run_is_heavy_unless_it_is_a_light_test(project, monkeypatch, t
 @pytest.mark.parametrize(("text", "kind"), [("./x.sh && fakerun tests/test_a.py", records.LIGHT), ("fakerun .", check_kinds.DIRECT)])
 def test_light_mark_of_the_hook_does_not_make_a_heavy_test_light(project, text, kind):
     assert check_kinds.explicit_kind(text, project, light=True) == kind
+
+
+def test_used_cpu_is_recorded_but_not_guessed_for_a_container(project, monkeypatch, tmp_path):
+    # コンテナの中で使った CPU は測れないので、0 でなく空にする（#8210）
+    monkeypatch.chdir(project)
+    for name in (slots.HELD_ENV, slots.CI_ENV):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(slots.SLOTS_DIR_ENV, str(tmp_path / "slots"))
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+
+    assert command.main(["run", "--", "true"]) == 0
+    command.main(["run", "--", "podman --version"])
+
+    host, container = records.read_events(tmp_path / "slots")
+    assert host["cpu_seconds"] >= 0 and host["ran_seconds"] >= 0
+    assert container["cpu_seconds"] is None

@@ -422,7 +422,7 @@
 ## `ndf test-slot`
 
 内部（予告なく変えてよい）。[引数のスキーマ](../../contracts/schemas/io/test-slot.args.schema.json)・[結果のスキーマ](../../contracts/schemas/io/test-slot.result.schema.json)
-結果の `metrics`: `available_mib`（integer か null）・`gave_up`（integer）・`light_runs`（integer）・`memory_stopped`（integer）・`oom_kill_increase`（integer）・`runs`（integer）・`waited_runs`（integer）・`waited_seconds`（number）。`items` の要素: `detail`（string）
+結果の `metrics`: `available_mib`（integer か null）・`full_ratio`（number）・`gave_up`（integer）・`kinds`（array of object）・`light_runs`（integer）・`memory_stopped`（integer）・`oom_kill_increase`（integer）・`runs`（integer）・`suites`（array of object）・`waited_runs`（integer）・`waited_seconds`（number）・`waiting_ratio`（number）。`items` の要素: `detail`（string）
 
 | 呼び方 | 引数 |
 | --- | --- |
