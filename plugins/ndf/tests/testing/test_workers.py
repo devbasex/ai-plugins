@@ -58,6 +58,17 @@ def _given(command: str, tmp_path: Path, cpus: int = 2, environ: dict[str, str] 
         ("php artisan test --parallel --processes=auto", "php artisan test --parallel --processes=2"),
         ("php artisan test --parallel --processes=1", "php artisan test --parallel --processes=1"),
         ("php artisan test --parallel -p8", "php artisan test --parallel --processes=2 -p8"),  # artisan は `-p8` の数を読まない
+        ("vendor/bin/pest --parallel", "vendor/bin/pest --parallel --processes=2"),
+        ("php vendor/bin/pest -p tests/Unit", "php vendor/bin/pest -p --processes=2 tests/Unit"),
+        ("vendor/bin/pest --processes=8 --parallel", "vendor/bin/pest --processes=2 --parallel"),
+        ("vendor/bin/pest --parallel --processes 8", "vendor/bin/pest --parallel --processes 2"),
+        ("vendor/bin/pest --parallel --processes=auto", "vendor/bin/pest --parallel --processes=2"),
+        ("vendor/bin/pest --parallel --processes=1", "vendor/bin/pest --parallel --processes=1"),
+        ("vendor/bin/pest --parallel --max-processes=8", "vendor/bin/pest --parallel --max-processes=2"),
+        ("vendor/bin/pest -p8", "vendor/bin/pest -p2"),  # pest は `-p8` の数を読む
+        ("vendor/bin/pest --parallel -p1", "vendor/bin/pest --parallel -p1"),
+        ("vendor/bin/pest --parallel --todos", "vendor/bin/pest --parallel --todos"),  # 直列に戻り、`--processes` で落ちる
+        ("vendor/bin/pest --parallel --issue=3", "vendor/bin/pest --parallel --issue=3"),
         # 実行器が見えないコマンドは、suite の runner の引数だけを書き換える
         ("npm run jest -- --maxWorkers=8", "npm run jest -- --maxWorkers=2"),
         ("./test.sh -n 8", "./test.sh -n 2"),
@@ -68,6 +79,7 @@ def _given(command: str, tmp_path: Path, cpus: int = 2, environ: dict[str, str] 
         ("docker compose run --rm app pytest -n auto", "docker compose run --rm app pytest -n 2"),
         ("docker compose run -e A=1 vitest yarn vitest run", "docker compose run -e A=1 vitest yarn vitest --maxWorkers=2 run"),
         ("docker compose exec app php artisan test --parallel", "docker compose exec app php artisan test --parallel --processes=2"),
+        ("docker compose exec app vendor/bin/pest --parallel", "docker compose exec app vendor/bin/pest --parallel --processes=2"),
         ("docker compose run vitest yarn test", "docker compose run vitest yarn test"),  # サービスの名前
         # 語を見分けられないものは変えない
         ("pytest -n 8 - <<E\nx\nE", "pytest -n 8 - <<E\nx\nE"),
@@ -86,6 +98,8 @@ def test_written_and_missing_numbers_are_fitted_to_the_assigned_cpus(tmp_path, c
         "php artisan test --filter=ParallelTest tests/Unit",
         "php artisan horizon:supervisor --max-processes=8 --parallel",  # テストでない
         "vendor/bin/phpunit --testsuite Unit",
+        "vendor/bin/pest",
+        "vendor/bin/pest --filter=ParallelTest tests/Unit",
         "docker compose exec app php artisan test",
     ],
 )

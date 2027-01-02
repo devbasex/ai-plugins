@@ -175,13 +175,15 @@ def _edits_after_runner(words: list[_Word], row: Mapping[str, Any], cpus: int, i
     """実行器の語から始まる `words` の書き換え。書いた数が無く、環境変数も届かなければ引数を足す。"""
     args = words[1:]
     values = [word.value for word in args]
+    # pest の `-p` は並列にするフラグで、数は `-p8` と続けたときだけ読む。単独のフラグは、数の引数とみなさない
+    numbered = [word for word in args if "parallel" not in row or word.value not in row["parallel"]]
     in_subcommand = "add_after" not in row or values[:1] == [row["add_after"]]
     parallel = next((word for word in args if "parallel" in row and _flag_of(word.value, row["parallel"])), None)
     if "parallel" in row and (parallel is None or not in_subcommand):
         return []  # 並列にしていない
     hidden = in_container or "env" not in row  # 環境変数で渡せない
-    edits = list(_number_edits(args, row["flags"], cpus, everything=hidden))
-    if "add" not in row or not hidden or not can_add or any(_flag_of(value, row["flags"]) for value in values):
+    edits = list(_number_edits(numbered, row["flags"], cpus, everything=hidden))
+    if "add" not in row or not hidden or not can_add or any(_flag_of(word.value, row["flags"]) for word in numbered):
         return edits
     if "serial" in row and any(value.split("=")[0] in row["serial"] for value in values):
         return edits

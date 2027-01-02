@@ -8,7 +8,7 @@
     "flags": {"type": "array", "summary": "並列の数を渡す引数（`--名前=数`・`--名前 数`・`-n 数`・`-n数`）。割り当てより大きい数が書いてあれば、割り当てに書き換える"},
     "add": {"type": "string", "summary": "環境変数が届かず、数も書いていないときに足す引数。書かなければ並列にしない実行器は省く", "optional": true},
     "add_after": {"type": "string", "summary": "引数を足してよいサブコマンド。実行器の語のすぐ後ろにあるときだけ、その後ろへ足す。省けば実行器の語の後ろへ足す", "optional": true},
-    "parallel": {"type": "array", "summary": "並列にすることを指示する引数。書けば、`add_after` のサブコマンドにこの引数があるコマンドだけを書き換え、足す引数はこの引数のすぐ後ろへ置く", "optional": true},
+    "parallel": {"type": "array", "summary": "並列にすることを指示する引数。書けば、この引数があるコマンド（`add_after` があれば、そのサブコマンド）だけを書き換え、足す引数はこの引数のすぐ後ろへ置く。`flags` にもある引数は、数を続けて書いたとき（`-p8`）だけ数の引数とみなす", "optional": true},
     "serial": {"type": "array", "summary": "並列にしないことを指示する引数。書いてあれば引数を足さない", "optional": true},
     "config_files": {"type": "array", "summary": "実行器の設定のファイルの名前（* を使える）", "optional": true},
     "config_serial": {"type": "string", "summary": "設定のファイルに直列と書いてあることを見分ける正規表現。当たれば、環境変数も引数も渡さない（実行器は渡した数を設定より優先し、直列で流すはずのテストを並列にするため）", "optional": true}
@@ -20,6 +20,7 @@
     {"id": "playwright-workers", "runner": "playwright", "flags": ["--workers", "-j"], "add": "--workers", "add_after": "test", "serial": ["--debug", "--ui"], "config_files": ["playwright.config.*"], "config_serial": "\\bworkers\\s*:\\s*1\\b"},
     {"id": "eslint-workers", "runner": "eslint", "flags": ["--concurrency"]},
     {"id": "paratest-workers", "runner": "paratest", "flags": ["--processes", "-p", "--max-processes"], "add": "--processes"},
-    {"id": "artisan-workers", "runner": "artisan", "flags": ["--processes", "--max-processes"], "add": "--processes", "add_after": "test", "parallel": ["--parallel", "-p"]}
+    {"id": "artisan-workers", "runner": "artisan", "flags": ["--processes", "--max-processes"], "add": "--processes", "add_after": "test", "parallel": ["--parallel", "-p"]},
+    {"id": "pest-workers", "runner": "pest", "flags": ["--processes", "-p", "--max-processes"], "add": "--processes", "parallel": ["--parallel", "-p"], "serial": ["--todo", "--todos", "--retry", "--notes", "--issue", "--pr", "--pull-request", "--flaky"]}
   ]
 }
