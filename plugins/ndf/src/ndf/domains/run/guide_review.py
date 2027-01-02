@@ -7,8 +7,10 @@
 2. 別の AI が、その回答を、書いた AI が返した意図と比べ、伝わらなかった所を返す
 3. 文書を書いた AI が、その所を直す
 
+直した後の回で読ませるのは、直した文書のうち、前の回で伝わらなかった見出しの所だけにし、そこが伝わるようになったかだけを比べる（`guide_parts`。#8130）。
+
 文書が無ければ AI を呼ばない。読ませるのは、まだ読ませていない文書と、前に読ませたときから中身・画像・意図のどれかが変わった文書だけにする。
-2 回目の読み直しでも、工程が実行し直されたときも同じで、読み直さない文書は、前の回答から見つけた伝わらない所をそのまま結果に残す（#8107）。
+工程が実行し直されたときも同じで、読み直さない文書は、前の回答から見つけた伝わらない所をそのまま結果に残す（#8107）。
 CI の失敗や衝突を直して戻ってきたときは、読み終えた文書は変わっていても読み直さない（文書のレビューと同じ。#8109）。
 実装からやり直すかモードを切り替えた後は、すべて読み直す（`guides.answer_record` が前の結果を捨てる）。
 """
@@ -22,16 +24,29 @@ import shutil
 import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any, NamedTuple, Optional
 
+from ndf import contracts
 from ndf.adapters.git import Git
-from ndf.domains.run import guides, reviews
+from ndf.domains.run import guide_parts, guides, reviews
 from ndf.domains.run.docs import note_written
 from ndf.domains.run.flow import REPAIR_KINDS, Job, definition_file
 
 # Markdown の画像のリンク先（`![説明](パス "題")`）
 _IMAGE = re.compile(r"!\[[^\]]*\]\(<?([^)>\s]+)")
 Guide = Mapping[str, Any]
+
+
+class Reading(NamedTuple):
+    """AI に読ませる文書 1 本と、その中の読ませる所。`asked` は、直した後の回で伝わるようになったかを見る、前の回の指摘。"""
+
+    guide: Guide
+    parts: Sequence[guide_parts.Part]
+    asked: Sequence[str] = ()
+
+    @property
+    def text(self) -> str:
+        return "".join(p.text for p in self.parts)
 
 
 def read_guides(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -53,19 +68,39 @@ def read_guides(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
         job.save(**{guides.KEY: {**found, "read": {**past, "seen": seen, "repaired": repaired, "gaps": rows}}})
         job.skip()
         return
+    todo = [Reading(g, guide_parts.split(_guide_text(job.tree, g))) for g in written if g["path"] not in seen]
     for here in range(1, step["rounds"] + 1):
-        gaps = _gaps(job, step, [g for g in written if g["path"] not in seen])
-        rows += [{**gap, "fixed": False} for gap in gaps]
-        seen = now
+        gaps = _gaps(job, step, todo)
+        rows += [{"path": gap["path"], "body": gap["body"], "fixed": False} for gap in gaps]
+        todo = []
         if gaps and here < step["rounds"]:
+            before, texts = now, {g["path"]: _guide_text(job.tree, g) for g in written}
             _fix(job, step, gaps)
             now = _guide_hashes(job.tree, written)
-            seen = _same_hashes(seen, now)
-            rows = [{**row, "fixed": row["fixed"] or row["path"] not in seen} for row in rows]
+            todo = _rereads(job.tree, [g for g in written if now[g["path"]] != before[g["path"]]], texts, gaps)
+        again = {reading.guide["path"] for reading in todo}
+        rows = [{**row, "fixed": row["fixed"] or row["path"] in again} for row in rows]
+        seen = {path: digest for path, digest in now.items() if path not in again}
         read = {"seen": seen, "repaired": repaired, "rounds": max(here, past["rounds"]), "gaps": rows}
         job.save(**{guides.KEY: {**found, "read": read}})
-        if seen == now:
+        if not todo:
             break
+
+
+def _rereads(tree: Path, changed: Sequence[Guide], texts: Mapping[str, str], gaps: Sequence[Mapping[str, Any]]) -> list[Reading]:
+    """直して変わった文書 `changed` のうち、指摘 `gaps` のあったものの、読ませ直す所。`texts` は直す前の中身。"""
+    out = []
+    for guide in changed:
+        mine = [g for g in gaps if g["path"] == guide["path"]]
+        headings = {h for g in mine for h in g["headings"]}
+        parts = guide_parts.to_reread(texts[guide["path"]], _guide_text(tree, guide), headings) if mine else []
+        if parts:
+            out.append(Reading(guide, parts, [g["body"] for g in mine]))
+    return out
+
+
+def _guide_text(tree: Path, guide: Guide) -> str:
+    return (tree / guide["path"]).read_text(encoding="utf-8")
 
 
 def _past_read(found: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -87,7 +122,7 @@ def _guide_hashes(tree: Path, written: Sequence[Guide]) -> dict[str, str]:
 
 
 def _guide_hash(tree: Path, guide: Guide) -> str:
-    text = (tree / guide["path"]).read_text(encoding="utf-8")
+    text = _guide_text(tree, guide)
     images = [(link, hashlib.sha256(source.read_bytes()).hexdigest()) for link, source in _images(tree, guide["path"], text)]
     return hashlib.sha256(json.dumps([text, images, _intent(guide)], ensure_ascii=False).encode()).hexdigest()
 
@@ -97,9 +132,9 @@ def _intent(guide: Guide) -> dict[str, Any]:
     return {k: guide[k] for k in ("purpose", "steps", "good")}
 
 
-def _gaps(job: Job, step: Mapping[str, Any], written: Sequence[Guide]) -> list[dict[str, str]]:
-    """文書を 1 本ずつ読ませ、回答を意図と比べて、伝わらなかった所（`path`・`body`）を返す。"""
-    told = [{"path": g["path"], "intent": _intent(g), "answer": _read_fresh(job, step, g)} for g in written]
+def _gaps(job: Job, step: Mapping[str, Any], readings: Sequence[Reading]) -> list[dict[str, Any]]:
+    """文書を 1 本ずつ読ませ、回答を意図と比べて、伝わらなかった所（`path`・`headings`・`body`）を返す。"""
+    told = [_comparison_row(r, _read_fresh(job, step, r)) for r in readings]
     asked = {**step, **step["compare"]}
     prompt = job.prompt(asked, told=json.dumps(told, ensure_ascii=False, indent=2))
     answer, spent, account = job.outside.decide(prompt, job.tree, asked, definition_file(asked["schema"]))
@@ -107,13 +142,26 @@ def _gaps(job: Job, step: Mapping[str, Any], written: Sequence[Guide]) -> list[d
     return list(answer["gaps"])
 
 
-def _read_fresh(job: Job, step: Mapping[str, Any], guide: Guide) -> dict[str, Any]:
-    """事情を知らない AI に文書 1 本を読ませた回答。"""
-    text = (job.tree / guide["path"]).read_text(encoding="utf-8")
-    prompt = job.prompt(step, guide_rules=guides.guide_rules(), text=text)
+def _comparison_row(reading: Reading, answer: Mapping[str, Any]) -> dict[str, Any]:
+    """比べる AI へ渡す文書 1 本の分。迷った所には、写した文のある見出しを添える。"""
+    unclear = [{**u, "headings": [p.heading for p in reading.parts if u["quote"] in p.text]} for u in answer["unclear"]]
+    told = {
+        "path": reading.guide["path"],
+        "headings": [p.heading for p in reading.parts],
+        "intent": _intent(reading.guide),
+        "answer": {**answer, "unclear": unclear},
+    }
+    return {**told, "asked": reading.asked} if reading.asked else told
+
+
+def _read_fresh(job: Job, step: Mapping[str, Any], reading: Reading) -> dict[str, Any]:
+    """事情を知らない AI に文書 1 本（直した後は、その中の読ませ直す所）を読ませた回答。"""
+    text = reading.text
+    scope = contracts.load_text(definition_file("read_guides_part.md")) if reading.asked else ""
+    prompt = job.prompt(step, guide_rules=guides.guide_rules(), scope=scope, text=text)
     with tempfile.TemporaryDirectory(prefix="ndf-guide-") as made:
         room = Path(made).resolve()
-        _copy_images(job.tree, guide["path"], text, room)
+        _copy_images(job.tree, reading.guide["path"], text, room)
         answer, spent, account = job.outside.decide(prompt, room, step, definition_file(step["schema"]))
     job.charge(spent, account)
     return answer

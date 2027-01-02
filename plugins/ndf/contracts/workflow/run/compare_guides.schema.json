@@ -17,6 +17,7 @@
         "additionalProperties": false,
         "required": [
           "path",
+          "headings",
           "body"
         ],
         "properties": {
@@ -24,6 +25,15 @@
             "type": "string",
             "minLength": 1,
             "description": "資料のパス"
+          },
+          "headings": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            },
+            "description": "直すとよい所の見出し。渡した headings からそのまま写す"
           },
           "body": {
             "type": "string",
