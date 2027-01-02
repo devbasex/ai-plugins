@@ -78,6 +78,9 @@ LOOK_PROMPT, LOOK_SCHEMA = "workflow/discover/look.md", "workflow/discover/look.
 CHECK_PROMPT, CHECK_SCHEMA = "workflow/discover/check.md", "workflow/discover/check.schema.json"
 # 1 回の起票の数・秒・費用の上限
 LIMIT = "queue.discover"
+# 調べる AI に 1 回で渡す変更ファイルの数の上限と、渡し切れなかったファイルを回の記録（一覧）と結果 JSON（件数）に残すキー（#8230）
+SHOWN_FILES = 200
+REST = "rest"
 # 改善の Issue の数値を測り直す、リリースからの日数（#6713）
 REMEASURE = "queue.discover-remeasure"
 # 調べる AI と確かめる AI に許す Tool（コマンドを打たせず、本番や外へ繋ぐ経路を作らない）
@@ -223,7 +226,7 @@ def discover_budget(clock: Callable[[], float] = time.monotonic) -> Budget:
 
 
 def read_discover_record(folder: Path) -> dict[str, Any]:
-    """回の記録。前回の時刻 `at`（無ければ None）・起票の無かった回の続いた数 `empty`・次に回す観点の番号 `turn`・観点と場所ごとに調べたコミット `places`・
+    """回の記録。前回の時刻 `at`（無ければ None）・起票の無かった回の続いた数 `empty`・次に回す観点の番号 `turn`・観点と場所ごとに調べたコミットと渡し切れなかったファイル `places`・
     悪くなった数値を「開発」の材料に渡した週 `DUG`（無ければ None）。"""
     path = folder / RECORD
     got = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
@@ -259,13 +262,30 @@ def compared_files(aspect: str, paths: Sequence[str]) -> list[str]:
     return [p for p in paths if not p.lower().endswith(DOC_SUFFIXES) and not p.startswith(f"{doc_parts.ROOT}/")]
 
 
+def _unlooked_files(outside: Outside, record: Mapping[str, Any], aspect: str, place: str) -> list[str]:
+    """観点 `aspect` で場所 `place` のまだ調べていないファイル: 前回に渡し切れず今も場所にあるもの、前回に調べたコミットからの差分の順。
+    残りを先に置くのは、変わり続けるファイルだけで一覧が埋まり、残りが渡らないままになるのを防ぐためである。"""
+    seen = record["places"].get(f"{aspect}:{place}")
+    if seen is None:
+        return outside.changed(place, None)
+    left = seen[REST] if REST in seen else []  # 200 件以下の場所と、前のバージョンの記録には無い
+    alive = set(outside.changed(place, None)) if left else set()
+    return list(dict.fromkeys([*(p for p in left if p in alive), *outside.changed(place, seen["commit"])]))
+
+
+def _asked_files(outside: Outside, record: Mapping[str, Any], aspect: str, place: str) -> list[str]:
+    """人が絞った場所 `place` のファイル。前回に渡し切れなかったものがあればその続き、無ければ場所の全部。"""
+    seen = record["places"].get(f"{aspect}:{place}")
+    going = _unlooked_files(outside, record, aspect, place) if seen is not None and seen.get(REST) else []
+    return going or outside.changed(place, None)
+
+
 def choose_place(outside: Outside, record: Mapping[str, Any], aspect: str) -> Optional[tuple[str, list[str]]]:
-    """観点 `aspect` で、前回に調べたコミットからの差分の最も大きい場所と、差分が触れたファイル（観点で数えるもの）。
-    差分の無い場所は飛ばし、どこにも無ければ None。"""
+    """観点 `aspect` で、まだ調べていないファイル（`_unlooked_files`）の最も多い場所と、そのファイル（観点で数えるもの）。
+    1 件も無い場所は飛ばし、どこにも無ければ None。"""
     best: Optional[tuple[str, list[str]]] = None
     for place in outside.places():
-        seen = record["places"].get(f"{aspect}:{place}")
-        changed = compared_files(aspect, outside.changed(place, None if seen is None else seen["commit"]))
+        changed = compared_files(aspect, _unlooked_files(outside, record, aspect, place))
         if changed and (best is None or len(changed) > len(best[1])):
             best = (place, changed)
     return best
@@ -514,12 +534,13 @@ def _end_turn(folder: Path, record: dict[str, Any], turn: Turn, by: str, *, adva
     if turn.dug is not None:
         record[DUG] = turn.dug
     for row in turn.looked:
-        record["places"][f"{row['aspect']}:{row['place']}"] = {"commit": row["commit"], "at": now}
+        left = {REST: row[REST]} if row[REST] else {}
+        record["places"][f"{row['aspect']}:{row['place']}"] = {"commit": row["commit"], "at": now, **left}
     _save_discover_record(folder, record)
     metrics = {
         KEY: {
             "by": by,
-            "looked": [{k: r[k] for k in ("aspect", "place")} for r in turn.looked],
+            "looked": [{"aspect": r["aspect"], "place": r["place"], REST: len(r[REST])} for r in turn.looked],
             "filed": filed,
             "dropped": turn.dropped,
             "private": private,
@@ -559,7 +580,7 @@ def _look_all(
     head = outside.head()
     out: list[dict[str, Any]] = []
     for aspect in aspects:
-        chosen = choose_place(outside, record, aspect) if place is None else (place, outside.changed(place, None))
+        chosen = choose_place(outside, record, aspect) if place is None else (place, _asked_files(outside, record, aspect, place))
         if chosen is None:
             continue
         over = turn.budget.over()
@@ -573,13 +594,13 @@ def _look_all(
         if aspect == "development":
             materials = f"{materials}\n{discover_materials.worse_text(drift)}"
         try:
-            got, spent = outside.look(aspect, chosen[0], chosen[1], materials, turn.budget.left())
+            got, spent = outside.look(aspect, chosen[0], chosen[1][:SHOWN_FILES], materials, turn.budget.left())
         except Failed as exc:
             turn.budget.spent += exc.spent
             turn.errors.append(f"{ASPECTS[aspect]} × {chosen[0]} を調べられない: {exc.reason}")
             continue
         turn.budget.spent += spent
-        turn.looked.append({"aspect": aspect, "place": chosen[0], "commit": head})
+        turn.looked.append({"aspect": aspect, "place": chosen[0], "commit": head, REST: chosen[1][SHOWN_FILES:]})
         if drift is not None:
             turn.dug = drift["week"]
         out += [{**c, "aspect": aspect} for c in got]
@@ -854,7 +875,7 @@ class RealOutside:
 
     def look(self, aspect: str, place: str, changed: Sequence[str], materials: str, seconds: float) -> tuple[list[dict[str, Any]], Spend]:
         skill = skill_files.root() / SKILL
-        shown = "\n".join(f"- {p}" for p in changed[:200]) or "- （無い）"
+        shown = "\n".join(f"- {p}" for p in changed) or "- （無い）"
         prompt = contracts.load_text(LOOK_PROMPT).format(
             aspect=ASPECTS[aspect], reference=skill / "references" / f"{aspect}.md", skill=skill / "SKILL.md",
             place=place, changed=shown, mvv=skill_files.mvv_file(), materials=materials or "- （無い）",
