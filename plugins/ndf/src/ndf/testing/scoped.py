@@ -1,4 +1,4 @@
-"""設定（`.ndf/project.json`）の `test` のセクションの読み方: 範囲だけを打つコマンドのキーと、範囲の判定。
+"""設定（`.ndf/project.json`）の `test` のセクションの読み方: 範囲だけを打つコマンドのキーと、範囲と対象 `paths` の判定。
 
 コマンドを打たない。打つのは呼び出し元である。
 """
@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from typing import Any
+
+from ndf.adapters.paths import path_matches
 
 SCOPE_KEY = "scope_command"
 
@@ -24,3 +26,14 @@ def in_scope(path: str, scope: Sequence[str]) -> bool:
         if base in ("", ".") or path == base or path.startswith(base + "/"):
             return True
     return False
+
+
+def suite_paths(suite: Mapping[str, Any]) -> list[str]:
+    """suite の対象 `paths`。書いていなければ空。"""
+    return [p.removeprefix("./") for p in suite["paths"]] if "paths" in suite else []
+
+
+def covers_any(suite: Mapping[str, Any], files: Sequence[str]) -> bool:
+    """suite の対象が `files` のどれかを含むか。対象を書いていなければ全体を見るとみなす。"""
+    paths = suite_paths(suite)
+    return not paths or any(in_scope(f, paths) or path_matches(f, paths) for f in files)

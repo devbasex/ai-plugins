@@ -15,32 +15,21 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.adapters.git import Git
-from ndf.adapters.paths import path_matches
 from ndf.core import json_pointer
 from ndf.domains.run import compose, design_docs, destination
 from ndf.domains.run.docs import DOC_SUFFIX, ROOT, STATE, changed_files
 from ndf.domains.run.flow import DocsFailed, Job
 from ndf.domains.run.outside import Failed, fallen_names
 from ndf.testing import means
-from ndf.testing.scoped import in_scope
+from ndf.testing.scoped import covers_any, suite_paths
 
 Suite = Mapping[str, Any]
 
 
-def _suite_paths(suite: Suite) -> list[str]:
-    return [p.removeprefix("./") for p in suite["paths"]] if "paths" in suite else []
-
-
 def _only_docs(suite: Suite) -> bool:
     """suite の対象が文書だけか。対象を書いていなければ偽。"""
-    paths = _suite_paths(suite)
+    paths = suite_paths(suite)
     return bool(paths) and all(p.rstrip("/") == ROOT or p.startswith(f"{ROOT}/") or p.endswith(DOC_SUFFIX) for p in paths)
-
-
-def covers_any(suite: Suite, files: Sequence[str]) -> bool:
-    """suite の対象が `files` のどれかを含むか。対象を書いていなければ全体を見るとみなす。"""
-    paths = _suite_paths(suite)
-    return not paths or any(in_scope(f, paths) or path_matches(f, paths) for f in files)
 
 
 def _declared_suites(project: Mapping[str, Any]) -> list[Suite]:

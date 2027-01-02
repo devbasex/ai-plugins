@@ -3,7 +3,7 @@
 手元でテストを流す設定（`means.decide` が `local_test`）では、結果が変わり得ない suite を、テストのスロットの順番を待つ前に飛ばす。
 
 - 対象 `paths` が変えたファイルを 1 つも含まない。対象を書いていなければいつも流す。設定のファイルを変えたら、対象では飛ばさない
-- 同じ中身で、もう通っている（`ndf.testing.passed`。作業の AI が設定のコマンドのまま流したものを含む）
+- 同じ中身で、もう通っている（`ndf.testing.passed`。対象を書いた suite は対象の中身だけを比べる。作業の AI が設定のコマンドのまま流したものを含む）
 
 変えたファイルを読めなければ、すべて流す。ほかの設定では、静的解析をすべて流す。
 """
@@ -19,7 +19,7 @@ from ndf.domains.run import destination, doc_checks, prior, terms
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import changed_files
 from ndf.domains.run.flow import Job
-from ndf.testing import means, passed
+from ndf.testing import means, passed, scoped
 
 # 検査とテストの設定の位置
 SUITES = "/test/suites"
@@ -70,9 +70,11 @@ def _why_skipped(job: Job, suite: doc_checks.Suite, changed: Optional[list[str]]
     """`suite` を飛ばす理由。流すなら None。"""
     if changed is None:
         return None
-    if str(places.file_relpath("project")) not in changed and not doc_checks.covers_any(suite, changed):
+    if str(places.file_relpath("project")) not in changed and not scoped.covers_any(suite, changed):
         return "対象（paths）が変えたファイルを含まない"
-    return "同じ中身でもう通っている" if passed.has_passed(job.tree, suite) else None
+    if not passed.has_passed(job.tree, suite):
+        return None
+    return "対象（paths）が同じ中身でもう通っている" if scoped.suite_paths(suite) else "同じ中身でもう通っている"
 
 
 def _changed_since_fork(job: Job) -> Optional[list[str]]:
