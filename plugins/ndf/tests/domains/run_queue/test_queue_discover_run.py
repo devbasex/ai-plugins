@@ -56,6 +56,7 @@ class Outside:
         self.filed: list[tuple[str, str]] = []
         self.private: list[dict[str, Any]] = []
         self.looked: list[tuple[str, str]] = []
+        self.shown: list[list[str]] = []  # 調べる AI に渡った変更ファイルの一覧（呼んだ順）
         self.checked: list[dict[str, Any]] = []
         self.check_seconds: Optional[float] = None
         self.usd = 0.0
@@ -102,6 +103,7 @@ class Outside:
 
     def look(self, aspect: str, place: str, changed: Sequence[str], materials: str, seconds: float) -> tuple[list[dict[str, Any]], Spend]:
         self.looked.append((aspect, place))
+        self.shown.append(list(changed))
         self.given[aspect] = materials
         return [dict(c) for c in self.found.get(aspect, [])], Spend(self.usd)
 
@@ -233,6 +235,61 @@ def test_初回でも文書の最も多い場所でなく_設計のほかの観�
         "nonfunctional": "docs/app/detail/api.md",
         "development": "docs/app/detail/api.md",
     }
+
+
+class Moving(Outside):
+    """コミットが進む偽の外の口。`diffs` は調べたコミット → そこからの差分。"""
+
+    def __init__(self, files: Sequence[str]) -> None:
+        super().__init__()
+        self.place_files = {"src": list(files)}
+        self.commit = "c1"
+        self.diffs: dict[str, list[str]] = {}
+
+    def head(self) -> str:
+        return self.commit
+
+    def changed(self, place: str, since: Optional[str]) -> list[str]:
+        return list(self.place_files[place]) if since is None else list(self.diffs.get(since, []))
+
+
+def _rest(got: Mapping[str, Any]) -> list[int]:
+    return [row["rest"] for row in got["metrics"]["discover"]["looked"]]
+
+
+@pytest.mark.parametrize("place", [None, "src"])
+def test_200_件を超えた場所は_渡さなかったファイルを次の回に先に渡し_渡し終えた後は差分だけを渡す(
+    tmp_path: Path, place: Optional[str]
+) -> None:
+    names = [f"src/{n:03}.py" for n in range(250)]
+    outside = Moving(names)
+    assert _rest(run(tmp_path, outside, ["bug"], place=place)) == [50]
+    outside.commit, outside.diffs = "c2", {"c1": ["src/000.py", "src/249.py"]}
+    outside.place_files["src"].remove("src/240.py")  # 残りのうち消えたファイルは渡さない
+    assert _rest(run(tmp_path, outside, ["bug"], place=place)) == [0]
+    outside.commit, outside.diffs = "c3", {"c1": names, "c2": ["src/001.py"]}
+    run(tmp_path, outside, ["bug"])
+    left = [n for n in names[200:] if n != "src/240.py"]
+    assert outside.shown == [names[:200], [*left, "src/000.py"], ["src/001.py"]]
+
+
+def test_残りが_200_件を超える間は_全部を渡し終えるまで調べ続ける(tmp_path: Path) -> None:
+    names = [f"src/{n:03}.py" for n in range(450)]
+    outside = Moving(names)
+    assert [_rest(run(tmp_path, outside, ["bug"])) for _ in range(4)] == [[250], [50], [0], []]
+    assert [p for shown in outside.shown for p in shown] == names
+
+
+@pytest.mark.parametrize("count", [1, 200])
+def test_200_件以下の場所は_1_回で全部を渡し_次の回に残さない(tmp_path: Path, count: int) -> None:
+    outside = Moving([f"src/{n:03}.py" for n in range(count)])
+    assert _rest(run(tmp_path, outside, ["bug"])) == [0]
+    saved = json.loads((tmp_path / dr.RECORD).read_text(encoding="utf-8"))
+    assert saved["places"]["bug:src"] == {"commit": "c1", "at": saved["at"]}
+    run(tmp_path, outside, ["bug"])
+    assert outside.shown == [outside.place_files["src"]]
+    run(tmp_path, outside, ["bug"], place="src")  # 人が絞った場所は、残りが無ければ場所の全部を渡す
+    assert outside.shown[-1] == outside.place_files["src"]
 
 
 def _repo(tmp_path: Path, files: Mapping[str, str]) -> Path:
