@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from collections.abc import Sequence
 from datetime import datetime, timedelta, timezone
@@ -11,7 +12,8 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.queue import discover, discover_run, events, plan, scope, shape, starts, status, stocktake, wait
+from ndf.core import settings
+from ndf.domains.queue import discover, discover_run, events, plan, scope, shape, starts, status, stocktake, trigger, wait
 from ndf.domains.run import discovered
 
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, _turn_with_wish, answer  # noqa: F401 自動で使う fixture も持ち込む
@@ -29,6 +31,14 @@ def _ago(hours: float) -> str:
 
 def _record(at: Optional[str] = None, empty: int = 0) -> dict[str, Any]:
     return {"at": at, "empty": empty, "turn": 0, "places": {}}
+
+
+def set_ranks(count: int, seconds: float = 86400) -> None:
+    """順位を付けるためだけの棚卸しを流す件数と時間を、所有PC の設定に書く。"""
+    path = settings.scope_dir(os.environ) / "pc.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    body = {"version": 1, "queue": {"stocktake_rank_count": count, "stocktake_rank_seconds": seconds}}
+    path.write_text(json.dumps(body), encoding="utf-8")
 
 
 class Discovering(Fake):
@@ -138,6 +148,7 @@ def test_最短の間隔の中では呼ばない(tmp_path: Path) -> None:
 
 
 def test_起票があると棚卸しが流れて起票した_Issue_に順位を付け_判断が待機へ入れる(tmp_path: Path) -> None:
+    set_ranks(1)
     world = Discovering([answer(), answer(queue=[41]), answer()], concurrency=2)
     plan.turn(tmp_path, world, [MAIN])
     assert world.launched() == [("discover",)]
@@ -161,6 +172,7 @@ def test_起票があると棚卸しが流れて起票した_Issue_に順位を�
 
 
 def test_棚卸しが流れていれば_終わった後に順位を付ける棚卸しを待たせる() -> None:
+    set_ranks(1)
     world = Discovering()
     state = shape.initial()
     entry = state["repos"][MAIN] = shape.new_entry()
@@ -172,6 +184,92 @@ def test_棚卸しが流れていれば_終わった後に順位を付ける棚�
     entry[shape.STOCKTAKE_RUN] = None  # 棚卸しが終わった
     discover.observe_discover(world, state, MAIN, entry)
     assert entry[shape.STOCKTAKE_RUN]["state"] == stocktake.DUE and "#41" in entry[shape.STOCKTAKE_RUN]["why"]
+
+
+# --- 順位待ちの番号をまとめて 1 回の棚卸しへ渡す（#8165） ----------------------------------
+
+
+def _waiting(ranks: list[int], hours: Optional[float]) -> dict[str, Any]:
+    """順位待ちの番号 `ranks` を持ち、最も古い番号が `hours` 時間前に入った（None は時刻の項目の無い）計画を 1 周読んだ後の項目。"""
+    entry = shape.new_entry()
+    entry[shape.DISCOVER_RANKS] = ranks
+    del entry[shape.DISCOVER_RANKS_AT]
+    if hours is not None:
+        entry[shape.DISCOVER_RANKS_AT] = _ago(hours)
+    state = {**shape.initial(), "repos": {MAIN: entry}}
+    discover.observe_discover(Discovering(), state, MAIN, entry)
+    return entry
+
+
+@pytest.mark.parametrize(
+    ("ranks", "hours", "due"),
+    [
+        ([1, 2, 3, 4], 23, False),  # 既定は 5 件か 24 時間。どちらにも届かない
+        ([1, 2, 3, 4, 5], 0, True),  # 件数に達した
+        ([1], 25, True),  # 1 件でも、最も古い番号が時間を過ぎた
+        ([], 25, False),  # 番号が無い
+    ],
+)
+def test_順位待ちの番号が既定の件数に達するか_最も古い番号が既定の時間を過ぎたときだけ棚卸しを待たせる(
+    ranks: list[int], hours: float, due: bool
+) -> None:
+    run = _waiting(ranks, hours)[shape.STOCKTAKE_RUN]
+    assert (run is not None) is due
+    if run is not None:
+        assert run["state"] == stocktake.DUE and all(f"#{n}" in run["why"] for n in ranks)  # まとめて 1 回で渡す
+
+
+@pytest.mark.parametrize(("count", "seconds", "due"), [(3, 7200, False), (2, 7200, True), (3, 1800, True)])
+def test_順位待ちの件数と時間は設定で変えられる(count: int, seconds: float, due: bool) -> None:
+    set_ranks(count, seconds)
+    assert (_waiting([1, 2], 1)[shape.STOCKTAKE_RUN] is not None) is due
+
+
+def test_時刻の項目の無い前の形の計画は_読んだ時刻から数え_次の周で数え直さない() -> None:
+    entry = _waiting([1], None)
+    first = entry[shape.DISCOVER_RANKS_AT]
+    assert entry[shape.STOCKTAKE_RUN] is None and datetime.now(timezone.utc) - datetime.fromisoformat(first) < timedelta(minutes=1)
+    entry[shape.DISCOVER_RANKS_AT] = kept = _ago(5)
+    entry[shape.DISCOVER_RANKS] = [1, 2]  # 後から番号が増えた
+    discover.observe_discover(Discovering(), {**shape.initial(), "repos": {MAIN: entry}}, MAIN, entry)
+    assert entry[shape.DISCOVER_RANKS_AT] == kept
+
+
+class Releasing(Discovering):
+    """測るたびに `version` のバージョンを返す外の口。`has_versions` が偽ならリリースを持たない。"""
+
+    version, has_versions = "v1.0.0", True
+
+    def measure(self, main: str, last: Any) -> trigger.Measured:
+        return trigger.Measured("c1", 0, 0, self.version)
+
+    def versioned(self, main: str) -> bool:
+        return self.has_versions
+
+
+def _filed_41(tmp_path: Path, world: Releasing) -> None:
+    """課題発見が #41 を起票して終わり、その番号が順位待ちに残った計画を作る。"""
+    plan.turn(tmp_path, world, [MAIN])
+    world.active, world.record = False, _record(_ago(0))
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert not [c for c in world.calls if c[0] == "stocktake"]  # 起票だけでは流さない
+    assert entry[shape.DISCOVER_RANKS] == [41] and entry[shape.DISCOVER_RANKS_AT] is not None
+
+
+@pytest.mark.parametrize(("has_versions", "since"), [(True, "v1.0.0"), (False, "c1")])
+def test_新しいバージョンか間隔の棚卸しが先に来たら_順位待ちの番号をその回へまとめて渡して空にする(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, has_versions: bool, since: str
+) -> None:
+    world = Releasing()
+    world.has_versions = has_versions
+    _filed_41(tmp_path, world)
+    if has_versions:
+        world.version = "v1.0.1"
+    else:
+        monkeypatch.setattr(stocktake, "interval", lambda: 0.0)
+    entry = plan.turn(tmp_path, world)["repos"][MAIN]
+    assert [c for c in world.calls if c[0] == "stocktake"] == [("stocktake", since, (41,))]
+    assert (entry[shape.DISCOVER_RANKS], entry[shape.DISCOVER_RANKS_AT]) == ([], None)
 
 
 def test_終わった回は_1_行と観点ごとの数と割合の_1_行を人へ知らせ_止まった回はこの知らせを送らない() -> None:

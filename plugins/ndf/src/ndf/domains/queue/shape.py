@@ -167,6 +167,8 @@ STOCKTAKE_PENDING = "stocktake_pending"
 # 計画のリポジトリの、課題発見（`discover`。#6576）の項目: 流している課題発見（状態と起動の時刻。無ければ None）・最後に終わった回の結果・
 # 次の棚卸しで順位を付けさせる、課題発見と負債の巡回の測り（#6685）が起票した Issue
 DISCOVER_RUN, DISCOVER_LAST, DISCOVER_RANKS = "discover_run", "discover_last", "discover_ranks"
+# 順位待ちの番号のうち、最も古いものが入った時刻（番号が無ければ None。`discover`。#8165）
+DISCOVER_RANKS_AT = "discover_ranks_at"
 # 課題発見と同じスロットで Vision への提案の回を流しているときだけ、流しているものの記録（`DISCOVER_RUN`）が持つ観点（#7961）
 ASPECT = "aspect"
 # 計画が自分で流し直す子プロセス（課題発見・棚卸し）の最後の回の記録に足す、記録を書いた NDF のバージョンと続けて失敗した回数の項目（#6633）
@@ -263,7 +265,7 @@ def new_entry() -> dict[str, Any]:
     `escalated` はレフェリーがオーガナイザーへ上げたもの、`referee_tries` は止まりのキー（`referee.stop_key`）ごとにレフェリーが捌いた回数（#6488）。
     `stocktake_pending` は棚卸しの人の判断待ちのうち、レフェリーが捌くのを待つもの（#6505）。
     `discover_run` は流している課題発見、`discover_last` は最後に終わった回の結果、`discover_ranks` は次の棚卸しで順位を付けさせる、
-    課題発見が起票した Issue（`discover`。#6576）。
+    計画が起票した Issue（`discover`。#6576）、`discover_ranks_at` はその最も古い番号が入った時刻（番号が無ければ None。#8165）。
     `talk_calls` は判断の AI の会話の呼び出しの記録（会話を残す形と、前の会話を終えた呼び出し。#6565）。`proposals` は Vision への提案の時期と結果（使わなければ None。#7961）。
     `ab_stops` は A/B テストで途中でやめた群と理由（#6567）。`comparisons` は A/B テストの形ごとの数（#7865）。
     `order` は人が決めた待機中の並び順（#6624）。`urgent` は人が急ぎと指定した、始まるまでの Issue（#6820）。
@@ -282,7 +284,7 @@ def new_entry() -> dict[str, Any]:
         SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [], LOST_RUNS: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], OWNED: [], OLD_PLANS: [], OWNERS_UNREAD: False, NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
         STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "setting_patrol": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, "proposals": None, dependency_kinds.KEY: None,
-        ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [],
+        ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [], DISCOVER_RANKS_AT: None,
         TALK_CALLS: [], AB_STOPS: [], COMPARISONS: {}, ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, GONE_KEYS: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [], ADMISSION: [],
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [], SPLIT_PLACES: [], REBUILT: False, INTERRUPTED: [],
     }  # fmt: skip

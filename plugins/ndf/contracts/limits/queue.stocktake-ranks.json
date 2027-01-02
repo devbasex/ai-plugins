@@ -1,0 +1,8 @@
+{
+  "summary": "ndf supervisor が、計画の起票した Issue（順位待ちの番号）に順位を付けるためだけの差分の棚卸しを流す時期の既定: 番号が count 件に達するか、最も古い番号が入ってから seconds の秒が過ぎたら、まとめて 1 回流す（#8165）。新しいバージョンか間隔の棚卸しが先に来たら、その回へまとめて渡す。設定のキー queue.stocktake_rank_count・queue.stocktake_rank_seconds で変える。仮の値（5 件・1 日）で、棚卸しの呼び出しの回数とトークンの消費の割合を見て決め直す",
+  "count": 5,
+  "seconds": 86400,
+  "read_by": [
+    "ndf.domains.queue.stocktake_run"
+  ]
+}

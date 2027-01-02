@@ -37,7 +37,7 @@ from ndf.domains.queue import world as world_mod
 from ndf.domains.run import spend
 
 from . import test_queue_discover_run as finding
-from .test_queue_discover import Discovering
+from .test_queue_discover import Discovering, set_ranks
 from .test_queue_plan import Fake, _close  # noqa: F401 自動で使う fixture も持ち込む
 from .test_queue_ticket_marks import FORMS, _declare, _entry
 from .test_queue_verify import CONTEXT, RESTART, Issues, _body
@@ -82,6 +82,7 @@ def test_課題発見の結果と落とした理由と本文は_管理先の書�
 
 @KINDS
 def test_課題発見が起票した出来事と_順位を付ける棚卸しの理由は_管理先の書き方で書く(kind: str, mark: str) -> None:
+    set_ranks(1)
     entry = _entry(kind, **{shape.DISCOVER_RUN: {"state": shape.RUNNING, "at": "2026-12-26T00:00:00+00:00"}})
     happened = discover.observe_discover(Discovering(), {**shape.initial(), "repos": {"/r": entry}}, "/r", entry)
     assert happened[0].startswith(f"課題発見が {mark}41 を起票した")

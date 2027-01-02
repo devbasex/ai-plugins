@@ -463,7 +463,7 @@
           }
         }
       },
-      "ai_keys": ["queue.concurrency", "queue.max_operations", "queue.priority", "queue.stocktake_interval_seconds", "relay.max_named", "verify.enabled"]
+      "ai_keys": ["queue.concurrency", "queue.max_operations", "queue.priority", "queue.stocktake_interval_seconds", "queue.stocktake_rank_count", "queue.stocktake_rank_seconds", "relay.max_named", "verify.enabled"]
     }
   ]
 }

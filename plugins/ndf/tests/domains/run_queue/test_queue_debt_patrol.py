@@ -17,6 +17,7 @@ from ndf.domains.queue.scope import INSIDE
 from ndf.domains.run.debt_audit import Ledger
 from ndf.domains.settings import write
 
+from .test_queue_discover import set_ranks
 from .test_queue_filed import _labeled
 from .test_queue_plan import MAIN, Fake, _close, _quick_rest, answer  # noqa: F401 自動で使う fixture も持ち込む
 
@@ -158,6 +159,7 @@ def test_測りが失敗したら理由を事象に残し_周ごとに起動し�
 
 
 def test_計画の周でマージが決めた本数に達すると測り_超えて起票した_Issue_に範囲のラベルが付き判断へ渡る(tmp_path: Path) -> None:
+    set_ranks(1)
     world = Patrolling([answer(), answer(queue=[88]), answer()])
     labels = _labeled(world)
     world.merged = 10

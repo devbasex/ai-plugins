@@ -384,6 +384,40 @@
             "description_en": "Interval of the diff stocktake for repositories without releases"
           }
         },
+        "stocktake_rank_count": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "計画が起票して順位を待つ Issue がこの件数に達したら、まとめて 1 回の差分の棚卸しで順位を付ける。1 なら起票のたびに流す",
+          "x-ndf": {
+            "public": "choice",
+            "trouble": "起票のたびに棚卸しの AI の費用がかかるか、起票した Issue に順位がなかなか付かない",
+            "scopes": [
+              "pc"
+            ],
+            "unit": "件",
+            "default_from": "limits/queue.stocktake-ranks#count",
+            "applies": "now",
+            "since": "14.0.1",
+            "description_en": "Run one diff stocktake to rank filed issues when this many are waiting"
+          }
+        },
+        "stocktake_rank_seconds": {
+          "type": "number",
+          "minimum": 0,
+          "description": "計画が起票して順位を待つ Issue が件数に達しなくても、最も古いものがこの秒を過ぎたら差分の棚卸しで順位を付ける。0 なら待たずに流す",
+          "x-ndf": {
+            "public": "choice",
+            "trouble": "起票した Issue に順位が付かないまま残るか、少ない件数のために棚卸しの AI の費用がかかる",
+            "scopes": [
+              "pc"
+            ],
+            "unit": "秒",
+            "default_from": "limits/queue.stocktake-ranks#seconds",
+            "applies": "now",
+            "since": "14.0.1",
+            "description_en": "Run the ranking stocktake when the oldest waiting issue has waited this many seconds"
+          }
+        },
         "priority": {
           "type": "integer",
           "description": "リポジトリの優先。小さいほど先に流し、無ければ最後に流す",
