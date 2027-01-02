@@ -489,7 +489,7 @@ def test_publish_takes_each_units_own_block_as_its_release_body(tmp_path: Path) 
     _absent(hub, "kit--v1.2.3", "mcp-x--v0.2.0")
     tagging.publish(root, hub, head, strategy("plugin"))
     assert _released_bodies(hub) == {
-        "kit--v1.2.3": "## 利用者向けの変化\n\n- kit の変化（#5）\n\n## 移行の手順\n\n- kit の移行（#5）",
+        "kit--v1.2.3": "## 移行が要る\n\n- kit の移行（#5）\n\n## 利用者向けの変化\n\n- kit の変化（#5）",
         "mcp-x--v0.2.0": "## 利用者向けの変化\n\n- mcp の変化（#6）",
     }
 

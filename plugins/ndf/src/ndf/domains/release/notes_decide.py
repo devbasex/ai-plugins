@@ -7,7 +7,7 @@
 | --- | --- |
 | 「利用者向けの変化」の箇条 | 番号の順に、1 行目の末尾へ `（#番号）` を付けて並べる。子の箇条・続きの行は字下げして残す |
 | 「利用者向けの変化」が無い・「無し」「なし」だけ | `- <題名>（#番号）` の 1 行 |
-| 「移行の手順」の箇条 | 番号の順に `（#番号）` つきで並べる。全 PR に無ければ見出しを置かない |
+| 「移行の手順」の箇条 | ブロックの先頭の「移行が要る」に、番号の順に `（#番号）` つきで並べる。全 PR に無ければ見出しを置かない（#8168） |
 | 「置き換える箇条」の `- #<指す PR>: <文>` | 指す PR が同じブロックにあり、正規化した文が項目の 1 行目と一致すれば、その項目を変化から外す。当たらなければ `unmatched` |
 
 セクションの見出しは `contracts/domains/pr-body.json` の行 `changes`・`migration`・`replaces` が持つ。セクションは次の `## ` の見出し・
@@ -40,6 +40,9 @@ END_MARK = f"<!-- {_NS}:release-notes-end -->"
 TRAILER = "Ndf-Notes"
 # 変更点に使う、PR の本文の部品の表（`pr_body.PR_BODY`）のセクションの行
 CHANGES, MIGRATION, REPLACES = "changes", "migration", "replaces"
+# 手での移行が必要な変更を含むバージョンだけに出る、変更点と承認の資料の先頭の欄の名前（#8168）
+MIGRATION_NEEDED = "移行が要る"
+_MIGRATION_HEADING = f"#### {MIGRATION_NEEDED}"
 # PR の本文の長さの上限の方針
 BODY_LIMIT = "github.body-chars"
 # 中身が無いことを表す語（これだけのセクションは無いのと同じ）
@@ -279,12 +282,21 @@ def _sub_heading(section: str) -> str:
 def render_block(unit: str, version: str, pulls: Sequence[int], changes: Sequence[str], migration: Sequence[str]) -> str:
     """開始と終わりのマーカーで囲んだ 1 単位のブロック。番号が 0 件なら開始のマーカーの番号は `none`。"""
     numbers = " ".join(f"#{n}" for n in pulls) if pulls else "none"
-    lines = [f"{START_MARK} {unit} {version} {numbers} -->", _sub_heading(CHANGES)]
+    lines = [f"{START_MARK} {unit} {version} {numbers} -->"]
+    if migration:
+        lines += [_MIGRATION_HEADING, "", *migration, ""]
+    lines.append(_sub_heading(CHANGES))
     if changes:
         lines += ["", *changes]
-    if migration:
-        lines += ["", _sub_heading(MIGRATION), "", *migration]
     return "\n".join([*lines, END_MARK])
+
+
+def migration_of(block: str) -> str:
+    """ブロックの「移行が要る」の箇条。手での移行が必要な変更を含まなければ空（#8168）。
+
+    組んだブロックの見出しは行頭にだけあり、項目の続きの行は字下げしてあるので、次の見出しまでが箇条である。"""
+    _, found, rest = block.partition(f"\n{_MIGRATION_HEADING}\n")
+    return rest.partition("\n#### ")[0].strip() if found else ""
 
 
 def digest(block: str) -> str:
@@ -376,7 +388,8 @@ def release_body(block: str) -> str:
         lines = lines[1:]
     if lines and _END_LINE.match(lines[-1]):
         lines = lines[:-1]
-    heads = {_sub_heading(s): _heading(s) for s in (CHANGES, MIGRATION)}
+    # 「移行の手順」の見出しは、前のバージョンの NDF が組んだ版上げの PR に残る
+    heads = {_sub_heading(s): _heading(s) for s in (CHANGES, MIGRATION)} | {_MIGRATION_HEADING: f"## {MIGRATION_NEEDED}"}
     return "\n".join(heads[w.rstrip()] if w.rstrip() in heads else w for w in lines)
 
 

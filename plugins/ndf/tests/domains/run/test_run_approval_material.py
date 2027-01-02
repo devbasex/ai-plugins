@@ -10,7 +10,7 @@ import pytest
 from ndf import contracts
 from ndf.adapters.ci import Check
 from ndf.domains.run import cli as run_cli
-from ndf.domains.run import flow
+from ndf.domains.run import flow, material
 from ndf.domains.run.outside import ANSWER_SCHEMA, Answer
 
 from .test_run import Fake, _with_phase, run_with_mode
@@ -165,3 +165,16 @@ def test_仕様の変化の説明が無ければ_PR_の本文に取れなかっ�
     assert drive(repo, outside)["status"] == "done"
     body = outside.bodies[0]
     assert "仕様の変化の説明:\n\n取れなかった（AI の回答に無い）" in body and "判断（なぜ" not in body
+
+
+def test_8168_手での移行が必要な変更だけ_PR_の本文に移行の手順の章を載せ_後ろの説明を混ぜない(repo: Path) -> None:
+    from ndf.domains.release import notes_decide
+
+    from .test_run import drive
+
+    row = {"who": "設定 a を使う人", "what": "a を消す", "command": "ndf setting\n--remove a"}
+    outside = Told(repo, {**TOLD, "migration": [row]})
+    assert drive(repo, outside)["status"] == "done"
+    told = "- だれが: 設定 a を使う人 / 何を: a を消す / どのコマンドで: ndf setting --remove a"
+    assert notes_decide.sections(outside.bodies[0]).migration == (told,)
+    assert material.migration_note({"approval_material": TOLD}) == material.migration_note({}) == ""

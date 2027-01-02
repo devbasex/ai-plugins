@@ -121,6 +121,13 @@ def test_issue_4882_render_puts_each_unit_block_after_its_heading() -> None:
     assert notes_decide.mismatched(text, {("kit", "1.2.4"): facts.notes[0].sha256}) == []
 
 
+def test_8168_手での移行が必要なバージョンだけ_承認資料の先頭に移行が要るの欄が出る() -> None:
+    text = materials_decide.render(_material((), {7: "## 移行の手順\n\n- 設定を消す\n"}))
+    heads = [line for line in text.splitlines() if line.startswith("## ")]
+    assert heads[0] == "## 移行が要る" and "## 移行が要る\n- 設定を消す（#7）\n" in text
+    assert "移行が要る" not in materials_decide.render(_material((), {7: "## 利用者向けの変化\n\n- 直した\n"}))
+
+
 @pytest.mark.parametrize("body", ["", "## 利用者向けの変化\n\n無し\n"])
 @pytest.mark.parametrize("shipped", [(), (changes_decide.Change("kit", ("tools/kit/a.py",), ()),)])
 def test_issue_4882_render_counts_by_files_not_by_pull_bodies(body: str, shipped: tuple[changes_decide.Change, ...]) -> None:

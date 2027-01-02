@@ -107,7 +107,7 @@ def test_assemble_builds_branch_and_pull_with_materials(tmp_path: Path) -> None:
     assert "- #5 直した（CI 2/2（スキップ 1））" in body and f"`{built.facts.head}`" in body
     (block,) = notes_decide.blocks(body)
     assert "- 直した（#5）" in block.text  # 利用者向けの変化が無い PR は題名と番号の 1 行（受け入れ条件 4）
-    assert "#### 移行の手順" not in block.text  # 移行の手順が 0 件の単位には見出しが無い（受け入れ条件 3）
+    assert "#### 移行が要る" not in block.text  # 移行の手順が 0 件の単位には見出しが無い（受け入れ条件 3）
     assert built.facts.head == git_sandbox.sh(work, "rev-parse", "origin/release/v1.2.4").strip()
 
 

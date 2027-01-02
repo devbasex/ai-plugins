@@ -297,7 +297,7 @@ def test_issue_4882_assemble_puts_the_notes_in_the_body_and_their_digest_in_the_
     (block,) = notes_decide.blocks(body)
     assert block.pulls == (5,) and block.text == built.facts.notes[0].block
     assert "- 直した（#5）\n  - 子の箇条\n- 続きの行のある項目（#5）\n  続きの行\n\n  ```sh\n  ndf release-steps notes\n  ```" in block.text
-    assert "#### 移行の手順\n\n- 設定の項目を消す（#5）" in block.text and "Closes" not in block.text and "概要の文" not in block.text
+    assert "#### 移行が要る\n\n- 設定の項目を消す（#5）" in block.text and "Closes" not in block.text and "概要の文" not in block.text
     assert "Ndf-Included-Pulls: #5" in message
 
 

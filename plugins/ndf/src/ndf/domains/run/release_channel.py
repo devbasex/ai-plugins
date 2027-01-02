@@ -81,7 +81,7 @@ def bump_note(last: Optional[str], version: str, level: str) -> str:
         return f"初めの stable の {version}（設定 release.stable.first_version）"
     others = "・".join(f"{name} なら {version_decide.production_next(last, name)}" for name in version_decide.LEVELS if name != level)
     return (
-        f"{last} → {version}（{level}）。既定は patch で、利用者の使い方が変わる節目は minor、利用者が手で移行しないと動かなくなるときは major にする"
+        f"{last} → {version}（{level}）。人に使われるものは patch で出し、minor と major は人が挙げたときだけにする"
         f"（{others}。変えるなら ndf run --release <幅> を実行し直す）"
     )
 

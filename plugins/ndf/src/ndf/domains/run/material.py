@@ -14,6 +14,8 @@ from typing import Any, NamedTuple, Optional
 from ndf import contracts
 from ndf.adapters import ci
 from ndf.adapters.git import Git, GitError
+from ndf.contracts import facts, pr_body
+from ndf.domains.release import notes_decide
 from ndf.domains.run import debt, flow, need_review, reviews
 from ndf.domains.run.outside import ANSWER_SCHEMA
 
@@ -36,6 +38,7 @@ class Told(NamedTuple):
     criteria: Optional[list[Item]] = None
     unverified: Optional[list[Item]] = None
     rollback: Optional[Item] = None
+    migration: Optional[list[Item]] = None
 
 
 class ToldRelease(NamedTuple):
@@ -186,6 +189,17 @@ def merge_items(job: flow.Job, head: str, risks: Sequence[str]) -> dict[str, Ite
         rollback=_told_item(told.rollback),
         change_size=_change_size(job, head),
     )
+
+
+def migration_note(data: Mapping[str, Any]) -> str:
+    """PR の本文の「移行の手順」の章。リリースノートと版上げの承認の「移行が要る」がここから組まれる。手での移行が不要なら空（#8168）。
+
+    章は次の見出しまで続くので、後ろの説明が手順に混ざらないよう、見出しで閉じる。"""
+    rows = _told(data.get("approval_material")).migration
+    if not rows:
+        return ""
+    lines = [" ".join(f"- だれが: {r['who']} / 何を: {r['what']} / どのコマンドで: {r['command']}".split()) for r in rows]
+    return f"{facts.value(pr_body.PR_BODY, notes_decide.MIGRATION, 'text')}\n\n{chr(10).join(lines)}\n\n## 変更の説明\n\n"
 
 
 def pr_note(data: Mapping[str, Any]) -> str:

@@ -71,13 +71,14 @@ def _next_version_examples(tree: Path) -> list[str]:
     return [line for line in lines if line.startswith(("| 開発版 |", "| 公開前の確認版 |")) or "の次を開発するなら `" in line]
 
 
-@pytest.mark.parametrize("level", ["minor", "major"])
-def test_minor_and_major_bumps_advance_the_next_version_examples(tmp_path: Path, level: str) -> None:
-    # 11.0.63 → 11.1.0 の組み立て: 開発版・公開前の確認版の行と次の開発の例が 11.1.0 のまま残って検査が落ちた
+@pytest.mark.parametrize("level", ["patch", "minor", "major"])
+def test_bumps_advance_the_next_version_examples_to_the_next_patch(tmp_path: Path, level: str) -> None:
+    # 11.0.63 → 11.1.0 の組み立て: 開発版・公開前の確認版の行と次の開発の例が 11.1.0 のまま残って検査が落ちた。
+    # 人が幅を挙げないバージョンは PATCH で出るので、次の版の例は次の PATCH を指す（#8168）
     tree = _export(tmp_path)
     new = _bump(tree, "ndf", level)
-    major, minor, _ = new.split(".")
-    upcoming = f"{major}.{int(minor) + 1}.0"
+    major, minor, patch = new.split(".")
+    upcoming = f"{major}.{minor}.{int(patch) + 1}"
     got = _run(tree)
     assert got.returncode == 0, got.stderr
     dev, rc, example = _next_version_examples(tree)
@@ -86,10 +87,16 @@ def test_minor_and_major_bumps_advance_the_next_version_examples(tmp_path: Path,
     assert f"`{new}` の次を開発するなら `{upcoming}-dev.1`" in example
 
 
-def test_patch_bump_keeps_the_next_version_examples(tmp_path: Path) -> None:
+def test_next_version_examples_ahead_of_the_bumped_version_are_kept(tmp_path: Path) -> None:
+    # 人が次のバージョンに MINOR を挙げて例を先へ進めてあれば、PATCH の上げでは例を動かさない
     tree = _export(tmp_path)
-    before = _next_version_examples(tree)
+    doc = tree / "docs/versioning-and-distribution.md"
     old = json.loads((tree / "plugins/ndf/.claude-plugin/plugin.json").read_text(encoding="utf-8"))["version"]
+    major, minor, patch = (int(p) for p in old.split("."))
+    text = doc.read_text(encoding="utf-8")
+    doc.write_text(text.replace(f"`{major}.{minor}.{patch + 1}", f"`{major}.{minor + 1}.0"), encoding="utf-8")
+    before = _next_version_examples(tree)
+    assert f"`{major}.{minor + 1}.0-dev.1`" in before[0]
     new = _bump(tree, "ndf")
     got = _run(tree)
     assert got.returncode == 0, got.stderr

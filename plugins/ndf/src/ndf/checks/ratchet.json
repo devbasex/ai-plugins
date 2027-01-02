@@ -12,9 +12,9 @@
       "commit": "9b398957f00ab77c91fba3c30e378d57413a9740"
     },
     "banned-word-migrating": {
-      "max": 2334,
+      "max": 2333,
       "measured": "2027-01-02",
-      "commit": "2aa2dcc1382a21f774d1af4b53ffda3d9c3396ab"
+      "commit": "f9dd850840b179a7623995d26e091f1c237ef863"
     },
     "shared-number": {
       "max": 36,

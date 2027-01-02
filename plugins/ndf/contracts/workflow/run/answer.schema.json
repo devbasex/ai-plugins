@@ -159,6 +159,20 @@
             "properties": {"what": {"type": "string", "minLength": 1}, "impact": {"type": "string", "minLength": 1, "description": "問題が起きたときの影響"}}
           }
         },
+        "migration": {
+          "type": ["array", "null"],
+          "description": "利用者が手で移行しないと、今の設定・データ・手順のままでは動かなくなるときだけ書く手順。リリースノートと版上げの承認の先頭の「移行が要る」に載る。手での移行が不要なら空",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["who", "what", "command"],
+            "properties": {
+              "who": {"type": "string", "minLength": 1, "description": "だれが行うか（どの使い方をしている人か）"},
+              "what": {"type": "string", "minLength": 1, "description": "何を行うか"},
+              "command": {"type": "string", "minLength": 1, "description": "どのコマンドで行うか。コマンドが無ければ、開くファイルか画面と行う操作"}
+            }
+          }
+        },
         "rollback": {
           "type": ["object", "null"],
           "additionalProperties": false,

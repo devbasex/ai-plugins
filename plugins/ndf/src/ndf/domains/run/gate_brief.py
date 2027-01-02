@@ -11,9 +11,12 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.domains.ask import brief
 from ndf.domains.ask.summary import HEADLINE
+from ndf.domains.release import notes_decide
 from ndf.domains.run import material
 
 KEY = brief.BRIEF
+# リリースの承認の材料の、手での移行が必要な変更の箇条。必要な変更を含むバージョンだけが持つ（#8168）
+MIGRATION = notes_decide.MIGRATION
 
 
 class Landing(NamedTuple):
@@ -102,8 +105,9 @@ def release_briefed(approval: Mapping[str, Any]) -> dict[str, Any]:
     """`version` を出す承認の材料に、6 見出しの中身を付けた形。"""
     pulls = [p for p in approval["pulls"] if "/pull/" in p]
     impact = impact_text(approval["user_impact"] if "user_impact" in approval else material.unavailable_item(material.NOT_TOLD))
+    moved = f"{notes_decide.MIGRATION_NEEDED}:\n{approval[MIGRATION]}\n" if MIGRATION in approval else ""
     texts = brief.OwnTexts(
-        premise=f"前のバージョンの後に入った PR {len(pulls)} 件をまとめて利用者へ出す話",
+        premise=f"{moved}前のバージョンの後に入った PR {len(pulls)} 件をまとめて利用者へ出す話",
         problem="承認するまで、含む変更が利用者へ届かない",
         to_decide=f"バージョン {approval['version']} を出すか。出すと起きる{impact}",
         effects=_outcomes(approval["into"], "理由を渡す。このバージョンは出さず、含む変更は利用者へ届かないまま残る"),
