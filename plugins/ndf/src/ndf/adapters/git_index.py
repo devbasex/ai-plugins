@@ -10,14 +10,25 @@ import tempfile
 from pathlib import Path
 from typing import Optional
 
-from ndf.adapters.git import Git, GitError, mask_urls, nul_paths
+from ndf.adapters.git import MERGE_HEAD, Git, GitError, mask_urls, nul_paths
 from ndf.adapters.git_isolated import INDEX_FILE, git_with_env
 
 
 def unmerged_entries(git: Git) -> dict[tuple[str, str], tuple[str, str]]:
     """インデックスの衝突の項目。（パス, ステージの番号。2 はマージされる側、3 はマージする側）→（モード, オブジェクト）。"""
+    return _stages(git, "-u")
+
+
+def conflicted_paths(git: Git) -> set[str]:
+    """進行中のマージで衝突したファイル。解いて `git add` したものも含む。マージの途中でなければ空。"""
+    if git.commit_or_none(MERGE_HEAD) is None:  # 解いた記録はコミットの後も残る
+        return set()
+    return {path for path, _ in (*_stages(git, "-u"), *_stages(git, "--resolve-undo"))}
+
+
+def _stages(git: Git, option: str) -> dict[tuple[str, str], tuple[str, str]]:
     found: dict[tuple[str, str], tuple[str, str]] = {}
-    for line in nul_paths(git.run("ls-files", "-u", "-z")):
+    for line in nul_paths(git.run("ls-files", option, "-z")):
         meta, _, name = line.partition("\t")
         if name:
             mode, oid, stage = meta.split()

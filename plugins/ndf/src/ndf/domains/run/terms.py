@@ -4,6 +4,7 @@
 （設定の `source` か `terms_dir`）へ足したら、工程の後に NDF が `ndf records glossary render` と同じ口で人が読む文書を作り直す（`render_after`）。
 用語集の設定（`.ndf/glossary.json`）が無いリポジトリでは、用語集を使わずに進む。設定が読めなければ `Failed` で止まる。
 マージ先と衝突してマーカーの残る設定は、作業ブランチの先頭の中身で読む（`destination.settings_or_head`。#8105）。
+マージ先と衝突した元データは、読めなくても AI を呼び、解いた後に検査（`unresolved_sources`）が確かめる（#8125）。
 
 まとめの文書を版上げで組み立てる設定（`records.assembled`。#6835）では、まとめの文書（断片から組み立てる文書と用語集の文書）を
 作り直さない。版上げの PR だけが組み立てて入れる。代わりに AI を呼ぶ前に、読むための最新のまとめの文書をコミットに入らない
@@ -17,6 +18,8 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Optional
 
+from ndf.adapters import git_index
+from ndf.adapters.git import Git
 from ndf.core import places
 from ndf.domains.records import assembled, doc_parts, glossary
 from ndf.domains.records import doc_parts_decide as dpd
@@ -83,14 +86,30 @@ def _source_texts(tree: Path, lay: Optional[gd.Layout]) -> dict[Path, str]:
     return {p: p.read_text(encoding="utf-8") for p in paths if p.is_file()}
 
 
+def unresolved_sources(tree: Path) -> Optional[str]:
+    """進行中のマージで用語集の元データが衝突し、まだ読めないなら、その理由（#8125）。衝突していないか、読めれば None。"""
+    lay = glossary_layout(tree)
+    if lay is None:
+        return None
+    conflicted = git_index.conflicted_paths(Git(tree))
+    if not any(path == lay.source or (lay.terms_dir and Path(path).parent == Path(lay.terms_dir)) for path in conflicted):
+        return None
+    try:
+        glossary.load(tree, lay)
+    except glossary.GlossaryError as exc:
+        return str(exc)
+    return None
+
+
 @contextmanager
 def render_after(tree: Path) -> Iterator[None]:
     """中で AI が用語集の元データを変えたら、人が読む文書を作り直す（`glossary.render`）。作り直せなければ `Failed`。
 
-    まとめの文書を版上げで組み立てる設定では作り直さず、中に入る前に読むための最新のまとめの文書を組み立てる（`assembled.view`）。"""
+    まとめの文書を版上げで組み立てる設定では作り直さず、中に入る前に読むための最新のまとめの文書を組み立てる（`assembled.view`）。
+    衝突した元データが読めない間は、用語集の文書を作らない。"""
     if release_assembled(tree):
         try:
-            assembled.view(tree, glossary_layout(tree))
+            assembled.view(tree, None if unresolved_sources(tree) else glossary_layout(tree))
         except (glossary.GlossaryError, gd.RenderError, dpd.PartsError) as exc:
             raise Failed(f"読むためのまとめの文書を組み立てられない: {exc}") from exc
         yield
@@ -99,6 +118,8 @@ def render_after(tree: Path) -> Iterator[None]:
     before = None if destination.broken_settings(tree) else _source_texts(tree, lay)  # 壊れた設定を直したら、必ず作り直す
     yield
     if lay is None or _source_texts(tree, lay) == before or destination.broken_settings(tree):  # 壊れた設定は検査が直させる
+        return
+    if unresolved_sources(tree):  # 衝突を解き損ねた元データも、検査が直させる
         return
     try:
         glossary.render(tree, check=False)
