@@ -31,6 +31,7 @@ NOW = datetime.now(timezone.utc).isoformat()
     [
         ({"leaving": True}, ["leaving"]),
         ({shape.DISK: "作業場所の空きが 1 GB を下回った"}, ["disk"]),
+        ({shape.CHECKS_BUSY: "検査の待ちが 12 分続いている"}, ["checks_busy"]),
         ({"running": [5, 6], shape.CI_WAITING: [5, 6]}, ["merge_full"]),  # 上限 1 の 2 倍がマージを待つ
         ({SCOPE: "mine", "queue": [1]}, ["outside_scope"]),
         ({"queue": [2, 1], "foreign": [{"issue": 1, "from": "o/other", "at": NOW}]}, ["foreign"]),  # 先に流す #2 が空きを使う

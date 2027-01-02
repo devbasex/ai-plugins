@@ -47,6 +47,7 @@ Issue を計画の項目から外す。同じ 1 回の読み取りで、リポ�
 
 ディスクの空きも休みの読み直しのたびに確かめ（`disk_space`。PC 本体の空きを渡されていれば小さい方）、下回ったリポジトリは新しい Issue と
 課題発見を始めず、計画の `disk` に理由を残す（状態には `kind: disk` の項目で出る）。流している `ndf run` と続きは止めない。
+検査の待ちが設定の長さを超えて続く間も同じに止める（計画の `checks_busy`。`start_holds`。#8212）。
 空きが足りていても `queue.tidy-interval` の秒ごとに、閉じた Issue の作業場所（PR が無く、未コミットの変更も未 push のコミットも無いもの）と、
 閉じた Issue の `ndf run` が作ったコンテナを片付ける。消せない作業場所はオーガナイザーへ確かめと削除をリクエストする（`_tidy`。#6751）。
 
@@ -89,6 +90,7 @@ from ndf.domains.queue import (
     run_progress,
     shared_rows,
     split_places,
+    start_holds,
     start_waits,
     theme_files,
     themes,
@@ -130,7 +132,6 @@ from ndf.domains.queue.shape import (
     CONTINUES,
     CUT,
     CUT_OFF,
-    DISK,
     ESCALATED,
     FACTS,
     FACTS_AT,
@@ -677,18 +678,6 @@ def _tidy(world: World, main: str, entry: dict[str, Any]) -> None:
             )
 
 
-def _disk_reason(world: World, main: str, entry: Mapping[str, Any]) -> dict[str, Optional[str]]:
-    """空きの不足の理由を `{"disk": 理由か None}` で返す。確かめられなければ空（計画の値を変えない）。下回ったら標準エラーで知らせる（#6751）。"""
-    try:
-        low = world.disk_low(main)
-    except Exception as exc:  # noqa: BLE001 ファイル: 空きの設定を読めなくても計画は止めず、次の読み直しで確かめ直す
-        print(f"{main} のディスクの空きを確かめられない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-        return {}
-    if low and low != entry.get(DISK):
-        print(f"{main} のディスクの空きが足りない: {low}", file=sys.stderr, flush=True)
-    return {DISK: low}
-
-
 def _check_auth(world: World, main: str, entry: Mapping[str, Any]) -> Optional[dict[str, str]]:
     """切れている認証の種類と理由（通れば空）。確かめられなければ None。切れ方が変わったら標準エラーで知らせる。"""
     try:
@@ -986,7 +975,7 @@ def look_repo(world: World, main: str, entry: Mapping[str, Any], happened: Seque
     expired = _check_auth(world, main, entry)
     checked: dict[str, Any] = {} if expired is None else {"auth": expired}  # 確かめられなければ計画の値を変えない
     checked[GONE_KEYS] = None
-    checked.update(_disk_reason(world, main, entry))  # 作業場所を作るときだけでなく、読み直しのたびに空きを確かめる（#6751）
+    checked.update(start_holds.hold_reasons(world, main, entry))  # 空きは作業場所を作るときだけでなく、読み直しのたびに確かめる（#6751）
     checked[FILTER_FAULT] = ticket_target.fault_reason(world, main, entry)
     if expired or checked[FILTER_FAULT]:
         return {"metrics": None, "reasons": [], **checked}

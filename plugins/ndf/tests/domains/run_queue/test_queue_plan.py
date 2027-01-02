@@ -142,6 +142,9 @@ class Fake:
     def disk_low(self, main: str) -> Optional[str]:
         return self.low_disk  # 空きが下限を下回っていれば理由（#6751）
 
+    def checks_busy(self, main: str) -> Optional[str]:
+        return None  # テストを流すマシンの検査の待ちを読まない（`test_queue_checks_busy` が確かめる。#8212）
+
     def tidy(self, main: str) -> Optional[list[dict[str, Any]]]:
         return self.kept_trees  # 片付けで消せなかった閉じた Issue の作業場所（None なら間隔の中。#6751）
 
