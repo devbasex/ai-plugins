@@ -135,6 +135,16 @@ def test_区分を渡すと_知らないキーの行もその区分のものだ�
     assert {name for name, keys in shown.items() if "backlog.capasity" in keys} == {"backlog"}
 
 
+def test_区分の知らないキーの行は_名前の順に最後へ並び_当たる行の数に入る(place: Place) -> None:
+    place.put("backlog.json", {"version": 1, "no_such": 1, "capasity": 5})
+    got = place.run("decisions", "backlog")
+    assert [(i["kind"], i["key"]) for i in got["items"][-2:]] == [
+        ("setting-finding", "backlog.capasity"),
+        ("setting-finding", "backlog.no_such"),
+    ]
+    assert got["summary"].endswith(f"。backlog に当たる行は {len(got['items'])} 個")
+
+
 def test_知らない名前を渡すと_schema_と同じ誤りで止まる(place: Place) -> None:
     got = place.run("decisions", "backlog.capasity")
     assert _kind(got) == "invalid" and WRITTEN in got["summary"]
