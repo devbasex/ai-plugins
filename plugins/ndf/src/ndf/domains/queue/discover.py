@@ -234,7 +234,7 @@ def _notify_ended(world: World, main: str, got: Mapping[str, Any]) -> None:
 
 def _rank_filed(world: World, main: str, entry: dict[str, Any]) -> None:
     """順位待ちの番号が設定の件数に達したか、最も古い番号が設定の時間を過ぎ、待たせている・流している・まとめている版上げの棚卸しが無ければ、
-    今の先頭を起点に差分の棚卸しを待たせる。番号が入った時刻が無ければ（初めて見た番号と、前の形の計画）、今を時刻に残す（#8165）。
+    今の先頭（見終えていない変更が残っていれば、その起点）から差分の棚卸しを待たせる。番号が入った時刻が無ければ（初めて見た番号と、前の形の計画）、今を時刻に残す（#8165）。
     メインリポジトリの設定が棚卸しを選んでいないサブリポジトリでは待たせない（#7271）。"""
     ranks = entry.get(DISCOVER_RANKS)
     if not ranks:
@@ -253,7 +253,7 @@ def _rank_filed(world: World, main: str, entry: dict[str, Any]) -> None:
         print(f"{main} の順位を付ける棚卸しを待たせられない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return
     shown = "・".join(issue_name(entry, n) for n in ranks)
-    entry[STOCKTAKE_RUN] = stocktake.due_row(head, f"計画が起票した {shown} に順位を付ける")
+    entry[STOCKTAKE_RUN] = stocktake.rank_row(entry, head, f"計画が起票した {shown} に順位を付ける")
 
 
 def discover_text(got: Mapping[str, Any]) -> str:
