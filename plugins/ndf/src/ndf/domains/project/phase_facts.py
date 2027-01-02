@@ -4,15 +4,17 @@
 理由（`why`）を持つ事実として返す。判定は `phase_judge` が、ここの返す事実だけから行う。
 しきい値・拡張子・ファイルの名前の表は `contracts/data/phase-setup.json` が持つ。
 
-設定の調べ（`ndf.domains.settings.survey`。#7909）が使う事実（`collect_setting_facts`）も、同じ読み方で集める。段階の判定には渡さない。
+設定の調べ（`ndf.domains.settings.survey`。#7909）が使う事実（`collect_setting_facts`）も、同じ材料から集める。段階の判定には渡さない。
+段階の判定は数と期間を使うので一覧を読み切り、設定の調べは有無だけを使うので、跡が見つかった所で読むのをやめる（#8132）。
 """
 
 from __future__ import annotations
 
 import json
 import re
-from collections.abc import Callable, Iterable, Iterator, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from fnmatch import fnmatchcase
+from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
@@ -54,6 +56,8 @@ _NO_PACKAGES_SCOPE = re.compile(rf"(?m)^.*\b{PACKAGES_SCOPE}\b.*\(HTTP 403\)")
 
 # GitHub の API のパスから応答を返す。読めなければ `GhUnavailable`
 Read = Callable[[str], Any]
+# 一覧のここまでの行で、残りのページを読まずに決まるか
+Enough = Callable[[list[dict[str, Any]]], object]
 
 
 class Fact(NamedTuple):
@@ -126,14 +130,18 @@ def published_facts(main: Path, deadline: float, read: Optional[Read] = None, re
 
 
 def collect_setting_facts(
-    main: Path, commit: str, deadline: float, read: Optional[Read] = None, repo: Optional[str] = None
+    main: Path, commit: Optional[str], deadline: float, read: Read, repo: Optional[str], premises: Iterable[Collection[str]]
 ) -> dict[str, Fact]:
-    """設定の調べが使う事実: GitHub の事実と、コミット `commit`（設定を読むブランチの先頭）の木にあるファイルの種類。ほかの引数は `published_facts` と同じ。"""
+    """設定の調べが使う事実: GitHub の事実の有無と、コミット `commit`（設定を読むブランチの先頭。None なら読まない）の木にあるファイルの種類。
+
+    `premises` は、どれか 1 つに跡があれば「ある」と決まる事実の組。跡が見つかった事実の値は True で、読まずに済んだ事実は入れない。
+    ほかの引数は `collect_facts` と同じ。"""
+    git = Git(main, deadline=deadline)
     try:
-        kinds = _file_kinds(Git(main, deadline=deadline), commit)
+        kinds = {} if commit is None else _file_kinds(git, commit)
     except GitError as exc:
         kinds = dict.fromkeys(FOR_SETTINGS, Fact(why=str(exc)))
-    return {**published_facts(main, deadline, read, repo), **kinds}
+    return {**_presence_facts(_repository(git, read, repo), premises), **kinds}
 
 
 def _decoded(git: Git, *args: str) -> str:
@@ -360,34 +368,65 @@ def _never_published(path: str, tree: _Tree) -> bool:
 # --- GitHub ---
 
 
-def _github_facts(git: Git, read: Read, repo: Optional[str]) -> tuple[dict[str, Fact], dict[str, str]]:
-    """GitHub の事実と、ひな型の今のファイル（パス → blob の id）。リモートが 1 つも無ければ、公開の跡は無いと決まる。"""
+class _Repository(NamedTuple):
+    """GitHub のリポジトリ。`known` は一覧を読まずに分かる事実、`lists` は一覧を読む事実 → 読み方（引数が真なら、跡が見つかった所で
+    やめる）、`row` はリポジトリの応答。"""
+
+    known: dict[str, Fact]
+    lists: Mapping[str, Callable[[bool], Fact]] = {}
+    row: Mapping[str, Any] = {}
+
+
+def _repository(git: Git, read: Read, repo: Optional[str]) -> _Repository:
+    """リポジトリの応答を読む。リモートが 1 つも無ければ、公開の跡は無いと決まる。"""
     try:
         if not git.run("remote").split():
             about = {REPOSITORY: Fact(), FORK: Fact(False), ARCHIVED: Fact(False), CAN_PUSH: Fact(True), PAGES: Fact(False)}
-            return {**dict.fromkeys(FROM_GITHUB, Fact(0)), **about}, {}
+            return _Repository({**dict.fromkeys(FROM_GITHUB, Fact(0)), **about})
         repo = repo if repo is not None else git.remote_repo()
         row = _as_object(read(f"repos/{repo}"))
         full = str(_need(row, "full_name"))
         owner = _as_object(_need(row, "owner"))
         base = f"{'orgs' if _need(owner, 'type') == 'Organization' else 'users'}/{_need(owner, 'login')}"
     except (GitError, GhUnavailable) as exc:
-        return dict.fromkeys(FROM_GITHUB, Fact(why=str(exc))), {}
+        return _Repository(dict.fromkeys(FROM_GITHUB, Fact(why=str(exc))))
     at, paths = f"repos/{full}", phase_rules()["github"]["paths"]
-    facts = {
+    known = {
         REPOSITORY: Fact(full),
         FORK: _fact_or_why(lambda: Fact(bool(_need(row, "fork")))),
         ARCHIVED: _fact_or_why(lambda: Fact(bool(_need(row, "archived")))),
         CAN_PUSH: _fact_or_why(lambda: Fact(bool(_need(_as_object(_need(row, "permissions")), "push")))),
         PAGES: _fact_or_why(lambda: Fact(bool(_need(row, "has_pages")))),
-        RELEASES: _fact_or_why(lambda: _with_period(*_paged(read, at + paths[RELEASES]), "published_at")),
-        TAGS: _fact_or_why(lambda: _tags(git, *_paged(read, at + paths[TAGS]))),
-        DEPLOYMENTS: _fact_or_why(lambda: _with_period(*_paged(read, at + paths[DEPLOYMENTS]))),
-        ENVIRONMENTS: _fact_or_why(lambda: _with_period(*_paged(read, at + paths[ENVIRONMENTS]))),
-        PACKAGES: _fact_or_why(lambda: _packages(read, base, full)),
-        OUTSIDE_USERS: _fact_or_why(lambda: _outside_users(read, at)),
     }
-    return facts, _template_files(read, row)
+    lists: dict[str, Callable[[bool], Fact]] = {
+        RELEASES: lambda once: _with_period(*_trace_rows(read, at + paths[RELEASES], once), "published_at"),
+        TAGS: lambda once: _tags(git, *_trace_rows(read, at + paths[TAGS], once)),
+        DEPLOYMENTS: lambda once: _with_period(*_trace_rows(read, at + paths[DEPLOYMENTS], once)),
+        ENVIRONMENTS: lambda once: _with_period(*_trace_rows(read, at + paths[ENVIRONMENTS], once)),
+        PACKAGES: lambda once: _packages(read, base, full, once),
+        OUTSIDE_USERS: lambda once: _outside_users(read, at, once),
+    }
+    return _Repository(known, lists, row)
+
+
+def _github_facts(git: Git, read: Read, repo: Optional[str]) -> tuple[dict[str, Fact], dict[str, str]]:
+    """GitHub の事実（数と期間）と、ひな型の今のファイル（パス → blob の id）。"""
+    found = _repository(git, read, repo)
+    counted = {name: _fact_or_why(partial(measure, False)) for name, measure in found.lists.items()}
+    return {**found.known, **counted}, _template_files(read, found.row)
+
+
+def _presence_facts(found: _Repository, premises: Iterable[Collection[str]]) -> dict[str, Fact]:
+    """GitHub の事実の有無。組 `premises` のどれか 1 つに跡があれば、その組の残りの一覧を読まない。"""
+    facts = dict(found.known)
+    for names in premises:
+        known = any(facts[name].value for name in names if name in facts)
+        for name in () if known else [name for name in names if name in found.lists]:
+            fact = _fact_or_why(partial(found.lists[name], True))
+            facts[name] = Fact(True) if fact.value else fact  # 途中まで読んだ数を、全体の数として返さない
+            if fact.value:
+                break
+    return facts
 
 
 def _fact_or_why(measure: Callable[[], Fact]) -> Fact:
@@ -418,15 +457,22 @@ def _response_rows(got: Any) -> list[Any]:
     return found
 
 
-def _paged(read: Read, path: str) -> tuple[list[dict[str, Any]], bool]:
-    """一覧の行と、ページの上限で途中までになったか。"""
+def _paged(read: Read, path: str, enough: Optional[Enough] = None) -> tuple[list[dict[str, Any]], bool]:
+    """一覧の行と、ページの上限か `enough` で途中までになったか。"""
     rows: list[dict[str, Any]] = []
     for page in range(1, phase_rules()["github"]["max_pages"] + 1):
         got = _response_rows(read(f"{path}{'&' if '?' in path else '?'}per_page={_PER_PAGE}&page={page}"))
         rows += [_as_object(row) for row in got]
         if len(got) < _PER_PAGE:
             return rows, False
+        if enough is not None and enough(rows):
+            break
     return rows, True
+
+
+def _trace_rows(read: Read, path: str, once: bool) -> tuple[list[dict[str, Any]], bool]:
+    """行の 1 つ 1 つが跡になる一覧。返すものは `_paged` と同じ。"""
+    return _paged(read, path, bool if once else None)
 
 
 def _dated(value: Any, more: bool, times: Iterable[str]) -> Fact:
@@ -450,19 +496,25 @@ def _tags(git: Git, rows: list[dict[str, Any]], more: bool) -> Fact:
     return _dated(len(rows), more, times)
 
 
-def _packages(read: Read, owner: str, repo: str) -> Fact:
+def _packages(read: Read, owner: str, repo: str, once: bool) -> Fact:
     """このリポジトリに結び付いた GitHub Packages。一覧の権限が無いだけなら、足りない権限の名前を持つ読めなかった事実。"""
+
+    def ours(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        return [row for row in rows if _belongs(row, repo)]
+
     found: list[dict[str, Any]] = []
     for kind in phase_rules()["github"]["package_types"]:
         try:
-            rows, more = _paged(read, f"{owner}/packages?package_type={kind}")
+            rows, more = _paged(read, f"{owner}/packages?package_type={kind}", ours if once else None)
         except GhUnavailable as exc:
             if _NO_PACKAGES_SCOPE.search(exc.said):
                 return Fact(why=f"{PACKAGES_SCOPE} の権限が無い", scope=PACKAGES_SCOPE)
             raise
+        found += ours(rows)
+        if once and found:
+            break
         if more:
             raise GhUnavailable(f"{owner} のパッケージ（{kind}）が多く、一覧の全部を読めない")
-        found += [row for row in rows if _belongs(row, repo)]
     times = (str(row[key]) for row in found for key in ("created_at", "updated_at") if key in row)
     return _dated(len(found), False, times)
 
@@ -472,15 +524,19 @@ def _belongs(package: Mapping[str, Any], repo: str) -> bool:
     return any("full_name" in part and part["full_name"] == repo for part in package.values() if isinstance(part, dict))
 
 
-def _outside_users(read: Read, at: str) -> Fact:
+def _outside_users(read: Read, at: str, once: bool) -> Fact:
     """Issue か PR を書いた人のうち、書き込みの権限を持たず、bot でもない人の数。"""
-    rows, more = _paged(read, f"{at}/issues?state=all")
-    writers, cut = _paged(read, f"{at}/collaborators?permission=push")
+    writing, cut = _paged(read, f"{at}/collaborators?permission=push")
     if cut:
         raise GhUnavailable("書き込みの権限を持つ人が多く、一覧の全部を読めない")
-    users = [_as_object(row["user"]) for row in rows if "user" in row and row["user"]]
-    people = {str(_need(user, "login")) for user in users if _need(user, "type") != "Bot"}
-    return Fact(len(people - {str(_need(row, "login")) for row in writers}), more=more)
+    writers = {str(_need(row, "login")) for row in writing}
+
+    def outsiders(rows: list[dict[str, Any]]) -> set[str]:
+        users = [_as_object(row["user"]) for row in rows if "user" in row and row["user"]]
+        return {str(_need(user, "login")) for user in users if _need(user, "type") != "Bot"} - writers
+
+    rows, more = _paged(read, f"{at}/issues?state=all", outsiders if once else None)
+    return Fact(len(outsiders(rows)), more=more)
 
 
 def _template_files(read: Read, row: Mapping[str, Any]) -> dict[str, str]:

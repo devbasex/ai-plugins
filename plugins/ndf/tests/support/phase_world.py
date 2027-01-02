@@ -6,9 +6,11 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from urllib.parse import parse_qs, urlsplit
 
 from git_sandbox import sh
 
@@ -19,8 +21,19 @@ SCOPE_403 = "gh: You need at least read:packages scope to list packages. (HTTP 4
 NOW = datetime(2026, 12, 30, tzinfo=timezone.utc)
 
 
+def pages_of(rows: list[Any]) -> Callable[[str], list[Any]]:
+    """`rows` を、GitHub の API のパスが求めるページに分けて返す応答。"""
+
+    def page(path: str) -> list[Any]:
+        query = parse_qs(urlsplit(path).query)
+        size, at = int(query["per_page"][0]), int(query["page"][0])
+        return rows[(at - 1) * size : at * size]
+
+    return page
+
+
 class Hub:
-    """GitHub の偽の応答。`answers` は API のパスの始まり → 応答（例外なら上げる）。長いものを先に当てる。`asked` は読んだパス。"""
+    """GitHub の偽の応答。`answers` は API のパスの始まり → 応答（例外なら上げ、関数ならパスを渡す）。長いものを先に当てる。`asked` は読んだパス。"""
 
     def __init__(self, **repo: Any) -> None:
         self.asked: list[str] = []
@@ -46,6 +59,8 @@ class Hub:
         answer = self.answers[key]
         if isinstance(answer, Exception):
             raise answer
+        if callable(answer):
+            return answer(path)
         return answer
 
 

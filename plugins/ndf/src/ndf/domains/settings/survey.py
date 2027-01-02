@@ -116,6 +116,11 @@ def premise_values(facts: Mapping[str, Fact]) -> dict[str, Any]:
     return {name: value for name, value in values.items() if value is not None}
 
 
+def presence_sources() -> list[Collection[str]]:
+    """有無だけを前提に残す事実ごとの、材料の事実の ID。"""
+    return [source["from"] for source in _survey_table()["facts"].values() if source["keep"] == _PRESENCE]
+
+
 def _survey_table() -> dict[str, Any]:
     return contracts.load_json(TABLE)
 
@@ -190,7 +195,7 @@ def _meets(when: Mapping[str, Any], now: core.Value) -> bool:
 
 
 def _traces(source: Mapping[str, Any], facts: Mapping[str, Fact]) -> Iterator[Evidence]:
-    """読めた事実にある跡。種類ごとのファイルなら、その始めのファイルを場所にする。"""
+    """読めた事実にある跡。種類ごとのファイルなら、その始めのファイルを場所にする。GitHub の事実は、途中までしか読まないので有無だけを示す。"""
     for fact, where in source["from"].items():
         if fact not in facts or not facts[fact].read or not facts[fact].value:
             continue
@@ -198,7 +203,7 @@ def _traces(source: Mapping[str, Any], facts: Mapping[str, Fact]) -> Iterator[Ev
         if isinstance(value, Mapping):
             yield from (Evidence(source["name"], kind, path) for kind, path in value.items())
         else:
-            yield Evidence(source["name"], value, where)
+            yield Evidence(source["name"], SOME, where)
 
 
 def _known_when_decided(given: Given, key: str, name: str, values: Mapping[str, Any]) -> bool:
