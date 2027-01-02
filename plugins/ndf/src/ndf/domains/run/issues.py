@@ -90,14 +90,22 @@ def issue_fact(number: int, found: Mapping[str, Any]) -> dict[str, Any]:
     return fact_row(number, found["title"], found["state"] == "CLOSED", by)
 
 
-def condition_query(refs: Sequence[Ref], queries: Sequence[str], repo: str) -> tuple[str, dict[str, Any]]:
-    """名指しした Issue の状態と検索の件数を 1 回で読む GraphQL と変数。`repo` はこのリポジトリ（owner/name）。"""
-    parts, params, values = [], [], {}
+def _issue_parts(refs: Sequence[tuple[str, int]], alias: str, fields: str) -> tuple[list[str], list[str], dict[str, Any]]:
+    """Issue（`owner/name`・番号）ごとに `fields` を読む、別名 `<alias><並び>` の GraphQL の部分・変数の定義・変数の値。"""
+    parts: list[str] = []
+    params: list[str] = []
+    values: dict[str, Any] = {}
     for i, (owner_name, number) in enumerate(refs):
-        owner, name = (owner_name or repo).split("/", 1)
+        owner, name = owner_name.split("/", 1)
         params += [f"$o{i}: String!", f"$n{i}: String!", f"$i{i}: Int!"]
         values.update({f"o{i}": owner, f"n{i}": name, f"i{i}": number})
-        parts.append(f"c{i}: repository(owner: $o{i}, name: $n{i}) {{ issue(number: $i{i}) {{ state }} }}")
+        parts.append(f"{alias}{i}: repository(owner: $o{i}, name: $n{i}) {{ issue(number: $i{i}) {{ {fields} }} }}")
+    return parts, params, values
+
+
+def condition_query(refs: Sequence[Ref], queries: Sequence[str], repo: str) -> tuple[str, dict[str, Any]]:
+    """名指しした Issue の状態と検索の件数を 1 回で読む GraphQL と変数。`repo` はこのリポジトリ（owner/name）。"""
+    parts, params, values = _issue_parts([(owner_name or repo, number) for owner_name, number in refs], "c", "state")
     for i, query in enumerate(queries):
         params.append(f"$q{i}: String!")
         values[f"q{i}"] = start_conditions.with_repo(query, repo)
@@ -118,13 +126,8 @@ def condition_answer(data: Mapping[str, Any], refs: Sequence[Ref], queries: Sequ
 
 def hold_query(refs: Sequence[tuple[str, int]]) -> tuple[str, dict[str, Any]]:
     """待つ相手の状態・ラベル・閉じる PR の数を 1 回で読む GraphQL と変数。"""
-    parts, params, values = [], [], {}
-    for i, (owner_name, number) in enumerate(refs):
-        owner, name = owner_name.split("/", 1)
-        params += [f"$o{i}: String!", f"$n{i}: String!", f"$i{i}: Int!"]
-        values.update({f"o{i}": owner, f"n{i}": name, f"i{i}": number})
-        issue = "issue(number: $i{0}) {{ state labels(first: 50) {{ nodes {{ name }} }} closedByPullRequestsReferences(first: 1, includeClosedPrs: true) {{ totalCount }} }}"
-        parts.append(f"h{i}: repository(owner: $o{i}, name: $n{i}) {{ {issue.format(i)} }}")
+    fields = "state labels(first: 50) { nodes { name } } closedByPullRequestsReferences(first: 1, includeClosedPrs: true) { totalCount }"
+    parts, params, values = _issue_parts(refs, "h", fields)
     return f"query({', '.join(params)}) {{ {' '.join(parts)} }}", values
 
 

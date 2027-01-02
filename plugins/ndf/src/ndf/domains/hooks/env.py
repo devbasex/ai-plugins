@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import List, Mapping, Optional
 
+from ndf.adapters import login_files
 from ndf.domains.hooks import tables
 
 LAST_USED = ".last-used"
@@ -165,7 +166,7 @@ def mark_root(ident: Ident) -> bool:
     """根の目印を書く。中身が同じなら書かない。書いたら真。SessionStart のエントリポイントだけが呼ぶ。"""
     path = _root_mark(ident)
     want = {"plugin_root": str(ident.plugin_root), "lock_hash": lock_hash(ident.plugin_root)}
-    current = _read_json(path)
+    current = login_files.read_object(path)
     if current is not None and all(current.get(k) == v for k, v in want.items()):
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -175,19 +176,11 @@ def mark_root(ident: Ident) -> bool:
     return True
 
 
-def _read_json(path: Path) -> Optional[dict]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):  # noqa: NDF401 ファイル: 無い・壊れた目印は無いものとして扱う
-        return None
-    return data if isinstance(data, dict) else None
-
-
 def _kept_hashes(ident: Ident) -> set:
     """今もある導入先の目印が指す hash。導入先の無くなった目印は消す。"""
     kept = set()
     for mark in sorted(ident.roots_dir.glob("*.json")) if ident.roots_dir.is_dir() else []:
-        data = _read_json(mark)
+        data = login_files.read_object(mark)
         if data is not None and Path(str(data.get("plugin_root"))).is_dir():
             kept.add(str(data.get("lock_hash")))
         else:

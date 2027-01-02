@@ -80,12 +80,11 @@ class Ledger:
 
 def read_ledger(main: Path) -> Ledger:
     """リモートの提案の台帳。まだ無ければ空の提案の台帳、読めなければ `NoteError`。"""
-    top, remote = git.Git(main).main_and_remote()
-    note = ref_notes.fetch_notes(git.Git(top), remote, REF).get("")
+    note = ref_notes.fetch_one(main, REF)
     if note is None:
         return Ledger()
     try:
-        rows = tuple(Proposal(**row) for row in json.loads(note.text.partition("\n")[2]))
+        rows = tuple(Proposal(**row) for row in note.data())
     except (ValueError, TypeError) as exc:
         raise ref_notes.NoteError(f"提案の台帳 {note.sha} を読み取れない: {exc}") from exc
     return Ledger(note.sha, rows)

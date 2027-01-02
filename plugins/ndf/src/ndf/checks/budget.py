@@ -14,18 +14,19 @@
 from __future__ import annotations
 
 import ast
-import fnmatch
 import re
 import tomllib
 from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, replace
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 from typing import Any
+
+from packaging.utils import canonicalize_name
 
 from ndf import contracts
 from ndf.checks.model import SRC_DIR, CheckError, Finding, Scope, Source, Workflow, settings_path
-from ndf.contracts import facts
+from ndf.testing.related import is_test_file
 
 RULE = __name__.rsplit(".", 1)[-1]
 # 規則 budget のうち、ワークフローと設定だけで決まる CI のジョブの上限だけを当てる名前（`--only` で選ぶ）
@@ -41,8 +42,6 @@ LIMIT_KEYS = ("tests", "ci_jobs", "unused_deps", "replaceable")
 DETAIL_HEAD = 5
 LOCK_NAME = "uv.lock"
 TEST_PREFIX = "test_"
-# PEP 503 の名前の正規化（`-`・`_`・`.` の続きを 1 つの `-` にして小文字へ）
-NAME_RUN = re.compile(r"[-_.]+")
 # 依存の指定の先頭の名前（PEP 508）
 DEP_NAME = re.compile(r"^\s*([A-Za-z0-9][A-Za-z0-9._-]*)")
 
@@ -87,11 +86,6 @@ class Counts:
         return []
 
 
-def normalize(name: str) -> str:
-    """依存の名前を PEP 503 の形（小文字・区切りは `-`）へ。"""
-    return NAME_RUN.sub("-", name).lower()
-
-
 def _section(scope: Scope, key: str) -> dict[str, Any]:
     value = scope.settings[key] if key in scope.settings else {}
     return value if isinstance(value, dict) else {}
@@ -113,19 +107,6 @@ def _budget_settings(scope: Scope) -> dict[str, Any]:
 
 def _tests_in(body: list[ast.stmt]) -> int:
     return sum(isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name.startswith(TEST_PREFIX) for n in body)
-
-
-def is_test_file(rel: str) -> bool:
-    """表 `test-files` の役割がテストの項目（列 `role` を省いた項目）のどれかに当たるか。名前はファイル名全体、保存先はディレクトリの名前と比べる。"""
-    p = PurePosixPath(rel)
-    # 表の名前と、テストとして数えない役割（`conftest.py` などテストを支えるファイル）は、検査が領域を読まないため、
-    # 最上位の定数として持たない（const-fact）
-    for row in facts.rows("test-files"):
-        if "role" in row and row["role"] == "support":
-            continue
-        if fnmatch.fnmatchcase(p.name, row["pattern"]) if row["where"] == "name" else row["pattern"] in p.parts[:-1]:
-            return True
-    return False
 
 
 def count_tests(scope: Scope) -> int:
@@ -156,13 +137,13 @@ def _declared(pyproject: Path) -> list[str]:
     data = _read_toml(pyproject, "依存の定義")
     project = data["project"] if "project" in data else {}
     deps = project["dependencies"] if isinstance(project, dict) and "dependencies" in project else []
-    return [normalize(m[1]) for d in deps if isinstance(d, str) and (m := DEP_NAME.match(d))]
+    return [canonicalize_name(m[1]) for d in deps if isinstance(d, str) and (m := DEP_NAME.match(d))]
 
 
 def _locked(lock: Path) -> set[str]:
     data = _read_toml(lock, "依存の lock ")
     packages = data["package"] if "package" in data else []
-    return {normalize(p["name"]) for p in packages if isinstance(p, dict) and "name" in p}
+    return {canonicalize_name(p["name"]) for p in packages if isinstance(p, dict) and "name" in p}
 
 
 def _imported(sources: list[Source]) -> set[str]:
@@ -182,8 +163,8 @@ def _dep_settings(scope: Scope) -> tuple[list[str], dict[str, str], set[str]]:
     toolchain = _section(scope, "toolchain")
     rels = toolchain["plugin_pyprojects"] if "plugin_pyprojects" in toolchain else []
     settings = _budget_settings(scope)
-    modules = {normalize(k): v for k, v in (settings["dep_modules"] if "dep_modules" in settings else {}).items()}
-    exempt = {normalize(k) for k in (settings["dep_exempt"] if "dep_exempt" in settings else {})}
+    modules = {canonicalize_name(k): v for k, v in (settings["dep_modules"] if "dep_modules" in settings else {}).items()}
+    exempt = {canonicalize_name(k) for k in (settings["dep_exempt"] if "dep_exempt" in settings else {})}
     return rels, modules, exempt
 
 

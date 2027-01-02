@@ -46,15 +46,11 @@ class Seen(NamedTuple):
     why: str
 
 
-def _time(text: str) -> datetime:
-    return datetime.fromisoformat(text)
-
-
 def _minutes(row: Mapping[str, Any]) -> Optional[float]:
     """ジョブか手順の所要の分。動かなかったものは None。"""
     if not row["started_at"] or not row["completed_at"]:
         return None
-    took = (_time(row["completed_at"]) - _time(row["started_at"])).total_seconds() / 60
+    took = (datetime.fromisoformat(row["completed_at"]) - datetime.fromisoformat(row["started_at"])).total_seconds() / 60
     return took if took > 0 else None  # 省いたジョブは、始まりと終わりが同じ時刻になる
 
 
@@ -62,11 +58,11 @@ def _pass_of(hub: github.GitHub, commit: str, runs: Sequence[Mapping[str, Any]])
     """コミット `commit` の実行 `runs` の時間。成功していないか、動いたジョブが無ければ None。"""
     if any(run["conclusion"] not in ci.PASSING or run["run_attempt"] > 1 for run in runs):
         return None
-    ordered = sorted(runs, key=lambda run: _time(run["created_at"]))
-    start = end = _time(ordered[0]["created_at"])
+    ordered = sorted(runs, key=lambda run: datetime.fromisoformat(run["created_at"]))
+    start = end = datetime.fromisoformat(ordered[0]["created_at"])
     used, jobs, steps = [], dict[str, float](), dict[str, float]()
     for run in ordered:
-        if _time(run["created_at"]) > end and used:
+        if datetime.fromisoformat(run["created_at"]) > end and used:
             break  # 前の実行がすべて終わった後に、別の出来事で起動した
         used.append(int(run["id"]))
         for job in hub.run_jobs(run["id"]):
@@ -74,7 +70,7 @@ def _pass_of(hub: github.GitHub, commit: str, runs: Sequence[Mapping[str, Any]])
             if took is None:
                 continue
             name = f"{run['name']} / {job['name']}"
-            jobs[name], end = took, max(end, _time(job["completed_at"]))
+            jobs[name], end = took, max(end, datetime.fromisoformat(job["completed_at"]))
             steps.update({f"{name} / {s['name']}": m for s in job["steps"] if (m := _minutes(s)) is not None})
     return Pass(commit, (end - start).total_seconds() / 60, tuple(used), jobs, steps) if jobs else None
 
