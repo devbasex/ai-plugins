@@ -571,3 +571,20 @@ def test_an_old_deletion_shared_with_the_release_does_not_replace_the_heads_dele
     blobs = _Objects({"v1": b"V1", "v2": b"V2", f"b:{SINGLE}": b"V1", f"a1:{SINGLE}": b"V2", f"r:{NEW7}": b"V2"})
     got = _pick(touches, parents, blobs, heads=("r",), fallback=("s",), tip="s")
     assert got == {7: history.Deleted(SINGLE, "a1", b"V2")}
+
+
+def test_release_docs_stops_when_only_the_released_tree_holds_the_new_form(repo: Path) -> None:
+    # NOTE: 現状固定（#8191）。PR の head が旧い形を消し、本番へ入れたコミットだけが新しい形を持つと、本文が手元にあっても
+    #       「手元に無い」で止まる不具合を含む。修正は別の変更で行う。
+    _write(repo, _doc(7, "v1\n"))
+    base = _commit(repo, "base")
+    git_sandbox.sh(repo, "checkout", "-q", "-b", "work")
+    (repo / SINGLE).unlink()
+    head = _commit(repo, "delete")
+    git_sandbox.sh(repo, "checkout", "-q", "main")
+    (repo / SINGLE).unlink()
+    (repo / "issues/7").mkdir(parents=True)
+    _write(repo, _doc(7, "別の内容\n"), "issues/7/requirements.md")
+    mapping = {"commit": _commit(repo, "release"), "runs": [{"head": head, "base": base}]}
+    with pytest.raises(RequirementsError, match="issues/7/requirements.md の内容が手元に無い"):
+        history.release_docs(git.Git(repo), "origin", mapping, frozenset({7}), REPO, base)
