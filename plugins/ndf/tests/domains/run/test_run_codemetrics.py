@@ -98,14 +98,25 @@ def test_Python_と_TypeScript_と_PHP_の指標を測り_測れない指標は�
             (f"@{d}\n", [])
             for d in ('app.websocket("/x")', 'app.on_event("startup")', 'app.middleware("http")', "app.exception_handler(E)")
         ),
+        *(
+            (f"@{module}{d}\n", [])
+            for module in ("", "pydantic.")
+            for d in (
+                'model_validator(mode="after")',
+                'field_validator("x")',
+                'field_serializer("x")',
+                "model_serializer",
+                "computed_field\n@property",
+            )
+        ),
         ("", ["f"]),
         ("@functools.cache\n", ["f"]),  # 登録しないデコレータ
     ],
 )
-def test_経路やイベントを登録するデコレータの付いた関数だけを_使われないコードの候補から外す(
+def test_フレームワークに登録するデコレータの付いた関数だけを_使われないコードの候補から外す(
     tools: Path, decorator: str, names: list[str]
 ) -> None:
-    """#7506: 偽の vulture は、どの関数も呼ばれていないとみなし、`--ignore-decorators` に当たるものだけを出さない（パターンの当て方は実物と同じ）。"""
+    """#7506・#8182: 偽の vulture は、どの関数も呼ばれていないとみなし、`--ignore-decorators` に当たるものだけを出さない（パターンの当て方は実物と同じ）。"""
     found = measure({"src/a.py": f"{decorator}async def f(): ..."})
     assert [u.text.rpartition(" ")[2] for u in found.unused] == [f"`{n}`" for n in names]
 

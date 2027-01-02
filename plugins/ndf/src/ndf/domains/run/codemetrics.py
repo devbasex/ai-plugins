@@ -8,7 +8,7 @@
 | 重複の塊（空行を除く同じ行の並び。import だけ・閉じるタグや括弧だけの並びは数えない） | 自前（ツールが無くても測れる） | すべて |
 | 重複の箇所（import だけ・閉じるタグや括弧だけの並びは数えない） | jscpd | すべて |
 | copy-dup | `ndf check` の規則の関数 | Python |
-| 使われない関数・import（経路やイベントを登録するデコレータの付いた関数は数えない） | vulture | Python |
+| 使われない関数・import（経路・イベント・pydantic の検証などを登録するデコレータの付いた関数は数えない） | vulture | Python |
 | import の循環 | 構文木 | Python |
 
 Python の複雑度も lizard で数える。#1319 が使った ruff（mccabe）は条件式の `and`・`or` と内包表記の `if` を数えず、15 を超える関数が
@@ -56,7 +56,9 @@ _REGISTERING = (
     *("get", "post", "put", "patch", "delete", "options", "head", "trace", "api_route", "route", "websocket", "websocket_route"),
     *("on_event", "middleware", "exception_handler"),
 )
-_IGNORED_DECORATORS = ",".join(f"@*.{name}" for name in _REGISTERING)
+# pydantic がクラスを作るときに登録して呼ぶデコレータ。名前だけを import して点の無い形（`@field_validator`）でも付ける
+_PYDANTIC = ("model_validator", "field_validator", "field_serializer", "model_serializer", "computed_field")
+_IGNORED_DECORATORS = ",".join([*(f"@*.{name}" for name in (*_REGISTERING, *_PYDANTIC)), *(f"@{name}" for name in _PYDANTIC)])
 # ツール → 起動の頭（バージョンを固定せず最新を使う）と、正常とみなす終了コード。vulture は使われないコードがあると 3 で終わる
 TOOLS: dict[str, tuple[list[str], tuple[int, ...]]] = {
     "lizard": (["uvx", "lizard", "--csv", "-i", "-1", "."], (0,)),
