@@ -208,6 +208,12 @@ def _with_findings(item: dict[str, Any], rows: Mapping[str, list[dict[str, Any]]
     return {**item, "findings": rows[item["key"]]} if item["key"] in rows else item
 
 
+def _unknown_rows(rows: Mapping[str, list[dict[str, Any]]], name: Optional[str]) -> list[dict[str, Any]]:
+    """`rows` のうち、定義に無い名前の行（名前の順）。`name` があれば、その下の名前だけ。"""
+    unknown = sorted(key for key in rows.keys() - settings.definitions().keys() if name is None or key.startswith(f"{name}."))
+    return [{"kind": "setting-finding", "key": key, "findings": rows[key]} for key in unknown]
+
+
 def decision_list(root: Path, scope: str, state: Optional[str], look: Look, name: Optional[str] = None) -> dict[str, Any]:
     """`scope`（リポジトリか PC。PC は個人設定を含む）のキーの一覧と数。数は `state` と `name`（キーの名前か区分）で絞る前のもの。
 
@@ -229,8 +235,7 @@ def decision_list(root: Path, scope: str, state: Optional[str], look: Look, name
     )
     items = [_with_findings(decision_item(one), looked) for one in found if one.key in wanted and state in (None, one.state)]
     if state is None:
-        unknown = [key for key in looked.keys() - settings.definitions().keys() if name is None or key.startswith(f"{name}.")]
-        items += [{"kind": "setting-finding", "key": key, "findings": looked[key]} for key in sorted(unknown)]
+        items += _unknown_rows(looked, name)
     if name is not None:
         summary += f"。{name} に当たる行は {len(items)} 個"
     return result.result(scopes.TOOL, result.OK, summary, items, {**scopes.stamp(), **metrics, **setup})
