@@ -473,7 +473,7 @@ def test_人が回答した回数は_このリポジトリの質問への_人の
         return {"state": "answered", "repo": str(repo_path), "answer": answer}
 
     rows = [asked(repo, False), asked(repo, True), asked(repo, None), asked(tmp_path, False)]
-    monkeypatch.setattr(pr.places, "resolve", lambda _name, _main: tmp_path)
+    monkeypatch.setattr(pr.store.places, "resolve", lambda _name, _main: tmp_path)
     monkeypatch.setattr(pr.store, "questions", lambda _folder, _every: rows)
     assert pr.RealOutside(repo).gather(10).metrics[pm.ANSWERS] == 1
 

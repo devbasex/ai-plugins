@@ -139,7 +139,7 @@ def test_期待どおりは_対象に結果の行を書き_出した側の条件
     assert f"- [x] {CONDITION}" in hub.bodies[OWN, 7] and _results(hub.bodies[OWN, 7]) == []
     assert hub.bodies[OWN, 12] == "無関係な Issue"  # 対象と同じ番号の、リクエストを出した側の Issue には触らない
     assert (got["issue"], got["checked"], got["closed"], hub.closed) == (f"https://github.com/{OTHER}/issues/12", True, True, [(OWN, 7)])
-    verifications.keep_result(str(main), question["id"], got)
+    store.keep_applied(str(main), question["id"], got)
     kept = files.question_at(places.resolve("ndf-ask", main), question["id"])
     assert contracts.schema_errors(kept, shape.SCHEMA) == []
 

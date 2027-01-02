@@ -65,8 +65,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional
 
 from ndf.contracts import limits
-from ndf.core import issue_body, places
-from ndf.domains.ask import files, intake, verify
+from ndf.core import issue_body
+from ndf.domains.ask import files, intake, store, verify
 from ndf.domains.queue import (
     admission,
     answers,
@@ -410,7 +410,7 @@ def apply_decisions(world: World, main: str, entry: dict[str, Any]) -> None:
         with _keep_previous(f"決めることの質問 {question['id']} の回答で Issue を変えられない"), replies.keep_fault(entry, question["id"]):
             applied = world.apply_decision(main, question)
             start_waits.keep_baseline(entry[WAITS], applied["number"], applied["before"], applied["after"])
-            decisions.keep_applied(main, question["id"], applied)
+            store.keep_applied(main, question["id"], applied)
             if applied["earlier"] is not None:
                 replies.keep_elsewhere(entry, *decisions.row_of(question), applied["earlier"])
     for question in earlier_asks.unwritten_replies(entry):  # 先に人へ出ていた質問への回答（#7730）
@@ -436,7 +436,7 @@ def note_intake(world: World, main: str) -> None:
     """オーガナイザーが受け付けで回答した・取り下げた質問を、Issue の本文の `## 進行` に 1 行残す（#6518）。
     決めることへの回答は `apply_decisions` が回答の行を残すので、ここでは残さない。残せなければ次のサイクルでやり直す。"""
     with _keep_previous("オーガナイザーが捌いた質問を Issue に残せない"):
-        folder = places.resolve("ndf-ask", Path(main))
+        folder = store.ask_folder(main)
         for question in intake.unnoted(folder, main):
             world.note_progress(main, question["intake"]["issue"], _settled_line(question))
             intake.keep_noted(folder, question["id"])

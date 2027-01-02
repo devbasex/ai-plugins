@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from ndf.core import places, tracker
+from ndf.core import tracker
 from ndf.domains.ask import brief, files, intake, store, window
 from ndf.domains.ask.summary import HAPPENS_NEXT, PREMISE, PROBLEM, TO_DECIDE
 from ndf.domains.queue import events
@@ -48,13 +48,9 @@ ABOUT_ISSUE = "about_issue"
 _ISSUE = re.compile(rf"^(?:{tracker.TICKET_MARK_FORMS}|#)(\d+) ")
 
 
-def _ask_folder(main: str) -> Path:
-    return places.resolve("ndf-ask", Path(main))
-
-
 def _stocktake_asked(main: str) -> list[dict[str, Any]]:
     """リポジトリ `main` から出した棚卸しの質問（取り下げ・回答済みも含む）。"""
-    folder = _ask_folder(main)
+    folder = store.ask_folder(main)
     found = store.questions(folder, True) if folder.is_dir() else []
     return [q for q in found if q["source"] == SOURCE and q["repo"] == main]
 
@@ -90,7 +86,7 @@ def keep_stocktake_question(main: str, row: Mapping[str, Any], link: str, issue:
     number = int(row["issue"])
     asked = stocktake_question(row, link, tracker.shown_ref(main, number), issue)
     # 人へ出すときと出した後に文は直るので、出したときの質問（`question.json`）の Issue と、承認で起きることで比べる
-    folder = _ask_folder(main)
+    folder = store.ask_folder(main)
     waiting = [files.kept_row(folder, q["id"]) for q in _stocktake_asked(main) if q["state"] == files.WAITING]
     if any(_target_issue(kept) == number and kept.get(HAPPENS_NEXT) == asked[HAPPENS_NEXT] for kept in waiting):
         return False
@@ -111,7 +107,7 @@ def _target_issue(kept: Mapping[str, Any]) -> Optional[int]:
 
 def take_approved(main: str) -> list[int]:
     """承認の回答が来て、まだ棚卸しへ渡していない Issue の番号。返した質問には受け取りの記録を書く（次からは返さない）。"""
-    folder = _ask_folder(main)
+    folder = store.ask_folder(main)
     out = []
     for q in _stocktake_asked(main):
         applied = files.question_file(folder, files.APPLIED, q["id"])

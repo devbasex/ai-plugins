@@ -7,8 +7,7 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.core import places
-from ndf.domains.ask import files, window
+from ndf.domains.ask import files, store, window
 from ndf.domains.queue import discover_run, proposal_asks, proposal_effects, proposal_ledger, proposal_run, verify_results
 from ndf.domains.queue.sub_patrols import PROPOSALS
 from ndf.domains.run import release_checks, remeasure, step_settings
@@ -58,7 +57,7 @@ class ProposalOps:
 
     def take_proposal_answer(self, main: str, ident: str) -> None:
         """質問 `ident` を反映し終えたと記録する（次からは `proposal_questions` が返さない）。"""
-        applied = files.question_file(places.resolve("ndf-ask", Path(main)), files.APPLIED, ident)
+        applied = files.question_file(store.ask_folder(main), files.APPLIED, ident)
         files.publish_record(applied, {"used_by": PROPOSALS, "at": files.now()})
 
     def file_proposal(self: Any, main: str, row: Mapping[str, str], after: str) -> int:
