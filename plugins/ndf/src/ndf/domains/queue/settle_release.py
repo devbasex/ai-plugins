@@ -223,11 +223,11 @@ def _late_answer(entry: Mapping[str, Any], wishes: Sequence[Mapping[str, Any]]) 
     return wish_runs.withdrawn_answer(late, gone["version"])
 
 
-def _take_unasked_answer(entry: dict[str, Any], level: Optional[str], says: Callable[[], bool]) -> bool:
+def _take_unasked_answer(entry: dict[str, Any], level: Optional[str], says: Callable[[str], bool]) -> bool:
     """質問の無いときに届いた人の回答を計画へ写し、この判断での扱いが済んだかを返す。出すという回答は、自動の PATCH ならそのまま、
     MINOR・MAJOR なら要望がバージョン種別か次のバージョンを挙げたとき（`says`）だけ受け取り、問わずにその種別で出す（#6110）。
     挙げていなければ、この後の扱いで質問にする。前の回答が残っていれば、PATCH も挙げたときだけ受け取る（読み違えで回答を変えない。#6089）。"""
-    if level is not None and (level != AUTO_LEVEL or entry[RELEASE_ANSWER] is not None) and not says():
+    if level is not None and (level != AUTO_LEVEL or entry[RELEASE_ANSWER] is not None) and not says(level):
         return False
     entry["release"], entry[RELEASE_HELD] = level, None  # 「まだ出さない」は、待たせている自動の PATCH を取りやめる
     return True
@@ -248,7 +248,7 @@ def _refused_text(why: str, ask: Mapping[str, Any]) -> str:
 
 
 def _take_release_answer(
-    entry: dict[str, Any], level: Optional[str], wishes: Sequence[Mapping[str, Any]], errors: list[str], says: Callable[[], bool]
+    entry: dict[str, Any], level: Optional[str], wishes: Sequence[Mapping[str, Any]], errors: list[str], says: Callable[[str], bool]
 ) -> bool:
     """判断の AI が示した人の回答を計画へ写し、受け取ったかを返す。「まだ出さない」は `level` が None。受け取れば止めを外す
     （「まだ出さない」の止めは呼び手が残す。#6110）。"""
@@ -448,8 +448,8 @@ def _settle_level(
     level = AUTO_LEVEL if level is not None and unversioned else level
     replied = _takes_reply(entry, answer, level, wishes, errors)
 
-    def says() -> bool:  # 質問の前に届いた出すという回答のときだけ読む
-        return level is not None and _says_level(world, main, level, wishes, errors)
+    def says(named: str) -> bool:  # 質問の前に届いた出すという回答のときだけ読む
+        return _says_level(world, main, named, wishes, errors)
 
     if replied and _take_release_answer(entry, level, wishes, errors, says):
         if level is None and entry[RELEASE_ASK] is None:
@@ -461,14 +461,15 @@ def _settle_level(
         return
     if entry[RELEASE_ANSWER] is not None:
         return _retry_answered(entry, level)
-    if level is not None and answer.get("release_basis") not in FREE_BASES:
-        level = _keep_to_patch(entry, level, _wants_approval(answer, wishes) and says())
-    if level not in (None, AUTO_LEVEL):
-        if _approved_on_release(judged, wishes):
-            return _plan_approved(entry, level)
-        return _ask_release(world, main, entry, level, answer, errors)
-    if level is not None:
-        _plan_patch(world, main, entry, unversioned, replied, errors)
+    if level is None:
+        return
+    if answer.get("release_basis") not in FREE_BASES:
+        level = _keep_to_patch(entry, level, _wants_approval(answer, wishes) and says(level))
+    if level == AUTO_LEVEL:
+        return _plan_patch(world, main, entry, unversioned, replied, errors)
+    if _approved_on_release(judged, wishes):
+        return _plan_approved(entry, level)
+    _ask_release(world, main, entry, level, answer, errors)
 
 
 def _keep_to_patch(entry: dict[str, Any], level: str, named: bool) -> str:

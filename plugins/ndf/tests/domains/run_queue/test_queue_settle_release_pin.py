@@ -106,3 +106,23 @@ def test_承認した版上げの続きを待つ間は_まだ出さないとい�
     entry, _errors = _settle(judged, wishes, release="minor", release_answer="minor", release_run=approved)
     kept = (entry["release"], entry["release_run"], entry["release_answer"], entry["release_stop"] is not None)
     assert kept == ((None, None, None, True) if wishes else ("minor", approved, "minor", False))
+
+
+# 次の 2 つは、`_settle_level` の分岐を減らす前の出力をそのまま期待値にした（#8191）
+
+
+def test_動いている版上げの間のまだ出さないという回答は_承認した_head_を引き継がせず止めを残す() -> None:
+    running = {**shape.release_row("patch", shape.RUNNING), shape.APPROVED_HEAD: "abc"}
+    judged = {"answer": answer(release=None, release_answered=True)}
+    entry, errors = _settle(judged, [{"text": "まだ出さない"}], release_run=running)
+    assert errors == []
+    assert entry["release_run"] == shape.release_row("patch", shape.RUNNING)
+    assert (entry["release"], entry["release_stop"] is not None) == (None, True)
+
+
+@pytest.mark.parametrize("basis", ["product", "library", None])
+def test_出さないという判断は_決まりによらず出ている質問を変えない(basis: str | None) -> None:
+    asked, _ = _settle({"answer": answer(release="minor")}, [])
+    entry, errors = _settle({"answer": answer(release=None, release_basis=basis)}, [], release_ask=asked["release_ask"])
+    assert errors == []
+    assert (entry["release"], entry["release_held"], entry["release_ask"]) == (None, None, asked["release_ask"])
