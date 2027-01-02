@@ -25,7 +25,6 @@ LIMIT = 500
 # 記録の置き場所。起きたことをそのまま残すもので、分割の対象ではない。
 RECORD_PREFIXES = (
     "issues/",
-    "docs/development-history/",
     "docs/presentations/",
 )
 
