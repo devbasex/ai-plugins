@@ -120,10 +120,7 @@ def test_regression_test_question_materials_ci_and_old_guide_note(repo, monkeypa
         "candidates": {
             "product": None,
             "needs": {"usage": [], "market": []},
-            "seeds": {
-                "libraries": [{"name": n, "ecosystem": "packagist", "alternatives": []} for n in ("phpunit/phpunit", "sentry/sdk")],
-                "environment": [],
-            },
+            "seeds": {"environment": []},
             "deferred_milestones": [],
         },
         "evidence": [{"file": "README.md", "text": "# 題"}, {"file": "README.md", "text": "説明"}, {"text": "packagist: sentry/sdk"}],
@@ -304,8 +301,8 @@ def _small_repo(tmp_path, files: dict[str, str]) -> Path:
     return path
 
 
-def test_measure_materials_libraries_analytics_and_readme_evidence(tmp_path):
-    """現状固定（I-006）: 依存の言語ごとの並び・処理系の行の除外・解析の SDK・最初の README の冒頭 8 行。"""
+def test_measure_materials_analytics_and_readme_evidence(tmp_path):
+    """現状固定（I-006）: 解析の SDK の依存の言語ごとの並び・最初の README の冒頭 8 行。"""
     long_line = "x" * 250
     readme = "\n".join(["# 題", "", long_line] + [f"行{i}" for i in range(10)]) + "\n"
     path = _small_repo(tmp_path, {"README.ja.md": readme, "README.md": "# 英語\n", "docs/README.md": "# 下\n"})
@@ -321,17 +318,7 @@ def test_measure_materials_libraries_analytics_and_readme_evidence(tmp_path):
         "candidates": {
             "product": None,
             "needs": {"usage": [], "market": []},
-            "seeds": {
-                "libraries": [
-                    {"name": "laravel/framework", "ecosystem": "packagist", "alternatives": []},
-                    {"name": "sentry/sdk", "ecosystem": "packagist", "alternatives": []},
-                    {"name": "@datadog/browser", "ecosystem": "npm", "alternatives": []},
-                    {"name": "react", "ecosystem": "npm", "alternatives": []},
-                    {"name": "requests", "ecosystem": "pypi", "alternatives": []},
-                    {"name": "x/y", "ecosystem": "go", "alternatives": []},
-                ],
-                "environment": [],
-            },
+            "seeds": {"environment": []},
             "deferred_milestones": [],
         },
         "evidence": [{"file": "README.ja.md", "text": t} for t in ["# 題", "x" * 200] + [f"行{i}" for i in range(6)]]
@@ -339,16 +326,13 @@ def test_measure_materials_libraries_analytics_and_readme_evidence(tmp_path):
     }
 
 
-def test_measure_materials_caps_libraries_and_evidence(tmp_path):
-    """現状固定（I-006）: ライブラリは MAX_LIBRARIES 件まで・解析の SDK は上限の後も数え、根拠は MAX_EVIDENCE 件まで。"""
+def test_measure_materials_caps_evidence(tmp_path):
+    """現状固定（I-006）: 根拠は MAX_EVIDENCE 件まで。"""
     path = _small_repo(tmp_path, {"a.txt": "a\n"})
-    deps = {"javascript": {f"lib{i:02d}": "1" for i in range(measure_repo.MAX_LIBRARIES)} | {f"zz-sentry-{i:02d}": "1" for i in range(25)}}
+    deps = {"javascript": {f"zz-sentry-{i:02d}": "1" for i in range(25)}}
     got = measure_repo.measure_materials(_tree(path), deps)
-    libraries = got["candidates"]["seeds"]["libraries"]
-    assert [x["name"] for x in libraries] == [f"lib{i:02d}" for i in range(measure_repo.MAX_LIBRARIES)]
     assert got["evidence"] == [{"text": f"npm: zz-sentry-{i:02d}"} for i in range(forms.MAX_EVIDENCE)]
-    empty = measure_repo.measure_materials(_tree(path), {})
-    assert empty["evidence"] == [] and empty["candidates"]["seeds"]["libraries"] == []
+    assert measure_repo.measure_materials(_tree(path), {})["evidence"] == []
 
 
 def _dated_commit(repo: Path, day: int, tag: str) -> None:

@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from strategy_fixture import section
 from ndf import contracts
+from ndf.core import branch_strategy
 from ndf.domains.settings import renames
 
 
@@ -37,6 +38,7 @@ def test_rename_table_matches_the_schemas():
         "project-branch-strategy-reviews",
         "project-sprint-doc-prs",
         "project-sprint-integrate",
+        "project-material-libraries",
         "review-limits",
         "review-limits-rounds",
         "instructions-released-changelog",
@@ -159,6 +161,24 @@ def test_issue_3881_reviews_fail_the_schema_and_migrate_removes_them(tmp_path: P
     assert _errors("project", got) == []
     text = renames.old_keys_detail("project", data, tmp_path)
     assert text is not None and f"{pointer} は消す" in text
+
+
+def test_依存の置き換え候補の設定は新しい設定に書けず_migrate_がそれだけを消す():
+    """ほかの材料の設定は、値も並びも変えない（#7963）。"""
+    pointer = "/materials/seeds/libraries"
+    kept = {
+        "needs": {"market": [{"name": "相手", "url": "https://example.com"}]},
+        "seeds": {"environment": [{"name": "法令"}]},
+        "deferred_milestones": ["後回し"],
+    }
+    data = {"version": 1, "materials": copy.deepcopy(kept)}
+    data["materials"]["seeds"]["libraries"] = [{"name": "pytest", "ecosystem": "pypi", "alternatives": ["ward"]}]
+    assert _errors("project", data)
+    got, patch = renames.migrate("project", data)
+    assert [(op["op"], op["path"]) for op in patch] == [("test", pointer), ("remove", pointer)]
+    assert got == {"version": 1, "materials": kept} and _errors("project", got) == []
+    with pytest.raises(branch_strategy.StrategyError, match=f"{pointer} は消す.*ndf settings migrate"):
+        branch_strategy.of_project({**data, "branch_strategy": section("plugin")})
 
 
 @pytest.mark.parametrize("key,value", [("doc_prs", "sprint"), ("integrate", "check")])

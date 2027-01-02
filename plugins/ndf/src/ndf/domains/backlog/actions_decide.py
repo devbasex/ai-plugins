@@ -12,7 +12,7 @@
 自分が書いた状態でもなければ）書かずに飛ばす（skipped_changed）。済んだ反映と起票は記録（journal.json）に残り、
 同じ plan の打ち直しで 2 度書かない。
 
-起票は種類（needs・seeds・policy）・題・出典・MVV の当たる所を要る。MVV の判定が `follow` でない起票には
+起票は種類（大整理の大方針 policy）・題・出典・MVV の当たる所を要る。MVV の判定が `follow` でない起票には
 要判断のマーカー（ラベル `needs-decision`）を付ける。
 """
 
@@ -30,7 +30,7 @@ NEEDS_APPROVAL = ("やらない",)
 RETURNED = ("要判断",)
 CHANGE_KEYS = ("title", "body", "state", "state_reason", "add_labels", "remove_labels")
 STATES = ("open", "closed")
-KINDS = ("needs", "seeds", "policy")
+KINDS = ("policy",)
 DECISION_LABEL = "needs-decision"
 # 反映の区分（結果の items の result と metrics のキー）
 APPLIED, UNCHANGED, ALREADY, SKIPPED, WAITING, RETURNED_BUCKET, FAILED = (

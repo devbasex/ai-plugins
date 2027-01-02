@@ -42,7 +42,7 @@ allowed-tools:
 | 深さ | 頻度（既定） | 行うこと | 読む参照 |
 | --- | --- | --- | --- |
 | `diff`（差分の棚卸し） | リリースごと | 扱う 5 つのうち 1（誤りの訂正）と、振り返りの範囲で起票した課題（範囲の始まりの時刻より後に作られた課題）への見積の段階の付与だけ | この文書 |
-| `review`（見直し） | 3 回に 1 回 | 後回しを除く open の全件に 5 つすべてと、ニーズ・シーズの調査からの起票 | [references/review.md](references/review.md)・[references/research.md](references/research.md) |
+| `review`（見直し） | 3 回に 1 回 | 後回しを除く open の全件に 5 つすべて | [references/review.md](references/review.md) |
 | `overhaul`（大整理） | 12 回に 1 回 | 未完了の全件を原因の型で分けて根本原因を探し、組み直す。後回しの再評価を含む | [references/overhaul.md](references/overhaul.md) |
 
 起動の条件（回数と溜まり具合）・見直しのオーナー・記録の保存先は [references/depths.md](references/depths.md) にある。
@@ -93,7 +93,7 @@ allowed-tools:
 **差分の棚卸しは起票を含まない**（作業中に見つけた課題を作るのは `out-of-scope` の役目である）。
 **例外は親 issue の起票 1 つだけである。** 親 issue は新しい発見ではなく、既存の課題から
 導かれる。課題を見つけたその場の起票は発見の瞬間しか見ないため、クラスタを作れない。
-見直しはニーズとシーズの調査から、大整理は根本原因から起票する（上限・出典・MVV 判定つき。参照の各文書）。
+大整理は根本原因から起票する（出典・MVV 判定つき。[references/overhaul.md](references/overhaul.md)）。利用・市場・環境の変化から新しく作るものは、Vision への提案（`ndf discover --aspect vision`）が人に選んでもらう。
 
 ## 扱う 5 つ
 
