@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 import pytest
-from ndf.domains.run import flow, human_guide
+from ndf.domains.run import flow, guide_review, guides, human_guide
 from ndf.domains.run.outside import Answer, Failed
 from ndf.domains.run.spend import Spend
 
@@ -221,3 +221,117 @@ def test_書いたと返されたファイルが無ければ_書いたものに�
     data = drive(docs_repo, outside)
     assert (data["status"], outside.reads) == ("done", [])
     assert f"書いていない（{MANUAL} は、書いたと返されたが Git の管理の中に無い）" in outside.bodies[0]
+
+
+OTHER_GAP = {"path": PROCEDURE, "body": "どの画面を開くか分からない"}
+IMAGE = "docs/app/manual/images/list.png"
+
+
+class Rerun:
+    """`read_guides` の工程だけを、前の記録を引き継いで何度も流す手。`written` の順は手順書・マニュアル。"""
+
+    def __init__(self, repo: Path) -> None:
+        self.repo, self.outside = repo, Guides(repo, True, BOTH)
+        for path, text in ((PROCEDURE, "手順書の中身\n"), (MANUAL, "マニュアルの中身\n\n![一覧](images/list.png)\n")):
+            (repo / path).parent.mkdir(parents=True)
+            (repo / path).write_text(text)
+        (repo / IMAGE).parent.mkdir()
+        (repo / IMAGE).write_bytes(b"old")
+        self.job = flow.Job(7, repo / ".ndf/run", repo, self.outside, flow.first_record(7))
+        written = [_guide(kind, path) for kind, path in BOTH.items()]
+        self.job.data.update(worktree=str(repo), remote="origin", base=git(repo, "branch", "--show-current").strip())
+        self.job.data[guides.KEY] = {"written": written, "reason": "", "no_capture": None, "read": None}
+        self.step = next(s for s in flow.load("prototype")["steps"] if s["id"] == "read_guides")
+
+    def run(self) -> list[str]:
+        """工程を 1 回流し、その間に読ませた文書のパス。"""
+        self.outside.reads.clear()
+        self.job.data["times"] = [{}]
+        guide_review.read_guides(self.job, self.step, None)
+        return [PROCEDURE if "手順書の中身" in prompt else MANUAL for prompt, _ in self.outside.reads]
+
+    @property
+    def found(self) -> dict[str, Any]:
+        return self.job.data[guides.KEY]
+
+    @property
+    def skipped(self) -> bool:
+        return "skipped" in self.job.data["times"][-1]
+
+
+@pytest.fixture
+def rerun(repo: Path) -> Rerun:
+    return Rerun(repo)
+
+
+def test_2_回目は直した文書だけを読ませ_直していない文書は_1_回目の結果を残す(rerun: Rerun) -> None:
+    rerun.outside.gaps = [[GAP, OTHER_GAP]]  # 直す AI はマニュアルだけを変える
+    assert rerun.run() == [PROCEDURE, MANUAL, MANUAL]
+    assert PROCEDURE not in rerun.outside.compared[1]
+    assert rerun.found["read"]["gaps"] == [{**GAP, "fixed": True}, {**OTHER_GAP, "fixed": False}]
+
+
+def test_実行し直しても_何も変わっていなければ_AI_を呼ばずに省く(rerun: Rerun) -> None:
+    rerun.run()
+    before = rerun.found
+    assert (rerun.run(), rerun.skipped, len(rerun.outside.compared)) == ([], True, 1)
+    assert rerun.found == before
+
+
+def test_実行し直すと_中身の変わった文書だけを読み_読み直さない文書の直していない指摘は残る(rerun: Rerun) -> None:
+    rerun.outside.gaps = [[OTHER_GAP]]
+    rerun.step = {**rerun.step, "rounds": 1}
+    rerun.run()
+    (rerun.repo / MANUAL).write_text("書き直した\n")
+    assert rerun.run() == [MANUAL]
+    assert rerun.found["read"]["gaps"] == [{**OTHER_GAP, "fixed": False}]
+    assert OTHER_GAP["body"] in guide_review.guides_note(rerun.job.data)
+
+
+@pytest.mark.parametrize("changed", [{"purpose": "別の狙い"}, {"steps": ["別の手順"]}, {"good": "別のよい状態"}])
+def test_意図だけが変わった文書も読み直す(rerun: Rerun, changed: dict[str, Any]) -> None:
+    rerun.run()
+    rerun.found["written"][1].update(changed)
+    assert rerun.run() == [MANUAL]
+
+
+def test_貼った画像だけが変わった文書も読み直す(rerun: Rerun) -> None:
+    rerun.run()
+    (rerun.repo / IMAGE).write_bytes(b"new")
+    assert rerun.run() == [MANUAL]
+
+
+@pytest.mark.parametrize("kind", ["repairs", "conflicts", "docs_repairs"])
+def test_直して戻ったときは変わった文書も読み直さず_その後に直さず変わった文書は読み直す(rerun: Rerun, kind: str) -> None:
+    rerun.outside.gaps = [[OTHER_GAP]]
+    rerun.step = {**rerun.step, "rounds": 1}
+    rerun.run()
+    rerun.job.data[kind] += 1
+    (rerun.repo / MANUAL).write_text("直しで変わった\n")
+    assert (rerun.run(), rerun.skipped) == ([], True)
+    assert rerun.found["read"]["gaps"] == [{**OTHER_GAP, "fixed": False}]
+    (rerun.repo / MANUAL).write_text("直しの後に変わった\n")
+    assert rerun.run() == [MANUAL]
+
+
+def test_全体で_1_つのハッシュ値の旧い記録は_1_回だけ全部を読む(rerun: Rerun) -> None:
+    rerun.found["read"] = {"seen": "0" * 64, "rounds": 2, "gaps": [{**GAP, "fixed": False}]}
+    assert rerun.run() == [PROCEDURE, MANUAL]
+    assert rerun.found["read"]["gaps"] == []
+    assert rerun.run() == []
+
+
+def test_直した後に止まっても_読み終えた文書は読み直さない(rerun: Rerun, monkeypatch: pytest.MonkeyPatch) -> None:
+    rerun.outside.gaps = [[GAP]]
+    real, calls = rerun.outside.decide, []
+
+    def stops(*args: Any) -> tuple:
+        calls.append(args)
+        if len(calls) == 4:  # 2 回目の読み
+            raise RuntimeError("止まった")
+        return real(*args)
+
+    monkeypatch.setattr(rerun.outside, "decide", stops)
+    with pytest.raises(RuntimeError):
+        rerun.run()
+    assert rerun.run() == [MANUAL]
