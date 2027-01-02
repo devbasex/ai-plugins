@@ -298,8 +298,7 @@ def _run(args: argparse.Namespace) -> dict[str, Any]:
     except places.PlaceError as exc:
         return result.stopped(TOOL, exc.kind, str(exc))
     except github_mod.GitHubError as exc:
-        kind = "infra_wait" if exc.retry_after is not None else "unknown"
-        return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
+        return result.stopped(TOOL, exc.stop_kind, str(exc), retry_after=exc.retry_after)
 
 
 def main(argv: list[str]) -> int:

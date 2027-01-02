@@ -112,6 +112,11 @@ class GitHubError(Exception):
         return self.passing or self.quota is not None
 
     @property
+    def stop_kind(self) -> str:
+        """この失敗で止まる結果の停止理由の種類（`cause.kind`）。待つ秒があれば打ち直せる `infra_wait`、無ければ `unknown`。"""
+        return "infra_wait" if self.retry_after is not None else "unknown"
+
+    @property
     def blocks_rest(self) -> bool:
         """分けた残りの要求も同じ理由で読めない失敗（不達・5xx・上限・認証の 401 と 403）か（`GitHub.aliased_partial`）。"""
         return self.recoverable or self.status in (401, 403)
