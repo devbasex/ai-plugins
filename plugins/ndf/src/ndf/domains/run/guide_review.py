@@ -64,14 +64,22 @@ def read_guides(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
     else:
         seen = _same_hashes(past["seen"], now)
     rows = [row for row in past["gaps"] if row["path"] in seen]
+    read = {**past, "seen": seen, "repaired": repaired, "gaps": rows}
     if seen == now:
-        job.save(**{guides.KEY: {**found, "read": {**past, "seen": seen, "repaired": repaired, "gaps": rows}}})
+        job.save(**{guides.KEY: {**found, "read": read}})
         job.skip()
         return
     todo = [Reading(g, guide_parts.split(_guide_text(job.tree, g))) for g in written if g["path"] not in seen]
+    _read_rounds(job, step, todo, now, read)
+
+
+def _read_rounds(job: Job, step: Mapping[str, Any], todo: Sequence[Reading], now: Mapping[str, str], read: Mapping[str, Any]) -> None:
+    """`todo` を読ませ、伝わらない所を直させて読ませ直す。1 回ごとに、始める前の結果 `read` へ重ねて記録に残す。`now` は文書の今のハッシュ値。"""
+    found = job.data[guides.KEY]
+    written, rows = found["written"], read["gaps"]
     for here in range(1, step["rounds"] + 1):
         gaps = _gaps(job, step, todo)
-        rows += [{"path": gap["path"], "body": gap["body"], "fixed": False} for gap in gaps]
+        rows = [*rows, *({"path": gap["path"], "body": gap["body"], "fixed": False} for gap in gaps)]
         todo = []
         if gaps and here < step["rounds"]:
             before, texts = now, {g["path"]: _guide_text(job.tree, g) for g in written}
@@ -81,8 +89,7 @@ def read_guides(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
         again = {reading.guide["path"] for reading in todo}
         rows = [{**row, "fixed": row["fixed"] or row["path"] in again} for row in rows]
         seen = {path: digest for path, digest in now.items() if path not in again}
-        read = {"seen": seen, "repaired": repaired, "rounds": max(here, past["rounds"]), "gaps": rows}
-        job.save(**{guides.KEY: {**found, "read": read}})
+        job.save(**{guides.KEY: {**found, "read": {**read, "seen": seen, "rounds": max(here, read["rounds"]), "gaps": rows}}})
         if not todo:
             break
 
