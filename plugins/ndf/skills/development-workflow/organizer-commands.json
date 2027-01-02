@@ -35,9 +35,9 @@
       "events": ["escalated", "human_work", "theme_held", "rerun_wanted"]
     },
     "approve": {
-      "when": "人が承認すると回答した後に、その承認を渡す（却下は --reject <対象> --head <先頭> --reason <理由>。回答した人の名前が分かれば --by <名前> を添える）",
+      "when": "人が承認と回答したら渡す（却下は --reject <対象> --head <先頭> --reason <理由>。回答した人が分かれば --by <名前>）",
       "command": "ndf supervisor --approve <対象> --head <先頭>",
-      "avoid": "人の回答の前。AI の判断で本番へのマージ・版上げを進める（ndf run --approve・ndf run --release <幅> --approve も同じ）",
+      "avoid": "人の回答の前。AI の判断で本番へのマージ・版上げを進める（ndf run の --approve も、--release 付きも同じ）",
       "window": "cli",
       "events": ["approval"]
     },
