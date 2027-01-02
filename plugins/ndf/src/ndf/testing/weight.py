@@ -63,14 +63,21 @@ SHELL_ONLY = frozenset(
 # ヒアドキュメントの始まりから終わりの語の行まで（3 つ目の組は、始まりの行の残り）
 _HEREDOC = re.compile(r"""(?<!<)<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n.*?^\t*\2$""", re.DOTALL | re.MULTILINE)
 
+# 引用と `\` を含む語の部品と、語（2 文字目からは `#` も入る）か、語の先頭の `#` から改行の手前までのコメント
+_WORD_PART = r"""\\[^\n]|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|()<>\\'"#]"""
+_WORD_OR_COMMENT = re.compile(rf"((?:{_WORD_PART})(?:{_WORD_PART}|#)*)|#[^\n]*", re.DOTALL)
+
 WHOLE = "whole"
 SCOPE = "scope"
 
 
 def _tokens(text: str) -> list[str] | None:
+    # `shlex` のコメントの扱いは、行末の改行と、語の途中の `#` の後ろまで捨てるので使わない（#8152）
+    text = _WORD_OR_COMMENT.sub(r"\1", text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars="();<>|&\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
+    lexer.commenters = ""
     try:
         return list(lexer)
     except ValueError:  # noqa: NDF401 利用者の入力: 閉じない引用符のコマンドは語に分けられない
@@ -180,15 +187,18 @@ def _basename(word: str) -> str:
     return PurePosixPath(word).name
 
 
+def _after_assignments(words: Sequence[str]) -> int:
+    """先頭に並ぶ環境変数の代入の次の語の添字。"""
+    return next((i for i, word in enumerate(words) if "=" not in word or word.startswith("-")), len(words))
+
+
 def runner_position(words: Sequence[str], runner: str) -> int | None:
     """`runner` がコマンドの位置にある語の添字。無ければ None。
 
     コマンドの位置は、先頭の語（環境変数の代入を除く）か、先頭がラッパーか起動の語のときはその後ろの語のうち
     パスの最後の要素が `runner` と一致する最初の語である。
     """
-    i = 0
-    while i < len(words) and "=" in words[i] and not words[i].startswith("-"):
-        i += 1
+    i = _after_assignments(words)
     if i >= len(words):
         return None
     if _basename(words[i]) == runner:
@@ -424,10 +434,18 @@ def _equals_declared(command: str, suite: Mapping[str, object]) -> bool:
 
 
 def _declared_args(words: list[str], suite: Mapping[str, object]) -> list[str] | None:
-    """設定の `command` の最後の単純コマンドで始まれば、その後ろに足した語（一致すれば空）。始まらなければ None（#8106）。"""
+    """設定の `command` の最後の単純コマンドがあれば、その後ろに足した語（一致すれば空）。無ければ None（#8106）。
+
+    設定のコマンドは、先頭か、環境変数の代入の後ろか、ラッパー（`WRAPPERS`）の後ろから探す（#8152）。
+    """
     commands = split_commands(_declared_command(suite))
-    declared = commands[-1] if commands else []
-    return words[len(declared) :] if declared and words[: len(declared)] == declared else None
+    if not commands:
+        return None
+    declared = commands[-1]
+    start = _after_assignments(words)
+    wrapped = start < len(words) and _basename(words[start]) in WRAPPERS
+    positions = range(len(words) if wrapped else start + 1)
+    return next((words[i + len(declared) :] for i in positions if words[i : i + len(declared)] == declared), None)
 
 
 def _runner_args(words: Sequence[str], suite: Mapping[str, object]) -> list[str] | None:
