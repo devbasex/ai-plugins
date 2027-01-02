@@ -32,7 +32,7 @@ def _numbers(got: dict) -> list[int]:
 
 
 def test_サブでなければ_範囲を決めていても開いている_Issue_をすべて候補にする(scoped: Path, run_issues) -> None:
-    assert _numbers(run_issues("candidates")) == [1, 2]
+    assert _numbers(run_issues("candidates", "--depth", "review")) == [1, 2]
 
 
 def test_サブでは_範囲の中の_Issue_だけを候補と順位にし_名指しで足しても外は入らない(scoped: Path, run_issues) -> None:
@@ -57,4 +57,4 @@ def test_サブでは_範囲の外の_Issue_を範囲へ入れる反映を_1_件
 def test_別のリポジトリを名指しした棚卸しには_打った所の範囲を当てない(scoped: Path, git_in, run_issues) -> None:
     _sub(scoped)
     git_in(scoped, "remote", "set-url", "origin", "https://github.com/acme/other.git")
-    assert _numbers(run_issues("candidates", "--repo", REPO)) == [1, 2]
+    assert _numbers(run_issues("candidates", "--repo", REPO, "--depth", "review")) == [1, 2]
