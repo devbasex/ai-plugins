@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Mapping, Optional, Sequence
 
 from ndf.contracts import limits
-from ndf.core.json_files import write_json
+from ndf.core.json_files import delete_by_number, path_by_number, write_json
 
 FOLDER = "halts"
 LIMIT = "run.stop"
@@ -70,10 +70,6 @@ def with_why(reason: str, why: Optional[str]) -> str:
     return reason if why is None else f"{reason}。止めた理由: {' '.join(why.split())}"
 
 
-def _path(folder: Path, number: int) -> Path:
-    return folder / FOLDER / f"{number}.json"
-
-
 def writer() -> dict[str, Any]:
     """求めを書いた側: このプロセスのコマンド・PID・Claude の会話（会話の外なら None）。"""
     session = os.environ.get("CLAUDE_CODE_SESSION_ID") or None  # noqa: NDF501 利用者の入力: 空の CLAUDE_CODE_SESSION_ID は会話の外と同じ
@@ -87,7 +83,7 @@ def request(folder: Path, number: int, reason: str = REASON, **extra: Any) -> No
     at = time.time()
     since = requested_since(folder, number)
     write_json(
-        _path(folder, number),
+        path_by_number(folder, FOLDER, number),
         {"issue": number, "at": at, "since": at if since is None else since, "reason": reason, "by": writer(), **extra},
     )
 
@@ -95,7 +91,7 @@ def request(folder: Path, number: int, reason: str = REASON, **extra: Any) -> No
 def requested_since(folder: Path, number: int) -> Optional[float]:
     """Issue `number` を最初に止めると求めた時刻（`time.time`）。求めが無い・読めなければ None。"""
     try:
-        return float(json.loads(_path(folder, number).read_text(encoding="utf-8"))["since"])
+        return float(json.loads(path_by_number(folder, FOLDER, number).read_text(encoding="utf-8"))["since"])
     except (OSError, ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 消えた・壊れた求めは、書いた時刻が分からない
         return None
 
@@ -109,7 +105,7 @@ def request_pause(folder: Path, number: int, reason: str = PAUSE_REASON) -> None
 def read(folder: Path, number: int) -> Optional[dict[str, Any]]:
     """Issue `number` を止める求めの理由（`reason`）と書いた側（`by`）と緊急停止か（`now`）。消えた・読めない・理由か書いた側が無い求めは None。"""
     try:
-        got = json.loads(_path(folder, number).read_text(encoding="utf-8"))
+        got = json.loads(path_by_number(folder, FOLDER, number).read_text(encoding="utf-8"))
         reason, by = got["reason"], got["by"]
     except (OSError, ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 消えた・壊れた求めは、呼び手が書いた側の分からない止まりとして記録する
         return None
@@ -118,12 +114,12 @@ def read(folder: Path, number: int) -> Optional[dict[str, Any]]:
 
 def requested(folder: Path, number: int) -> bool:
     """Issue `number` を止める求めがあるか。"""
-    return _path(folder, number).is_file()
+    return path_by_number(folder, FOLDER, number).is_file()
 
 
 def withdraw_request(folder: Path, number: int) -> None:
     """Issue `number` を止める求めを消す（止まりを記録した・もう一度実行した）。"""
-    _path(folder, number).unlink(missing_ok=True)
+    delete_by_number(folder, FOLDER, [number])
 
 
 def wait_until(check: Any, deadline: float) -> bool:

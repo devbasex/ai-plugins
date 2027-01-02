@@ -15,14 +15,10 @@ from pathlib import Path
 from typing import Any
 
 from ndf import process_start
-from ndf.core.json_files import read_json, write_json
+from ndf.core.json_files import delete_by_number, path_by_number, read_by_number, write_json
 from ndf.domains.run import record
 
 FOLDER = "not_started"
-
-
-def _path(folder: Path, number: int) -> Path:
-    return folder / FOLDER / f"{number}.json"
 
 
 def write(folder: Path, numbers: Sequence[int]) -> None:
@@ -30,23 +26,17 @@ def write(folder: Path, numbers: Sequence[int]) -> None:
     me = dict(pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname())  # Issue の記録と同じ項目
     at = record.now()
     for order, number in enumerate(dict.fromkeys(numbers)):
-        write_json(_path(folder, number), {"issue": number, "order": order, **me, "at": at})
+        write_json(path_by_number(folder, FOLDER, number), {"issue": number, "order": order, **me, "at": at})
 
 
 def dequeue(folder: Path, numbers: Sequence[int]) -> None:
     """Issue `numbers` の待機の記録を消す（流し始めた・`ndf run` が終わった）。"""
-    for number in numbers:
-        _path(folder, number).unlink(missing_ok=True)
+    delete_by_number(folder, FOLDER, numbers)
 
 
 def read(folder: Path, numbers: Sequence[int] = ()) -> dict[int, dict[str, Any]]:
     """待機の記録を Issue の番号ごとに読む。`numbers` を渡せばその Issue だけ。書きかけ・壊れたものは読まない。"""
-    out: dict[int, dict[str, Any]] = {}
-    for path in sorted((folder / FOLDER).glob("*.json")):
-        got = read_json(path) if path.stem.isdigit() else None
-        if isinstance(got, dict) and isinstance(got.get("order"), int) and (not numbers or int(path.stem) in numbers):
-            out[int(path.stem)] = got
-    return out
+    return {number: note for number, note in read_by_number(folder, FOLDER, numbers).items() if isinstance(note.get("order"), int)}
 
 
 def positions(notes: dict[int, dict[str, Any]]) -> dict[int, int]:
