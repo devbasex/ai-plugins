@@ -32,6 +32,11 @@ UNASKED = "requirement_unasked"
 _FOLDERS = re.compile(r"(?:docs|issues)/")
 _IMAGES = frozenset({".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg"})
 _TEXTS = frozenset({".md", ".mdx", ".rst", ".adoc"})
+# 設計と一緒に足すデータ（用語集など）: `docs/` の下の JSON と表で、名前から道具の設定と分かるものを除く。YAML は設定に多いので数えない
+_DATA = re.compile(r"docs/(?:[^./][^/]*/)*[^./][^/]*\.(?:json|csv|tsv)", re.IGNORECASE)
+_TOOL_CONFIG = re.compile(
+    r"(?:.*[._-])?(?:package(?:-lock)?|composer|tsconfig|jsconfig|config|settings|deno|vercel|firebase)(?:\..+)?\.json", re.IGNORECASE
+)
 
 
 class Stage(Enum):
@@ -87,12 +92,18 @@ def _suffix(path: str) -> str:
     return PurePosixPath(path).suffix.lower()
 
 
+def _is_data(path: str) -> bool:
+    """`docs/` の下の用語集などのデータか。道具の設定（`package.json` など）は数えない。"""
+    return bool(_DATA.fullmatch(path)) and not _TOOL_CONFIG.fullmatch(PurePosixPath(path).name)
+
+
 def only_design(files: Optional[Sequence[str]], drawn: bool = False) -> bool:
     """PR の変えたファイル `files` が、設計書と画面モック（と、同じ Issue のディレクトリの文書）だけか。読めなければ（None）偽（#7803）。
 
     `docs/` の下と README・Skill の文書は、設計のほかの文書と見分けられないので数えない（`outside_design` より狭い）。
-    設計だけの回が作った PR（`drawn`。`drawn_pulls`）は、設計書の保存先によらず、変えたのが文書と画面モックだけなら真（#7867）。"""
-    if not files or not all(is_mock(f) or _suffix(f) in _TEXTS for f in files):
+    設計だけの回が作った PR（`drawn`。`drawn_pulls`）は、設計書の保存先によらず、変えたのが文書と画面モックと、
+    `docs/` の下の用語集などのデータだけなら真（#7867・#8110）。"""
+    if not files or not all(is_mock(f) or _suffix(f) in _TEXTS or (drawn and _is_data(f)) for f in files):
         return False
     if drawn:
         return not outside_design(files)

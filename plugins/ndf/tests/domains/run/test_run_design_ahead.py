@@ -332,7 +332,12 @@ def test_設計だけの_PR_とみなすのは_Issue_のディレクトリの設
         (("design/list.md",), True),
         (("docs/list/design.md", "src/list.py"), False),
         (("docs/list/design.md", "docs/conf.py"), False),  # 文書のディレクトリの下のコード
+        (("docs/list/design.md", "docs/glossary/terms/一覧.json", "docs/list/columns.csv"), True),  # 用語集などのデータ（#8110）
         (("docs/list/design.md", "docs/package.json"), False),
+        (("docs/list/design.md", "docs/site/tsconfig.build.json"), False),
+        (("docs/list/design.md", "docs/site/app.config.json"), False),
+        (("docs/list/design.md", "docs/.site/theme.json"), False),
+        (("docs/list/design.md", "config/list.json"), False),
         (("docs/list/design.md", "web/list.html"), False),  # モックでなく、画面のコード
         ((), False),
         (None, False),

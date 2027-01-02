@@ -1,16 +1,20 @@
 """本番へ入れる前の承認の材料に載せる、設計書の変わった章と画面モックの行（#7279）。Issue の PR ごとに 1 件で、記録（`design_docs`）から組む。
 
-設計の承認を取っていない Issue は直した章と画面モック、取った Issue は承認した設計から変わった所だけを載せる。
+設計の承認を取っていない Issue は直した章と画面モック、取った Issue は承認した設計から変わった所だけを載せる。リリースに含む PR のうち、設計だけが入るもの（`design_pulls`）もここで見分ける。
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping, Sequence
+from itertools import chain
+from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import quote
 
 from ndf.adapters.github_pulls import GITHUB_URL
-from ndf.domains.run import design_ahead, design_docs, design_judge, flow
+from ndf.core import places
+from ndf.domains.release import materials_decide
+from ndf.domains.run import design_ahead, design_docs, design_judge, flow, record
 from ndf.domains.run.material import NOT_TOLD, Item, known_item, none_item, unavailable_item
 
 # 承認の材料の項目
@@ -75,3 +79,16 @@ def _unnoted(mode: Optional[str]) -> Item:
     if mode is not None and not any(design_docs.STEP in s for s in flow.load(mode)["steps"]):
         return none_item(f"モード {mode} は設計書と画面モックを整える工程を持たない")
     return unavailable_item("設計書と画面モックを整えた記録が無い（トグルが Off の間に作った）")
+
+
+def design_pulls(repo: Path, facts: Sequence[materials_decide.PullFact]) -> set[int]:
+    """含む PR `facts` のうち、設計だけが入る PR の番号。
+
+    変えたファイルの場所で決まらない PR は、設計だけの回の記録で見分ける（#7867）。後の実装の回が Issue の最後の記録を置き換えるので、
+    回ごとの記録を読む。全部の回を読むので、場所で決まらない文書だけの PR があるときだけ読む。"""
+    found = {f.number for f in facts if design_ahead.only_design(f.files)}
+    unsure = {f.number for f in facts if design_ahead.only_design(f.files, drawn=True)} - found
+    if not unsure:
+        return found
+    turns = record.issue_turns(places.resolve("ndf-run", repo))
+    return found | unsure & design_ahead.drawn_pulls(chain.from_iterable(turns.values()))

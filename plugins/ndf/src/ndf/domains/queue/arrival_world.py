@@ -10,28 +10,24 @@ from __future__ import annotations
 import os
 from collections.abc import Collection, Mapping, Sequence
 from datetime import datetime, timedelta, timezone
-from functools import cache
 from http import HTTPStatus
 from pathlib import Path
 from typing import Any, Callable, NamedTuple, Optional
 
-from jsonschema import Draft202012Validator
 from ndf import identity
-from ndf.adapters import git, github, http
+from ndf.adapters import git, github
 from ndf.contracts import limits
 from ndf.core import branch_strategy
 from ndf.core import settings as core_settings
-from ndf.domains.queue import arrival, deploy_paths, verify_plan
+from ndf.domains.queue import arrival, verify_plan
 from ndf.domains.relay import registry
 from ndf.domains.release import forms_decide, gather, names_decide, version_decide
-from ndf.domains.run import destination, release_checks, step_settings, trackers
+from ndf.domains.run import arrived, destination, release_checks, step_settings, trackers
 from ndf.domains.run.issues import referenced_numbers
 from ndf.domains.run.outside import Failed
 
 # 入っている NDF（`ndf supervisor` は NDF が上がると新しいバージョンで動き直す）と、中継の会話の呼び名
 INSTALLED, CONVERSATION = "入っている NDF", "会話 {}"
-# GitHub から読み直す間隔と、応答のヘッダーを待つ上限の秒
-LIMIT = "verify.arrival-read"
 # 1 回の GraphQL で引く Issue の数
 _SEARCHES = 25
 _PULL_FIELDS = "nodes { ... on PullRequest { number state body mergeCommit { oid } } }"
@@ -58,7 +54,7 @@ class Kept:
 
     def refresh(self, now: datetime) -> bool:
         """読み直す時期なら、変わりうる値を捨てて真。"""
-        if self.at is not None and now - self.at < timedelta(seconds=limits.value(LIMIT, "interval")):
+        if self.at is not None and now - self.at < timedelta(seconds=limits.value(arrived.LIMIT, "interval")):
             return False
         self.at, self.commits = now, {}
         self.first = {c: v for c, v in self.first.items() if v is not None}  # 出た Release は変わらない
@@ -73,17 +69,6 @@ def used_versions(state_dir: Path) -> dict[str, Optional[str]]:
     """入っている NDF と、中継で動いている会話の NDF のバージョン。"""
     found = registry.conversation_versions(state_dir)
     return {INSTALLED: identity.version_of(identity.ROOT), **{CONVERSATION.format(name): v for name, v in found.items()}}
-
-
-def arrival_setting(found: core_settings.Settings) -> Mapping[str, Any]:
-    """設定 `verify.arrival`。形が違えば `SettingsError`（URL を直に書いたかもしれないので、書いてある値は理由に出さない）。"""
-    got = found.resolve(arrival.ARRIVAL_KEY)
-    if not Draft202012Validator(got.definition.schema).is_valid(got.value):
-        raise core_settings.SettingsError(
-            f"{got.path} の {arrival.ARRIVAL_KEY} は形が違う。by は session_ndf（ほかの項目は書かない）か commit_header で、"
-            "commit_header には url_env（URL を渡す環境変数の名前。URL は書けない）と header を書き、deploy_paths（反映が必要なパスの glob の並び。1 つ以上）を足せる"
-        )
-    return dict(got.value)
 
 
 def declared_strategy(main: Path) -> Optional[branch_strategy.Strategy]:
@@ -126,7 +111,7 @@ class Releases:
 
     def first(self, commit: str) -> Optional[str]:
         """コミット `commit` を含む最初の、公開された Release のバージョン。"""
-        found = local_commit(self.git, commit)
+        found = arrived.local_commit(self.git, commit)
         tags = {} if found is None else self._versions("--contains", found)
         return next((v for v, tag in tags.items() if self._published(tag)), None)
 
@@ -174,60 +159,15 @@ def _points_at(issues: trackers.Tracker, body: str, number: int) -> bool:
     return number in referenced_numbers(text, issues.referenced) or number in issues.closing_numbers(text)
 
 
-def local_commit(repo_git: git.Git, commit: str) -> Optional[str]:
-    """コミット `commit` の完全な SHA。手元に無ければリモートのブランチを取得してから読み、それでも無ければ None。"""
-    found = repo_git.commit_or_none(commit)
-    if found is None:
-        repo_git.fetch(repo_git.remote())
-        found = repo_git.commit_or_none(commit)
-    return found
-
-
 def header_judge(repo_git: git.Git, setting: Mapping[str, Any]) -> Judge:
-    """URL の応答のヘッダーを 1 度だけ読み、そこにあるコミットが変更のコミットをどれも含むかで決める。読めなければ届いていないとする。
-    URL は説明に出さない。反映が不要な変更は、ヘッダーを読まずに届いたとする。"""
-    read_running = cache(lambda: running_commit(repo_git, setting))
+    """環境の応答のヘッダーから読んだ届き方（`arrived.header_reader`）で決める。読めなければ届いていないとする。"""
+    read = arrived.header_reader(repo_git, setting)
 
     def judge(commits: Sequence[str]) -> Optional[arrival.Wait]:
-        if "deploy_paths" in setting and needs_no_deploy(repo_git, setting["deploy_paths"], commits):
-            return None
-        unread, running = read_running()
-        if running is None:
-            return arrival.held_until(arrival.ARRIVAL, f"環境で動いているコミットを読めない: {unread}")
-        found = [local_commit(repo_git, c) for c in commits]
-        return arrival.commit_wait(running, all(c is not None and repo_git.is_ancestor(c, running) for c in found))
+        got = read(commits)
+        return None if got.state in arrived.NOTHING_TO_WAIT else arrival.held_until(arrival.ARRIVAL, got.note)
 
     return judge
-
-
-def merged_files(repo_git: git.Git, commit: str) -> Optional[list[str]]:
-    """マージのコミット `commit` で変えたファイル（1 つ目の親との差。名前を変えたファイルは元のパスも数える）。読めなければ None。"""
-    found = local_commit(repo_git, commit)
-    if found is None:
-        return None
-    done = repo_git.attempt("diff-tree", "-r", "--name-only", "-z", f"{found}^", found)
-    return git.nul_paths(done.stdout) if done.returncode == 0 else None
-
-
-def needs_no_deploy(repo_git: git.Git, globs: Sequence[str], commits: Sequence[str]) -> bool:
-    """マージのコミット `commits` で変えたファイルが、反映が必要なパス `globs` に 1 つも当たらないか。読めないコミットがあれば偽。"""
-    files = [merged_files(repo_git, c) for c in commits]
-    return not any(f is None or deploy_paths.any_deployed(f, globs) for f in files)
-
-
-def running_commit(repo_git: git.Git, setting: Mapping[str, Any]) -> tuple[str, Optional[str]]:
-    """応答のヘッダーにあるコミットの、（読めない理由, 完全な SHA）。読めれば理由は空、読めなければ SHA が None。"""
-    name = str(setting["url_env"])
-    url = os.environ.get(name)
-    if not url:
-        return f"環境変数 {name} が無い", None
-    try:
-        value = http.read_header(url, str(setting["header"]), limits.seconds(LIMIT))
-    except http.FetchError as exc:
-        return str(exc), None
-    shown = arrival.commit_in(value)
-    running = None if shown is None else local_commit(repo_git, shown)
-    return ("" if running is not None else f"ヘッダー {setting['header']} の値に、このリポジトリのコミットが無い"), running
 
 
 def release_judge(releases: Releases, kept: Kept, used: Optional[Mapping[str, Optional[str]]]) -> Judge:
@@ -265,7 +205,7 @@ class ArrivalOps:
     def arrivals(self: Any, main: str, rows: Sequence[Mapping[str, Any]]) -> dict[str, arrival.Wait]:
         """確かめる行 `rows`（`check:`・`human:`）のうち、変更がまだ届いていないものの、行のキー（`verify_plan.line_key`）→ 待っているものと説明。"""
         found = core_settings.Settings(Path(main), Path(main), os.environ)
-        setting = arrival_setting(found)
+        setting = arrived.arrival_setting(found)
         strategy = declared_strategy(Path(main))
         method = arrival.method_of(setting, step_settings.settled_on_staging(found), makes_release(strategy))
         if not rows or method == arrival.BY_MERGE:  # 確かめる行は、マージの後にだけ残る
@@ -276,11 +216,11 @@ class ArrivalOps:
         unread = [c for c in dict.fromkeys(changes.values()) if c not in kept.commits]
         if unread:
             kept.commits.update(merged_commits(hub, self._issues(main), unread))
-        if method == arrival.COMMIT_HEADER:
+        if method == arrived.COMMIT_HEADER:
             judge = header_judge(repo_git, setting)
         else:
             if strategy is None or not makes_release(strategy):
-                raise Failed(f"{arrival.ARRIVAL_KEY} の {method} には、設定の release.tag と release.github_release が必要")
+                raise Failed(f"{arrived.ARRIVAL_KEY} の {method} には、設定の release.tag と release.github_release が必要")
             releases = Releases(repo_git, hub, strategy)
             if renewed:
                 gather.fetch_tags(repo_git, repo_git.remote())

@@ -1,6 +1,6 @@
 """変更が、確かめる環境に届いたかの判定（#7245。設計は docs/ndf/detail/queue-verify.md の「届くまで待つ」）。
 
-ここは読んだ値から決めるだけで、git・GitHub・HTTP に触れない（読むのは `arrival_world`）。届いていない行は、待っているもの
+ここは読んだ値から決めるだけで、git・GitHub・HTTP に触れない（読むのは `arrival_world` と、環境の応答のヘッダーを読む `domains.run.arrived`）。届いていない行は、待っているもの
 （`waiting_for`）と説明（`note`）を持つ `Wait` にし、届いた行は None にする。
 
 | 調べ方（`method_of`） | 届いたとするとき |
@@ -13,20 +13,16 @@
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
 from typing import Any, Optional
 
 from ndf.domains.release import version_decide
 
-# 調べ方の設定のキー。空なら、リポジトリの設定から決まる既定の調べ方にする
-ARRIVAL_KEY = "verify.arrival"
-SESSION_NDF, COMMIT_HEADER, BY_RELEASE, BY_MERGE = "session_ndf", "commit_header", "release", "merge"
+# 調べ方（`commit_header` は `arrived.COMMIT_HEADER`）
+SESSION_NDF, BY_RELEASE, BY_MERGE = "session_ndf", "release", "merge"
 # 待っているもの: 変更を含むリリース・リリースが確かめる環境に届くこと
 RELEASE, ARRIVAL = "release", "arrival"
 WAIT_WORDS = {RELEASE: "リリースを待つ", ARRIVAL: "届くのを待つ"}
-# ヘッダーの値の中のコミットの番号（前後にバージョンや `g` が付いてもよい）
-_COMMIT = re.compile(r"(?<![0-9a-f])[0-9a-f]{7,40}(?![0-9a-f])")
 
 Wait = dict[str, str]
 
@@ -79,15 +75,3 @@ def version_wait(first: Optional[str], latest: Optional[str], used: Mapping[str,
     if not any(_older(v, first) for v in used.values()):
         return None
     return held_until(ARRIVAL, f"変更を含む {first} は出ている。今のバージョン: {shown}。古い会話は、始め直すと新しくなる")
-
-
-def commit_in(value: str) -> Optional[str]:
-    """ヘッダーの値 `value` の中のコミットの番号（最も長いもの）。無ければ None。"""
-    return max(_COMMIT.findall(value.lower()), key=len, default=None)
-
-
-def commit_wait(running: str, contained: bool) -> Optional[Wait]:
-    """環境で動いているコミット `running` が変更のマージのコミットを含むか（`contained`）。"""
-    if contained:
-        return None
-    return held_until(ARRIVAL, f"環境で動いているコミット {running[:10]} は、変更のマージのコミットを含まない")
