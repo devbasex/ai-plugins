@@ -10,9 +10,10 @@ from typing import Any
 import pytest
 from git_sandbox import isolate_git
 from ndf.core import settings
+from ndf.domains.project import phase_facts as pf
 from ndf.domains.project.measure_ci import GhUnavailable
 from ndf.domains.settings import decide, decisions, findings, survey
-from phase_world import World
+from phase_world import World, pages_of
 
 PHASE, SUBS, PATHS = "project.phase", "queue.sub_patrols", "run.review_paths"
 
@@ -38,7 +39,7 @@ def test_github_release_is_evidence_against_the_initial_phase(world: World) -> N
     assert survey.MISMATCH not in kinds(world, PHASE)
     world.hub.answers["repos/o/r/releases"] = [{"published_at": "2026-12-20T00:00:00Z"}]
     (one,) = [one for one in found(world)[PHASE] if one.kind == survey.MISMATCH]
-    assert one.evidence == (survey.Evidence("リリース", 1, "GitHub の Releases"),)
+    assert one.evidence == (survey.Evidence("リリース", survey.SOME, "GitHub の Releases"),)
 
 
 @pytest.mark.parametrize(
@@ -173,3 +174,107 @@ def test_file_takes_facts_together_with_a_setting_premise(known: World) -> None:
     assert decisions.Survey(known.top).record.decisions[TEST]["premises"] == {f"setting:{PHASE}": "initial", "tests": ["python"]}
     refused = decided(known, decide.Order(file=str(path), facts="{}"))
     assert refused["cause"]["kind"] == "invalid"
+
+
+# --- GitHub の事実は、有無が決まる所までしか読まない（#8132） ---
+
+TRACE = {
+    "created_at": "2026-12-20T00:00:00Z",
+    "commit": {"sha": "0" * 40},
+    "repository": {"full_name": "o/r"},
+    "user": {"login": "someone", "type": "User"},
+}
+# パッケージと Issue の一覧にあっても跡にならない行: ほかのリポジトリのパッケージと、bot の Issue
+OTHER = {**TRACE, "repository": {"full_name": "o/other"}, "user": {"login": "robot", "type": "Bot"}}
+LISTS = ("repos/o/r/releases", "repos/o/r/tags", "repos/o/r/deployments", "repos/o/r/environments", "users/o/packages", "repos/o/r/issues")
+FAILED = GhUnavailable("gh が失敗した")
+NO_TRACE = {"release": "none", "deploy": "none", "packages": "none", "outside_users": "none"}
+
+
+def listed_pages(world: World) -> list[str]:
+    """読んだ一覧とページ（読んだ順）。"""
+    return [path.replace("per_page=100&", "") for path in world.hub.asked if "per_page=" in path]
+
+
+def presence(world: World) -> dict[str, Any]:
+    """有無だけを使う事実の、前提と比べる値。"""
+    seen = decisions.Survey(world.top)
+    findings.read_repo_facts(seen, time.monotonic() + 60, world.hub, "o/r")
+    return {name: value for name, value in seen.facts.items() if name in NO_TRACE}
+
+
+def without(name: str) -> dict[str, str]:
+    return {fact: value for fact, value in NO_TRACE.items() if fact != name}
+
+
+@pytest.fixture
+def busy(world: World, monkeypatch: pytest.MonkeyPatch) -> World:
+    """どの一覧も 5 ページある、段階が初期のリポジトリ。"""
+    monkeypatch.delenv("CLAUDECODE", raising=False)
+    world.commit(".ndf/project.json", text=json.dumps({"version": 1, "phase": "initial"}))
+    world.hub.answers.update({name: pages_of([TRACE] * 499) for name in LISTS})
+    return world
+
+
+def test_lists_are_read_only_until_a_trace_is_found(busy: World) -> None:
+    row = listed(busy)[PHASE]
+    until = [
+        "repos/o/r/releases?page=1",
+        "repos/o/r/deployments?page=1",
+        "users/o/packages?package_type=npm&page=1",
+        "repos/o/r/collaborators?permission=push&page=1",
+        "repos/o/r/issues?state=all&page=1",
+    ]
+    assert listed_pages(busy) == until
+    (one,) = [one for one in row["findings"] if one["kind"] == survey.MISMATCH]
+    assert one["facts"] == dict.fromkeys(NO_TRACE, "some")
+    assert {trace["value"] for trace in one["evidence"]} == {"some"}  # 読んだ所までの件数を示さない
+
+    busy.hub.asked.clear()
+    assert decide_with(busy, PHASE, one["facts"])["status"] == "ok"
+    assert listed_pages(busy) == until
+
+
+def test_github_pages_leaves_the_deploy_lists_unread(busy: World) -> None:
+    busy.hub.answers["repos/o/r"]["has_pages"] = True
+    assert presence(busy)["deploy"] == "some"
+    assert not [path for path in listed_pages(busy) if "deployments" in path or "environments" in path]
+
+
+@pytest.mark.parametrize(
+    ("name", "fact", "last"),
+    [
+        ("users/o/packages?package_type=maven", "packages", "users/o/packages?package_type=maven&page=2"),
+        ("repos/o/r/issues", "outside_users", "repos/o/r/issues?state=all&page=2"),
+    ],
+    ids=["packages", "issues"],
+)
+def test_rows_that_are_not_traces_do_not_stop_reading(world: World, name: str, fact: str, last: str) -> None:
+    world.hub.answers[name] = pages_of([OTHER] * 150 + [TRACE] * 300)
+    assert presence(world) == {**NO_TRACE, fact: "some"}
+    family = name.partition("?")[0]
+    assert [path for path in listed_pages(world) if path.startswith(family)][-1] == last
+
+
+@pytest.mark.parametrize(
+    ("answers", "expected"),
+    [
+        ({}, NO_TRACE),
+        ({"repos/o/r/tags": FAILED}, without("release")),
+        ({"repos/o/r/releases": FAILED, "repos/o/r/tags": [TRACE]}, {**NO_TRACE, "release": "some"}),
+        ({"repos/o/r/environments": FAILED}, without("deploy")),
+        ({"users/o/packages?package_type=container": FAILED}, without("packages")),
+        ({"repos/o/r/collaborators": FAILED}, without("outside_users")),
+    ],
+    ids=["all-read", "tags", "releases-but-a-tag", "environments", "one-package-type", "collaborators"],
+)
+def test_absence_needs_every_material_to_be_read(world: World, answers: dict[str, Any], expected: dict[str, str]) -> None:
+    world.hub.answers.update(answers)
+    assert presence(world) == expected
+
+
+@pytest.mark.parametrize("names", [(), *((name,) for name in LISTS), LISTS])
+def test_presence_is_the_same_as_from_the_full_counts(world: World, names: tuple[str, ...]) -> None:
+    world.hub.answers.update({name: pages_of([OTHER] * 50 + [TRACE] * 200) for name in names})
+    counted = survey.premise_values(pf.published_facts(world.top, time.monotonic() + 60, world.hub, "o/r"))
+    assert presence(world) == counted

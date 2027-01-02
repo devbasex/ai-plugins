@@ -19,7 +19,7 @@ from ndf.domains.project import phase_facts
 from ndf.domains.project.measure_ci import Gh, GhUnavailable
 from ndf.domains.settings import scopes
 from ndf.domains.settings.decisions import Survey, files_in
-from ndf.domains.settings.survey import Finding, Given, premise_values, survey_settings
+from ndf.domains.settings.survey import Finding, Given, premise_values, presence_sources, survey_settings
 
 # リポジトリが無いか、この認証では見えないときの、`gh` の標準エラーの文
 _NOT_FOUND = "(HTTP 404)"
@@ -49,15 +49,12 @@ def found_by_key(
 def read_repo_facts(
     survey: Survey, deadline: float, read: Optional[phase_facts.Read] = None, repo: Optional[str] = None
 ) -> phase_facts.Facts:
-    """設定の調べと質問が使う、リポジトリの事実。前提と比べる値を `survey.facts` に置く。引数は `found_by_key` と同じ。
+    """設定の調べと質問が使う、リポジトリの事実。GitHub の事実は、有無が決まる所までしか読まない。前提と比べる値を `survey.facts` に置く。引数は `found_by_key` と同じ。
 
     作業場所の先頭のコミットから読む。コミットがまだ無ければ、ファイルの事実は読めないので GitHub の事実だけ。"""
-    github = _github_of(survey, deadline, read)
     commit = Git(survey.top, deadline=deadline).commit_or_none("HEAD")
-    if commit is None:
-        facts = phase_facts.published_facts(survey.main, deadline, github, repo)
-    else:
-        facts = phase_facts.collect_setting_facts(survey.main, commit, deadline, github, repo)
+    github = _github_of(survey, deadline, read)
+    facts = phase_facts.collect_setting_facts(survey.main, commit, deadline, github, repo, presence_sources())
     survey.facts = premise_values(facts)
     return facts
 

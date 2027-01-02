@@ -15,7 +15,7 @@ import git_sandbox
 import pytest
 from ask_forms import assert_headed
 from git_sandbox import sh
-from phase_world import NOW, SCOPE_403, Hub, World
+from phase_world import NOW, SCOPE_403, Hub, World, pages_of
 
 from ndf.core import approval_route, places
 from ndf.domains.ask import brief
@@ -465,7 +465,7 @@ def test_the_settings_record_keeps_an_optional_reason(local: World) -> None:
 
 
 def _setting_facts(world: World, commit: str = "main") -> dict[str, pf.Fact]:
-    return pf.collect_setting_facts(world.top, commit, time.monotonic() + 60, world.hub, "o/r")
+    return pf.collect_setting_facts(world.top, commit, time.monotonic() + 60, world.hub, "o/r", [[pf.RELEASES]])
 
 
 def test_setting_facts_show_kinds_with_the_first_file(world: World) -> None:
@@ -504,3 +504,19 @@ def test_setting_facts_stay_out_of_the_phase_facts(world: World) -> None:
     world.push()
     assert set(world.facts()) == {pf.PHASE, pf.DECLINED, pf.AUTO_WRITTEN, *pf.FROM_GIT, *pf.FROM_GITHUB}
     assert world.judged().verdict == pj.NEW
+
+
+def test_phase_facts_count_every_page(world: World) -> None:
+    """設定の調べが有無だけを読んでも（#8132）、段階の材料は数と期間の全部を読む。"""
+    world.commit("a.py")
+    days = [f"2026-{month:02}-{day:02}T00:00:00Z" for month in range(1, 13) for day in range(1, 21)]
+    dated = [{"created_at": day, "published_at": day, "commit": {"sha": "0" * 40}, "repository": {"full_name": "o/r"}} for day in days]
+    for name in ("repos/o/r/releases", "repos/o/r/tags", "repos/o/r/deployments", "repos/o/r/environments"):
+        world.hub.answers[name] = pages_of(dated)
+    world.hub.answers["users/o/packages?package_type=npm"] = pages_of(dated)
+    world.hub.answers["repos/o/r/issues"] = pages_of([{"user": {"login": f"u{n}", "type": "User"}} for n in range(240)])
+    facts = world.facts()
+    counted = {name: facts[name].value for name in (*pf.TRACES, pf.OUTSIDE_USERS) if name != pf.PAGES}
+    assert counted == dict.fromkeys(counted, 240)
+    dates = (pf.RELEASES, pf.DEPLOYMENTS, pf.ENVIRONMENTS, pf.PACKAGES)
+    assert {(facts[name].first, facts[name].last, facts[name].more) for name in dates} == {(days[0], days[-1], False)}

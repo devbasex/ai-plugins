@@ -176,7 +176,7 @@ def test_mismatch_is_found_with_evidence_even_if_other_facts_are_unread(rule: st
     (one,) = found_in(_against(rule, {**UNREAD, fact: trace}), sv.MISMATCH)
     assert one.keys == tuple(RULES[rule]["keys"])
     where = "a/file" if by_kind else next(s["from"][fact] for s in TABLE["facts"].values() if fact in s["from"])
-    assert [(seen.value, seen.where) for seen in one.evidence] == [("kind" if by_kind else 2, where)]
+    assert [(seen.value, seen.where) for seen in one.evidence] == [("kind" if by_kind else sv.SOME, where)]
 
 
 @pytest.mark.parametrize("rule", RULES)
@@ -195,7 +195,7 @@ def test_mismatch_known_when_decided_is_not_repeated_but_a_new_trace_is() -> Non
     rows = {PHASE: decided(now(PHASE, "initial"), release=sv.SOME)}
     assert found_in(_against("phase-initial", facts, rows=rows), sv.MISMATCH) == []
     (one,) = found_in(_against("phase-initial", {**facts, pf.OUTSIDE_USERS: pf.Fact(1)}, rows=rows), sv.MISMATCH)
-    assert [trace.value for trace in one.evidence] == [1]
+    assert [trace.where for trace in one.evidence] == ["GitHub の Issue と PR を書いた人"]
 
 
 def test_current_mismatch_names_only_keys_decided_without_knowing_the_trace() -> None:
