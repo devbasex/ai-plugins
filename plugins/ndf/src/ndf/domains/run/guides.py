@@ -66,7 +66,7 @@ def unwritten(reason: str) -> dict[str, Any]:
 def answer_record(job: Job, answer: Optional[Mapping[str, Any]]) -> dict[str, Any]:
     """文書の AI の回答 `answer`（回答の `guides`）から組む記録の値。作業場所の索引に無いファイルは書いたものに数えず、理由に残す。
 
-    前に読ませた結果は引き継ぐ。中身が同じなら読み直さない（`guide_review`）。"""
+    前に読ませた結果は引き継ぐ。変わっていない文書は読み直さない（`guide_review`）。"""
     if answer is None:
         return unwritten(UNTOLD)
     tracked = set(Git(job.tree).run("ls-files", "-z").split("\0"))
