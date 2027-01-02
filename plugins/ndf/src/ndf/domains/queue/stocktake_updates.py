@@ -111,21 +111,29 @@ def _has_version(lines: Sequence[str], sign: str, version: str) -> bool:
     return any(line.startswith(sign) and wanted.search(line[1:]) for line in lines)
 
 
+def _touched_hunks(patch: str, version: str) -> list[list[str]]:
+    """差分のまとまりのうち、`version` を含む行を消すもの。"""
+    hunks = [h.split("\n")[1:] for h in re.split(r"^(?=@@ )", patch, flags=re.MULTILINE) if h]
+    return [h for h in hunks if _has_version(h, "-", version)]
+
+
+def _is_kept(hunk: Sequence[str], now: str) -> bool:
+    """差分のまとまりの変更前の行が、今のファイル `now` にそのまま残っているか。"""
+    old = "\n".join(line[1:] for line in hunk if line[:1] in (" ", "-"))
+    return f"\n{old}\n" in f"\n{now}\n"
+
+
 def _is_from_now(hub: GitHub, look: _Look) -> bool:
     """更新の前の値が、マージ先のブランチの今の値と同じか: 前の値を後の値へ変える差分の、変更前の行がそのまま残っている。"""
     update, is_found = look.update, False
     for change in look.changes:
         if update is None or "patch" not in change:  # 大きいファイルの差分を GitHub は返さない
             return False
-        hunks = [h.split("\n")[1:] for h in re.split(r"^(?=@@ )", change["patch"], flags=re.MULTILINE) if h]
-        touched = [h for h in hunks if _has_version(h, "-", update.before)]
+        touched = _touched_hunks(change["patch"], update.before)
         if not touched:
             continue
         now = contents_text(hub, hub.repo, change["filename"], look.base)
-        olds = ["\n".join(line[1:] for line in h if line[:1] in (" ", "-")) for h in touched]
-        if now is None or not all(f"\n{old}\n" in f"\n{now}\n" for old in olds):
-            return False
-        if not all(_has_version(h, "+", update.after) for h in touched):
+        if now is None or not all(_is_kept(h, now) and _has_version(h, "+", update.after) for h in touched):
             return False
         is_found = True
     return is_found
@@ -154,6 +162,14 @@ def _rule_answer(number: int, look: _Look, newest: int) -> dict[str, Any]:
     }  # fmt: skip
 
 
+def _pull_to_proceed(hub: GitHub, board: Board, numbers: Sequence[int], looks: Mapping[int, _Look]) -> Optional[int]:
+    """`numbers`（名前とファイルの組が同じ PR）のうち、規則で進める PR。規則で決まらなければ None。"""
+    newest = _latest_pull(numbers, looks)
+    if newest is None or not all(n in board.pulls for n in numbers) or _is_shared(numbers, looks):
+        return None
+    return newest if not looks[newest].row["draft"] and _is_from_now(hub, looks[newest]) else None
+
+
 def decide_by_rule(hub: GitHub, board: Board) -> list[dict[str, Any]]:
     """規則で決まった PR の扱い。決まらない PR は入れない。"""
     updates = {n: _read_update(row, hub.repo) for n, row in board.updates.items()}
@@ -167,9 +183,7 @@ def decide_by_rule(hub: GitHub, board: Board) -> list[dict[str, Any]]:
             groups.setdefault((look.base, look.update.name, look.files), []).append(number)
     decided = []
     for numbers in groups.values():
-        newest = _latest_pull(numbers, looks)
-        if newest is None or not all(n in board.pulls for n in numbers) or _is_shared(numbers, looks):
-            continue
-        if not looks[newest].row["draft"] and _is_from_now(hub, looks[newest]):
+        newest = _pull_to_proceed(hub, board, numbers, looks)
+        if newest is not None:
             decided += [_rule_answer(n, looks[n], newest) for n in numbers]
     return decided

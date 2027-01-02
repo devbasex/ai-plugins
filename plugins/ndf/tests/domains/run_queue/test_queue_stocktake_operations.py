@@ -11,7 +11,15 @@ import pytest
 from ndf import contracts
 from ndf.adapters.github_limits import GitHubError
 from ndf.contracts import result
-from ndf.domains.queue import stocktake, stocktake_operations, stocktake_run
+from ndf.domains.queue import (
+    stocktake,
+    stocktake_operations,
+    stocktake_pulls,
+    stocktake_run,
+    stocktake_unneeded,
+    stocktake_wanted,
+    take_ready,
+)
 from ndf.domains.run import operation, spend, trackers
 from ndf.domains.run.issues import GitHubIssues
 from tickets_world import joined
@@ -55,6 +63,34 @@ def _run(answer: dict[str, Any], label: Any) -> dict[str, Any]:
         return answer, spend.Spend()
 
     return stocktake_run.stocktake(Path("/repo"), ask, lambda name: [], _held, stocktake_run.After(_none, _no_pulls, label))
+
+
+@pytest.mark.usefixtures("records")
+def test_深さが済んだ後は_ラベル_不要のマーカー_確かめ_担当者_記録の順に_回答の値を渡して行う(monkeypatch: pytest.MonkeyPatch) -> None:
+    pending = [{"issue": 9, "action": "前倒し", "reason": "待つ"}]
+    row = {**stocktake_run._depth_row("diff"), "pending": pending, "operations": [1], "unneeded": [{"issue": 2}], "wanted": [5, 6, 7]}
+    checked = [{"issue": 5, "admitted": True, "why": None}, {"issue": 6, "admitted": False, "why": "理由"}]
+    calls: list[tuple[Any, ...]] = []
+
+    def port(name: str, got: Any) -> Any:
+        return lambda *args: calls.append((name, *args)) or got
+
+    after = stocktake_run.After(
+        port("assign", take_ready.Assigned([5], "付けた")),
+        port("pulls", stocktake_pulls.Settled([], "PR", spend.Spend(0.2))),
+        port("label", stocktake_operations.Labeled([1], "ラベル")),
+        port("mark", stocktake_unneeded.Marked([2], "不要")),
+        port("admit", stocktake_wanted.Admitted(checked, spend.Spend(0.1), "確かめ")),
+        port("keep", None),
+    )
+    charged, spent = stocktake_run._finish(after, [row])
+    assert calls == [
+        ("label", {1}), ("mark", [{"issue": 2}]), ("admit", {5, 6, 7}), ("assign", {9}, {5}), ("pulls",), ("keep", {7}, pending),
+    ]  # fmt: skip
+    assert (charged, spent) == ({
+        "assigned": [5], "assign_note": "付けた", "triaged": [], "triage_note": "PR", "labeled": [1], "label_note": "ラベル",
+        "marked": [2], "mark_note": "不要", "checked": checked, "check_note": "確かめ",
+    }, spend.Spend(0.1) + spend.Spend(0.2))  # fmt: skip
 
 
 @pytest.mark.usefixtures("on")

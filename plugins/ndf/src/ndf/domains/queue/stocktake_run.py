@@ -273,25 +273,31 @@ def stocktake(
     return result.result(TOOL, result.OK, said, metrics=metrics)
 
 
+def _across_depths(rows: Sequence[Mapping[str, Any]], key: str) -> list[Any]:
+    """深さごとの行の `key` の並びを、1 つの並びにつなぐ。"""
+    return [one for row in rows for one in row[key]]
+
+
 def _finish(after: After, rows: Sequence[Mapping[str, Any]]) -> tuple[dict[str, Any], Spend]:
     """深さが済んだ後に行うことを順に行い、結果に載せる値と使用量を返す。"""
     labeled: dict[str, Any] = {}
     if after.label is not None:
-        marked = after.label({n for r in rows for n in r[OPERATIONS]})
+        marked = after.label(set(_across_depths(rows, OPERATIONS)))
         labeled = {LABELED: marked.numbers, LABEL_NOTE: marked.note}
     if after.mark is not None:
-        unneeded = after.mark([u for r in rows for u in r[UNNEEDED]])
+        unneeded = after.mark(_across_depths(rows, UNNEEDED))
         labeled |= {MARKED: unneeded.numbers, MARK_NOTE: unneeded.note}
     checked, unsettled = stocktake_wanted.Admitted([]), set[int]()
     if after.admit is not None:
-        wanted = {n for r in rows for n in r[WANTED]}
+        wanted = set(_across_depths(rows, WANTED))
         checked = after.admit(wanted)
         unsettled = wanted - {c["issue"] for c in checked.rows}
         labeled |= {CHECKED: checked.rows, CHECK_NOTE: checked.note}
-    assigned = after.assign({p["issue"] for r in rows for p in r["pending"]}, {c["issue"] for c in checked.rows if c["admitted"]})
+    pending = _across_depths(rows, "pending")
+    assigned = after.assign({p["issue"] for p in pending}, {c["issue"] for c in checked.rows if c["admitted"]})
     settled = after.pulls()
     if after.keep is not None:
-        after.keep(unsettled, [p for r in rows for p in r["pending"]])
+        after.keep(unsettled, pending)
     charged = {ASSIGNED: assigned.numbers, ASSIGN_NOTE: assigned.note, PULLS: settled.rows, PULLS_NOTE: settled.note, **labeled}
     return charged, checked.spent + settled.spent
 

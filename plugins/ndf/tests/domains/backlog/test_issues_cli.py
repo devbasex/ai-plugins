@@ -66,6 +66,23 @@ def test_deferred_candidates_are_picked_up_by_the_next_run(repo_dir, fake, run_i
     assert all("carried" in i["routes"] for i in second["items"])
 
 
+def test_前の棚卸しが見たままの候補と_入れない番号は_候補に入らず_見たままの番号だけを返す(repo_dir, fake):
+    for n in range(1, 6):
+        fake.issue(n)
+    _sd(repo_dir).mkdir(parents=True)
+    src = cli.source_of("acme/widgets")
+    asked: list[int] = []
+
+    def is_seen(issue: dict, routes: set[str]) -> bool:
+        asked.append(issue["number"])
+        return issue["number"] == 3 and "manual" in routes
+
+    want = cli.Gathering(None, [2, 3], model.REVIEW, 2, skip=frozenset({1}), is_seen=is_seen)
+    got = cli.gather_candidates(src, _sd(repo_dir), want)
+    assert (sorted(asked), got.seen, [i["number"] for i in got.result["items"]]) == ([2, 3, 4, 5], [3], [2, 4])
+    assert got.result["metrics"]["deferred"] == [5]
+
+
 def test_added_issues_are_kept_beyond_the_limit(repo_dir, fake, run_issues):
     # #2064: --add で渡した課題は上限で切られない
     for n in range(1, 8):
