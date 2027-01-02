@@ -6,7 +6,7 @@
 Issue の下書き（`issues/<番号>/`・`issues/<番号1>-<番号2>/`）があれば AI へ材料として渡し、決まったことを一式へ写させてから、
 同じ PR で消す。用語集の確定前の出所（`pending_source`）が消す下書きを指す語は、出所を写し先の文書へ付け替える。
 
-工程が `keep_unchanged` を持てば、コードが前に文書を書いたときから変わっていない限り、戻ってきても AI を呼ばない（実装からやり直すか
+工程が `keep_unchanged` を持てば、コード（テストを除く）が前に文書を書いたときから変わっていない限り、戻ってきても AI を呼ばない（実装からやり直すか
 モードを切り替えた後は、変わっていなくても書き直す。`flow.restart_docs`）。
 直す工程（`fix_docs`）として呼ばれたら、直す理由（文書の検査の失敗・簡易レビューの指摘・CI の失敗）を渡す（#7032）。
 文書は Issue の受け入れ条件と合わせて書かせる。コードが受け入れ条件と違う所は、文書を合わせずに返させ、記録の `MISMATCHES` に残して
@@ -136,9 +136,10 @@ def written_docs(data: Mapping[str, Any]) -> set[str]:
 
 
 def _code_hash(job: Job, written: Iterable[str]) -> str:
-    """文書の一式と、文書の工程が書いた文書 `written` を除いた、この Issue の差分のハッシュ値。"""
+    """文書の一式・文書の工程が書いた文書 `written`・テストを除いた、この Issue の差分のハッシュ値。テストは文書に書かず、AI にも読ませない。"""
     skipped = set(doc_files(written))
-    code = [f for f in changed_files(Git(job.tree), job.changed_since()) if not f.startswith(f"{ROOT}/") and f not in skipped]
+    changed = changed_files(Git(job.tree), job.changed_since())
+    code = [f for f in changed if not (f.startswith(f"{ROOT}/") or f in skipped or is_test_file(f))]
     return changes_hash(job.worktree_diff(only=code) if code else "")
 
 

@@ -225,6 +225,23 @@ def test_コードの直しから戻ったとき_コードが変わったとき�
     assert len(outside.doc_reads) == 1
 
 
+def test_直しがテストだけを変えたら_文書を書き直さない(docs_repo: Path) -> None:
+    outside = Writes(docs_repo)
+    outside.fix_changes = False
+    outside.merge_errors = [Failed("CI が落ちた", "## code: failure\nログ")]
+    ask = outside.ask
+
+    def fix_test(prompt: str, worktree: Path, step: Any, env: Optional[dict] = None) -> Answer:
+        if step["prompt"] == "fix.md":
+            (worktree / "tests").mkdir()
+            (worktree / "tests/test_a.py").write_text("揺れを直した\n")
+        return ask(prompt, worktree, step, env)
+
+    outside.ask = fix_test  # type: ignore[method-assign]
+    data = drive(docs_repo, outside)
+    assert (data["status"], outside.calls.count("fix"), outside.calls.count("docs")) == ("done", 1, 1)
+
+
 def test_衝突を解いてもコードが変わらなければ_文書の_AI_を呼ばない(docs_repo: Path) -> None:
     outside = Writes(docs_repo)
     outside.fix_changes = False

@@ -9,6 +9,8 @@
 
 文書が無ければ AI を呼ばない。読ませるのは、まだ読ませていない文書と、前に読ませたときから中身・画像・意図のどれかが変わった文書だけにする。
 2 回目の読み直しでも、工程が実行し直されたときも同じで、読み直さない文書は、前の回答から見つけた伝わらない所をそのまま結果に残す（#8107）。
+CI の失敗や衝突を直して戻ってきたときは、読み終えた文書は変わっていても読み直さない（文書のレビューと同じ。#8109）。
+実装からやり直すかモードを切り替えた後は、すべて読み直す（`guides.answer_record` が前の結果を捨てる）。
 """
 
 from __future__ import annotations
@@ -25,7 +27,7 @@ from typing import Any, Optional
 from ndf.adapters.git import Git
 from ndf.domains.run import guides, reviews
 from ndf.domains.run.docs import note_written
-from ndf.domains.run.flow import Job, definition_file
+from ndf.domains.run.flow import REPAIR_KINDS, Job, definition_file
 
 # Markdown の画像のリンク先（`![説明](パス "題")`）
 _IMAGE = re.compile(r"!\[[^\]]*\]\(<?([^)>\s]+)")
@@ -33,7 +35,7 @@ Guide = Mapping[str, Any]
 
 
 def read_guides(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """書いた文書を読ませ、伝わらない所を直させる。結果（回数・指摘・文書ごとの読んだ中身）は記録の `guides` の `read` に残す。"""
+    """書いた文書を読ませ、伝わらない所を直させる。結果（回数・指摘・文書ごとの読んだ中身・そのときまでに直した回数）は記録の `guides` の `read` に残す。"""
     found = job.data.get(guides.KEY)
     if found is None or not found["written"]:
         job.skip()
@@ -41,10 +43,14 @@ def read_guides(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
     written = found["written"]
     now = _guide_hashes(job.tree, written)
     past = _past_read(found)
-    seen = _same_hashes(past["seen"], now)
+    repaired = sum(job.data[f"{kind}s"] for kind in REPAIR_KINDS)
+    if repaired > past["repaired"]:  # 直して戻ってきた。読み終えた文書は、今の中身で読ませたものとして扱う
+        seen = {path: now[path] for path in past["seen"] if path in now}
+    else:
+        seen = _same_hashes(past["seen"], now)
     rows = [row for row in past["gaps"] if row["path"] in seen]
     if seen == now:
-        job.save(**{guides.KEY: {**found, "read": {**past, "seen": seen, "gaps": rows}}})
+        job.save(**{guides.KEY: {**found, "read": {**past, "seen": seen, "repaired": repaired, "gaps": rows}}})
         job.skip()
         return
     for here in range(1, step["rounds"] + 1):
@@ -56,7 +62,8 @@ def read_guides(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
             now = _guide_hashes(job.tree, written)
             seen = _same_hashes(seen, now)
             rows = [{**row, "fixed": row["fixed"] or row["path"] not in seen} for row in rows]
-        job.save(**{guides.KEY: {**found, "read": {"seen": seen, "rounds": here, "gaps": rows}}})
+        read = {"seen": seen, "repaired": repaired, "rounds": max(here, past["rounds"]), "gaps": rows}
+        job.save(**{guides.KEY: {**found, "read": read}})
         if seen == now:
             break
 
@@ -64,7 +71,9 @@ def read_guides(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
 def _past_read(found: Mapping[str, Any]) -> Mapping[str, Any]:
     """前に読ませた結果。まだ読ませていないか、`seen` が全部の文書で 1 つのハッシュ値だった旧い記録なら、何も読ませていない値。"""
     read = found["read"]
-    return read if read is not None and isinstance(read["seen"], dict) else {"seen": {}, "rounds": 0, "gaps": []}
+    if read is None or not isinstance(read["seen"], dict):
+        return {"seen": {}, "repaired": 0, "rounds": 0, "gaps": []}
+    return {"repaired": 0, **read}  # 直した回数を持たない旧い記録は、1 度も直さずに読ませたものとして扱う
 
 
 def _same_hashes(seen: Mapping[str, str], now: Mapping[str, str]) -> dict[str, str]:

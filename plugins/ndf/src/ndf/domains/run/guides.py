@@ -16,7 +16,7 @@ from ndf import contracts
 from ndf.adapters.git import Git
 from ndf.domains.records import doc_parts
 from ndf.domains.run import human_guide
-from ndf.domains.run.flow import Job, definition_file
+from ndf.domains.run.flow import DOCS_REDO, Job, definition_file
 
 # コードを書いた AI が返した、画面か人の操作する手順を変えたか（`answer.schema.json` の同じ名前の項目）を残す記録の項目
 CHANGED = "operation_changed"
@@ -66,7 +66,7 @@ def unwritten(reason: str) -> dict[str, Any]:
 def answer_record(job: Job, answer: Optional[Mapping[str, Any]]) -> dict[str, Any]:
     """文書の AI の回答 `answer`（回答の `guides`）から組む記録の値。作業場所の索引に無いファイルは書いたものに数えず、理由に残す。
 
-    前に読ませた結果は引き継ぐ。変わっていない文書は読み直さない（`guide_review`）。"""
+    前に読ませた結果は引き継ぐ。どの文書を読み直すかは `guide_review` が決める。書き直しを求めた記録（`DOCS_REDO`）があれば捨てる。"""
     if answer is None:
         return unwritten(UNTOLD)
     tracked = set(Git(job.tree).run("ls-files", "-z").split("\0"))
@@ -76,5 +76,5 @@ def answer_record(job: Job, answer: Optional[Mapping[str, Any]]) -> dict[str, An
     if not (written or reasons):
         reasons = [UNTOLD]
     past = job.data.get(KEY)
-    read = None if past is None else past["read"]
+    read = None if past is None or job.data.get(DOCS_REDO) else past["read"]
     return {KEY: {"written": written, "reason": "。".join(reasons), "no_capture": answer["no_capture"], "read": read}}

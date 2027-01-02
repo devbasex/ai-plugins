@@ -7,7 +7,7 @@ from typing import Any, Optional
 
 import pytest
 from ndf.domains.run import flow, guide_review, guides, human_guide
-from ndf.domains.run.outside import Answer
+from ndf.domains.run.outside import Answer, Failed
 from ndf.domains.run.spend import Spend
 
 from .conftest import git
@@ -168,6 +168,50 @@ def test_読ませて直すのは上限の回数までで_残った指摘は止�
     assert f"{GAP['body']} → 直さずに残した" in outside.bodies[0]
 
 
+class Changing(Guides):
+    """実装と直しのたびにコードを変え、文書の工程のたびに違う中身の文書を書く AI。"""
+
+    def ask(self, prompt: str, worktree: Path, step: Any, env: Optional[dict] = None) -> Answer:
+        if step["prompt"] in ("build.md", "fix.md"):
+            (worktree / "a.txt").write_text(prompt)
+        self.text = f"{len(self.docs_asked)} 回目の操作\n"
+        return super().ask(prompt, worktree, step, env)
+
+
+def test_CI_の失敗を直して文書が書き直されても_読ませた文書は読ませ直さず_前の指摘を_PR_に残す(docs_repo: Path) -> None:  # noqa: F811
+    outside = Changing(docs_repo, True, {"マニュアル": MANUAL})
+    outside.gaps = [[GAP]]
+    outside.merge_errors = [Failed("CI が落ちた", "ログ")]
+    data = drive(docs_repo, outside)
+    assert (data["status"], data["repairs"], len(outside.docs_asked)) == ("done", 1, 2)
+    assert (len(outside.reads), len(outside.compared)) == (2, 2)  # 直す前の、読む → 直す → 読み直すの分だけ
+    assert [(g["body"], g["fixed"]) for g in data["guides"]["read"]["gaps"]] == [(GAP["body"], True)]
+
+
+def test_CI_の失敗を直した後に増えた文書は_その_1_本だけを読ませる(docs_repo: Path) -> None:  # noqa: F811
+    outside = Changing(docs_repo, True, {"マニュアル": MANUAL})
+    outside.merge_errors = [Failed("CI が落ちた", "ログ")]
+    create_pr = outside.create_pr
+
+    def add_procedure(*args: Any) -> int:
+        outside.writes = BOTH
+        return create_pr(*args)
+
+    outside.create_pr = add_procedure  # type: ignore[method-assign]
+    data = drive(docs_repo, outside)
+    assert (data["status"], len(outside.docs_asked), len(outside.reads)) == ("done", 2, 2)
+    assert PROCEDURE in outside.compared[1] and MANUAL not in outside.compared[1]
+    assert sorted(data["guides"]["read"]["seen"]) == sorted([MANUAL, PROCEDURE])
+
+
+def test_実装からやり直したら_読ませた文書も読ませ直す(docs_repo: Path) -> None:  # noqa: F811
+    outside = Changing(docs_repo, True, {"マニュアル": MANUAL})
+    finding = {"severity": "critical", "aspect": "code", "path": MANUAL, "line": 1, "body": "全件を消す"}
+    outside.doc_answer = {"findings": [finding], "back": "build", "back_reason": "作り方が違う"}
+    data = drive(docs_repo, outside)
+    assert (data["status"], len(outside.docs_asked), len(outside.reads)) == ("done", 2, 2)
+
+
 def test_書いたと返されたファイルが無ければ_書いたものに数えず_PR_に残す(docs_repo: Path) -> None:  # noqa: F811
     outside = Guides(docs_repo, True, {"マニュアル": MANUAL})
     (docs_repo / ".gitignore").write_text("/docs/app/manual/\n")
@@ -254,6 +298,19 @@ def test_意図だけが変わった文書も読み直す(rerun: Rerun, changed:
 def test_貼った画像だけが変わった文書も読み直す(rerun: Rerun) -> None:
     rerun.run()
     (rerun.repo / IMAGE).write_bytes(b"new")
+    assert rerun.run() == [MANUAL]
+
+
+@pytest.mark.parametrize("kind", ["repairs", "conflicts", "docs_repairs"])
+def test_直して戻ったときは変わった文書も読み直さず_その後に直さず変わった文書は読み直す(rerun: Rerun, kind: str) -> None:
+    rerun.outside.gaps = [[OTHER_GAP]]
+    rerun.step = {**rerun.step, "rounds": 1}
+    rerun.run()
+    rerun.job.data[kind] += 1
+    (rerun.repo / MANUAL).write_text("直しで変わった\n")
+    assert (rerun.run(), rerun.skipped) == ([], True)
+    assert rerun.found["read"]["gaps"] == [{**OTHER_GAP, "fixed": False}]
+    (rerun.repo / MANUAL).write_text("直しの後に変わった\n")
     assert rerun.run() == [MANUAL]
 
 
