@@ -26,7 +26,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from ndf import identity
-from ndf.checks import spec_model, spec_render
+from ndf.checks import astwalk, spec_model, spec_render
 from ndf.checks.model import CheckError, Finding, Scope, contained
 from ndf.checks.spec_args import Arg, ArgTree
 from ndf.checks.spec_model import CONTRACTS, DECL_SCHEMA_DIR, IO_SCHEMA_DIR, CommandSpec, NdfSettingsSpec, SpecModel, opt
@@ -181,7 +181,7 @@ def _env_name(node: ast.AST) -> str | None:
 
 def env_reads(tree: ast.Module) -> list[tuple[int, str]]:
     """構文木から、名前の文字列で読む環境変数を（行, 名前）の組で集める。名前が定数でない読み方は数えない。"""
-    found = {(node.lineno, name) for node in ast.walk(tree) if (name := _env_name(node)) is not None and hasattr(node, "lineno")}
+    found = {(node.lineno, name) for node in astwalk.nodes(tree) if (name := _env_name(node)) is not None and hasattr(node, "lineno")}
     return sorted(found)
 
 

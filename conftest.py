@@ -44,9 +44,12 @@ import pytest
 # 終わったときに止める（#2291）。親と xdist の各 worker で働く。
 ROOT = Path(__file__).resolve().parent
 sys.path.insert(0, str(ROOT / "scripts"))
+# NDF のテストと共有する pytest の部品。同じ名前のモジュールは、ほかのパスのものを先に読む
+sys.path.append(str(ROOT / "plugins" / "ndf" / "tests" / "support"))
 pytest_plugins = ["pytester", "pytest_child_cleanup"]
 
 import pytest_shard  # noqa: E402  ジョブの割り当て（scripts/ を上でパスへ足した）
+from pytest_workers import pytest_xdist_auto_num_workers  # noqa: E402, F401  `-n auto` のワーカーの数を決めるフック
 
 # `plugins/<family>/dev.agy/skills/` は配布 Skill への symlink である。実体は
 # `plugins/<family>/skills/` にあり、そちらを収集する。両方をたどると同じテストが 2 度

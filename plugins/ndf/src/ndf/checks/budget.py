@@ -25,6 +25,7 @@ from typing import Any
 from packaging.utils import canonicalize_name
 
 from ndf import contracts
+from ndf.checks import astwalk
 from ndf.checks.model import SRC_DIR, CheckError, Finding, Scope, Source, Workflow, settings_path
 from ndf.testing.related import is_test_file
 
@@ -150,7 +151,7 @@ def _imported(sources: list[Source]) -> set[str]:
     """絶対の import の最上位の名前（関数の中の import も含む）。"""
     found: set[str] = set()
     for src in sources:
-        for node in ast.walk(src.tree):
+        for node in astwalk.nodes(src.tree):
             if isinstance(node, ast.Import):
                 found |= {a.name.split(".")[0] for a in node.names}
             elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
@@ -223,7 +224,7 @@ def _loops(find: dict[str, Any]) -> Callable[[Any], bool]:
     """本体に、例外を受けて続ける `try` と、名前の最後が `callee` の呼び出しを持つ繰り返し（自作の再試行）。"""
 
     def hit(n: ast.For | ast.While) -> bool:
-        inner = [x for stmt in n.body for x in ast.walk(stmt)]
+        inner = [x for stmt in n.body for x in astwalk.nodes(stmt)]
         waits = any(isinstance(x, ast.Call) and _dotted(x.func).rsplit(".", 1)[-1] == find["callee"] for x in inner)
         return waits and any(_swallows(x) for x in inner)
 
@@ -266,7 +267,7 @@ def replaceable_hits(scope: Scope) -> list[Finding]:
     found = []
     for src in scope.code():
         rel = scope.plugin_rel(src)
-        for node in ast.walk(src.tree):
+        for node in astwalk.nodes(src.tree):
             found += [
                 Finding(RULE, src.rel, node.lineno, f"{rule.key}: {rule.replace_with} で置き換えられる")
                 for rule, match in by_type[type(node)]

@@ -9,6 +9,8 @@ import ast
 from collections.abc import Iterator
 from dataclasses import dataclass
 
+from ndf.checks import astwalk
+
 
 @dataclass(frozen=True)
 class Import:
@@ -33,7 +35,7 @@ def _absolute(node: ast.ImportFrom, module: str, is_package: bool) -> str:
 def collect(tree: ast.Module, module: str = "", is_package: bool = False) -> list[Import]:
     """`import a.b` と `from a import b` を、絶対の名前で返す。相対の import は `module` から解く。"""
     found = []
-    for node in ast.walk(tree):
+    for node in astwalk.nodes(tree):
         if isinstance(node, ast.Import):
             found += [Import(node.lineno, alias.name, ()) for alias in node.names]
         elif isinstance(node, ast.ImportFrom):
@@ -44,7 +46,7 @@ def collect(tree: ast.Module, module: str = "", is_package: bool = False) -> lis
 
 def _own_statements(scope: ast.AST) -> Iterator[ast.AST]:
     """囲み（モジュール・関数・クラス）の中の文。内側の関数とクラスの中と、式の中へは降りない。"""
-    for node in ast.iter_child_nodes(scope):
+    for node in astwalk.children(scope):
         if isinstance(node, ast.expr):
             continue
         yield node

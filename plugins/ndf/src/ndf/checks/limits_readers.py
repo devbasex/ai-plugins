@@ -23,7 +23,7 @@ from functools import cached_property
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf.checks import imports
+from ndf.checks import astwalk, imports
 from ndf.checks.model import CheckError, Finding, Scope, Source, key_line
 from ndf.contracts import limits
 
@@ -235,7 +235,7 @@ def _default(node: ast.AST, arg: str) -> Optional[ast.expr]:
 
 def _within(scope: ast.AST) -> Iterator[ast.AST]:
     """囲みの中の節点。内側の関数・クラス・lambda の中へは降りず、内包表記の変数（`comprehension`）は返さない。"""
-    for node in ast.iter_child_nodes(scope):
+    for node in astwalk.children(scope):
         if not isinstance(node, ast.comprehension):
             yield node
         if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
@@ -254,7 +254,7 @@ def _assigned(node: ast.AST) -> Iterator[tuple[str, ast.expr, bool]]:
         targets, value = [node.target], node.iter
     many = isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension))
     for target in targets if value is not None else []:
-        for name in ast.walk(target):
+        for name in astwalk.nodes(target):
             if isinstance(name, ast.Name) and isinstance(name.ctx, ast.Store) and value is not None:
                 yield name.id, value if name is target else UNKNOWN, many
 
@@ -565,13 +565,14 @@ class _Walker(ast.NodeVisitor):
 
     def generic_visit(self, node: ast.AST) -> None:
         if not isinstance(node, COMPREHENSIONS):
-            super().generic_visit(node)
+            for child in astwalk.children(node):
+                self.visit(child)
             return
         # 最初の並びは内包表記の外で、ほかは内包表記の囲みで読む
         first = node.generators[0]
         self.visit(first.iter)
         with self._inside(_Scope(node, self._here(), NO_NAMES)):
-            for child in ast.iter_child_nodes(node):
+            for child in astwalk.children(node):
                 for part in [first.target, *first.ifs] if child is first else [child]:
                     self.visit(part)
 
