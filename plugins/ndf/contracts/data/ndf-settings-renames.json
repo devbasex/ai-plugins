@@ -39,6 +39,13 @@
       "stops": false
     },
     {
+      "id": "project-material-libraries",
+      "file": "project",
+      "old": "/materials/seeds/libraries",
+      "new": null,
+      "issue": 7963
+    },
+    {
       "id": "review-limits",
       "file": "review",
       "old": "/limits",

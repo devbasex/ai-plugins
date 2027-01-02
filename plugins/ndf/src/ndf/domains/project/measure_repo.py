@@ -42,11 +42,9 @@ DEP_NAME = re.compile(r"[\s<>=!~\[;]")
 REQ_NAME = re.compile(r"[\s<>=!~\[;#]")
 
 # 素材の設定の案（#2315）
-MAX_LIBRARIES = 15
 ANALYTICS = ("analytics", "gtag", "sentry", "datadog", "mixpanel", "amplitude", "posthog", "segment", "newrelic", "bugsnag", "rollbar")
 # 依存の表へ処理系のバージョンを書く行の名前（依存ではない）
 PHP_ROW, NODE_ROW, PYTHON_ROW = "php", "node", "python"
-RUNTIME_ROWS = (PHP_ROW, PYTHON_ROW, NODE_ROW)
 
 
 def call_limit() -> float:
@@ -336,23 +334,18 @@ def instruction_notes(tree: Tree) -> list[str]:
     return _old_guide_notes(tree, files, imports)
 
 
-def _library_seeds(deps: dict[str, dict[str, str]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-    """(素材の候補の依存（上限 `MAX_LIBRARIES`）, 解析の SDK の根拠)。処理系のバージョンの行は依存でないので外す。"""
-    libraries: list[dict[str, Any]] = []
-    analytics: list[dict[str, Any]] = []
-    for lang, names in deps.items():
-        eco = ECOSYSTEM[lang] if lang in ECOSYSTEM else lang
-        for name in sorted(n for n in names if n not in RUNTIME_ROWS):
-            if any(w in name.lower() for w in ANALYTICS):
-                analytics.append({"text": f"{eco}: {name}"})
-            if len(libraries) < MAX_LIBRARIES:
-                libraries.append({"name": name, "ecosystem": eco, "alternatives": []})
-    return libraries, analytics
+def _analytics_evidence(deps: dict[str, dict[str, str]]) -> list[dict[str, Any]]:
+    """依存のうち、解析の SDK の根拠。"""
+    return [
+        {"text": f"{ECOSYSTEM[lang] if lang in ECOSYSTEM else lang}: {name}"}
+        for lang, names in deps.items()
+        for name in sorted(names)
+        if any(w in name.lower() for w in ANALYTICS)
+    ]
 
 
 def measure_materials(tree: Tree, deps: dict[str, dict[str, str]]) -> dict[str, Any]:
-    """素材の設定の候補。README の冒頭・直接の依存・解析の SDK を根拠にする。決めるのは人である。"""
-    libraries, analytics = _library_seeds(deps)
+    """素材の設定の候補。README の冒頭・解析の SDK を根拠にする。決めるのは人である。"""
     evidence = [
         {"file": f, "text": ln[:200]}
         for f in tree.shallow("README*.md")[:1]
@@ -361,10 +354,10 @@ def measure_materials(tree: Tree, deps: dict[str, dict[str, str]]) -> dict[str, 
     candidates = {
         "product": None,
         "needs": {"usage": [], "market": []},
-        "seeds": {"libraries": libraries, "environment": []},
+        "seeds": {"environment": []},
         "deferred_milestones": [],
     }
-    return question(candidates, evidence + analytics)
+    return question(candidates, evidence + _analytics_evidence(deps))
 
 
 Step = Callable[[str, Callable[[], Any]], Any]

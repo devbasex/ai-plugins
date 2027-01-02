@@ -155,7 +155,7 @@
         }
       ],
       "default": null,
-      "description": "材料の設定（見直しと大整理が読むニーズとシーズの調査の読み先・後回しのマイルストーン・原因の型・裏付けの計測）",
+      "description": "材料の設定（Vision への提案が読む利用の記録・市場・環境と、後回しのマイルストーン・原因の型・大整理の裏付けの計測）",
       "x-ndf": {
         "class": "command",
         "public": "guard"
@@ -2772,48 +2772,6 @@
       "title": "Issues",
       "type": "object"
     },
-    "Library": {
-      "additionalProperties": false,
-      "properties": {
-        "name": {
-          "title": "Name",
-          "type": "string"
-        },
-        "ecosystem": {
-          "anyOf": [
-            {
-              "type": "string"
-            },
-            {
-              "type": "null"
-            }
-          ],
-          "default": null,
-          "title": "Ecosystem"
-        },
-        "alternatives": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Alternatives",
-          "type": "array"
-        },
-        "viewpoints": {
-          "default": [],
-          "items": {
-            "type": "string"
-          },
-          "title": "Viewpoints",
-          "type": "array"
-        }
-      },
-      "required": [
-        "name"
-      ],
-      "title": "Library",
-      "type": "object"
-    },
     "Market": {
       "additionalProperties": false,
       "properties": {
@@ -2850,7 +2808,7 @@
     },
     "Materials": {
       "additionalProperties": false,
-      "description": "材料の設定（#2315）。ニーズとシーズの調査・後回しのマイルストーン・原因の型・大整理の裏付けの計測。",
+      "description": "材料の設定（#2315）。Vision への提案が読む利用の記録・市場・環境と、後回しのマイルストーン・原因の型・大整理の裏付けの計測。",
       "properties": {
         "product": {
           "anyOf": [
@@ -3001,14 +2959,6 @@
     "Seeds": {
       "additionalProperties": false,
       "properties": {
-        "libraries": {
-          "default": [],
-          "items": {
-            "$ref": "#/$defs/Library"
-          },
-          "title": "Libraries",
-          "type": "array"
-        },
         "environment": {
           "default": [],
           "items": {

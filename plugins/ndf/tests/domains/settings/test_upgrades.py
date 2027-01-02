@@ -59,11 +59,11 @@ def test_記録の無いリポジトリで初めの組が一度に当たり_2_�
     assert [i["path"] for i in shown["items"] if i["kind"] == "settings-file"] == [".ndf/release.json"]
 
     got = _run(repo, shown["metrics"]["digest"])
-    assert got["status"] == "ok" and got["metrics"]["open"] == shown["metrics"]["open"] - 2  # 旧いキーと、外したキーの項目も一度に済む
+    assert got["status"] == "ok" and got["metrics"]["open"] == shown["metrics"]["open"] - 3  # 旧いキーを見る 3 つの項目も一度に済む
     assert json.loads(_files(repo)["release.json"]) == {"version": 1, "undistributed": ["docs/"]}
     assert _files(repo)["project.json"] == before["project.json"]
     assert {k: r["state"] for k, r in _rows(repo).items()} == {
-        "old-keys": "done", "gone-keys": "done", "phase": "done", "glossary": "not_applicable", "regenerate": "not_applicable",
+        "old-keys": "done", "gone-keys": "done", "material-libraries": "done", "phase": "done", "glossary": "not_applicable", "regenerate": "not_applicable",
         "verify-environments": "not_applicable", "worktree-deps": "not_applicable",
     }  # fmt: skip
 
@@ -129,6 +129,19 @@ def test_サブリポジトリの巡回の設定へ移すコマンドが案内�
     assert row["state"] == "open" and "ndf settings move-sub-repository --main" in row["steps"]
     _run(repo, done="sub-patrols")
     assert _states(_run(repo))["sub-patrols"] == "done"
+
+
+def test_依存の置き換え候補の設定が残っていれば_旧いキーを済みと記録していても案内が出て_移行すると済む(repo: Path) -> None:
+    _run(repo, _run(repo)["metrics"]["digest"])
+    _put(repo, "upgrades.json", {"version": 2, "items": {"old-keys": {"state": "done", "ndf_version": "13.0.8"}}, "decisions": {}})
+    seeds = {"libraries": [{"name": "pytest", "alternatives": ["ward"]}], "environment": [{"name": "法令"}]}
+    _put(repo, "project.json", {"version": 1, "phase": "early", "materials": {"seeds": seeds}})
+    shown = _run(repo)
+    row = next(i for i in shown["items"] if i.get("id") == "material-libraries")
+    assert row["state"] == "open" and "ndf settings migrate" in row["steps"]
+    got = _run(repo, shown["metrics"]["digest"])
+    assert _states(got)["material-libraries"] == "done"
+    assert json.loads(_files(repo)["project.json"])["materials"] == {"seeds": {"environment": [{"name": "法令"}]}}
 
 
 def test_利用者が既定から変えた値を黙って変えない(repo: Path) -> None:

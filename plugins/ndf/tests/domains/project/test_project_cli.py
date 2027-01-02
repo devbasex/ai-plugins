@@ -233,7 +233,6 @@ def test_issue_8101_a_japanese_directory_measures_the_same_as_an_ascii_one(repo,
     assert set(measured[0]["inputs"]) == {"pyproject.toml", *(f"<folder>/{name}" for name in contents)}
     assert measured[1] == measured[0]
     found = data["items"]["test"]["candidates"]
-    assert [lib["name"] for lib in data["items"]["materials"]["candidates"]["seeds"]["libraries"]] == ["react", "vitest"]
     assert found["runners"] == [{"runner": "vitest", "config": ["業務/vitest.config.ts"], "dependency": ["vitest"]}]
     assert found["compose_services"] == ["db"]
 

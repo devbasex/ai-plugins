@@ -54,4 +54,5 @@ allowed-tools:
 - 開いた Issue と「やらない」で閉じた Issue と同じ問題は起票しない。「やらない」の再検討条件に当たると確かめられたときだけ、元の Issue を指して起票し直す
 - 公開リポジトリ（公開範囲を読めないときも）では、セキュリティの弱点を公開の Issue に書かない
 - 1 回の起票の数・秒・費用は上限の設定 `queue.discover` で止まる
+- `ndf discover --aspect vision`（Vision への提案）が読む利用の記録の範囲は [references/vision.md](references/vision.md) にある
 - 本番へ繋がず、負荷をかけない。調べる AI と確かめる AI は `Read`・`Grep`・`Glob` だけを使い、コマンドを打たない
