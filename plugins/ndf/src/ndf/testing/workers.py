@@ -174,18 +174,21 @@ def _inside_container(words: Sequence[str]) -> int | None:
 def _edits_after_runner(words: list[_Word], row: Mapping[str, Any], cpus: int, in_container: bool, can_add: bool) -> list[_Edit]:
     """実行器の語から始まる `words` の書き換え。書いた数が無く、環境変数も届かなければ引数を足す。"""
     args = words[1:]
+    values = [word.value for word in args]
+    in_subcommand = "add_after" not in row or values[:1] == [row["add_after"]]
+    parallel = next((word for word in args if "parallel" in row and _flag_of(word.value, row["parallel"])), None)
+    if "parallel" in row and (parallel is None or not in_subcommand):
+        return []  # 並列にしていない
     hidden = in_container or "env" not in row  # 環境変数で渡せない
     edits = list(_number_edits(args, row["flags"], cpus, everything=hidden))
-    values = [word.value for word in args]
     if "add" not in row or not hidden or not can_add or any(_flag_of(value, row["flags"]) for value in values):
         return edits
     if "serial" in row and any(value.split("=")[0] in row["serial"] for value in values):
         return edits
-    after = words[0]
-    if "add_after" in row:
-        if values[:1] != [row["add_after"]]:
-            return edits
-        after = args[0]
+    if not in_subcommand:
+        return edits
+    # artisan は `--without-tty` がサブコマンドのすぐ後ろに無いと落ちるので、並列の引数があればその後ろへ足す
+    after = parallel or (args[0] if "add_after" in row else words[0])
     return [_Edit(after.end, after.end, f" {row['add']}={cpus}")]
 
 
