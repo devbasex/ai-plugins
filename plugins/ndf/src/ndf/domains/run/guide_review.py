@@ -7,12 +7,12 @@
 2. 別の AI が、その回答を、書いた AI が返した意図と比べ、伝わらなかった所を返す
 3. 文書を書いた AI が、その所を直す
 
-文書が無ければ AI を呼ばない。前に読ませたときから文書の中身が変わっていなければ、読み直さない。
+文書が無ければ AI を呼ばない。1 度読ませた文書は、CI の失敗や衝突を直して戻ってきても、中身が変わっていても読み直さない（文書のレビューと同じ。#8109）。
+実装からやり直すかモードを切り替えた後は読み直す（`guides.answer_record` が前の結果を捨てる）。
 """
 
 from __future__ import annotations
 
-import hashlib
 import json
 import re
 import shutil
@@ -32,16 +32,18 @@ Guide = Mapping[str, Any]
 
 
 def read_guides(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
-    """書いた文書を読ませ、伝わらない所を直させる。結果（回数・指摘・読んだ中身）は記録の `guides` の `read` に残す。"""
+    """書いた文書を読ませ、伝わらない所を直させる。結果（回数・指摘・読ませた文書のパス `seen`）は記録の `guides` の `read` に残す。"""
     found = job.data.get(guides.KEY)
     if found is None or not found["written"]:
         job.skip()
         return
-    written = found["written"]
-    if found["read"] is not None and found["read"]["seen"] == _guides_hash(job.tree, written):
+    past = found["read"] or {"seen": [], "rounds": 0, "gaps": []}
+    written = [g for g in found["written"] if g["path"] not in past["seen"]]
+    if not written:
         job.skip()
         return
-    rows: list[dict[str, Any]] = []
+    unread = {g["path"] for g in written}
+    rows: list[dict[str, Any]] = [gap for gap in past["gaps"] if gap["path"] not in unread]
     for here in range(1, step["rounds"] + 1):
         gaps = _gaps(job, step, written)
         fixes = bool(gaps) and here < step["rounds"]
@@ -49,12 +51,8 @@ def read_guides(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> No
         if not fixes:
             break
         _fix(job, step, gaps)
-    job.save(**{guides.KEY: {**found, "read": {"seen": _guides_hash(job.tree, written), "rounds": here, "gaps": rows}}})
-
-
-def _guides_hash(tree: Path, written: Sequence[Guide]) -> str:
-    """文書の中身のハッシュ値。"""
-    return hashlib.sha256("\0".join((tree / g["path"]).read_text(encoding="utf-8") for g in written).encode()).hexdigest()
+    seen = [g["path"] for g in found["written"]]
+    job.save(**{guides.KEY: {**found, "read": {"seen": seen, "rounds": max(here, past["rounds"]), "gaps": rows}}})
 
 
 def _gaps(job: Job, step: Mapping[str, Any], written: Sequence[Guide]) -> list[dict[str, str]]:
