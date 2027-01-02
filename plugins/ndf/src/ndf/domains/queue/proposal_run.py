@@ -32,7 +32,7 @@ from typing import Any, Optional, Protocol
 from ndf import contracts
 from ndf.adapters.git import GitError
 from ndf.contracts import limits, result
-from ndf.core import json_pointer, places, settings, tracker
+from ndf.core import json_pointer, settings, tracker
 from ndf.domains import tickets
 from ndf.domains.ask import files, store
 from ndf.domains.backlog import issues_gh, issues_redmine
@@ -604,7 +604,7 @@ class RealOutside(discover_run.RealOutside):
 
     def _answered(self) -> list[str]:
         """このリポジトリの質問に、人が回答した時刻。AI の中からの回答と、記録した所の分からない回答は数えない。"""
-        folder = places.resolve("ndf-ask", self.main)
+        folder = store.ask_folder(self.main)
         asked = store.questions(folder, True) if folder.is_dir() else []
         answers = [q["answer"] for q in asked if q["state"] == store.ANSWERED and q["repo"] == str(self.main)]
         return [a["at"] for a in answers if a.get(files.BY_AI) is False]

@@ -532,7 +532,7 @@ def _behind_items(entries: Mapping[str, Mapping[str, Any]]) -> list[dict[str, An
 
 def _unsettled_questions() -> list[dict[str, Any]]:
     """回答を待つ質問。"""
-    folder = places.resolve("ndf-ask", Path.cwd())
+    folder = ask_store.ask_folder(Path.cwd())
     return ask_store.questions(folder, False) if folder.is_dir() else []
 
 

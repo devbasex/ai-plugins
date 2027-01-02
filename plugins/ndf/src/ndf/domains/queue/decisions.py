@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any, NamedTuple, Optional
 from urllib.parse import quote
 
-from ndf.core import design_settings, issue_body, issue_paths, issue_sections, places, tracker
+from ndf.core import design_settings, issue_body, issue_paths, issue_sections, tracker
 from ndf.domains.ask import approval_proof, brief, files, intake, store, summary, window
 from ndf.domains.ask.evidence import EvidenceError, collect_evidence
 from ndf.domains.queue import ask_again, ask_overlap, design_papers, start_waits, verifications
@@ -86,10 +86,6 @@ _MARK = re.compile(r"^(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?")
 Key = tuple[int, str]
 
 
-def _folder(main: str) -> Path:
-    return places.resolve("ndf-ask", Path(main))
-
-
 def asked(main: str) -> dict[Key, dict[str, Any]]:
     """リポジトリ `main` から出した決めることの質問（取り下げ・回答済みも含む。出した順）。（Issue の番号・行の文）→ 質問。
     行の文は `start_conditions.same_text` でそろえる。古い形（`ndf-gate:1`・`approve_design`）の設計の承認で出した質問を、
@@ -104,7 +100,7 @@ def row_of(question: Mapping[str, Any]) -> Key:
 
 def _all_questions(main: str) -> list[dict[str, Any]]:
     """リポジトリ `main` から出した決めることの質問のすべて（出した順）。同じ行に出し直した質問も、1 件ずつ持つ。"""
-    folder = _folder(main)
+    folder = store.ask_folder(main)
     found = store.questions(folder, True) if folder.is_dir() else []
     return [q for q in found if q.get(DECIDE) is not None and q["repo"] == main]
 
@@ -380,7 +376,7 @@ def keep_decision(main: str, question: Mapping[str, Any], body: str) -> str:
     held = intake.entry(os.environ, decided["issue"], is_gate(decided[CONDITION]))
     kept = window.put_question(question, Path(main), Path(main), intake=held)
     if reused is not None and held is not None:
-        intake.reuse_forwarded(_folder(main), kept, reused)
+        intake.reuse_forwarded(store.ask_folder(main), kept, reused)
     for q in earlier:
         drop_decision(main, q["id"], f"同じ承認の行が書き直されたので、質問 {files.short_id(kept['id'])} にまとめた")
     return str(kept["id"])
@@ -406,7 +402,7 @@ def unlisted(main: str, waits: Sequence[Mapping[str, Any]]) -> list[dict[str, An
 def drop_decision(main: str, ident: str, why: str) -> None:
     """スクリプトの判定で質問を取り下げる。オーガナイザーが取り下げたのではないので、Issue の `## 進行` には残さない（#7658）。"""
     retract_decision(main, ident, why)
-    intake.keep_noted(_folder(main), ident)
+    intake.keep_noted(store.ask_folder(main), ident)
 
 
 def waiting_designs(main: str) -> dict[int, list[str]]:
@@ -429,7 +425,7 @@ def _waiting_questions(main: str, named: Callable[[str], bool]) -> dict[int, lis
 
 def retract_decision(main: str, ident: str, why: str) -> None:
     """回答を待っている決めることの質問を取り下げる。先に回答が来ていれば何も変えない。"""
-    store.settle(_folder(main), ident, files.RETRACTED, {"reason": why})
+    store.settle(store.ask_folder(main), ident, files.RETRACTED, {"reason": why})
 
 
 def decision_guide(ident: str) -> str:
@@ -467,7 +463,7 @@ def unsettled_issues(main: str) -> set[int]:
 
 def unapplied_decisions(main: str) -> list[dict[str, Any]]:
     """回答が来て、まだ Issue を変えていない決めることの質問（出した順）。"""
-    folder = _folder(main)
+    folder = store.ask_folder(main)
     return [
         q for q in asked(main).values() if q["state"] == files.ANSWERED and not files.question_file(folder, files.APPLIED, q["id"]).exists()
     ]
@@ -558,7 +554,7 @@ def _has_design_row(body: str) -> bool:
 
 def keep_applied(main: str, ident: str, applied: Mapping[str, Any]) -> None:
     """Issue を変えた結果を残す。以後のサイクルはこの回答を読まない。"""
-    files.publish_record(files.question_file(_folder(main), files.APPLIED, ident), applied)
+    files.publish_record(files.question_file(store.ask_folder(main), files.APPLIED, ident), applied)
 
 
 def decided_line(condition: str, choice: str, reason: str) -> str:

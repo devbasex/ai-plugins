@@ -14,7 +14,7 @@ from typing import Any
 
 from ndf import identity
 from ndf.adapters.git import GitError
-from ndf.core import issue_sections, places
+from ndf.core import issue_sections
 from ndf.domains.ask import brief, files, proposal_ask, store
 from ndf.domains.ask.summary import HAPPENS_NEXT, PREMISE, PROBLEM, RECOMMENDATION, TO_DECIDE
 from ndf.domains.queue import proposal_ledger, proposal_run
@@ -116,7 +116,7 @@ def proposal_issue(turn: Mapping[str, Any], got: Mapping[str, Any]) -> str:
 
 def asked_proposals(main: Path) -> list[dict[str, Any]]:
     """リポジトリ `main` から出した提案の質問のうち、回答を待つか、回答か取り下げをまだ反映していないもの。"""
-    folder = places.resolve("ndf-ask", main)
+    folder = store.ask_folder(main)
     found = store.questions(folder, True) if folder.is_dir() else []
     mine = [q for q in found if ABOUT in q and q["repo"] == str(main)]
     return [q for q in mine if not files.question_file(folder, files.APPLIED, q["id"]).exists()]

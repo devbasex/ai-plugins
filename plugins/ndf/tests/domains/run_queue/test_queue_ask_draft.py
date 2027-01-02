@@ -98,7 +98,7 @@ def _sent(main: Path, world: World) -> dict[str, Any]:  # noqa: F811
     """要求の承認の質問を出し、資料を付けて人へ出したもの。"""
     _cycle(world, main)
     (question,) = _questions(main)
-    folder = decisions._folder(str(main))
+    folder = store.ask_folder(str(main))
     ready = forwarding.ready_for_person(question, ask_draft.with_script_fields(question, ANSWER), "ja", main)
     assert (ready.problems, ready.refused) == ([], None)
     forwarding.send_forward(folder, question, ready.question, "ja", main)
@@ -118,7 +118,7 @@ def test_行の文だけが書き直された同じ承認は_1_件にまとま�
     assert now["findings"] == first["findings"] and now["recommendation"] == first["recommendation"]
     assert now["premise"] == first["premise"] == ANSWER["premise"]
     assert intake.shown(now)  # もう一度捌かせずに、フロントへ出る
-    assert store.present_question(decisions._folder(str(main)), first["id"])["state"] == files.RETRACTED
+    assert store.present_question(store.ask_folder(str(main)), first["id"])["state"] == files.RETRACTED
 
 
 def test_本文も変わった承認は_資料を付け替えずに_前の資料と変わったものを_AI_へ渡す(
@@ -165,7 +165,7 @@ def test_Issue_が閉じたか行が決まった質問だけを取り下げる(m
         world.issues.bodies[123] = "本文\n" if change == "gone" else _body(f"[x] {FIRST}（承認する: 本人・2026-12-30）")
     observe.drop_settled(world, str(main), {**shape.new_entry(), shape.WAITS: []})  # type: ignore[arg-type]
     assert len(_questions(main, files.RETRACTED)) == (0 if change == "open" else 1)
-    assert intake.unnoted(decisions._folder(str(main)), str(main)) == []  # オーガナイザーが取り下げたとは残さない
+    assert intake.unnoted(store.ask_folder(str(main)), str(main)) == []  # オーガナイザーが取り下げたとは残さない
 
 
 def test_もう必要でない質問の資料は_AI_を呼ばずに取り下げる(main: Path, asked_ai: dict[str, Any]) -> None:  # noqa: F811
@@ -418,6 +418,6 @@ def test_捌きの記録は推す案と時刻と決着だけを並べ_終わっ�
     assert (row["issue"], row["recommended"], row["intake"], row["result"]) == (123, decisions.APPROVE, files.SENT_ON, None)
     assert row["forwarded_at"] is not None and "evidence" not in row
     assert listed("--intake") == []
-    store.settle(decisions._folder(str(main)), sent["id"], files.ANSWERED, {"option": decisions.APPROVE, "note": None, "by": "本人"})
+    store.settle(store.ask_folder(str(main)), sent["id"], files.ANSWERED, {"option": decisions.APPROVE, "note": None, "by": "本人"})
     assert listed() == []
     assert listed("--all")[0]["result"] == decisions.APPROVE
