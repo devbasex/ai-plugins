@@ -169,6 +169,8 @@ STOCKTAKE_PENDING = "stocktake_pending"
 DISCOVER_RUN, DISCOVER_LAST, DISCOVER_RANKS = "discover_run", "discover_last", "discover_ranks"
 # 順位待ちの番号のうち、最も古いものが入った時刻（番号が無ければ None。`discover`。#8165）
 DISCOVER_RANKS_AT = "discover_ranks_at"
+# 計画のリポジトリの、間隔の中の版上げを 1 回の棚卸しへまとめるために待たせているもの（最初の起点・最初の時刻・最後のバージョン。無ければ None。#8175）
+STOCKTAKE_HELD = "stocktake_held"
 # 課題発見と同じスロットで Vision への提案の回を流しているときだけ、流しているものの記録（`DISCOVER_RUN`）が持つ観点（#7961）
 ASPECT = "aspect"
 # 計画が自分で流し直す子プロセス（課題発見・棚卸し）の最後の回の記録に足す、記録を書いた NDF のバージョンと続けて失敗した回数の項目（#6633）
@@ -283,7 +285,7 @@ def new_entry() -> dict[str, Any]:
         "auth": {}, "locked": [], "blocked": [], UNBLOCK: [], "name": None, "foreign": [], priority.RANK: None, "version": None,
         SCOPE: None, AUTHORS: None, ASSIGNEE: ALL, ASSIGNEE_UNREAD: False, FILTERED: False, NEEDS_REASON: False, INSIDE: [], OUTSIDE_WHY: {}, FACTS: [], FACTS_AT: None, RETRIED: [], LOST_RUNS: [],
         PATROL: [], PARENTS: [], NAMED: [], WAITS: [], ACCEPTANCE: None, PEOPLE: [], HOLDS: [], PERSON_HOLDS: [], OWNED: [], OLD_PLANS: [], OWNERS_UNREAD: False, NOTICED: [], STOCKTAKE_AT: None, UNJUDGED: [],
-        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, VERIFY: None, "ci_time": None, "doc_split": None, "setting_patrol": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, "proposals": None, dependency_kinds.KEY: None,
+        STOCKTAKE_RUN: None, STOCKTAKE_LAST: None, STOCKTAKE_SINCE: None, STOCKTAKE_HELD: None, VERIFY: None, "ci_time": None, "doc_split": None, "setting_patrol": None, "health": None, "doc_patrol_run": None, "doc_patrol": None, "sub_patrols": None, "proposals": None, dependency_kinds.KEY: None,
         ESCALATED: [], REFEREE_TRIES: {}, STOCKTAKE_PENDING: [], DISCOVER_RUN: None, DISCOVER_LAST: None, DISCOVER_RANKS: [], DISCOVER_RANKS_AT: None,
         TALK_CALLS: [], AB_STOPS: [], COMPARISONS: {}, ORDER: [], ORDER_HEAD: [], URGENT: [], CI_WAITING: [], SLOT_WANTED: [], DISK: None, FILTER_FAULT: None, GONE_KEYS: None, MAIN_BEHIND: None, CUT: [], UNAPPROVED: [], ADMISSION: [],
         open_pulls.KEY: None, open_pulls.PLANNED: [], TRACKER: None, OPERATIONS: [], HANDED: [], POSTPONED: [], OPERATION_ANSWERS: [], THEMES: [], THEME_LINKS: [], INSTRUCTED: [], ASKED_FIRST: [], POLICY_ORDER: [], MIXED: [], THEME_MIX: None, THEME_FILES: [], THEME_CLASHES: [], THEME_TOLD: [], DEBTS: [], STOPPING_BUGS: [], PERSON_PLACED: [], SPLIT_PLACES: [], REBUILT: False, INTERRUPTED: [],

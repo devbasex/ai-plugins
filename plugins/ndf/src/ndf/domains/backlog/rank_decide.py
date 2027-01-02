@@ -401,6 +401,16 @@ def released_counts(edges: Iterable[Edge]) -> dict[int, int]:
     return Counter(b for _, b in edges)
 
 
+# 移す向きと、`compute` の結果でその候補が並ぶ項目
+MOVES = ((FORWARD, "forward"), (BACKWARD, "backward"))
+
+
+def table_places(rank: Any) -> dict[int, dict[str, Any]]:
+    """順位の記録（`backlog-rank`）の表での、Issue ごとのマイルストーンと順位。記録が無ければ空。"""
+    tables = rank["milestones"] if rank else []
+    return {row["number"]: {"milestone": t["title"], "rank": row["rank"]} for t in tables for row in t["rows"]}
+
+
 def compute(board: Board) -> dict[str, Any]:
     """マイルストーンごとの順位の表と、前倒し・後ろ倒しの候補。見積の無い課題は表に載せない。
 

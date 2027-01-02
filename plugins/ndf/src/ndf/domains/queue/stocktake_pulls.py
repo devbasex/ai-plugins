@@ -4,7 +4,7 @@
 次の PR は拾わない: closing keywords で閉じる Issue がある・開いている Issue の本文に `LINK` の行がある・`ndf run` が出した・
 版上げの PR・流している・計画で流すともう決めた（`planned_pulls`）。
 
-扱い（`HANDLINGS`）と理由を決めるのは AI で、反映はここが行う。反映の直前に PR を読み直し、拾う対象から外れた PR は変えない。
+扱い（`HANDLINGS`）と理由は、規則で決まる依存の更新の PR は `stocktake_updates` が、ほかは AI が決め（#8175）、反映はここが行う。反映の直前に PR を読み直し、拾う対象から外れた PR は変えない。
 進める PR はマージせずに計画へ渡す: 計画が流す棚卸し（`stocktake_run`）では結果の行を `stocktake` が、人が流す棚卸しでは
 `ndf supervisor --settle-pulls` のメッセージが、計画へ入れる（`planned_pulls.plan_settled`）。
 """
@@ -63,13 +63,15 @@ class Refused(Exception):
 
 
 class Board(NamedTuple):
-    """拾った PR と結び付けてよい Issue（番号 → REST の行）、PR ごとの GraphQL の事実（`_FACTS`）、本人の ID、知らせる文。"""
+    """拾った PR と結び付けてよい Issue（番号 → REST の行）、PR ごとの GraphQL の事実（`_FACTS`）、本人の ID、知らせる文、
+    依存の更新の外部サービスが出した開いている PR のすべて（番号 → REST の行。棚卸しが扱わないものも含む）。"""
 
     pulls: dict[int, dict[str, Any]]
     issues: dict[int, dict[str, Any]]
     facts: dict[int, dict[str, Any]]
     me: Optional[int]
     note: Optional[str]
+    updates: dict[int, dict[str, Any]] = {}
 
 
 class Settled(NamedTuple):
@@ -132,13 +134,17 @@ def _in_scope(scope: Optional[Mapping[str, str]], row: Mapping[str, Any]) -> boo
 
 
 def _handled_pulls(
-    desk: Desk, opened: Sequence[Mapping[str, Any]], scope: Optional[Mapping[str, str]], me: Optional[int]
+    desk: Desk,
+    pulls: Sequence[dict[str, Any]],
+    opened: Sequence[Mapping[str, Any]],
+    scope: Optional[Mapping[str, str]],
+    me: Optional[int],
 ) -> dict[int, dict[str, Any]]:
-    """棚卸しが扱ってよい開いている PR。飛ばすもの・流している最中のもの・`ndf run` が出したもの・範囲の外・ほかの人のものは除く。"""
+    """開いている PR `pulls` のうち、棚卸しが扱ってよいもの。飛ばすもの・流している最中のもの・`ndf run` が出したもの・範囲の外・ほかの人のものは除く。"""
     hub = desk.hub
     formats, skip = _formats(desk.main), {*desk.skip, *_linked(opened, hub.repo)}
     found = {}
-    for row in hub.pages(f"/repos/{hub.repo}/pulls", {"state": "open"}):
+    for row in pulls:
         if row["number"] in skip or start_waits.running_of(row) or _written_by_run(row, desk, formats):
             continue
         if _in_scope(scope, row) and (desk.everyone or (authors.is_free(row, me) and _trusted(hub, row))):
@@ -152,11 +158,13 @@ def read_board(desk: Desk) -> Board:
     me, my_issue_id = GitHubIssues.of(hub).my_id(), desk.issues.my_id()
     opened = [r for r in desk.issues.open_rows() if is_issue(r)]
     scope = scope_of(str(desk.main), desk.env) if sub_scope.stocktake_scope(desk.main, desk.env) is not None else None
-    found = _handled_pulls(desk, opened, scope, me)
+    pulls = hub.pages(f"/repos/{hub.repo}/pulls", {"state": "open"})
+    found = _handled_pulls(desk, pulls, opened, scope, me)
     facts = hub.nodes(found, "pullRequest", _FACTS) if found else {}
     alone = {n: row for n, row in sorted(found.items()) if facts[n] and not _closes_issue(row, facts[n], hub.repo)}
     mine = {int(r["number"]): r for r in opened if (desk.everyone or authors.is_free(r, my_issue_id)) and _in_scope(scope, r)}
-    return Board(alone, mine, facts, me, UNREAD if me is None else None)
+    updates = {int(row["number"]): row for row in pulls if dependency_services.service_of(row, hub.repo) is not None}
+    return Board(alone, mine, facts, me, UNREAD if me is None else None, updates)
 
 
 def _update_service(row: Mapping[str, Any], repo: str) -> Optional[str]:
@@ -260,16 +268,26 @@ _SETTLERS: dict[str, Callable[[Desk, Board, Mapping[str, Any], Mapping[str, Any]
 }
 
 
+def answered_rows(answer: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """扱いを決めた回答（`SCHEMA` の形）の、PR ごとの行。"""
+    return list(answer["decisions"])
+
+
 def needs_plan(answer: Mapping[str, Any]) -> bool:
     """決めた扱い（`SCHEMA` の形）に、計画へ渡すものがあるか。"""
-    return any(d["action"] in PLANNING for d in answer["decisions"])
+    return any(d["action"] in PLANNING for d in answered_rows(answer))
 
 
 def settle(desk: Desk, answer: Mapping[str, Any]) -> Settled:
-    """決めた扱い（`SCHEMA` の形）を反映する。今は対象でない PR（ほかの人の担当になった・閉じたなど）は変えず、1 件の失敗で残りを止めない。"""
+    """決めた扱い（`SCHEMA` の形）を反映する。"""
+    return settle_rows(desk, answered_rows(answer))
+
+
+def settle_rows(desk: Desk, decisions: Sequence[Mapping[str, Any]]) -> Settled:
+    """PR ごとの扱い（`answered_rows` の行）を反映する。今は対象でない PR（ほかの人の担当になった・閉じたなど）は変えず、1 件の失敗で残りを止めない。"""
     board = read_board(desk)
     rows = []
-    for decision in {d["pr"]: d for d in answer["decisions"]}.values():
+    for decision in {d["pr"]: d for d in decisions}.values():
         pull = board.pulls.get(decision["pr"])
         try:
             if pull is None:

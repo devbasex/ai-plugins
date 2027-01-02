@@ -265,6 +265,7 @@ def test_新しいバージョンか間隔の棚卸しが先に来たら_順位�
     _filed_41(tmp_path, world)
     if has_versions:
         world.version = "v1.0.1"
+        monkeypatch.setattr(stocktake, "releases_interval", lambda: 0.0)
     else:
         monkeypatch.setattr(stocktake, "interval", lambda: 0.0)
     entry = plan.turn(tmp_path, world)["repos"][MAIN]

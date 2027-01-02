@@ -5,7 +5,7 @@ Skill `backlog-refinement` は差分の棚卸しをリリースごとに、見�
 
 | リポジトリ | 流す時期 | 差分の起点 |
 | --- | --- | --- |
-| バージョンを持つ | 新しいバージョン（タグ）が出たのを測った後 | 前のバージョン（前のリリースのタグ） |
+| バージョンを持つ | 新しいバージョン（タグ）が出たのを測ってから、上限の設定 `queue.stocktake-releases` の秒の後。間に出たバージョンもまとめて 1 回（#8175） | まとめた最初のバージョンの前のバージョン（前のリリースのタグ） |
 | バージョンを持たない（`rules.release.versioned` が偽か、リリースの形が無い） | 設定のキー `queue.stocktake_interval_seconds` の秒ごと | 前の基準を測ったときのデフォルトブランチの先頭 |
 
 流している棚卸しは AI を呼ぶので、同時に流す数の上限に 1 本と数え（`shape.slots_used`）、スロットが空いたときだけ起動する。流している
@@ -36,12 +36,13 @@ from ndf.core import tracker
 from ndf.domains.queue import elapsed, events, history, planned_pulls, referee, stocktake_pulls, verify_plan
 from ndf.domains.queue.patrol_rules import finish_shared, patrol_rule
 from ndf.domains.queue.stocktake_asks import AFTER, OTHER, WONT_DO
-from ndf.domains.queue.stocktake_run import ASSIGNED, CARRIED, PULLS, SAME, SINCE, assigned_text, empty_result, interval
+from ndf.domains.queue.stocktake_run import ASSIGNED, CARRIED, PULLS, SAME, SINCE, assigned_text, empty_result, interval, releases_interval
 from ndf.domains.queue.shape import (
     DISCOVER_RANKS,
     DISCOVER_RANKS_AT,
     RETRYING,
     RUNNING,
+    STOCKTAKE_HELD,
     STOCKTAKE_LAST,
     STOCKTAKE_RUN,
     STOCKTAKE_SINCE,
@@ -77,17 +78,31 @@ def due_row(since: str, why: str) -> dict[str, Any]:
 
 
 def note_releases(state: dict[str, Any], looked: Mapping[str, Any]) -> None:
-    """測った値で新しいバージョンが出ていれば、前のバージョンを起点に差分の棚卸しを待たせる。`events.note_looked` が
-    前のバージョンを書き換える前に呼ぶ。待たせている・流している棚卸しがあれば重ねない。"""
+    """測った値で新しいバージョンが出ていれば、前のバージョンを起点に、まとめている版上げへ足す（起点と時刻は最初のもの。#8175）。
+    `events.note_looked` が前のバージョンを書き換える前に呼ぶ。棚卸しを待たせている・流している間の版上げも残す。"""
     for main, seen in looked["repos"].items():
         entry = state["repos"][main]
         version = events.new_version(entry, seen)
         rule = entry.get(RULE)
         by_release = rule is None or (rule["runs"] and rule["interval"] is None)
-        if version is not None and by_release and entry.get(STOCKTAKE_RUN) is None:
-            since = str(entry[events.VERSION])
-            row = due_row(since, f"バージョン {version} が出た（差分の起点は前のバージョン {since}）")
-            entry[STOCKTAKE_RUN] = row if rule is None else {**row, "state": CLAIMING, TO: version}
+        if version is not None and by_release:
+            held = entry.get(STOCKTAKE_HELD) or {SINCE: str(entry[events.VERSION]), "at": record.now()}
+            entry[STOCKTAKE_HELD] = {**held, events.VERSION: version}
+
+
+def _take_releases(entry: dict[str, Any]) -> None:
+    """まとめている版上げが、最初の版上げから間隔を過ぎ、待たせている・流している棚卸しが無ければ、最初の起点の差分の棚卸しを待たせる。
+    設定を読めない間と、棚卸しを選んでいない間は、まとめたまま残す。"""
+    held, rule = entry.get(STOCKTAKE_HELD), entry[RULE]
+    if held is None or not patrols(entry) or entry.get(STOCKTAKE_RUN) is not None or elapsed.looked_lately(held, releases_interval()):
+        return
+    row = due_row(held[SINCE], _held_text(held))
+    entry[STOCKTAKE_RUN] = row if rule is None else {**row, "state": CLAIMING, TO: held[events.VERSION]}
+    entry[STOCKTAKE_HELD] = None
+
+
+def _held_text(held: Mapping[str, Any]) -> str:
+    return f"バージョン {held[events.VERSION]} までが出た（差分の起点は、まとめた最初の版上げの前のバージョン {held[SINCE]}）"
 
 
 def observe(world: World, state: dict[str, Any], main: str, entry: dict[str, Any]) -> None:
@@ -98,6 +113,7 @@ def observe(world: World, state: dict[str, Any], main: str, entry: dict[str, Any
     if entry["leaving"]:
         return
     entry[RULE] = _read_rule(world, state, main, entry)
+    _take_releases(entry)
     if entry[RULE] is None:
         _schedule_by_interval(world, main, entry, now)
         return
@@ -304,6 +320,9 @@ def status_items(main: str, entry: Mapping[str, Any]) -> list[dict[str, Any]]:
     if (run := entry.get(STOCKTAKE_RUN)) is not None:
         shown = {RUNNING: "running", BUSY: "locked", DUE: "queued", CLAIMING: "queued"}[run["state"]]
         items.append({"kind": KIND, "name": "diff", "repo": main, "result": shown, "reason": run["why"]})
+    elif (held := entry.get(STOCKTAKE_HELD)) is not None and patrols(entry):
+        why = f"{_held_text(held)}。続く版上げとまとめるため、{held['at']} から {releases_interval():g} 秒待つ"
+        items.append({"kind": KIND, "name": "diff", "repo": main, "result": "queued", "reason": why})
     if (last := entry.get(STOCKTAKE_LAST)) is not None and (shown := last_result(last, upgrade.OWN_VERSION)) is not None:
         said = result_text(last, partial(issue_name, entry))
         reason = retry_text(last, "次の時期（新しいバージョンか間隔の後）に棚卸しを", said) if shown == RETRYING else said

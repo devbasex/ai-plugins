@@ -9,6 +9,10 @@
 候補は `ndf issues candidates` と同じ処理（`backlog.cli.gather_candidates`）で集める。Issue の本文は `ndf issues read` と同じ検証（`reading`）を通し、
 確かめ待ちの Issue の本文と、ほかの人の承認の無い書き換えを入れない（#7674）。見直しと大整理の候補は、AI が Skill の手順で集める。
 
+マイルストーンのあるリポジトリの差分の棚卸しでは、順位もここで算出し（`ndf issues rank` と同じ処理）、前倒し・後ろ倒しの候補だけを渡す（#8175）。
+候補の収集より前に付いた見積で算出するので、この回に付けた見積は次の回の順位に効く。見直しでは、AI が全件に見積を付けてから順位を反映するので、
+算出も AI の会話の中で行う。
+
 前の棚卸しが見てから変わらず、差分にも当たらない Issue は候補から外す（`stocktake_seen`。#8167）。
 """
 
@@ -21,7 +25,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters.git import Git
 from ndf.core import tracker as tracker_numbers
-from ndf.domains.backlog import charge, estimates_decide, estimates_keep, model, reading, state
+from ndf.domains.backlog import charge, estimates_decide, estimates_keep, model, rank_decide, reading, state
 from ndf.domains.backlog import cli as backlog_cli
 from ndf.domains.backlog import selection_decide as sel
 from ndf.domains.backlog.approval import Gate, waiting_faults
@@ -36,6 +40,8 @@ _CANDIDATE = ("routes", "updated_at", "digest")
 # 前の棚卸しが見たままの Issue でも、候補から外さない経路: 番号を渡されたものと、差分に当たるもの
 _ALWAYS = {sel.MANUAL, sel.DIFF_PATH, sel.DIFF_IDENTIFIER, sel.COMMIT_SUBJECT}
 _HANDED = ("number", "title", "result", "body")
+# 前倒し・後ろ倒しの候補のうち AI に渡す項目（`diff` は境界の Issue との遅延コストの差）
+_MOVE = ("number", "from", "to", "cod", "boundary_cod", "diff", "higher_columns", "group")
 
 
 class Desk(NamedTuple):
@@ -65,7 +71,7 @@ class Material(NamedTuple):
 
     `issues` は渡す Issue（深さが差分でなければ None）、`digests` は AI が `estimates` で返す見積を記録へ書く番号と要約値
     （順位を `ndf issues rank` で付けるなら空）、`is_filed` は差分が無く承認した番号も無いか（見積だけを求める）、`is_same` は差分が無いか、
-    `has_milestones` は順位を付けるマイルストーンがあるか、`judged` は操作だけかの見分けが済んでいる番号 → 操作だけか
+    `has_milestones` は順位を付けるマイルストーンがあるか、`moves` はスクリプトが算出した前倒し・後ろ倒しの候補（算出を AI に任せるなら None）、`judged` は操作だけかの見分けが済んでいる番号 → 操作だけか
     （ラベルの付いているものと、前回の判定が使えるもの）、`unchanged` は前の棚卸しが見たままなので外した番号、`current` は棚卸しが見てよい Issue の
     今の要約値（`stocktake_seen.issue_digest`）、`head` はデフォルトブランチの先頭（差分の棚卸しだけ）。"""
 
@@ -74,6 +80,7 @@ class Material(NamedTuple):
     is_filed: bool = False
     is_same: bool = False
     has_milestones: bool = True
+    moves: Optional[list[dict[str, Any]]] = None
     judged: Mapping[int, bool] = {}
     unchanged: Sequence[int] = ()
     current: Mapping[int, str] = {}
@@ -124,8 +131,9 @@ def _diff_material(desk: Desk, want: Request) -> Material:
     handed = _handed_rows(desk, [by_number[n] for n in found])
     rows = [{**row, **{key: found[row["number"]][key] for key in _CANDIDATE}} for row in handed]
     has_milestones = _has_milestones(got.view)
+    moves = _moves(desk, want) if has_milestones and (rows or got.seen) else None  # 候補が無ければ AI を呼ばない
     digests: dict[int, str] = {}
-    if not has_milestones:
+    if not has_milestones or moves is not None:
         since = got.result["metrics"]["since"]
         readable = {r["number"] for r in rows if r["result"] == reading.READABLE}
         # 起点より前に作られた Issue の見積は、見直しで付ける（`ndf issues rank` と同じ）
@@ -133,7 +141,35 @@ def _diff_material(desk: Desk, want: Request) -> Material:
         digests = _digests(_unestimated(desk, due), rows)
     current = _digests_now(got.view.issues)
     judged = _known_operations(desk, found, current)
-    return Material(rows, digests, has_milestones=has_milestones, judged=judged, unchanged=got.seen, current=current)
+    return Material(rows, digests, has_milestones=has_milestones, moves=moves, judged=judged, unchanged=got.seen, current=current)
+
+
+def _moves(desk: Desk, want: Request) -> Optional[list[dict[str, Any]]]:
+    """記録済みの見積で順位を算出して記録し、前倒し・後ろ倒しの候補を、前の順位の表での位置を添えて返す。
+
+    算出できない（依存の輪など）か、承認の済んだ移動があれば None（移動の反映は、AI が見積を付けてから算出した順位の要約値が必要）。"""
+    before = rank_decide.table_places(state.read(desk.folder, "backlog-rank", None))
+    approved = ["--approved", ",".join(map(str, want.approved))] if want.approved else []
+    asked = backlog_cli.build_parser().parse_args(["rank", "--depth", model.DIFF, "--since-ref", want.since, *approved])
+    try:
+        got = backlog_cli.cmd_rank(asked, lambda _source: desk.gate)
+    except backlog_cli.Stop as exc:
+        print(f"順位を先に算出できないので、棚卸しの AI に任せる: {exc}", file=sys.stderr, flush=True)
+        return None
+    metrics = got["metrics"]
+    found = [(move, item) for move, key in rank_decide.MOVES for item in metrics[key]]
+    if any(item["decision"] == model.APPROVED for _move, item in found):
+        return None
+    now = rank_decide.table_places(state.read(desk.folder, "backlog-rank", None))
+    return [
+        {
+            "move": move,
+            **{k: v for k, v in item.items() if k in _MOVE},
+            "before": before.get(item["number"]),
+            "now": now.get(item["number"]),
+        }
+        for move, item in found
+    ]
 
 
 def _deep_material(desk: Desk, want: Request) -> Material:

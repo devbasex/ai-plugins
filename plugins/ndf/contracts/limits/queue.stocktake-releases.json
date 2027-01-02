@@ -1,0 +1,7 @@
+{
+  "summary": "ndf supervisor が、続いた版上げの差分の棚卸しを 1 回にまとめる間隔の秒（#8175）。最初の版上げから数え、過ぎたら最初の版上げの前のバージョンを起点に 1 回流す。順位待ちの番号をまとめる時間（queue.stocktake-ranks）にそろえた仮の値（1 日）で、棚卸しの呼び出しの回数とトークンの消費の割合を見て決め直す",
+  "seconds": 86400,
+  "read_by": [
+    "ndf.domains.queue.stocktake_run"
+  ]
+}

@@ -33,7 +33,7 @@ ENTRY_READ_AGAIN = set(
     "dependencies "
     # 1 周目からの判断と ndf run が選び直す
     "queue running again continues verifying unblock stuck approvals asks planned_pulls release release_ask release_run release_told "
-    "pair_side pair_waits pair_releases pair_checked unjudged stocktake_run stocktake_pending verify_cycle rebuilt resumed_first".split()
+    "pair_side pair_waits pair_releases pair_checked unjudged stocktake_run stocktake_held stocktake_pending verify_cycle rebuilt resumed_first".split()
 )
 ENTRY_LOSABLE = set(
     # 流す順が変わる
