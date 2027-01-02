@@ -61,6 +61,7 @@ from ndf.domains.run.flow import DONE, ISSUE_CHECKS, Job
 from ndf.domains.run.issue_authorship import Baseline, Taken
 from ndf.domains.run.issue_comments import Handed
 from ndf.domains.run.outside import NotAdmitted, TrackerUnread
+from ndf.domains.run.record import ISSUE_APPROVAL, SINCE
 from ndf.domains.run.spend import Spend
 from ndf.domains.run.trackers import FAILURES
 
@@ -69,8 +70,6 @@ _T = TypeVar("_T")
 # 管理先を読めるようになるのを待つ長さと間隔の、上限の設定の名前
 WAIT = "run.tracker-read"
 FEATURE = f"{settings.FEATURES}.issue_approval"
-# 記録の項目: 守りの効き始め。`since` は、守りを入れた時に既に開発中だった実行を初めて扱った時刻で、始めから守る実行なら None
-MARK, SINCE = "issue_approval", "since"
 # 題と本文の覚え（`ISSUE_CHECKS`）の中の、コメントの覚え（`issue_comment_admission.admit_comments` の `kept`）
 COMMENT_CHECKS = "comment_checks"
 # 記録の項目: 本人の承認なしで取り入れて AI へ渡した、メンバーのコメント。証跡（`adopted`）と同じ形の行に、コメントの ID を足したもの
@@ -92,8 +91,8 @@ def put_gate(job: Job) -> None:
     本人が番号を挙げたとみなすのは、`ndf supervisor` の外で起動した `ndf run` である。"""
     if record.QUICK_FIX in job.data or not is_on(job.main):
         return
-    if MARK not in job.data:
-        job.data = {**job.data, MARK: {SINCE: record.now() if job.data["times"] else None}}
+    if ISSUE_APPROVAL not in job.data:
+        job.data = {**job.data, ISSUE_APPROVAL: {SINCE: record.now() if job.data["times"] else None}}
     job.outside.gates[job.number] = Gate(job, is_named=queue_slot.ENV not in os.environ)
 
 
@@ -117,7 +116,7 @@ class Gate:
         """流してよい基準の内容。流せなければ `NotAdmitted`。接続の切れと、利用上限のように待てば直る AI の失敗は、その失敗のまま上げる。
         取り入れて渡したコメントを書いた人も照らし、本人の回答を待つものがあれば `NotAdmitted`。
         上限か一時的な失敗で読めない間は待ち、待っても読めなければ `TrackerUnread`。"""
-        desk = issue_admission.Desk(self._job.outside.tracker(), self._job.main, self._tell, since=self._job.data[MARK][SINCE])
+        desk = issue_admission.Desk(self._job.outside.tracker(), self._job.main, self._tell, since=self._job.data[ISSUE_APPROVAL][SINCE])
         got = self._wait_readable(lambda: self._try_admit(desk))
         self._is_named = False
         base = self._accept(got.base, got.why)
@@ -185,7 +184,7 @@ class Gate:
 
     def _try_look(self) -> issue_approval.Verdict:
         job = self._job
-        seen = issue_approval.look_at(job.outside.tracker(), job.number, datetime.now(UTC), job.data[MARK][SINCE])
+        seen = issue_approval.look_at(job.outside.tracker(), job.number, datetime.now(UTC), job.data[ISSUE_APPROVAL][SINCE])
         if seen.cause is not None and _is_known_failure(seen.cause):
             raise seen.cause
         return seen
