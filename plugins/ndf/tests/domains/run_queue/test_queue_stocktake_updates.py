@@ -107,6 +107,13 @@ def test_読み取れないか_規則に当たらない_PR_は_AI_に渡す(flow
     assert (len(asked), _actions(got)) == (1, {70: sp.ASK})
 
 
+def test_前のバージョンを消さないファイルは見ずに_残りのファイルで決める(flow: Any) -> None:
+    other = {"patch": "@@ -1 +1 @@\n-a\n+b"}
+    found = bump(70, changes=[{"filename": "a.txt", **other}, {"filename": CI, "patch": _patch("7.1.0", "7.2.0")}])
+    asked, got, _hub = flow(found, bump(71, changes=[{"filename": "b.txt", **other}]), by_ai=(71,))
+    assert (len(asked), _actions(got)) == (1, {70: sp.PROCEED, 71: sp.ASK})
+
+
 def test_重なった更新は新しいバージョンだけを進め_古い方を新しい方の番号を書いて閉じる(flow: Any) -> None:
     asked, got, hub = flow(bump(70, "7.9.0"), bump(71, "7.10.0"), bump(72, "7.2.0"))
     assert (asked, _actions(got)) == ([], {70: sp.CLOSE, 71: sp.PROCEED, 72: sp.CLOSE})
