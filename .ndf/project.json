@@ -301,7 +301,18 @@
     ]
   },
   "materials": {
-    "unknown": "答えが無い"
+    "needs": {
+      "usage": [
+        {
+          "name": "Skill の使われた回数",
+          "command": "python3 scripts/count-skill-usage.py",
+          "scope": {
+            "aggregate_only": true,
+            "days": 90
+          }
+        }
+      ]
+    }
   },
   "docs": {
     "files": [
@@ -617,6 +628,10 @@
         "idle-steps": {
           "enabled": true,
           "threshold": 1
+        },
+        "unused-features": {
+          "enabled": false,
+          "file": ".ndf/tmp/unused-features.json"
         }
       }
     },

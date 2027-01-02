@@ -496,14 +496,6 @@
       "meaning": "動いている計画の Issue を、別のセッション・別の PC へ渡すか受け取る（手順は development-workflow の references/session-transfer.md）"
     },
     {
-      "id": "skill-stats",
-      "args": [],
-      "ndf_settings": [],
-      "env": [],
-      "result": "none",
-      "meaning": "Skill の使われ方を集計する"
-    },
-    {
       "id": "slack-post",
       "args": [],
       "ndf_settings": [],
