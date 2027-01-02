@@ -310,6 +310,14 @@
             "aggregate_only": true,
             "days": 90
           }
+        },
+        {
+          "name": "ほかのリポジトリでの NDF の使われ方",
+          "command": "python3 scripts/count-outside-usage.py devbasex/nd-factory",
+          "scope": {
+            "aggregate_only": true,
+            "days": 90
+          }
         }
       ]
     }
