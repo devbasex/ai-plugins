@@ -149,6 +149,8 @@ CHOICE = [
     "queue.proposal_interval_seconds",
     "queue.scope",
     "queue.stocktake_interval_seconds",
+    "queue.stocktake_rank_count",
+    "queue.stocktake_rank_seconds",
     "relay.context_decide_from",
     "relay.context_limit",
     "release.bump_undistributed",

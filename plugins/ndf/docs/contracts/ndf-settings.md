@@ -334,6 +334,8 @@ worktree・チーム・内部（予告なく変えてよい）・[scoped-setting
 | `queue.debt_days`（日） | — | 所有PC・リポジトリ | 上書き | すぐ | 前に負債を測ってからこの日数がたったら、ndf supervisor が負債を測る。0 ならこの契機で測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の days） |
 | `queue.debt_audit_days`（日） | — | 所有PC・リポジトリ | 上書き | すぐ | リポジトリの全体の負債（前から変わっていない所も含む）をこの日数ごとに測り、今の値が上限を超えた所を起票する。0 なら全体を測らない。書かなければフェーズごとの既定（limits/queue.debt-patrol の phases の audit_days） |
 | `queue.stocktake_interval_seconds`（秒） | `604800` | 所有PC | 上書き | すぐ | リリースを持たないリポジトリで差分の棚卸しを流す間隔 |
+| `queue.stocktake_rank_count`（件） | `5` | 所有PC | 上書き | すぐ | 計画が起票して順位を待つ Issue がこの件数に達したら、まとめて 1 回の差分の棚卸しで順位を付ける。1 なら起票のたびに流す |
+| `queue.stocktake_rank_seconds`（秒） | `86400` | 所有PC | 上書き | すぐ | 計画が起票して順位を待つ Issue が件数に達しなくても、最も古いものがこの秒を過ぎたら差分の棚卸しで順位を付ける。0 なら待たずに流す |
 | `queue.priority` | — | 個人設定 | 上書き | すぐ | リポジトリの優先。小さいほど先に流し、無ければ最後に流す |
 | `queue.scope` | — | 個人設定 | 上書き | すぐ | 流してよい Issue の範囲（milestone:<題> か label:<名前>）。無ければ全部の Issue。範囲の中の Issue を ndf run が分けると、残りの Issue も範囲に入れる |
 | `queue.assignee` | `"me"` | 個人設定 | 上書き | すぐ | 計画の対象を担当者で絞るか。me は本人（NDF が使っている管理先の利用者）が担当者に含まれる Issue だけを流し、queue.scope とは両方を満たすもので重ねる。all は担当者で絞らない。本人を読めない管理先では、me でも絞らずに知らせる |

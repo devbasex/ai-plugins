@@ -1,0 +1,7 @@
+{
+  "term": "順位待ち",
+  "context": "ndf-issue-upkeep",
+  "meaning": "計画が起票した Issue の番号が、差分の棚卸しで順位を付けてもらうのを計画の中で待っている状態。番号が設定の件数に達するか、最も古い番号が設定の時間を過ぎると、まとめて 1 回の棚卸しへ渡す。新しいバージョンか間隔の棚卸しが先に来たら、その回へ渡す（#8165）",
+  "code": "discover_ranks",
+  "source": "docs/ndf/detail/queue.md"
+}

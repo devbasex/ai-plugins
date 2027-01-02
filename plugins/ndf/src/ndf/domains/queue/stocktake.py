@@ -39,6 +39,7 @@ from ndf.domains.queue.stocktake_asks import AFTER, OTHER, WONT_DO
 from ndf.domains.queue.stocktake_run import ASSIGNED, CARRIED, PULLS, SAME, SINCE, assigned_text, empty_result, interval
 from ndf.domains.queue.shape import (
     DISCOVER_RANKS,
+    DISCOVER_RANKS_AT,
     RETRYING,
     RUNNING,
     STOCKTAKE_LAST,
@@ -261,12 +262,12 @@ def startable(main: str, entry: Mapping[str, Any], world: World) -> bool:
 
 def settle_launch(state: dict[str, Any], main: str, failed: Optional[str]) -> None:
     """起動の結果を計画へ写す。起動できなければ待たせた棚卸しを捨て、理由を結果と事象に残す（次の時期にまた流す）。
-    起動できたら、課題発見が起票して順位を付けさせる番号は棚卸しへ渡したので空にする（#6576）。"""
+    起動できたら、計画が起票して順位を付けさせる番号は棚卸しへ渡したので空にする（#6576）。"""
     entry = state["repos"][main]
     run = entry[STOCKTAKE_RUN]
     if failed is None:
         entry[STOCKTAKE_RUN] = {**run, "state": RUNNING}
-        entry[DISCOVER_RANKS] = []
+        entry[DISCOVER_RANKS], entry[DISCOVER_RANKS_AT] = [], None
         return
     entry[STOCKTAKE_RUN] = None
     got = {**empty_result(run[SINCE]), "error": f"棚卸しを起動できない: {failed}"}

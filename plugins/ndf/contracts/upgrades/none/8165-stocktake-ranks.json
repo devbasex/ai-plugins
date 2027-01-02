@@ -1,0 +1,8 @@
+{
+  "since": "14.0.1",
+  "reason": "計画が起票した Issue に順位を付ける棚卸しを、まとめて 1 回で流す件数と時間。既定の値（5 件・1 日）で働き、リポジトリに置けないので、変えたい人だけが所有PC の設定に書く（#8165）",
+  "keys": {
+    "queue.stocktake_rank_count": "b3ca06426041",
+    "queue.stocktake_rank_seconds": "536c9138b082"
+  }
+}

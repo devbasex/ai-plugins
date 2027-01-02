@@ -37,7 +37,7 @@ ENTRY_READ_AGAIN = set(
 )
 ENTRY_LOSABLE = set(
     # 流す順が変わる
-    "order order_head urgent instructed asked_first person_placed mixed debts stopping_bugs split_places postponed discover_ranks "
+    "order order_head urgent instructed asked_first person_placed mixed debts stopping_bugs split_places postponed discover_ranks discover_ranks_at "
     "theme_links theme_files theme_clashes "
     # 回数と止まりの扱いを数え直す
     "failures repeated retried lost_runs referee_tries escalated remade patrol cut release_retry people "

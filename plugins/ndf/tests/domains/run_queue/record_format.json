@@ -73,6 +73,7 @@
     "計画のリポジトリ/dependencies": "NoneType",
     "計画のリポジトリ/discover_last": "NoneType",
     "計画のリポジトリ/discover_ranks": "list",
+    "計画のリポジトリ/discover_ranks_at": "NoneType",
     "計画のリポジトリ/discover_run": "NoneType",
     "計画のリポジトリ/disk": "NoneType",
     "計画のリポジトリ/doc_patrol": "NoneType",

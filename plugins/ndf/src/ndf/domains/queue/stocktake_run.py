@@ -38,6 +38,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
+from datetime import datetime
 from functools import partial
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
@@ -79,6 +80,9 @@ OPERATION_RULES = "workflow/queue/stocktake_operation.md"
 # 間隔の設定のキーと、書いていないときの上限の設定
 SETTING = "queue.stocktake_interval_seconds"
 INTERVAL = "queue.stocktake-interval"
+# 順位待ちの番号だけを理由に棚卸しを待たせる件数と時間の設定のキーと、書いていないときの値を持つ上限の設定（#8165）
+RANK_COUNT, RANK_SECONDS = "queue.stocktake_rank_count", "queue.stocktake_rank_seconds"
+RANK_LIMIT = "queue.stocktake-ranks"
 # 差分の棚卸しの AI の 1 回の秒の上限の方針（見直し・大整理は `ndf issues depth-limits` の秒）
 LIMIT = "queue.stocktake-run"
 # AI が読み込む Tool と、そのうち許す指定（#7674）。打てるコマンドは `ndf issues` だけで、書けるのは、その入力（plan など）と
@@ -150,6 +154,15 @@ def interval() -> float:
     """リリースを持たないリポジトリで差分の棚卸しを流す間隔の秒。設定に書いていなければ上限の設定の値。"""
     got = settings.Settings(None, None, os.environ).resolve(SETTING)
     return limits.seconds(INTERVAL) if got.scope == settings.DEFAULT else float(got.value)
+
+
+def ranks_due(count: int, since: datetime, now: datetime) -> bool:
+    """順位待ちの番号だけを理由に棚卸しを待たせるか: 番号が設定の件数に達したか、最も古い番号が入った時刻 `since` から設定の時間が過ぎた。"""
+    got = settings.Settings(None, None, os.environ)
+    most, seconds = got.resolve(RANK_COUNT), got.resolve(RANK_SECONDS)
+    least = limits.value(RANK_LIMIT, "count") if most.scope == settings.DEFAULT else int(most.value)
+    wait = limits.seconds(RANK_LIMIT) if seconds.scope == settings.DEFAULT else float(seconds.value)
+    return count >= least or (now - since).total_seconds() >= wait
 
 
 def _inputs_folder(main: Path) -> Path:

@@ -15,7 +15,9 @@
 前回の時刻と起票の無かった回の続いた数は、`ndf discover` が残す回の記録（人の呼び出しでも進む）と、計画が起動した時刻の新しいほうで数える
 （結果を出さずに落ちた回も、最短の間隔の中では起動し直さない）。
 
-終わった回が起票していれば、起票した Issue を流してよい範囲へ入れ（`filed`）、差分の棚卸しを待たせてその番号に順位を付けさせ、判断へ出来事として渡す。
+終わった回が起票していれば、起票した Issue を流してよい範囲へ入れ（`filed`）、その番号を順位待ちに足し、判断へ出来事として渡す。
+順位待ちの番号は、設定の件数（`queue.stocktake_rank_count`）に達するか、最も古い番号が設定の時間（`queue.stocktake_rank_seconds`）を過ぎたら、
+まとめて 1 回の差分の棚卸しで順位を付けさせる。新しいバージョンか間隔の棚卸しが先に来たら、その回へまとめて渡す（#8165）。
 判断はほかの Issue と同じく、その Issue を待機へ入れるかを決める。終わった回は、その 1 行と、起票した Issue の観点ごとの数と割合の 1 行を
 人への知らせ（Slack）で 1 回知らせる（#6602）。
 """
@@ -34,6 +36,7 @@ from ndf.domains.queue.patrol_rules import begin_shared, finish_shared, patrol_r
 from ndf.domains.queue.shape import (
     DISCOVER_LAST,
     DISCOVER_RANKS,
+    DISCOVER_RANKS_AT,
     DISCOVER_RUN,
     RETRYING,
     RUNNING,
@@ -45,6 +48,7 @@ from ndf.domains.queue.shape import (
     retry_text,
     tried,
 )
+from ndf.domains.queue.stocktake_run import ranks_due
 from ndf.domains.queue.sub_patrols import BELOW, DISCOVER, INTERVAL, MIN_SECONDS
 from ndf.domains.run import discovered, upgrade
 
@@ -165,7 +169,7 @@ def settle_discover_launch(state: dict[str, Any], main: str, failed: Optional[st
 
 
 def observe_discover(world: World, state: dict[str, Any], main: str, entry: dict[str, Any]) -> list[str]:
-    """終わった課題発見の結果を読み、起票した Issue を範囲へ入れて順位を付ける棚卸しを待たせる。判断へ渡す出来事を返す。"""
+    """終わった課題発見の結果を読み、起票した Issue を範囲へ入れて順位待ちの番号に足す。判断へ渡す出来事を返す。"""
     happened: list[str] = []
     if discovering(entry) and not proposing(entry) and not world.discovering(main):  # 提案の回の終わりは `proposals` が読む
         got = world.discover_result(main)
@@ -228,16 +232,26 @@ def _notify_ended(world: World, main: str, got: Mapping[str, Any]) -> None:
 
 
 def _rank_filed(world: World, main: str, entry: dict[str, Any]) -> None:
-    """順位を付けさせる番号があり、待たせている・流している棚卸しが無ければ、今の先頭を起点に差分の棚卸しを待たせる。
+    """順位待ちの番号が設定の件数に達したか、最も古い番号が設定の時間を過ぎ、待たせている・流している棚卸しが無ければ、
+    今の先頭を起点に差分の棚卸しを待たせる。番号が入った時刻が無ければ（初めて見た番号と、前の形の計画）、今を時刻に残す（#8165）。
     メインリポジトリの設定が棚卸しを選んでいないサブリポジトリでは待たせない（#7271）。"""
-    if not entry.get(DISCOVER_RANKS) or entry.get(STOCKTAKE_RUN) is not None or entry["leaving"] or not stocktake.patrols(entry):
+    ranks = entry.get(DISCOVER_RANKS)
+    if not ranks:
+        return
+    now = datetime.now(timezone.utc)
+    at = entry.get(DISCOVER_RANKS_AT)
+    if at is None:
+        at = entry[DISCOVER_RANKS_AT] = now.isoformat(timespec="seconds")
+    if entry.get(STOCKTAKE_RUN) is not None or entry["leaving"] or not stocktake.patrols(entry):
         return
     try:
+        if not ranks_due(len(ranks), datetime.fromisoformat(at), now):
+            return
         head = world.head(main)
-    except Exception as exc:  # noqa: BLE001 外部コマンド: git・GitHub のどの失敗でも、計画は止めずに次の周で待たせ直す
-        print(f"{main} の課題発見の後の棚卸しの起点を測れない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+    except Exception as exc:  # noqa: BLE001 外部コマンド: 設定・git・GitHub のどの失敗でも、計画は止めずに次の周で待たせ直す
+        print(f"{main} の順位を付ける棚卸しを待たせられない: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
         return
-    shown = "・".join(issue_name(entry, n) for n in entry[DISCOVER_RANKS])
+    shown = "・".join(issue_name(entry, n) for n in ranks)
     entry[STOCKTAKE_RUN] = stocktake.due_row(head, f"計画が起票した {shown} に順位を付ける")
 
 
