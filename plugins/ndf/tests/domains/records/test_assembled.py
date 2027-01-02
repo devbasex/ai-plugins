@@ -137,7 +137,7 @@ def test_view_builds_the_latest_summaries_outside_the_commit(tmp_path: Path) -> 
     root = _repo(tmp_path, doc_parts.RELEASE)
     (_fragments(root) / "00550.md").write_text("| check | 検査 |\n", encoding="utf-8")
     _add_term(root)
-    out = assembled.view(root)
+    out = assembled.view(root, glossary.layout(root))
     assert "| build | 書く |\n| check | 検査 |\n" in (out / "docs/app/design.md").read_text(encoding="utf-8")
     assert "まとめの文書" in (out / "docs/words/c.md").read_text(encoding="utf-8")
     assert (root / "docs/app/design.md").read_text(encoding="utf-8") == DOC  # 追跡しているまとめの文書は変えない
@@ -165,7 +165,7 @@ def test_changes_a_pr_made_before_the_split_wrote_into_the_summary_move_into_fra
     _git(root, "checkout", "-q", "run/105")
     git = assembled.Git(root)
     ours, since = git.rev_parse("HEAD"), git.merge_base("HEAD", "main")
-    found = assembled.touched(root, git, since, ours, "main")
+    found = assembled.touched(git, since, ours, "main", None)
     merge = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "merge", "-q", "--no-commit", "main"]
     merged = subprocess.run(merge, cwd=root, capture_output=True, text=True)  # 衝突してもしなくても
     assert (root / "docs/app/fragments/design").is_dir(), merged.stderr  # マージそのものは始まっている（名前の設定が無くても）

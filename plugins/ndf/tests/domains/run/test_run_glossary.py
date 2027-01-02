@@ -89,6 +89,9 @@ def test_語の断片を使う設定なら_新しい語を_1_語_1_ファイル�
     setting = {"source": "glossary.json", "document": "docs/words.md", "terms_dir": "words"}
     (tmp_path / ".ndf/glossary.json").write_text(json.dumps(setting))
     (tmp_path / "glossary.json").write_text(json.dumps({"contexts": [{"id": "c", "name": "c"}], "terms": []}))
+    git(tmp_path, "init", "-q")
+    git(tmp_path, "add", "-A")
+    git(tmp_path, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "-m", "用語集")
     assert "words/<語>.json を 1 語 1 ファイルで足す" in terms.guide(tmp_path)
     with terms.render_after(tmp_path):
         term = {"context": "c", "term": "起動先", "meaning": "AI を起動するアカウント"}

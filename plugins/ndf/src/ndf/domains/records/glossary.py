@@ -25,6 +25,8 @@ from ndf.domains.records import glossary_decide as gd
 
 # 1 ファイルの上限の行数の方針（contracts/limits/）
 MAX_LINES = "glossary.max-lines"
+# 用語集の設定のファイルの、表 `ndf-files` の行
+FILE = "glossary"
 
 
 class GlossaryError(ValueError):
@@ -40,7 +42,7 @@ def _read_json(path: Path) -> Any:
 
 def settings_file(root: Path) -> Path:
     """用語集の設定のファイル（`.ndf/glossary.json`。無いこともある）。"""
-    return files.path(root, "glossary")
+    return files.path(root, FILE)
 
 
 def layout(root: Path) -> gd.Layout:
@@ -129,7 +131,7 @@ def render(root: Path, check: bool) -> list[dict[str, str]]:
 
 def documents_at(git: Git, commit: str) -> list[str]:
     """コミットの用語集の元データから作る文書のパス。設定が無いか、設定に元データか文書の保存先が無ければ空。"""
-    setting = git.blobs(f"{commit}:{files.relpath('glossary')}")[0]
+    setting = git.blobs(f"{commit}:{files.relpath(FILE)}")[0]
     raw = {} if setting is None else json.loads(setting)
     if "source" not in raw or "document" not in raw:
         return []

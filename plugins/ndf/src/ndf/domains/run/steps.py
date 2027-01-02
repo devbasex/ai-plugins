@@ -198,7 +198,7 @@ def _compose_env(job: Job) -> dict[str, str]:
 def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str) -> Answer:
     """工程の指示を AI に渡して回答を得て、費用を足す。`extra` は工程の指示だけが使う値。"""
     tree = job.tree
-    project = destination.config_in(tree)
+    project = destination.project_or_head(tree)
     scoped = [s[SCOPE_KEY] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") != "lint" and SCOPE_KEY in s]
     commands = [*check_commands(project), *(f"{c}（{{paths}} は触った所のテスト）" for c in scoped)]
     step, paths = refactoring.step_for(step, job.outside.issue(job.number)["title"], tree)
@@ -695,7 +695,7 @@ def _resolving_from(job: Job, git: Git) -> tuple[Optional[str], Optional[str]]:
 
 def _merge_in_turn(job: Job, step: Mapping[str, Any]) -> None:
     tree = job.tree
-    checks = means.decide(destination.config_in(tree)).required
+    checks = means.decide(destination.project_or_head(tree)).required  # 衝突の途中で止まった続きでも読む
     overtakes = True  # 追い越してもマージできなかったら、この工程では自分の番まで待つ
     while True:
         prior.catch_up(job, Git(tree))  # 作業場所が PR の先頭より古いまま、古い先頭を待ち続けない（#7011）
@@ -830,7 +830,8 @@ def _take_base(job: Job, git: Git, seconds: float, fallen: Optional[str]) -> Non
     theirs = _fetch_base(job, git)
     ours = git.rev_parse("HEAD")
     since = git.merge_base(ours, theirs)
-    candidates = assembled.touched(job.tree, git, since, ours, theirs) if terms.release_assembled(job.tree) else assembled.Touched([], [])
+    touched = partial(assembled.touched, git, since, ours, theirs, terms.glossary_layout(job.tree))
+    candidates = touched() if terms.release_assembled(job.tree) else assembled.Touched([], [])
     merged = git.attempt("merge", "-m", f"{base} をマージする", theirs)
     left = _carry_assembled(job, git, candidates, (since, ours, theirs), merged.returncode == 0)
     if merged.returncode == 0 and left:
