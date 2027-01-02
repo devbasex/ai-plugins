@@ -110,10 +110,6 @@ def wanted_texts(paths: Iterable[str]) -> list[str]:
     return [p for p in paths if p in _READ or _WORKFLOW.match(p)]
 
 
-def _beat_time(text: str) -> datetime:
-    return datetime.fromisoformat(text)
-
-
 # --- 設定 ---
 
 
@@ -298,7 +294,7 @@ def _read_dependabot(hub: GitHub, repo: Repository, pulls: Sequence[Mapping[str,
         if named is None:
             plan = plan._replace(unread=f"Dependabot の実行の名前を読めない: {str(run['name'])[:80]}")
         elif named["only"] is None:
-            kind, at = dependency_kind(named["name"]), _beat_time(run["created_at"])
+            kind, at = dependency_kind(named["name"]), datetime.fromisoformat(run["created_at"])
             beats.setdefault(kind, []).append(at)
             folders = directories.setdefault(kind, {})
             folders.setdefault(named["directory"], at)  # 新しい順に並ぶので、最初の 1 件が最後に動いた時刻
@@ -310,8 +306,8 @@ def _bot_times(node: Mapping[str, Any], bots: frozenset[str]) -> list[datetime]:
     logins = {b.removesuffix("[bot]") for b in bots}  # GraphQL の名前には `[bot]` が付かない
     edits = [e for e in node["userContentEdits"]["nodes"] if e["editor"] and e["editor"]["__typename"] == "Bot"]
     return [
-        _beat_time(node[CREATED_AT]),
-        *(_beat_time(e["editedAt"]) for e in edits if e["editor"]["login"].removesuffix("[bot]") in logins),
+        datetime.fromisoformat(node[CREATED_AT]),
+        *(datetime.fromisoformat(e["editedAt"]) for e in edits if e["editor"]["login"].removesuffix("[bot]") in logins),
     ]
 
 
@@ -333,7 +329,7 @@ def _renovate_run_times(hub: GitHub, repo: Repository) -> list[datetime]:
     """Renovate を呼ぶワークフローの、成功した実行の時刻。"""
     ids = _workflows(hub)
     called = [ids[p] for p, text in repo.texts.items() if p in ids and _RUNS_RENOVATE.search(text)]
-    return [_beat_time(r["created_at"]) for w in called for r in _good_runs(hub, w) if r["event"] in _OWN_EVENTS]
+    return [datetime.fromisoformat(r["created_at"]) for w in called for r in _good_runs(hub, w) if r["event"] in _OWN_EVENTS]
 
 
 def _renovate_updates(hub: GitHub, bots: Iterable[str]) -> list[Mapping[str, Any]]:
