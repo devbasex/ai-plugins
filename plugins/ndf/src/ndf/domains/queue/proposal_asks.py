@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Mapping
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +20,7 @@ from ndf.domains.queue import proposal_ledger, proposal_run
 from ndf.domains.queue.proposal_ledger import State
 from ndf.domains.queue.proposal_materials import METRICS
 from ndf.domains.queue.proposal_run import REPLACES, SENTENCE
-from ndf.domains.run import ref_notes, skill_files
+from ndf.domains.run import record, ref_notes, skill_files
 
 # 提案の種類 → 人が読む名前（並びは提案の形の enum と同じ）
 _KIND_NAMES = dict(zip(proposal_run.KINDS, ("足す", "変える", "減らす", "消す"), strict=True))
@@ -126,7 +125,7 @@ def free_elsewhere(main: Path) -> None:
     """別のマシンに残った回答待ちの提案を「後で」に移す（人が `ndf discover --aspect vision` を打ったとき）。止まったマシンの質問が、次の提案を
     ずっと止めないためである。このマシンに質問のある提案は移さない。提案の台帳を読み書きできなければ移さず、続く提案の回が理由を返す。"""
     why = "別のマシンに残った回答待ちを、人がその場で提案を作らせたので後でにした"
-    event = {"state": State.LATER, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "reason": why}
+    event = {"state": State.LATER, "at": record.now(), "reason": why}
     try:
         ledger = proposal_ledger.read_ledger(main)
         here = {row["id"] for question in asked_proposals(main) for row in question[ABOUT]}
