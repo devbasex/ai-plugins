@@ -232,6 +232,43 @@ def _has_parallel(args: Sequence[str]) -> bool:
     return False
 
 
+def parallel_count(command: str | Sequence[str], suites: Iterable[Mapping[str, object]], scripts: ScriptReader | None = None) -> int | None:
+    """テストのコマンドに書いた並列の数（`-n 2`・`--maxWorkers=2`。テストが何本もあれば最大）。数を書いていないテストがあれば None（#8176）。
+
+    `suites` は `classify` と同じ。テストの実行器か設定の `command` の後ろだけを見て、`| head -n 5` の数を取り違えない。
+    """
+    suite_list = [s for s in suites if is_test_suite(s)]
+    counts = [_parallel_value(args) for _, _, words in _expanded_commands(command, scripts) for args in _test_args(words, suite_list)]
+    numbers = [count for count in counts if count is not None]
+    return max(numbers) if numbers and len(numbers) == len(counts) else None
+
+
+def _test_args(words: list[str], suites: Iterable[Mapping[str, object]]) -> list[list[str]]:
+    """テストの単純コマンドなら、実行器の後ろの語（実行器が見えなければ、設定の `command` とその後ろの語）。テストでなければ空。"""
+    declared = None
+    for suite in suites:
+        args = _runner_args(words, suite)
+        if args is not None:
+            return [args]
+        added = _declared_args(words, suite)
+        if added is not None:
+            declared = [*split_commands(_declared_command(suite))[-1], *added]
+    return [] if declared is None else [declared]
+
+
+def _parallel_value(args: Sequence[str]) -> int | None:
+    """並列の指定の数（最後に書いたもの。0 は並列にしない 1）。書いていないか、`auto` のように数でなければ None。"""
+    found = None
+    for arg, following in itertools.zip_longest(args, args[1:], fillvalue=""):
+        flag, _, value = arg.partition("=")
+        short = next((f for f in _SHORT_PARALLEL_FLAGS if arg.startswith(f) and arg[len(f) :].isdigit()), None)
+        if short is not None:
+            found = arg[len(short) :]
+        elif flag in PARALLEL_FLAGS:
+            found = value or following
+    return max(1, int(found)) if found is not None and found.isdigit() else None
+
+
 def _looks_like_path(word: str) -> bool:
     """パス・ファイル名・テストの節点（`tests/a.py`・`a.py`・`.`・`a.py::t`）に見える語か。"""
     return "/" in word or "." in word or "::" in word

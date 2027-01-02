@@ -1,19 +1,19 @@
-"""テストのスロット（#2711）。重い処理を作業マシンのスロットに収め、メモリが下限を割ったら待つか止める。
+"""テストのスロット（#2711）。手元の検査を作業マシンのスロットに収め、メモリが下限を割ったら待つか止める。
 
-スロットは重い起動の 1 つのスロット（`ndf.slot_pool`。LLM の CLI と同じ保存先を数える。#3368）で、テスト 1 本は
-`launch.weight.test` の重みを取り、容量は `max_runs` 本のテストの重みの合計である。静的解析は設定の
-`lint_slots` があるときだけ、同じ保存先をテストと別の本数で数えて取る（`Share`。#6714）。オーナー 1 つにつき番号付きの
-カーネルのロック（`slot-<番号>.lock`）を持つ（決定 1）。オーナーのプロセスが消えるとカーネルがロックを解くため、
+スロットは重い起動の 1 つのスロット（`ndf.slot_pool`。LLM の CLI と同じ保存先を使う。#3368）である。重いテスト・軽いテスト・
+静的解析は、どれも CPU の割り当てで数え、合計を 1 つの上限に収める（`cpu_budget`。#8176）。AI の起動の分は数えない。
+オーナー 1 つにつき番号付きのカーネルのロック（`slot-<番号>.lock`）を持つ（決定 1）。オーナーのプロセスが消えるとカーネルがロックを解くため、
 生死の判定もオーナーの番号も要らない。ロックの記述子は子へ受け継がせない。
 
 保存先の形:
 
     <スロットの保存先>/
     ├── slot-0.lock  slot-1.lock …   # スロット 1 つにつき 1 つ。消さない
-    ├── slot-0.json  slot-1.json …   # 今のオーナーの記述（started_at・worktree・pid・weight_mib）
+    ├── slot-0.json  slot-1.json …   # 今のオーナーの記述（started_at・worktree・pid・kind・cpus・weight_mib）
+    ├── check-wait-….json  ….lock    # 順番を待つ検査の記述（`check_waits`）。待ち終われば消す
     ├── pool.lock                    # スロットを取る判定の排他
     ├── stop.json                    # 最後にメモリで止めた時刻
-    └── events.jsonl                 # スロットの記録（重い処理 1 本の終わりと、待たせない軽いテスト 1 本に 1 行）
+    └── events.jsonl                 # スロットの記録（検査 1 本の終わりに 1 行）
 
 使い方（実行の関数は `Popen` の前後だけを包む）:
 
@@ -32,7 +32,7 @@ import os
 import subprocess
 import threading
 import time
-from collections.abc import Callable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -41,9 +41,9 @@ from filelock import Timeout
 
 from ndf import identity, process_group, slot_pool
 from ndf.contracts import limits as policies
-from ndf.testing import declared
+from ndf.testing import check_kinds, check_waits, cpu_budget
 from ndf.testing import limits as limits_mod
-from ndf.testing import machine, records, weight
+from ndf.testing import machine, records
 from ndf.values import ACTIONS_ENV
 
 # 記録の結果（FINISHED など）は records の名前を slots からも読めるように再び公開する
@@ -66,7 +66,6 @@ STOP_INTERVAL = "test-slots.stop-interval"
 STOP_TEST = "procs.stop-test"
 STOP_FILE = "stop.json"
 
-DIRECT = "direct"
 # スロットの記録の結果の語 → 停止理由の表の種類。待ちの上限で諦めた（スロットを持つ実行は動いている）は wait_timeout、
 # メモリの見張りで止めたは作業マシンの資源の待ちとして infra_wait（終了コードが落ちたテストの 1 と重ならない。I9）
 CAUSE_OF = {GAVE_UP: "wait_timeout", MEMORY_STOPPED: "infra_wait"}
@@ -214,34 +213,20 @@ class Held:
 
 
 @dataclass(frozen=True)
-class Share:
-    """スロットの数え方: オーナーの種類（同じ種類だけを数える）・容量・1 本の重み。"""
-
-    kind: str
-    capacity: int
-    weight: int
-
-    def owner(self, started_at: float | None, cwd: Path) -> dict[str, object]:
-        return {"started_at": started_at, "worktree": str(cwd), "pid": os.getpid(), "kind": self.kind}
-
-
-def _share_of(kind: str, cwd: Path, limits: limits_mod.Limits) -> Share:
-    """静的解析は設定の `lint_slots` の本数を 1 本 1 で、テストは重みの合計で数える。"""
-    if kind == slot_pool.LINT_KIND:
-        lint = limits_mod.load_lint_slots(cwd) or limits_mod.LintSlots()
-        return Share(slot_pool.LINT_KIND, lint.max_runs, 1)
-    return Share(slot_pool.TEST_KIND, limits.capacity_mib, limits_mod.test_weight_mib())
-
-
-@dataclass(frozen=True)
 class SlotContext:
-    """1 本の実行がスロットを取るときに使う値の組（保存先・作業場所・上限・数え方・`gate` の周りの値）。"""
+    """1 本の実行がスロットを取るときに使う値の組（保存先・作業場所・上限・CPU の割り当て・`gate` の周りの値）。"""
 
     directory: Path
     cwd: Path
     limits: limits_mod.Limits
-    share: Share
+    budget: cpu_budget.Budget
+    demand: cpu_budget.Demand
     options: GateOptions
+
+    def owner(self, started_at: float | None) -> dict[str, object]:
+        """スロットの記述。"""
+        mine = {"kind": self.demand.kind, cpu_budget.CPUS_KEY: self.demand.cpus}
+        return {"started_at": started_at, "worktree": str(self.cwd), "pid": os.getpid(), **mine}
 
 
 @dataclass(frozen=True)
@@ -269,7 +254,7 @@ def gate(
     *,
     options: GateOptions | None = None,
 ) -> Iterator[Held]:
-    """重い処理ならスロットとメモリを待って取り、出るときに返して記録を足す。
+    """検査ならスロットとメモリを待って取り、出るときに返して記録を足す。
 
     `options.kind` を渡すと判定を飛ばしてその種類でスロットを取る（None なら設定から判定する）。
     `options.interrupted` が真を返したら、スロット・メモリの待ちを抜けて `KeyboardInterrupt` を送る（記録は interrupted）。
@@ -281,48 +266,18 @@ def gate(
         yield Held()
         return
     cwd = Path(cwd)
-    kind = _heavy_kind(command, cwd, options)
+    kind = options.kind or check_kinds.kind_of(command, cwd, options.suites)
     if kind is None:
-        record_light(command, cwd, options)
         yield Held()
         return
     limits = options.limits or limits_mod.load_limits(cwd)
-    yield from _hold_prepared(_prepare_directory(options, env), cwd, limits, options, kind)
-
-
-def _heavy_kind(command: str | Sequence[str], cwd: Path, options: GateOptions) -> str | None:
-    """スロットを取る種類。`options.kind` が無ければ設定の suite から判定する（設定は要るときだけ読む）。重くなければ None。
-
-    静的解析は、呼び手が suite を渡さないときだけ設定（`lint_slots`）から判定する。"""
-    if options.kind:
-        return options.kind
-    kind = _classified(command, cwd, options.suites)
-    return kind if kind or options.suites is not None else limits_mod.lint_kind(command, cwd)
-
-
-def _classified(command: str | Sequence[str], cwd: Path, suites: Sequence[Mapping[str, object]] | None, scoped: bool = False) -> str | None:
-    """`cwd` で打つコマンドのテストとしての重さ（`weight.classify`）。`suites` が None なら設定から読む。"""
-    held = declared.load_suites(cwd) if suites is None else suites
-    return weight.classify(command, held, scoped=scoped, scripts=declared.composer_scripts(cwd), folders=declared.folder_check(cwd))
-
-
-def record_light(command: str | Sequence[str], cwd: Path, options: GateOptions | None = None) -> None:
-    """スロットを取らずに流す軽いテストを、待たなかった実行として記録する（#7784）。テストでないコマンドと、入れ子・CI では何もしない。"""
-    options = GateOptions() if options is None else options
-    env = os.environ if options.environ is None else options.environ
-    if _skip_gate(env) or _classified(command, cwd, options.suites, scoped=True) is None:
-        return
-    directory = _prepare_directory(options, env)
-    if isinstance(directory, Path):
-        _record(directory, cwd, records.LIGHT, Held(measured=False), records.NOT_QUEUED)
-
-
-def _hold_prepared(prepared: Path | Held, cwd: Path, limits: limits_mod.Limits, options: GateOptions, kind: str) -> Iterator[Held]:
-    """用意した保存先でスロットを取って保つ。保存先を使えなければスロットを取らない形を渡す。"""
+    budget = limits_mod.load_budget(cwd, limits)
+    demand = check_kinds.demand_of(command, cwd, kind, budget, options.suites)
+    prepared = _prepare_directory(options, env)
     if isinstance(prepared, Held):
-        yield prepared
+        yield prepared  # 保存先を使えない。スロットを取らずに走らせる（I8）
         return
-    yield from _held(SlotContext(prepared, cwd, limits, _share_of(kind, cwd, limits), options), kind)
+    yield from _held(SlotContext(prepared, cwd, limits, budget, demand, options), kind)
 
 
 def _skip_gate(env: Mapping[str, str]) -> bool:
@@ -368,14 +323,16 @@ def _acquire(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
     start = time.monotonic()
     deadline = start + ctx.limits.wait_limit_seconds
     taken: slot_pool.Taken | None = None
+    wait = check_waits.Wait(ctx.directory, ctx.demand.cpus, ctx.demand.is_big, time.time())
     try:
         while True:
-            taken = _try_once(ctx, held, taken)
+            taken = _try_once(ctx, held, taken, wait)
             if taken is not None and _memory_ready(held, ctx.options.read_memory, ctx.limits.memory_floor_mib):
                 return taken
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
+            wait.place(check_waits.CPU if taken is None else check_waits.MEMORY)
             time.sleep(min(ctx.options.poll, remaining))
         _give_back(taken)
         return None
@@ -383,14 +340,15 @@ def _acquire(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
         _give_back(taken, quiet=True)
         raise
     finally:
+        wait.remove()
         held.waited_seconds = time.monotonic() - start
 
 
-def _try_once(ctx: SlotContext, held: Held, taken: slot_pool.Taken | None) -> slot_pool.Taken | None:
+def _try_once(ctx: SlotContext, held: Held, taken: slot_pool.Taken | None, wait: check_waits.Wait) -> slot_pool.Taken | None:
     """待ちの 1 周分。中断を確かめ、スロットがまだ無ければ取る。取ったスロット（無ければ None）を返す。"""
     if ctx.options.interrupted():
         raise KeyboardInterrupt  # シグナルを受けた（受けたのが待ちに入る前でも、ここで抜ける）
-    return taken if taken is not None else _take_free_slot(ctx, held)
+    return taken if taken is not None else _take_free_slot(ctx, held, wait)
 
 
 def _give_back(taken: slot_pool.Taken | None, *, quiet: bool = False) -> None:
@@ -399,19 +357,24 @@ def _give_back(taken: slot_pool.Taken | None, *, quiet: bool = False) -> None:
         taken.release(quiet=quiet)
 
 
-def _take_free_slot(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
-    """1 本の重み（`ctx.share`）でスロットを取り、オーナーを仮に書く。空きが無い・判定の排他を待ちきれなければ None。"""
-    share = ctx.share
+def _take_free_slot(ctx: SlotContext, held: Held, wait: check_waits.Wait) -> slot_pool.Taken | None:
+    """CPU の割り当てが上限に収まればスロットを取り、オーナーを仮に書く。空きが無い・判定の排他を待ちきれなければ None。"""
+
+    def fits(owners: Collection[Mapping[str, object]]) -> bool:
+        return ctx.budget.admits(ctx.demand, ctx.budget.running(owners), check_waits.waiters(ctx.directory, wait.path), wait.since)
+
     try:
-        # 同じ種類の分だけを数える。CLI の分も数えると、`max_runs` が 1 のとき CLI が 1 本でも動く間は検査の工程のテストが流れない（#6374）
-        taken = slot_pool.take(
-            ctx.directory, share.capacity, share.weight, share.owner(None, ctx.cwd), uncounted=slot_pool.KINDS - {share.kind}
-        )
+        taken = slot_pool.take_when(ctx.directory, fits, _weight_mib(ctx.demand.kind), ctx.owner(None))
     except Timeout:  # noqa: NDF401 ファイル: ほかの起動が判定の排他を持ち続けている間は空いていないとして待つ
         return None
     if taken is not None:
         held.index = taken.index
     return taken
+
+
+def _weight_mib(kind: str) -> int:
+    """記述の重み。検査は CPU で数えるので、同時に動く前のバージョンの NDF が数え違えない値にする（重いテストは今までの重み、静的解析は 1 本を 1）。"""
+    return {slot_pool.TEST_KIND: limits_mod.test_weight_mib(), slot_pool.LINT_KIND: 1, slot_pool.LIGHT_KIND: 0}[kind]
 
 
 def _memory_ready(held: Held, read_memory: ReadMemory, floor_mib: int) -> bool:
@@ -435,7 +398,7 @@ def _take_slot(ctx: SlotContext, held: Held) -> slot_pool.Taken | None:
             return None
         held.started_at = time.time()
         try:
-            taken.describe(ctx.share.owner(held.started_at, ctx.cwd))
+            taken.describe(ctx.owner(held.started_at))
         except BaseException:
             taken.release(quiet=True)
             raise
@@ -491,6 +454,6 @@ def _settle(ctx: SlotContext, held: Held, kind: str, taken: slot_pool.Taken, res
         result = MEMORY_STOPPED
     else:
         held.available_mib = ctx.options.read_memory()
-    taken.release()
+    taken.release(quiet=True)  # 記述を消せなくてもロックは返り、数えなくなる。流し終わった検査の結果を変えない（I8）
     _record(ctx.directory, ctx.cwd, kind, held, result)
     return result

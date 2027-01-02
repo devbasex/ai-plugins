@@ -3076,6 +3076,12 @@
           "title": "Collect Exit Codes",
           "type": "array",
           "uniqueItems": true
+        },
+        "cpus": {
+          "type": "integer",
+          "minimum": 1,
+          "title": "Cpus",
+          "description": "この suite の 1 本に割り当てる CPU の数（`resources.checks` の上限で数える）。書かなければ、重いテストは `resources.checks.test_cpus`、静的解析は 1。並列に動く型検査などに書く。軽いテストには当てない"
         }
       },
       "dependentRequired": {

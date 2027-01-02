@@ -1,0 +1,13 @@
+{
+  "since": "14.0.3",
+  "reason": "手元の検査（重いテスト・軽いテスト・静的解析）に CPU を割り当て、合計を使えるコアの 70% までに収めるようにした。設定を書かなければ既定の値で働く。外した lint_slots と test_slots.scoped は、残っていても止めずに読み飛ばすので、直さなくても動く（ndf settings migrate で消せる）（#8176）",
+  "keys": {
+    "project.test": "ec5a6f783e87",
+    "resources.checks.cpu_percent": "ef7262881d43",
+    "resources.checks.free_cpu_percent": "bd268fc55bf9",
+    "resources.checks.hold_starts_seconds": "a285f06c8f25",
+    "resources.checks.outside_wait_seconds": "ce4a5962b26d",
+    "resources.checks.test_cpus": "2552865567aa",
+    "resources.checks.while_working": "1179d7d2d269"
+  }
+}

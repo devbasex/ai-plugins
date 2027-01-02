@@ -34,6 +34,10 @@
           "type": "integer",
           "description": "スロットとメモリを待つ上限の秒（既定は設定の値）"
         },
+        "--light": {
+          "type": "boolean",
+          "description": "軽いテストとして数える（AI の Bash の hook が、軽いテストとほかのコマンドをつないだものに付ける）"
+        },
         "command": {
           "type": "array",
           "items": {
