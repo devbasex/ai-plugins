@@ -74,7 +74,7 @@ def test_続ける会話では_この呼び出しより前に読んだ分を数�
 
 def test_指示に挙がっただけ_作業場所の同じ名前の_Skill_一覧しただけは残さない(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     asked = {"type": "user", "timestamp": "2999-01-01T00:00:00Z", "message": {"content": f"{ROOT}/design/SKILL.md を読む"}}
-    edited = _used("Read", file_path="/work/other/plugins/ndf/skills/design/SKILL.md")
+    edited = _used("Read", file_path="/work/other/ndf/skills/design/SKILL.md")
     listed = _used("Bash", command=f"ls {ROOT}/design/SKILL.md")
     assert _run(tmp_path, monkeypatch, asked, edited, listed) == []
 
