@@ -97,7 +97,7 @@ jobs:
           git add -A
           git commit -q -m "docs: ${GITHUB_SHA} から組み立てた文書の HTML"
           git push --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:docs-html
-      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
           path: _site
       # 成果物の情報の取得が時々落ちる（`Fetching artifact metadata failed`・`No artifacts named "github-pages"`）ので、
