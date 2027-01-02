@@ -91,7 +91,7 @@ def issue_fact(number: int, found: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _issue_parts(refs: Sequence[tuple[str, int]], alias: str, fields: str) -> tuple[list[str], list[str], dict[str, Any]]:
-    """Issue（`owner/name`・番号）ごとに `fields` を読む、別名 `<alias><並び>` の GraphQL の節・変数の宣言・変数の値。"""
+    """Issue（`owner/name`・番号）ごとに `fields` を読む、別名 `<alias><並び>` の GraphQL の部分・変数の定義・変数の値。"""
     parts: list[str] = []
     params: list[str] = []
     values: dict[str, Any] = {}
