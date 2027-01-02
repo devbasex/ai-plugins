@@ -217,18 +217,22 @@ def _hand_starts(
 
     順番が来たのは、キューの前にある Issue がこの周に始まる `begun` か、空きスロットがあっても始められないものだけになったとき。"""
     room = operations.hand_room(state)
+    if room <= 0:
+        return []
     own = own_names(state["repos"])
     out: list[tuple[str, int, str]] = []
     for main, entry in ready.items():
-        if entry.get(FILTER_FAULT):  # 対象かを確かめられない Issue は渡さない（#7178）
+        marked = operations.marked_issues(entry)
+        # 対象かを確かめられない Issue は渡さない（#7178）。運用の Issue がキューに無ければ、渡すものも無い
+        if entry.get(FILTER_FAULT) or marked.isdisjoint(entry["queue"]):
             continue
         passed = _unstartable(entry) | operations.postponed_issues(entry) | {n for m, n, _kind in begun if m == main}
         for number in (n for n in entry["queue"] if n not in passed):
-            if number in operations.marked_issues(entry):
+            if number in marked:
                 out.append((main, number, operations.HAND))
             elif not queue_holds(entry, number, own) and not verify_cycle.verify_blocked(entry, number):
                 break  # 空きスロットを待つ Issue が前にある
-    return out[: max(room, 0)]
+    return out[:room]
 
 
 def _discover_starts(roomy: Mapping[str, Any], world: World, free: int) -> list[tuple[str, int, str]]:
@@ -337,12 +341,15 @@ def _urgent_starts(
     queued: list[tuple[str, int, str]],
 ) -> list[tuple[str, int, str]]:
     """人が急ぎと指定した Issue のうち、マージ待ちの上限で `queued` に入らなかったものを、`free` 本の空きスロットで起動する（#6820）。"""
+    urgent = {main: urgent_issues(entry).intersection(entry["queue"]) for main, entry in ready.items()}
+    if free <= 0 or not any(urgent.values()):
+        return []
     begun = {main: [n for m, n, _kind in queued if m == main] for main in ready}
     rest = {
-        main: {**entry, "queue": [n for n in ready_queue(entry) if n in urgent_issues(entry) and n not in begun[main]]}
+        main: {**entry, "queue": [n for n in ready_queue(entry) if n in urgent[main] and n not in begun[main]]}
         for main, entry in ready.items()
     }
-    return _queued_starts(state, rest, free, free, {main: [*taken[main], *begun[main]] for main in ready}) if free > 0 else []
+    return _queued_starts(state, rest, free, free, {main: [*taken[main], *begun[main]] for main in ready})
 
 
 def merge_full(state: Mapping[str, Any], limit: int) -> bool:
@@ -413,7 +420,8 @@ def _unstartable(entry: Mapping[str, Any]) -> set[int]:
     人の要望で待たせている（#6814）・人が保留した（#6986）・対になる Issue の口を作る側を待つ（#7229）・同じファイルを触る先の Issue を待つリファクタリングの Issue の後に回る（#7254）・
     同じファイルを変えそうな同じテーマの先の Issue を待つ（急ぎの Issue も待つ。#7242）。
     流している・待たせている確かめの Issue と切り出した Issue は流さない（#6386）。流すのを待つ確かめの Issue は `ndf verify` で流す（#6624）。"""
-    return _barred(entry) | {n for n in entry["queue"] if file_holders(entry, n)}
+    barred = _barred(entry)
+    return barred | {n for n in entry["queue"] if n not in barred and file_holders(entry, n)}
 
 
 def file_holders(entry: Mapping[str, Any], number: int, starting: Collection[int] = ()) -> list[int]:
