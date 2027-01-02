@@ -21,6 +21,7 @@ from typing import Any
 from packaging.utils import canonicalize_name
 
 from ndf import identity
+from ndf.checks import astwalk
 from ndf.checks.model import SCRIPT_PREFIXES, SRC_DIR, CheckError, Finding, Scope, Source, module_rel, string_constants
 
 OWN_PACKAGE = __name__.split(".")[0]
@@ -146,7 +147,7 @@ def undeclared_imports(scope: Scope) -> list[Finding]:
 def _undeclared_imports(src: Source, own: frozenset[str]) -> list[Finding]:
     """`own` の外の最上位のモジュールを読む import。"""
     found = []
-    for node in ast.walk(src.tree):
+    for node in astwalk.nodes(src.tree):
         found += [Finding("I3", src.rel, node.lineno, f"設定の外のモジュールを読む: {t}") for t in _import_tops(node) if t not in own]
     return found
 

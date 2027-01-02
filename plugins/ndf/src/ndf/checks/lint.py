@@ -16,6 +16,7 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any
 
+from ndf.checks import astwalk
 from ndf.checks.suppressions import EXCEPT_RULES
 from ndf.checks.model import CheckError, Source
 
@@ -85,7 +86,7 @@ def handler_rows(src: Source) -> dict[int, int]:
     ruff は BLE001 を例外の型の式の位置に置くため、複数行の `except (` では抑制コメントを書く `except` の行とずれる。
     """
     rows: dict[int, int] = {}
-    for node in ast.walk(src.tree):
+    for node in astwalk.nodes(src.tree):
         if isinstance(node, ast.ExceptHandler):
             end = max(node.lineno, node.body[0].lineno - 1)
             rows.update(dict.fromkeys(range(node.lineno, end + 1), node.lineno))

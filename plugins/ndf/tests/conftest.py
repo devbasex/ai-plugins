@@ -26,6 +26,7 @@ from pathlib import Path
 import postgres_server
 import pytest
 import result_json
+from pytest_workers import pytest_xdist_auto_num_workers  # noqa: F401  `-n auto` のワーカーの数を決めるフック
 
 # githubkit は httpx2 があるとそちらで送るため、`httpx` の偽の応答を返すテストが落ちる（#4702）。httpx2 は根の開発用の
 # 依存（`--all-extras`）で入り、NDF の依存には無いので、NDF と CI の環境にそろえる。githubkit を読み込む前に置く。

@@ -28,6 +28,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 
+from ndf.checks import astwalk
 from ndf.checks.model import CheckError, Finding, Scope, Source, module_name, module_rel
 from ndf.contracts import limits
 from ndf.contracts.facts import FACTS_DIR, SCHEMA_FILE, TABLE_DIRS
@@ -253,12 +254,12 @@ def _env_name_calls(tree: ast.Module) -> list[ast.Call]:
     """`identity.env_name` の呼び出し。別名の import（`from ndf.identity import env_name as en` など）も数える。"""
     names = {
         (a.asname or a.name) + ENV_NAME_IMPORTS[f"{node.module}.{a.name}"]
-        for node in ast.walk(tree)
+        for node in astwalk.nodes(tree)
         if isinstance(node, ast.ImportFrom)
         for a in node.names
         if f"{node.module}.{a.name}" in ENV_NAME_IMPORTS
     }
-    return [n for n in ast.walk(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) in names] if names else []
+    return [n for n in astwalk.nodes(tree) if isinstance(n, ast.Call) and ast.unparse(n.func) in names] if names else []
 
 
 def _env_rows(scope: Scope, path: Path) -> tuple[str, list[Any] | None]:

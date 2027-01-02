@@ -347,8 +347,8 @@ def test_replaceable_hits_walks_each_tree_once_whatever_the_number_of_rules(tree
     tree.write("src/ndf/a.py", 'def f(fcntl, x):\n    fcntl.flock(x)\n    return " | ".join(x)\n')
     scope = tree.scope()
     walked = []
-    real_walk = budget.ast.walk
-    monkeypatch.setattr(budget.ast, "walk", lambda node: walked.append(node) or real_walk(node))
+    real_nodes = budget.astwalk.nodes
+    monkeypatch.setattr(budget.astwalk, "nodes", lambda node: walked.append(node) or real_nodes(node))
     assert [h.line for h in budget.replaceable_hits(scope)] == [2, 3]
     assert len(walked) == len(scope.code())
 

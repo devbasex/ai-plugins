@@ -9,7 +9,7 @@ import ast
 from collections.abc import Callable
 from typing import Any
 
-from ndf.checks import imports
+from ndf.checks import astwalk, imports
 from ndf.checks.model import Finding, Scope, Source, source_imports
 
 
@@ -63,7 +63,7 @@ def _import_findings(rel: str, module: str, imps: list[imports.Import], rules: d
 
 def _decide_calls(rel: str, tree: ast.Module, forbidden: frozenset[str]) -> list[Finding]:
     found = []
-    for node in ast.walk(tree):
+    for node in astwalk.nodes(tree):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
