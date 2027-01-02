@@ -1,0 +1,7 @@
+{
+  "term": "ログインの期限",
+  "context": "ndf-relay",
+  "meaning": "登録済みアカウントのログインそのものが切れる時刻（資格情報の refreshTokenExpiresAt）。過ぎるとアクセストークンを更新できず、再登録が必要になる。約 8 時間で切れるアクセストークンの期限とは別のもの",
+  "code": "login_expires_at",
+  "source": "plugins/ndf/skills/development-workflow/references/relay-login-expiry.md"
+}

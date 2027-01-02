@@ -1,0 +1,7 @@
+{
+  "term": "承認済みの設計の記録",
+  "context": "ndf-workflow",
+  "meaning": "設計の承認で承認した中身を後から比べるための記録。設計の PR・承認したコミット・設計書と画面モックのパスを、Issue の本文の `## ndf run が残した承認済みの設計` に残す",
+  "code": "approved_design",
+  "source": "plugins/ndf/src/ndf/domains/run/approved_design.py"
+}

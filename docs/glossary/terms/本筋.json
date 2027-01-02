@@ -1,0 +1,7 @@
+{
+  "term": "本筋",
+  "context": "ndf-workflow",
+  "meaning": "`ndf run` の AI がコード・テスト・文書を書く工程。健全さの見張りの `token-use` では比べる相手としてだけ出し、消費が大きくても起票しない。計画の判断・棚卸し・確かめ・見張りと、`ndf run` のレビューや見積もりの工程は、本筋の外である",
+  "code": "main",
+  "source": "docs/ndf/detail/queue.md"
+}

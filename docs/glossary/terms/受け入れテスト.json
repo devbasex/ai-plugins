@@ -1,0 +1,7 @@
+{
+  "term": "受け入れテスト",
+  "context": "ndf-parallel",
+  "meaning": "作りが済んだ Issue と確認の Issue に残る、人にしかできない確認（着手の条件の `human:` の行）。リリースが確かめる環境に届き、AI の確認が済むと始められる。ndf supervisor --status が、行の ID・手順・待っているものと一緒に 1 件ずつ出す",
+  "source": "docs/ndf/detail/queue.md",
+  "code": "acceptance_tests"
+}

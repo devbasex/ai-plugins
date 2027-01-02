@@ -1,0 +1,7 @@
+{
+  "term": "遊んで確かめる質問",
+  "context": "ndf-project-settings",
+  "meaning": "ndf run のモード game が、作ったゲームが思ったとおりかを人に聞く質問。区分は ndf-ask:play で、人だけが選択肢で回答し、回答で PR へ進むか作り直すかが決まる。対象の Issue を変える検証リクエストとは別",
+  "code": "ndf-ask:play",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

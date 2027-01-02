@@ -1,0 +1,7 @@
+{
+  "term": "抽出条件の走査",
+  "context": "ndf-project-settings",
+  "meaning": "Redmine のチケットを読み、過去の PR・コミット・ブランチが指すチケットを見本にして、リポジトリの抽出条件を選ぶこと。チケットは変えず、今の条件との違いも出す",
+  "code": "ndf tickets scan",
+  "source": "docs/ndf/detail/external-services.md"
+}

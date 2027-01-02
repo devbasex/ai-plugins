@@ -1,0 +1,7 @@
+{
+  "term": "必要な理由",
+  "context": "ndf-parallel",
+  "meaning": "サブリポジトリの Issue を流してよいと示す、本文の 1 行（`必要な理由: 要望` か `必要な理由: owner/repo#番号`）。オーナーの要望か、主リポジトリのどの Issue に必要かを書く。無い Issue を ndf supervisor は流さず、`--status` に出す",
+  "source": "docs/ndf/detail/queue.md",
+  "code": "need_reason"
+}

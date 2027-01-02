@@ -1,0 +1,1 @@
+{"term": "記録の形の番号", "context": "ndf-code-structure", "meaning": "NDF がセッションのボリュームに残す記録の形を表す整数。書く形の番号と読める範囲を contracts/record-format.json に載せ、記録の項目を消すか意味を変えたときだけ上げる。チェックアウトの保存先などが個別に持つ「形の番号」とは別に、記録の全体で 1 つ持つ", "source": "docs/ndf/detail/settings.md"}

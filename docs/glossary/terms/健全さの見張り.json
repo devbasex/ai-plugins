@@ -1,0 +1,7 @@
+{
+  "term": "健全さの見張り",
+  "context": "ndf-workflow",
+  "meaning": "`ndf supervisor` が決まった間隔でリポジトリと clone の値を測り、しきい値を超えたら自分で直すか、根拠を添えた Issue を 1 件だけ起票する仕組み。見るものは定義とモジュールの 1 組で増やし、目標・しきい値は設定 `workflow.health` で変える。直しが入った後に測り直し、良くなったかを Issue に残す。AI は呼ばない",
+  "code": "health",
+  "source": "docs/ndf/detail/queue.md"
+}

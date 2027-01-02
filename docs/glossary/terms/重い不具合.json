@@ -1,0 +1,6 @@
+{
+  "term": "重い不具合",
+  "context": "ndf-release",
+  "meaning": "stable を出すのを止める不具合。設定 `release.stable.severe_label` のラベルを付けた Issue で数え、開いている間は stable の候補を選ばない",
+  "source": "docs/ndf/detail/run.md"
+}

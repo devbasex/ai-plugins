@@ -1,0 +1,7 @@
+{
+  "term": "上限の延長",
+  "context": "ndf-workflow",
+  "meaning": "中継の下の会話が新しい会話へ切り替わる前に、人の回答で、その会話だけ判断開始の値と運用上限を 10 万ずつ上げること。1 つの会話で 1 回だけ。回答を最長 3 分待ち、延長しないか時間切れなら切り替える",
+  "code": "extension",
+  "source": "plugins/ndf/skills/development-workflow/references/context-window.md"
+}

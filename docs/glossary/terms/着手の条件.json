@@ -1,0 +1,7 @@
+{
+  "term": "着手の条件",
+  "context": "ndf-parallel",
+  "meaning": "Issue の本文の `## 着手の条件` に 1 行ずつ書く、Issue を流してよくなる条件。名指しした Issue が閉じた（closed）・GitHub の検索の件数がしきい値に達した（count）・人の作業が済んだ（human）の 3 種類で、全部が揃ったら着手できる。ndf run が partial で終え、残りが確かめだけのときに満たせなかった受け入れ条件を書き、人も書ける",
+  "source": "plugins/ndf/src/ndf/domains/run/start_conditions.py",
+  "code": "## 着手の条件"
+}

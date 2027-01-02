@@ -1,0 +1,7 @@
+{
+  "term": "理由を選ぶ質問",
+  "context": "ndf-workflow",
+  "meaning": "質問の形が「選ぶだけ」の段階の利用者が、検証リクエストに「期待と違う」か「できない」と回答したとき、文を書いてもらう代わりに理由を選んでもらう質問。区分は `ndf-ask:reason` で、この回答で NDF が元の検証リクエストに回答する（#6701）",
+  "code": "choose",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

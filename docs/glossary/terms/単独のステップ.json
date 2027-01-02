@@ -1,0 +1,6 @@
+{
+  "term": "単独のステップ",
+  "context": "ndf-parallel",
+  "meaning": "ndf verify の手順のうち、確かめる行を 1 行だけ持つ AI のステップ。前の回で AI の期限（contracts/limits/verify.ai.json）を超えた行は、次の回で必ずこの形で流す",
+  "source": "docs/ndf/detail/queue-verify.md"
+}

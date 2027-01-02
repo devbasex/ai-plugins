@@ -1,0 +1,6 @@
+{
+  "term": "待つステップ",
+  "context": "ndf-parallel",
+  "meaning": "確かめの Issue の手順のうち、時間の経過・環境の準備・反映の完了をスクリプトが待つだけのステップ。AI を呼ばず、スロットを返す。長さの上限を超えたら後の行を確かめられなかったとする（#6386 の設計）",
+  "source": "docs/ndf/detail/queue-verify.md"
+}

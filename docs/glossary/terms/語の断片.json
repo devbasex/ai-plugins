@@ -1,0 +1,6 @@
+{
+  "term": "語の断片",
+  "context": "project-glossary",
+  "meaning": "用語集の 1 語を持つファイル（用語集の設定の `terms_dir` の `<語>.json`）。用語集の元データの語の後に、名前の順で足して読む。並行する Issue が同じファイルの末尾へ語を足して衝突しないように、新しい語はこの形で足す",
+  "source": "plugins/ndf/skills/requirements-design/references/glossary-format.md"
+}

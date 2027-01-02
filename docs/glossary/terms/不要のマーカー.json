@@ -1,0 +1,7 @@
+{
+  "term": "不要のマーカー",
+  "context": "ndf-workflow",
+  "meaning": "着手の条件の `human:` の行の前提が無くなったことを表す、行頭のチェックと、行の末尾の理由と根拠（前提を無くした PR か Issue）。棚卸しが付ける。付いた行は残りの条件に数えない",
+  "code": "unneeded",
+  "source": "plugins/ndf/src/ndf/domains/queue/stocktake_unneeded.py"
+}

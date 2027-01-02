@@ -1,0 +1,10 @@
+{
+  "term": "前工程待ち",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor で、先に終わるべき Issue（開いた blocked by）が閉じるのを待ち、キューに入らない状態（英語は blocked。ndf supervisor --status の result と waits の値は blocked・blocked_by）",
+  "code": "blocked",
+  "source": "docs/ndf/detail/queue.md",
+  "deprecated": [
+    "完了待ち"
+  ]
+}

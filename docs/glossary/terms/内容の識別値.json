@@ -1,0 +1,7 @@
+{
+  "term": "内容の識別値",
+  "context": "ndf-workflow",
+  "meaning": "Issue の題と本文（か、コメント）から計算し、同じ内容かを見分ける値。改行の書き方の違いだけをそろえる",
+  "source": "plugins/ndf/src/ndf/domains/run/issue_trail.py",
+  "code": "content_digest"
+}

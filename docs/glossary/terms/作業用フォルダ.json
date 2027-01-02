@@ -1,0 +1,7 @@
+{
+  "term": "作業用フォルダ",
+  "context": "ndf-parallel",
+  "meaning": "Claude Code が会話ごとに一時領域の claude-<uid>/ の下へ作るフォルダ（s/<番号> と <プロジェクト>/<会話の ID> など）。ndf run の工程の会話は専用の一時領域の中に作るので工程と一緒に消え、その外に残った終わった会話のものは、コンテナの中で ndf supervisor の定期の片付けが消す",
+  "source": "plugins/ndf/src/ndf/domains/run/tmp_sweep.py",
+  "code": "tmp_sweep"
+}

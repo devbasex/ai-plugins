@@ -1,0 +1,7 @@
+{
+  "term": "ビギナーモード",
+  "context": "ndf-project-settings",
+  "meaning": "13 歳以上で自分の GitHub のアカウントを使う開発の初心者のための振る舞い（設定 `beginner.stage` の段階 `starter`）。できることは通常モードと同じで、人へ出す文（質問・報告・知らせ）を常用漢字と短い文にし、専門の語を言い換えと並べて書き、選ぶだけの質問と学ぶ問いを出す。工程を強いず、守りは通常と同じく直前に人へ聞く。Issue・PR・コードの文は変えない。フィーチャートグル `features.beginner_mode` の下に置く（#6695・#6728）",
+  "code": "beginner",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

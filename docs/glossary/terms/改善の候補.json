@@ -1,0 +1,7 @@
+{
+  "term": "改善の候補",
+  "context": "ndf-parallel",
+  "meaning": "課題発見（ndf discover）の「開発」の観点が、前の週より悪くなった MVV の数値（着手からマージまでの中央値・費用の中央値・手戻り率）の原因をコードと記録で確かめて返す改善の案。ほかの課題発見の候補と同じく、根拠・MVV の項目・見込み・開発方法論の U/I/A/S の判定のそろったものだけを起票する。悪くなった数値を渡した週は回の記録に残し、同じ週を 2 度渡さない。cross-refactoring の改善候補とは別のもの",
+  "source": "plugins/ndf/src/ndf/domains/queue/discover_run.py",
+  "code": "drift_of"
+}

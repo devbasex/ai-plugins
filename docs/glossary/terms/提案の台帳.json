@@ -1,0 +1,7 @@
+{
+  "term": "提案の台帳",
+  "context": "ndf-parallel",
+  "meaning": "Vision への提案と、その回答・作った Issue・効き目の記録を、どのマシンからも同じに読めるようにリモートの隠れた git ref に残したもの。断った提案を出し直さないためと、後での提案を見直すために読む",
+  "source": "issues/7895/design.md",
+  "code": "proposal_ledger"
+}

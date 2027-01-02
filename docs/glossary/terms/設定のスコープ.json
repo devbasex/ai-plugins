@@ -1,0 +1,6 @@
+{
+ "term": "設定のスコープ",
+ "context": "ndf-project-settings",
+ "meaning": "設定が効く範囲の区分。既定・ユーザー・所有PC・コンテナ・リポジトリ・個人設定・起動ごとの 7 つがあり、後ろほど優先する。指示書の置く場所の区分は指示書スコープと呼ぶ（#6247）",
+ "source": "docs/ndf/detail/settings.md"
+}

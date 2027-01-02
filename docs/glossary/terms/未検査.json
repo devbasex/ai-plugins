@@ -1,0 +1,6 @@
+{
+  "term": "未検査",
+  "context": "playwright-kit",
+  "meaning": "自動の検査・計測の対象なのに、行えなかった状態。理由を付けて report.md と端末の要約に出し、テストの合否には数えない。検査して違反が無かったことや、検査の対象でないことは含まない",
+  "source": "plugins/playwright-kit/skills/playwright-kit-ops/playwright_kit/pytest_report.py"
+}

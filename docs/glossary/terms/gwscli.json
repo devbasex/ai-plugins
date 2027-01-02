@@ -1,0 +1,6 @@
+{
+  "term": "gwscli",
+  "context": "ndf-google-workspace",
+  "meaning": "Google の公式の Google Workspace CLI（npm の @googleworkspace/gwscli）。`document-systems` の Google Workspace の操作の既定の CLI で、コミュニティーの gws とは別のもの",
+  "source": "plugins/ndf/skills/document-systems/references/google-workspace.md"
+}

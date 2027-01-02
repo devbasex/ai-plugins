@@ -1,0 +1,7 @@
+{
+  "term": "棚卸しのロック",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor が起動した棚卸しの子プロセスが、棚卸しの間だけリポジトリに 1 つ掛ける、マシン間の期限つきのマーカー（git ref refs/ndf/lock/backlog）。取れなければほかのマシンが流しているので棚卸しを始めない。AI が動いている間は延ばし、終われば外す",
+  "source": "plugins/ndf/src/ndf/domains/run/lock.py",
+  "code": "refs/ndf/lock/backlog"
+}

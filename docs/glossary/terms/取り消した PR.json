@@ -1,0 +1,1 @@
+{"term": "取り消した PR", "context": "ndf-workflow", "meaning": "`ndf run --report` が数える、既定ブランチの履歴でマージした後に revert した PR かコミットで変更を取り消された PR。取り消しの取り消し（出し直し）は数えず、1 つの PR は何度取り消しても 1 件と数える", "code": "reverted", "source": "plugins/ndf/src/ndf/domains/run/reverts.py"}

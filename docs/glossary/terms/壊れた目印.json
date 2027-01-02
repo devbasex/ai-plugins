@@ -1,0 +1,7 @@
+{
+  "term": "壊れた目印",
+  "context": "ndf-durable",
+  "meaning": "壊れた記録を退避したことを示すファイル `rebuild.json`。壊れた時刻と退避した先を持ち、ある間はその記録を開かせない。実行の記録では `ndf run --rebuild` が外す。計画の記録では `ndf supervisor --rebuild` が作り直しを許したことを書き足し、新しい計画を書いた後に外れる",
+  "code": "mark",
+  "source": "docs/ndf/detail/relay.md"
+}

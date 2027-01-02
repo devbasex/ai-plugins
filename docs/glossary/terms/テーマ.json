@@ -1,0 +1,7 @@
+{
+  "term": "テーマ",
+  "context": "ndf-document",
+  "meaning": "人が続けて考える構想や業務の 1 つ。フォルダに置いた theme.md 1 本に、頭書き（id・status）・名前・ねらい・決めたことと理由・まだ決めていないこと・次に考えることと渡したものを残し、会話が消えても文書から続ける。形の SSOT は contracts/domains/theme.json で、ndf records theme check が欠けたセクション・知らない見出し・重なった ID を返す",
+  "code": "theme",
+  "source": "plugins/ndf/contracts/domains/theme.json"
+}

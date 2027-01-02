@@ -1,0 +1,1 @@
+{"term": "承認の依頼", "context": "ndf-workflow", "meaning": "ndf ask の質問のうち、頼んでいること（asks_for）が承認のもの。選択肢から選んでもらう質問と、見せるときの題で分ける", "code": "asks_for", "source": "plugins/ndf/src/ndf/domains/ask/brief.py"}

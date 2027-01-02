@@ -1,0 +1,6 @@
+{
+  "term": "渡した印",
+  "context": "ndf-parallel",
+  "meaning": "引き渡しで元のマシンの ndf run の記録の保存先に残し、その Issue を取り戻すまで計画も ndf run <番号> も流さないようにする記録（transfers.json）。--unhold では外れない（#7593）",
+  "source": "docs/ndf/detail/queue.md"
+}

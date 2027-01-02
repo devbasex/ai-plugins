@@ -1,0 +1,6 @@
+{
+  "term": "環境定義",
+  "context": "ndf-release",
+  "meaning": "ローカル検証環境で動かすサービス（アプリ・DB など）を書いた、リポジトリの `.ndf/local-env.json`。nd-factory の nd ランタイムと `ndf local-env` が同じ形を読み、知らない項目があれば立てない",
+  "source": "plugins/ndf/skills/local-env/references/definition.md"
+}

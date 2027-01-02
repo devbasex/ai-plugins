@@ -1,0 +1,7 @@
+{
+  "term": "人へ聞いている行の記録",
+  "context": "ndf-parallel",
+  "meaning": "前のバージョンの NDF の計画が書く、人へ聞いている decide: の行ごとの、聞いている計画とその期限。リモートの git ref refs/ndf/asks にある。今のバージョンは受け持ちだけで聞く計画を決めるので、前のバージョンの計画が混ざっているかを見分けるために読むだけで、期限内の行が無くなれば消す",
+  "source": "plugins/ndf/src/ndf/domains/run/old_asks.py",
+  "code": "refs/ndf/asks"
+}

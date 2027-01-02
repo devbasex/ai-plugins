@@ -1,0 +1,7 @@
+{
+  "term": "対応の項目",
+  "code": "upgrade_item",
+  "context": "ndf-project-settings",
+  "meaning": "NDF の新しいバージョンに合わせて、リポジトリの設定（.ndf/）で対応すること 1 件の定義。良くなること・当てはまる条件・手順・済んだかの判定・人の承認の要否を持つ（contracts/upgrades/items/<ID>.json）。リリースのたびに PR 本文に書く「移行の手順」とは別",
+  "source": "docs/ndf/detail/settings.md"
+}

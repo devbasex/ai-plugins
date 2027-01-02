@@ -1,0 +1,7 @@
+{
+  "term": "条件待ち",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor で、着手の条件を持ちラベル ndf: waiting の付いた Issue を、条件が揃うまで流さずに置いた状態。止まり・同じ失敗に数えず、判断の AI も使わない。揃うとラベルを外して判断を待たずにキューの先頭へ入れる。人の作業が残る間は人の作業待ちとして出す",
+  "source": "plugins/ndf/src/ndf/domains/queue/start_waits.py",
+  "code": "waiting_on"
+}

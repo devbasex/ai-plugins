@@ -1,0 +1,7 @@
+{
+  "term": "守りのファイル",
+  "context": "ndf-workflow",
+  "meaning": "変えると NDF の守りを外せるファイル。CI・権限・NDF とエージェントの設定を指し、一覧で決まる。メンバーの文を取り入れた Issue の変更がこれに触れると、マージの前に本人へ聞く",
+  "source": "plugins/ndf/src/ndf/domains/run/issue_guard.py",
+  "code": "guarded_paths"
+}

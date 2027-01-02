@@ -1,0 +1,7 @@
+{
+  "term": "工程の効き目の評価",
+  "context": "ndf-workflow",
+  "meaning": "NDF の工程が品質を上げているかを、公開の評価（SWE-bench Live）の同じ問題を比べる形ごとに解かせ、点・費用・時間を並べて測ること。実験版で、ndf run の工程には入れない",
+  "code": "pipeline_benchmark",
+  "source": "docs/ndf/detail/pipeline-benchmark.md"
+}

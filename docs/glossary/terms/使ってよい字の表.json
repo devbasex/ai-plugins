@@ -1,0 +1,7 @@
+{
+  "term": "使ってよい字の表",
+  "context": "ndf-project-settings",
+  "meaning": "子どもへ返す文で、読みを付けずに書いてよい漢字の一覧（設定 `kids.kanji`）。無ければ段の学年の漢字の表を使い、表に無い漢字を含む語は `{漢字|かんじ}` の形で読みを付ける（#7509）",
+  "code": "kids.kanji",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

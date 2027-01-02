@@ -1,0 +1,6 @@
+{
+  "term": "巡回の測り",
+  "context": "ndf-parallel",
+  "meaning": "`ndf supervisor` の巡回が、版上げとは別の契機（前に測ったコミットからベースブランチへのマージの本数か日数。`queue.debt_merged_pulls`・`queue.debt_days`、無ければフェーズごとの既定）で、版上げと同じ指標と上限で負債を測ること。測る範囲のコードが変わったときだけ測り、AI を呼ばない。超えればリファクタリングの Issue を起票するか開いている負債の Issue へ追記し、流してよい範囲へ入れる（#6685）",
+  "source": "docs/ndf/detail/run-refactoring.md"
+}

@@ -1,0 +1,7 @@
+{
+  "term": "抽出条件",
+  "context": "ndf-project-settings",
+  "meaning": "Redmine のどのチケットをリポジトリの対象にするかを決める設定。プロジェクト・トラッカー・カテゴリ・対象バージョン・親チケット・カスタムフィールド・題と本文の語で書き、当たるチケットだけを計画・棚卸し・課題発見・確かめが扱う",
+  "code": "issues.redmine.filter",
+  "source": "docs/ndf/detail/external-services.md"
+}

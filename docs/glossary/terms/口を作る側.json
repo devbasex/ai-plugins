@@ -1,0 +1,7 @@
+{
+  "term": "口を作る側",
+  "context": "ndf-parallel",
+  "meaning": "対になる Issue のうち、利用者から見える口（API・コマンド・設定・状態の項目・画面が読む値）を作る方。代わりの口を作って古い表示や呼び出しをやめさせる Issue も含む",
+  "source": "docs/ndf/detail/queue.md",
+  "code": "provider"
+}

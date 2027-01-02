@@ -1,0 +1,6 @@
+{
+ "term": "所有PC",
+ "context": "ndf-project-settings",
+ "meaning": "利用者が持つ PC 1 台。設定のスコープの 1 つで、その PC と、そこで動くコンテナの全部に効く。コンテナは所有PC に含まれる別の環境で、所有PC とは呼ばない（#6247 の設計。未実装）",
+ "source": "docs/ndf/detail/settings.md"
+}

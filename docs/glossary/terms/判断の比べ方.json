@@ -1,0 +1,7 @@
+{
+  "term": "判断の比べ方",
+  "context": "ndf-workflow",
+  "meaning": "設定 `queue.judge_talk` を `compare` にしたときに、`ndf supervisor` の判断の材料を、計画に使う `fresh` と並べてほかの呼び出しの形にも同時に解かせ、決めた件数まで記録して比べること",
+  "code": "judge_compare",
+  "source": "docs/ndf/detail/secretary.md"
+}

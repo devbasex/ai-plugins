@@ -1,0 +1,7 @@
+{
+  "term": "受け持ち",
+  "context": "ndf-parallel",
+  "meaning": "1 つの Issue を、始めてから閉じるまで 1 つの計画だけが進めると決めた記録（refs/ndf/owner/<番号>）。承認や回答を待つ間も続き、実行中だけ掛かる Issue のロックとは別のもの。計画の生存が 30 分途絶えるか、理由なく 2 時間進まなければ、ほかの計画が引き継げる",
+  "source": "plugins/ndf/src/ndf/domains/run/owners.py",
+  "code": "owners"
+}

@@ -1,0 +1,7 @@
+{
+  "term": "使用中のロック",
+  "context": "ndf-durable",
+  "meaning": "記録の DB を使っているプロセスが、共有で持つロック（`use.lock`）。作り直す側が排他で取れれば、使っているプロセスは無い",
+  "code": "use lock",
+  "source": "docs/ndf/detail/relay.md"
+}

@@ -1,0 +1,7 @@
+{
+  "term": "Issue のロック",
+  "context": "ndf-parallel",
+  "meaning": "Issue の ndf run が今実行中であることだけを示す、期限 30 分の記録（refs/ndf/lock/<番号>）。実行が終わると外れる。どの計画がその Issue を進めるかは示さず、それは受け持ちが示す",
+  "source": "plugins/ndf/src/ndf/domains/run/lock.py",
+  "code": "lock"
+}

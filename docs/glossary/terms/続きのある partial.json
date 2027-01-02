@@ -1,0 +1,7 @@
+{
+  "term": "続きのある partial",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor で、ndf run が partial で終わり、残りにコードの作業がある Issue。確かめ待ちに置かず、続きがあることを判断へ渡す出来事にし、判断が今の優先順位で続きをキューに入れる。流し直すまで --wait と --status は終わったでなく、残りの件数を添えて続きがあると出す",
+  "source": "plugins/ndf/src/ndf/domains/queue/observe.py",
+  "code": "continues"
+}

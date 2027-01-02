@@ -1,0 +1,7 @@
+{
+  "term": "根拠の種類",
+  "context": "ndf-workflow",
+  "meaning": "AI が何も変えなかった Issue を ndf run が閉じるとき、受け入れ条件を満たしたと回答した根拠の分け方。テスト（テストの名前）・ファイル（既定のブランチにあると確かめたファイルの場所。`パス#セクション` か `パス の「セクション」`）・Issue・PR（その URL）の 3 つで、閉じた理由の章に条件ごとに書く",
+  "code": "criteria_marks.kind",
+  "source": "plugins/ndf/src/ndf/domains/run/criteria_marks.py"
+}

@@ -1,0 +1,7 @@
+{
+  "term": "遊ぶ所",
+  "context": "ndf-project-settings",
+  "meaning": "作ったゲームを、マージの前に作業場所のテスト環境で動かして遊べるようにした場所。URL は質問の links に kind: preview で渡す",
+  "code": "preview",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

@@ -1,0 +1,7 @@
+{
+  "term": "会話ログのオーナー",
+  "context": "ndf-workflow",
+  "meaning": "Claude Code が会話ログに書く、最後の `session-owner` の行のアカウントと組織。違うログインで `--resume` すると確認画面で止まるので、中継は、同じアカウントと組織の登録で会話を開く",
+  "code": "session_owner",
+  "source": "docs/ndf/detail/relay.md"
+}

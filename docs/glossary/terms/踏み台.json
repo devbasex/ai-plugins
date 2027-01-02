@@ -1,0 +1,6 @@
+{
+  "term": "踏み台",
+  "context": "playwright-kit",
+  "meaning": "開発コンテナから、直接は届かない機械へ SSH でつなぐときに経由する機械（bastion）。chrome-cdp の経路 C では Docker のホストが踏み台になり、`ProxyCommand` の `ssh -W` で WSL の sshd へ届く",
+  "source": "plugins/ndf/skills/chrome-cdp/references/wsl-ssh-route.md"
+}

@@ -1,0 +1,9 @@
+{
+  "term": "プレリファクタリング",
+  "context": "ndf-workflow",
+  "meaning": "実装が触る対象の構造が危ういとき、その上へ機能を積む前に、振る舞いを変えずに構造を整えるリファクタリング。本体の実装とは別の Pull Request で先に通す",
+  "deprecated": [
+    "準備のリファクタリング"
+  ],
+  "source": "plugins/ndf/skills/refactoring/references/pre-refactoring.md"
+}

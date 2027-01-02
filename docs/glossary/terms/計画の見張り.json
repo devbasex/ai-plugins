@@ -1,0 +1,7 @@
+{
+  "term": "計画の見張り",
+  "context": "ndf-parallel",
+  "meaning": "中継の下の計画の窓口の会話が止まるたびに、Stop の起床の hook が張る ndf supervisor --wait。計画の事象で会話を起床させる。起床の hook の登録がある子にだけ付き、Claude Code のバージョンが cache.rewake の versions に無い子にも、見張りだけの登録で付く。付くかは ndf supervisor --status の metrics.window.watched で分かる",
+  "code": "queue_watch",
+  "source": "plugins/ndf/src/ndf/domains/hooks/queue_watch.py"
+}

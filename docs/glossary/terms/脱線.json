@@ -1,0 +1,7 @@
+{
+  "term": "脱線",
+  "context": "ndf-workflow",
+  "meaning": "ndf run の工程の AI が、記録は変わり続けている（固まっていない）のに、Issue に向かって進んでいないこと。頼まれていない所を直し続ける・同じ検査を同じ形で落とし続けるなど。2026-12-21 の過去の記録では 0 件で、検知は作っていない（#6827）",
+  "code": "derailment",
+  "source": "docs/metrics/ndf-run-derailment/2026-12-21.md"
+}

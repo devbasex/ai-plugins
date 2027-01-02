@@ -1,0 +1,7 @@
+{
+  "term": "運用の Issue",
+  "context": "ndf-workflow",
+  "meaning": "コードを変えずに、外部のサービスや設定の操作で終わる Issue（例: 拡張機能をストアへ登録する）。ラベル ndf: operation（Redmine では同じ名前のマーカー）で見分ける。オーガナイザーが人と一緒に本文の手順を進め、ndf run は流さない。コードの Issue のマージ後に残る確かめ（human・check）とは別",
+  "code": "operation",
+  "source": "plugins/ndf/src/ndf/domains/run/operation.py"
+}

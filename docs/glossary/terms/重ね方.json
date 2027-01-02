@@ -1,0 +1,6 @@
+{
+ "term": "重ね方",
+ "context": "ndf-project-settings",
+ "meaning": "同じキーを複数の設定のスコープに書いたときに 1 つの値へ決める決まり。上書き・下のキーごとに重ねる・小さい方・大きい方の 4 つがあり、キーごとに決める（#6247）",
+ "source": "docs/ndf/detail/settings.md"
+}

@@ -1,0 +1,6 @@
+{
+  "term": "基準の組",
+  "context": "ndf-agent-cli",
+  "meaning": "引数と環境変数の指定が無い起動に使う、工程とランタイムごとのモデルと effort の組",
+  "source": "plugins/ndf/src/ndf/adapters/model_choice.py"
+}

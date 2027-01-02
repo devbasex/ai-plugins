@@ -1,0 +1,7 @@
+{
+  "term": "呼び出しの形",
+  "context": "ndf-workflow",
+  "meaning": "`ndf run`・`ndf supervisor` が AI を呼ぶ形。毎回新しい `claude -p`（`fresh`）・同じ会話を `claude -p --resume` で続ける続ける会話（`resume`）・セクレタリー（`secretary`）の 3 つで、呼び手から見た口と回答の形は同じ。設定 `run.talk`・`queue.judge_talk` で選ぶ",
+  "code": "talk_form",
+  "source": "docs/ndf/detail/secretary.md"
+}

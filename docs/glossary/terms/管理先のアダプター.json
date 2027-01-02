@@ -1,0 +1,6 @@
+{
+  "term": "管理先のアダプター",
+  "context": "ndf-workflow",
+  "meaning": "Issue の管理先の種類ごとに、Issue（チケット）の起票・本文の読み書き・閉じる・開いている一覧などを同じ名前の口で持つ部品（GitHub Issues と Redmine）。`ndf run` と `ndf supervisor` はこの口だけで Issue を読み書きし、管理先で分岐しない",
+  "source": "docs/ndf/detail/external-services.md"
+}

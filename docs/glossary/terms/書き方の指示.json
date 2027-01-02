@@ -1,0 +1,7 @@
+{
+  "term": "書き方の指示",
+  "context": "ndf-workflow",
+  "meaning": "ビギナーモードの段階の行から作り、オーガナイザーの目録に続けて会話の始めに入れる、人へ届く文の書き方の決まり。文の長さ・専門の語の書き方・質問の形・使ってよい漢字を持つ（#6701）",
+  "code": "beginner_writing",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

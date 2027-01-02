@@ -1,0 +1,7 @@
+{
+  "term": "例題",
+  "context": "ndf-workflow",
+  "meaning": "キッズモードの作品を少しずつ大きくする見本。段ごとに 3 つあり、工程 `game` が順に 1 つずつ作らせる（#7511）",
+  "code": "sample_games",
+  "source": "docs/ndf/detail/beginner-mode.md"
+}

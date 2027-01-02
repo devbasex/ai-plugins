@@ -1,0 +1,6 @@
+{
+  "term": "確かめの Issue",
+  "context": "ndf-parallel",
+  "meaning": "ndf supervisor が確かめの環境ごとに起票し、マージ後に残る `check:` の行をまとめて写した Issue（ラベル `ndf: verify`）。待機中のキューに通常の Issue と同じ並びで入り、先頭に来ると ndf verify が流し、行が全部終わったら閉じる。チェックと証拠は元の Issue に書く（#6386・#6624 の設計）",
+  "source": "docs/ndf/detail/queue-verify.md"
+}
