@@ -385,29 +385,8 @@ def final_version(
 def branch_deleted(git: Git, base: str, numbers: frozenset[int]) -> dict[int, Deleted]:
     """`<base>..HEAD` で消えた要求仕様書の最終版を番号ごとに返す。`base` はコミットの完全な SHA。
 
-    git を読めない・履歴が浅いときは `RequirementsError("precondition")`。
-    """
-    return branch_deleted_reading(git, base, numbers, lambda local, rest: ())[0]
-
-
-def branch_deleted_reading(
-    git: Git,
-    base: str,
-    numbers: frozenset[int],
-    also: Callable[[Git, frozenset[int]], Sequence[str]],
-    after: Callable[[Git, frozenset[int]], Sequence[str]] = lambda local, left: (),
-) -> tuple[dict[int, Deleted], dict[str, Optional[tuple[str, Any]]]]:
-    """`branch_deleted` の結果と、`also`・`after` の指定のオブジェクトを、本文の読み出し（`cat-file`）の起動 1 回以下で返す。
-
-    `also` は、同じ環境の `Git` と、履歴に削除の記録が無い（履歴では見つからない）番号を受けて、履歴の本文と一緒に読む
-    オブジェクトの指定を返す（起点のツリーの要求仕様書など）。そうした番号が無ければ呼ばない。`after` は、最終版を選んだ後に、
-    同じ環境の `Git` と、削除の記録があるのに最終版に選ばれなかった番号を受けて、さらに読む指定を返す（消した後で戻した番号の
-    起点の本文など）。削除の記録が無い番号は `also` が受け持つので渡さない。渡す番号が無ければ呼ばない。`after` の指定の
-    うち、まだ読んでいないものだけを、履歴と同じ `cat-file` へ追加で頼む。
-    `also`・`after` の失敗で照会全体が止まる。2 つ目の値は、その `cat-file` で読んだ指定ごとの（種類・中身）で、`also`・`after`
-    の指定と履歴の本文を含む（呼び出し元は、履歴の本文と同じ id の本文を読み直さずに使える）。同じ指定は 1 回だけ読む。
-    git を読めない・履歴が浅いときは `RequirementsError("precondition")`。`also`・`after` が送る `RequirementsError` はそのまま通す。
-    HEAD が `base` と同じコミットなら削除を探す範囲は空なので、履歴を読まず、浅い履歴でも止まらない（`also` の指定だけを読む）。
+    git を読めない・履歴が浅いときは `RequirementsError("precondition")`。HEAD が `base` と同じコミットなら削除を探す範囲は
+    空なので、履歴を読まず、浅い履歴でも止まらない。
     """
     with _git_stops():
         shallow, objects, head = git.history_start()
@@ -416,46 +395,34 @@ def branch_deleted_reading(
             raise _shallow()
         with git.isolated(objects, len(head)) as local:
             log = [] if same else local.name_status_log([head], [base])
-            return _read_history(local, log, numbers, Starts([head], tip=head), also, after)
+            return _read_history(local, log, numbers, Starts([head], tip=head), ())[0]
 
 
 def _read_history(
-    local: Git,
-    log: Sequence[LogEntry],
-    numbers: frozenset[int],
-    starts: Starts,
-    also: Callable[[Git, frozenset[int]], Sequence[str]],
-    after: Callable[[Git, frozenset[int]], Sequence[str]],
+    local: Git, log: Sequence[LogEntry], numbers: frozenset[int], starts: Starts, extra: Sequence[str]
 ) -> tuple[dict[int, Deleted], dict[str, Optional[tuple[str, Any]]]]:
-    """`log`（`name_status_log` の結果）から番号ごとの最終版を選び、`also`・`after` の指定と一緒に `cat-file` の起動 1 回以下で読む。
+    """`log`（`name_status_log` の結果）から番号ごとの最終版を選び、`extra` の指定のオブジェクトと一緒に `cat-file` の起動 1 回以下で読む。
 
-    `branch_deleted_reading` と `release_docs` が共有する。引数の意味は `branch_deleted_reading` と同じ。
+    2 つ目の値は、読んだ指定ごとの（種類・中身）で、履歴の本文と `extra` の指定を含む。同じ指定は 1 回だけ読む。
+    `extra` は、最終版の無い番号があるときだけ読む。
     """
     with local.object_reader() as reader:
-        # 照会の番号のパスだけを 1 回で絞り、削除の記録の有無と最終版の選択の両方に使う。`Touch` は絞った変更だけに作る
+        # 番号のパスだけに絞ってから `Touch` を作る
         wanted = _paths(numbers)
         files = _within(((commit, f) for commit, _, changed in log for f in changed), wanted, lambda item: item[1][1])
         touches = [Touch(commit, path, status, old, mode) for commit, (status, path, old, mode) in files]
-        removed = {wanted[t.path] for t in touches if t.status == "D"}
-        rest = numbers - removed
-        extra = list(dict.fromkeys(also(local, rest))) if rest else []
         parents = {commit: above for commit, above, _ in log}
         read: dict[str, Optional[tuple[str, Any]]] = {}
 
-        def objects_with_extra(specs: Sequence[str]) -> list[Optional[tuple[str, Any]]]:
-            asked = set(specs)
-            names = [*specs, *(name for name in extra if name not in asked)]
-            got = reader(*names)
-            read.update(zip(names, got))
-            return got[: len(specs)]
+        def recorded(specs: Sequence[str]) -> list[Optional[tuple[str, Any]]]:
+            got = reader(*specs)
+            read.update(zip(specs, got))
+            return got
 
-        deleted = final_version(touches, parents, numbers, starts, objects_with_extra)
-        # 削除の記録が無い番号の指定は `also` で組み立て済みなので、`after` には渡さない
-        left = numbers - deleted.keys() - rest
-        later = list(dict.fromkeys(after(local, frozenset(left)))) if left else []
-        # 履歴の本文を読まなかった（読む候補が無かった）ときは、`also` の指定もここで読む
-        more = [name for name in dict.fromkeys([*extra, *later]) if name not in read]
-        read.update(zip(more, reader(*more)))
+        deleted = final_version(touches, parents, numbers, starts, recorded)
+        if numbers - deleted.keys():
+            more = [name for name in dict.fromkeys(extra) if name not in read]
+            read.update(zip(more, reader(*more)))
         return deleted, read
 
 
@@ -528,7 +495,7 @@ def release_docs(git: Git, remote: str, mapping: Mapping[str, Any], numbers: fro
             chosen = {path for path, _ in picks.values() if path is not None}
             in_tree = [object_id for path, (mode, object_id) in listed.items() if path in chosen and mode in REGULAR_MODES]
             starts = Starts(shas.heads, (shas.commit,), shas.commit)
-            deleted, read = _read_history(local, log, numbers, starts, lambda _l, _r: in_tree, lambda _l, _r: in_tree)
+            deleted, read = _read_history(local, log, numbers, starts, in_tree)
     out = Released(_release_found(shas.commit, numbers, listed, deleted, read, repo))
     out.warnings = tuple(warning for _, warning in picks.values() if warning is not None)
     return out
