@@ -33,7 +33,7 @@ from ndf.contracts import facts, limits, result
 from ndf.domains.records.usage_decide import parse_time
 from ndf.domains.relay import account_budget, account_decide, observe
 from ndf.domains.relay import account_registry as reg
-from ndf.domains.run import account, ai_samples, children, outage, pulse, secretary, slot_waits, talk_form_decide, talks
+from ndf.domains.run import account, ai_samples, children, outage, pulse, secretary, skill_reads, slot_waits, talk_form_decide, talks
 from ndf.domains.run.spend import Spend, of_reply, session_total, since
 from ndf.testing import bash_gate
 
@@ -252,7 +252,7 @@ def call_secretary(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: flo
     時間の上限までに回答しなければ一時的な失敗（`Failed` の `transient`）にする。"""
     if launch.talk is None or launch.schema is None:
         raise ValueError("セクレタリーは会話のキーと回答の形を持つ呼び出しだけを受ける")
-    seat = secretary.SEAT(child_process_env(launch.env))
+    seat, began = secretary.SEAT(child_process_env(launch.env)), datetime.now(timezone.utc)
     try:
         asked = secretary.Secretary(seat, places.main_dir(cwd), launch.talk).ask(call, prompt, cwd, seconds, launch.schema)
     except secretary.Unanswered as exc:
@@ -261,6 +261,8 @@ def call_secretary(call: claude.ClaudeCall, prompt: str, cwd: Path, seconds: flo
     if asked.answer is None:
         fresh = call_fresh(call, prompt, cwd, seconds, launch)
         return fresh._replace(form=talk_form_decide.FRESH, fallback=asked.fallback)
+    if asked.transcript is not None:
+        skill_reads.keep_reads([Path(asked.transcript)], began, cwd)
     reply = claude.ClaudeReply(True, asked.answer, json.dumps(asked.answer, ensure_ascii=False), asked.spent.usd, launched=True)
     return Reached(reply, asked.spent, asked.account, asked.session, asked.reset, asked.transcript)
 
@@ -472,20 +474,20 @@ def _talk_kept(
 
     会話を残さない起動（`--no-session-persistence`）では記録が書かれず、動いている子を止まりと誤った（#6262）。
     残した記録は、子が終わったら消す（替え先で実行し直した起動の記録も）。見張りの外（`ndf supervisor` の判断など）は起動を変えず、読む処理は None。
+    どちらの記録からも、読まれた Skill の名前だけを残す（`skill_reads`。#8193）。
     続ける会話の会話 `own` は、その会話で起動し、記録を消さない（片付けが消す）。同じ呼び出しの前の起動が会話を作っていれば、続けて起動する（#6565）。"""
-    if own is not None:
-        made = observe.transcript_path(child_process_env(env), cwd.resolve(), own.id).is_file()
-        yield replace(call, session=own._replace(resume=own.resume or made)), _talk_beat(env, cwd, paused)
-        return
-    if not pulse.watched():
+    if own is None and not pulse.watched():
         yield call, _talk_beat(env, cwd, paused)
         return
-    session = claude.Session(str(uuid.uuid4()), False)
+    began, session = datetime.now(timezone.utc), own or claude.Session(str(uuid.uuid4()), False)
     kept = [observe.transcript_path(child_process_env(env), cwd.resolve(), i) for i in (session.id, claude.retry_session_id(session.id))]
+    if own is not None:
+        session = own._replace(resume=own.resume or kept[0].is_file())
     try:
         yield replace(call, session=session), _talk_beat(env, cwd, paused)
     finally:
-        for talk in kept:  # 替え先で実行し直した起動の記録も消す（#6474）
+        skill_reads.keep_reads(kept, began, cwd)
+        for talk in kept if own is None else ():  # 替え先で実行し直した起動の記録も消す（#6474）
             talks.drop_transcript(talk)
 
 

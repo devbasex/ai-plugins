@@ -61,6 +61,7 @@
     {"id": "tickets-root", "location": "state-root", "path": "tickets/", "kind": "record", "tracked": false, "writer": "チケットの読み書き（#5418。<所有者>/<リポジトリ>/ の下に、書き込みの記録 writes.jsonl・下書き drafts/・チケットのコピー copies/<接続先>/・受け入れ条件の確認の記録 acceptance/<接続先>/ を置く。所有者だけが読める）", "ends": "kept"},
     {"id": "settings-changes", "location": "state-root", "path": "settings-changes.jsonl", "kind": "record", "tracked": false, "writer": "ndf settings の set・unset・receive と、設計の承認を根拠にした ndf project branch-strategy（#6247・#7711。誰が・いつ・どのスコープの何を・どの承認で変えたか。追記だけ）", "ends": "kept"},
     {"id": "beginner-fixed", "location": "state-root", "path": "beginner-fixed.jsonl", "kind": "record", "tracked": false, "writer": "人との窓口の問う・知らせる口と ndf ask forward（#6700。ビギナーモードの段階に合わせて文を直した数。追記だけで、文は残さない）", "ends": "kept"},
+    {"id": "skill-reads", "location": "state-root", "path": "skill-reads.jsonl", "kind": "record", "tracked": false, "writer": "ndf run の AI の呼び出し（#8193。AI が直接読んだ Skill の名前と時刻を、呼び出し 1 回につき 1 行。追記だけで、会話の本文とパスは残さない）", "ends": "kept"},
     {"id": "worker-append-lock", "location": "state-root", "path": "worker-append.lock", "kind": "exchange", "tracked": false, "writer": "worker の報告の追記（C5）", "ends": "kept"},
     {"id": "relay-hub-state", "location": "relay-hub", "path": "hub.json", "kind": "exchange", "tracked": false, "writer": "中継（M3）", "ends": "replaced"},
     {"id": "relay-hub-registry", "location": "relay-hub", "path": "registry.json", "kind": "exchange", "tracked": false, "writer": "中継（M3）", "ends": "replaced"},
