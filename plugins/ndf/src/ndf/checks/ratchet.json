@@ -2,14 +2,14 @@
   "version": 1,
   "rules": {
     "copy-dup": {
-      "max": 436,
-      "measured": "2027-01-01",
-      "commit": "b7ae4d34aab19c2a31cb576c788b28a9e5877950"
+      "max": 433,
+      "measured": "2027-01-02",
+      "commit": "17316d7e341a7a220e26a54f39d53dda209a7cb2"
     },
     "copy-dup-body": {
-      "max": 5,
-      "measured": "2027-01-01",
-      "commit": "b7ae4d34aab19c2a31cb576c788b28a9e5877950"
+      "max": 4,
+      "measured": "2027-01-02",
+      "commit": "17316d7e341a7a220e26a54f39d53dda209a7cb2"
     },
     "banned-word-migrating": {
       "max": 2341,
