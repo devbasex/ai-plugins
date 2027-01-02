@@ -1,0 +1,325 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>お金がかかる操作の質問・ログインの頼みに答える - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>お金がかかる操作の質問・ログインの頼みに答える</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/money-and-login.md">docs/ndf/manual/money-and-login.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#会話に打つ文の-120-を自分の番号に置き換える">会話に打つ文の #120 を、自分の番号に置き換える</a></li><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#お金がかかる操作取り消せない操作の質問に答える">お金がかかる操作・取り消せない操作の質問に答える</a></li><li class="h2"><a href="#ログインを頼まれたとき">ログインを頼まれたとき</a></li><li class="h3"><a href="#許す内容が違うとき分からないとき">許す内容が違うとき・分からないとき</a></li></ul></nav>
+<main>
+<h1 id="お金がかかる操作の質問ログインの頼みに答える">お金がかかる操作の質問・ログインの頼みに答える</h1>
+<p>AI は、お金がかかる操作や、取り消せない操作をする前に、してよいかを質問します。あなたにしかできないログインを頼むこともあります。このマニュアルは、その質問と頼みに答えるためのものです。読み終えると、次のことができるようになります。</p>
+<ul>
+<li>お金がかかる操作や、取り消せない操作をしてよいかを、確かめてから答える</li>
+<li>頼まれたログインを済ませて、AI に続きを進めてもらう</li>
+</ul>
+<p>作ったものを取り込んでよいかなど、ほかの質問への答え方は、<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「承認に答える」にあります。</p>
+<h2 id="会話に打つ文の-120-を自分の番号に置き換える">会話に打つ文の <code>#120</code> を、自分の番号に置き換える</h2>
+<p>このマニュアルの <code>#120</code> は、例の番号です。頼んだ仕事の Issue（依頼を 1 件ずつ書いた、GitHub という Web サイトのページ）に付いている番号で、会話に打つときは自分の番号に置き換えます。</p>
+<ul>
+<li>番号は、GitHub の Issue のページの、題の横に「#120」のように出ています</li>
+<li>仕事を頼んだときに番号を伝えていれば、AI との会話をさかのぼると、自分が打った文の中にも出ています</li>
+<li>分からなければ、AI との会話で「今の質問や頼みは、どの Issue の仕事のもの？ 番号を教えて」と聞きます。聞いただけでは、質問に答えたことになりません</li>
+<li>「Issue の番号は無い」と返ってきたら、<code>#120</code> の代わりに「この仕事」と打ちます。例: 「この仕事の続きを進めて」</li>
+</ul>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>Claude Code や Codex という会話ソフトの、AI に文を送る画面です。ふだん AI に頼んでいる画面を使います</td>
+</tr>
+<tr>
+<td>GitHub</td>
+<td>仕事の依頼や、作ったものを置いておく Web サイトです</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>GitHub の中の、依頼を 1 件ずつ書いたページです。「#120」のような番号が付きます</td>
+</tr>
+<tr>
+<td>NDF を設定した人</td>
+<td>このプロジェクトで NDF を使えるように準備した人です。だれか分からないときにすることは、<a href="settings.html">NDF の設定を変える</a> の「「NDF を設定した人」に頼むとき」にあります</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>AI との会話で、質問か頼みの文を読みます。</li>
+<li>お金がかかる操作や、取り消せない操作をしてよいかを聞かれていれば、下の「お金がかかる操作・取り消せない操作の質問に答える」を行います。ログインを頼まれていれば、下の「ログインを頼まれたとき」を行います。</li>
+<li>AI が続きを進めたことを、AI との会話で確かめます。AI が、続きを進めていると返事をすれば、終わりです。<code>nd-factory</code>（ブラウザーで AI に仕事を頼むサービス）の画面のボタンで答えたときも、質問が消えただけで終わりにせず、会話で確かめます。</li>
+</ol>
+<h2 id="お金がかかる操作取り消せない操作の質問に答える">お金がかかる操作・取り消せない操作の質問に答える</h2>
+<p>選ぶものの名前は、「承認する」「却下する」とは限りません。「足さない」「足す」のように、質問ごとに変わります。答えるまで、AI はその操作をしません。</p>
+<p>子どもの会話で出た質問なら、ここでは答えません。見守る人（保護者か先生）が、<a href="guardian-approval.html">子どもの代わりに、見守る人が承認に答える</a> を開いて答えます。</p>
+<ol>
+<li>
+<p>AI との会話で、質問と、選ぶものごとの説明を読みます。</p>
+<ul>
+<li>何をするための操作か、選ぶと何が変わるかが分かります。</li>
+</ul>
+</li>
+<li>
+<p>金額や、元に戻せるかが分からなければ、AI との会話で「いくらかかる？ 後から取り消せる？」と聞きます。</p>
+<ul>
+<li>AI が説明します。聞いただけでは、答えたことになりません。</li>
+</ul>
+</li>
+<li>
+<p>自分だけで決めてよいか迷うときは、答えずに、お金や仕事の責任を持つ人に相談します。</p>
+<ul>
+<li>どれを選ぶかが決まります。</li>
+</ul>
+</li>
+<li>
+<p>質問が出ている画面を見て、次の表から、自分に合う答え方を 1 つ選びます。<code>nd-factory</code> は、ブラウザーで AI に仕事を頼むサービスの名前です。使っていなければ、一番下の行は関係ありません。</p>
+<table>
+<thead>
+<tr>
+<th>画面の様子</th>
+<th>答え方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Claude Code や Codex の会話に、答えの名前が並んだ、矢印キーで選べる欄が出ている</td>
+<td>下の「選ぶ欄が出ているとき」</td>
+</tr>
+<tr>
+<td>Claude Code や Codex の会話に、質問の文だけが出ていて、選べる欄が無い</td>
+<td>下の「選ぶ欄が無いとき」</td>
+</tr>
+<tr>
+<td>ブラウザーで開いた <code>nd-factory</code> の画面に質問が出ていて、答えのボタンが付いている</td>
+<td>下の「<code>nd-factory</code> の画面に、ボタンが出ているとき」</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>行う手順が 1 つに決まります。</li>
+</ul>
+</li>
+</ol>
+<p><strong>選ぶ欄が出ているとき:</strong></p>
+<ol>
+<li>キーボードの矢印キーで、選びたい答えに印を合わせます。
+<ul>
+<li>選びたい答えに印が付きます。まだ答えは送られません。</li>
+</ul>
+</li>
+<li>Enter キーを押します。
+<ul>
+<li>選ぶ欄が消え、AI が答えに合わせて続きを進めます。</li>
+</ul>
+</li>
+</ol>
+<p><strong>選ぶ欄が無いとき:</strong></p>
+<ol>
+<li>いつもの文を打つ所に、質問に出ている答えの名前を入れて、「#120 の質問には『足さない』と答える」のように打ちます。
+<ul>
+<li>打った文が見えます。まだ答えは送られません。</li>
+</ul>
+</li>
+<li>Enter キーを押します。
+<ul>
+<li>AI が、答えを受け取ったと返事をし、続きを進めます。会話では受け取れないと返ってきたら、AI が案内する方法で答えます。</li>
+</ul>
+</li>
+</ol>
+<p><strong><code>nd-factory</code> の画面に、ボタンが出ているとき:</strong></p>
+<ol>
+<li>その画面で、選びたい答えのボタンを押します。答えの名前を会話に打つ必要はありません。
+<ul>
+<li>答えた質問が、答えを待つ質問の中から消えます。これは、答えを送れたという印です。AI が続きを進めたかは、まだ分かりません。</li>
+</ul>
+</li>
+<li><code>nd-factory</code> の、AI に仕事を頼んだ会話の画面を開きます。
+<ul>
+<li>自分が送った文と、AI の返事が見えます。</li>
+</ul>
+</li>
+<li>その会話で「#120 の質問に答えた。答えを受け取って、続きを進めている？」と送ります。
+<ul>
+<li>「続きを進めている」や「もう終わった」と返ってくれば、終わりです。</li>
+<li>「止まっている」と返ってきたら、同じ会話で「#120 の続きを進めて」と送ります。AI が続きを始めたと返事をすれば、終わりです。</li>
+<li>「答えが届いていない」と返ってきたら、すぐ下の「「答えが届いていない」と返ってきたとき」を行います。</li>
+</ul>
+</li>
+</ol>
+<p><strong>「答えが届いていない」と返ってきたとき:</strong></p>
+<p>答えが届くまで、AI はその操作をしません。お金がかかったり、何かが消えたりすることは無いので、急がずに次の順で行います。</p>
+<ol>
+<li>
+<p>質問が出ていた <code>nd-factory</code> の画面に戻ります。</p>
+<ul>
+<li>同じ質問がまだ残っているかが分かります。残っていなければ、ボタンは押せないので、手順 5 に進みます。</li>
+</ul>
+</li>
+<li>
+<p>残っている質問で、選びたい答えのボタンをもう一度押します。</p>
+<ul>
+<li>質問が、答えを待つ質問の中から消えます。消えなければ、手順 5 に進みます。</li>
+</ul>
+</li>
+<li>
+<p>AI に仕事を頼んだ会話の画面を、もう一度開きます。</p>
+<ul>
+<li>前に送った文と、AI の返事が見えます。</li>
+</ul>
+</li>
+<li>
+<p>その会話で、もう一度「#120 の質問に答えた。答えを受け取って、続きを進めている？」と送ります。質問が消えただけでは、届いたかは分からないためです。</p>
+<ul>
+<li>「続きを進めている」や「もう終わった」と返ってくれば、終わりです。</li>
+<li>「答えは届いたが、止まっている」と返ってきたら、「#120 の続きを進めて」と送ります。AI が続きを始めたと返事をすれば、終わりです。</li>
+<li>「まだ届いていない」と返ってきたら、ボタンを何度も押さずに、手順 5 に進みます。</li>
+</ul>
+</li>
+<li>
+<p>NDF を設定した人に、次のように伝えて相談します。番号と答えの名前は、自分のものに置き換えます。</p>
+<pre><code class="language-text">#120 の質問に、nd-factory のボタンで「足さない」と答えましたが、AI に答えが届きません。
+AI の返事: （ここに、返ってきた文を写す）
+</code></pre>
+<ul>
+<li>次にすることが返ってきます。そのとおりに行います。</li>
+</ul>
+</li>
+</ol>
+<h2 id="ログインを頼まれたとき">ログインを頼まれたとき</h2>
+<p>「承認する」と答えても、ログインは済みません。自分でログインします。AI がページの場所（URL）を会話に出したときは、次の順に行います。コマンド（文字で打つ命令）を打つように案内されたときは、<a href="stopped-work.html">止まった仕事を続ける・自分で止める</a> の「ログインし直す」の手順 2 から行います。</p>
+<ol>
+<li>AI との会話で、何にログインするのかと、ログインすると AI が何をできるようになるのかを読みます。
+<ul>
+<li>知らないサービスや、許してよいか分からない内容なら、ログインせずに、NDF を設定した人に聞きます。</li>
+</ul>
+</li>
+<li>AI が会話に出した URL を、ブラウザーで開きます。
+<ul>
+<li>ログインのページが出ます。</li>
+</ul>
+</li>
+<li>ふだんその仕事で使っているアカウントでログインします。
+<ul>
+<li>AI に許す内容を確かめるページか、短い文字を入れる欄が出ます。</li>
+</ul>
+</li>
+<li>短い文字を入れる欄が出たら、AI が会話に出した「開いた画面に入れるコード」の文字を入れます。欄が出なければ、次に進みます。
+<ul>
+<li>AI に許す内容を確かめるページに進みます。</li>
+</ul>
+</li>
+<li>ページに出ている、AI に許す内容を、手順 1 で読んだものと見比べます。
+<ul>
+<li>同じなら、次に進みます。</li>
+<li><strong>違うときや、同じか分からないときは、許可するボタンを押しません。</strong> 下の「許す内容が違うとき・分からないとき」を行います。</li>
+</ul>
+</li>
+<li>許可するボタンを押します。
+<ul>
+<li>済んだという意味の文か、短い文字か、「接続できません」のページが出ます。「接続できません」と出ても、失敗とは限りません。</li>
+</ul>
+</li>
+<li>AI の案内に「この会話に貼る」と書かれていれば、案内されたもの（ページに出た短い文字か、ブラウザーの上の欄に出ている URL の全体）を会話に貼って送ります。書かれていなければ、何も貼りません。<strong>パスワードは、会話に貼りません。</strong>
+<ul>
+<li>AI が、ログインできたと返事をし、続きを進めます。</li>
+</ul>
+</li>
+<li>返事が無ければ、AI との会話で「ログインした。できているか確かめて、#120 の続きを進めて」と送ります。
+<ul>
+<li>続きが始まります。できていなければ、AI が次にすることを返します。</li>
+</ul>
+</li>
+</ol>
+<h3 id="許す内容が違うとき分からないとき">許す内容が違うとき・分からないとき</h3>
+<p>許可するボタンを押さなければ、AI には何も許されません。急がずに、次の順で確かめます。</p>
+<ol>
+<li>
+<p>許可するボタンを押さずに、ログインのページをそのまま残して、AI との会話の画面に戻ります。</p>
+<ul>
+<li>AI がログインを頼んだ文が見えます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、次のように送ります。かっこの中は、ページに出ている内容に置き換えます。パスワードは書きません。</p>
+<pre><code class="language-text">ログインのページに出た内容が、聞いていたものと違うので、まだ許可していない。
+ページに出た内容: （ここに書く）
+なぜ違うのか、許すと何ができるようになるのかを教えて。
+</code></pre>
+<ul>
+<li>AI が、違う理由と、許すとできるようになることを説明します。</li>
+</ul>
+</li>
+<li>
+<p>NDF を設定した人に、ページに出た内容と AI の説明を見せて、「許可してよい？」と聞きます。</p>
+<ul>
+<li>許可してよいか、やめるかが決まります。返事が来るまでは、許可しません。</li>
+</ul>
+</li>
+<li>
+<p>返事に合わせて、次の表のどちらかを行います。</p>
+<table>
+<thead>
+<tr>
+<th>返事</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>許可してよい</td>
+<td>ログインのページに戻り、上の「ログインを頼まれたとき」の、許可するボタンを押すところから続けます。ページが古くなって進めなければ、AI との会話で「ログインのページをもう一度出して」と頼みます</td>
+</tr>
+<tr>
+<td>やめる</td>
+<td>ログインのページを閉じます。その後、AI との会話で「このログインは許可しない。許可しないで進める方法はある？」と聞きます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>続きを進めるか、別の方法にするかが決まります。</li>
+</ul>
+</li>
+</ol>
+<div class="pager"><a href="local-env.html">前: 自分のパソコンの中でアプリを動かして確かめる</a><a href="new-version-question.html">次: 新しいバージョンを出す承認の質問を知る</a></div></main>
+</div>
+</body>
+</html>

@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI に伝わっていないコメントと、チームの名簿の知らせを見る - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>AI に伝わっていないコメントと、チームの名簿の知らせを見る</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/comment-notice.md">docs/ndf/manual/comment-notice.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#始める前に知っておく言葉">始める前に知っておく言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#codex-だけを使っているとき">Codex だけを使っているとき</a></li><li class="h2"><a href="#文を探して読む">文を探して読む</a></li><li class="h2"><a href="#どうなればよいか">どうなればよいか</a></li></ul></nav>
+<main>
+<h1 id="ai-に伝わっていないコメントとチームの名簿の知らせを見る">AI に伝わっていないコメントと、チームの名簿の知らせを見る</h1>
+<p>NDF に仕事をまとめて任せたときに、ほかの人のコメントが AI に伝わっているかと、チームの名簿を NDF が使えているかを確かめるためのマニュアルです。NDF は、ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。進み具合の表の上に出る文で、次の 2 つが分かります。</p>
+<table>
+<thead>
+<tr>
+<th>知りたいこと</th>
+<th>探す文</th>
+<th>見つかったときにすること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>ほかの人が Issue に書いたコメントのうち、AI に伝わっていないものがあるか。あれば、何件あり、なぜか</td>
+<td>「開発に渡していないコメントがある:」</td>
+<td>理由によって違います。手順 3 の表で探します</td>
+</tr>
+<tr>
+<td>同じチームの人を見分けるための名簿を、NDF が使えているか</td>
+<td>「チームのメンバーの一覧を使えないので」</td>
+<td>文をコピーして、NDF を設定した人に伝えます。伝えなくてよい場合が 1 つだけあります（手順 5）</td>
+</tr>
+</tbody>
+</table>
+<p>「名簿」は、NDF を使う準備として用意された、チームの人の一覧です。画面では「メンバーの一覧」と呼びます。NDF は、この名簿に載っている人を「同じチームの人」として扱います。名簿を使えないと、同じチームの人のコメントも、チームの外の人のコメントと同じ扱いになり、あなたが質問に答えるまで使われません。</p>
+<p>次のようなときに、この 2 つの文を確かめます。</p>
+<ul>
+<li>ほかの人がコメントを書いたのに、出来上がったものに反映されない、または質問が出ない</li>
+<li>同じチームの人のコメントなのに、質問で名前の横に「（他人）」と出る</li>
+</ul>
+<p>どちらの文が出ていても、ほかの仕事は止まりません。</p>
+<h2 id="始める前に知っておく言葉">始める前に知っておく言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GitHub</td>
+<td>仕事の依頼や、作ったものを置いておく Web サイトです</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>してほしいことを 1 件ずつ書いて、GitHub に登録したものです。「#120」のような番号が付きます</td>
+</tr>
+<tr>
+<td>AI との会話</td>
+<td>ふだん Claude Code や Codex に仕事を頼んでいる画面で、文を送ることです</td>
+</tr>
+<tr>
+<td>まとめて任せる</td>
+<td>たくさんの Issue を、順番を決めるところから NDF に任せる頼み方です。Issue の番号を選んで頼んだときの表には、この 2 つの文は出ません</td>
+</tr>
+<tr>
+<td>NDF を設定した人</td>
+<td>このプロジェクトで NDF を使えるように準備した人です。だれか分からないときは、<a href="settings.html">NDF の設定を変える</a> の「「NDF を設定した人」に頼むとき」を読みます</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>進み具合の表を出します。</li>
+<li>AI に伝わっていないコメントがあるかを見て、理由に合わせて、することを決めます。</li>
+<li>名簿を使えているかを見て、使えていなければ、NDF を設定した人に伝えます。</li>
+</ol>
+<h2 id="codex-だけを使っているとき">Codex だけを使っているとき</h2>
+<p>下の「文を探して読む」の手順 1 から 7 は行わず、AI との会話で次のように聞きます。<code>#120</code> は、自分の Issue の番号に置き換えます。</p>
+<pre><code class="language-text">#120 のコメントで、開発に渡していないものは何件ある？ 理由も教えて。
+NDF は、チームのメンバーの一覧を使えている？ 使えないなら、理由も教えて
+</code></pre>
+<ul>
+<li>伝わっていないコメントの数と理由、名簿を使えているかが返ってきます。することは、コメントの理由なら下の手順 3 の表で、名簿の理由なら手順 5 と 6 で確かめます。</li>
+</ul>
+<h2 id="文を探して読む">文を探して読む</h2>
+<ol>
+<li>
+<p><a href="progress.html">進み具合を見る</a> の「進み具合の表を出す」の手順で、<code>ndf supervisor --status</code> を打ちます。</p>
+<ul>
+<li>短い文と、表が出ます。</li>
+</ul>
+</li>
+<li>
+<p>表の上の文の中で、「開発に渡していないコメントがある:」という文字を探します。</p>
+<ul>
+<li>次のような文が見つかります。Issue の番号の後ろの（ ）の中が、理由ごとの数です。見つからなければ、伝わっていないコメントは見つかっていないので、手順 4 に進みます。</li>
+</ul>
+<pre><code class="language-text">開発に渡していないコメントがある: /Users/yamada/my-project の #120（頼みの無いもの 2 件・本人が決めるのを待つもの 1 件）
+</code></pre>
+</li>
+<li>
+<p>（ ）の中の言葉を、次の表で探します。</p>
+<ul>
+<li>自分がすることがあるかが分かります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>（ ）の中の言葉</th>
+<th>どういうコメントか</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>本人が決めるのを待つもの</td>
+<td>あなたの答えを待っています</td>
+<td><a href="comment-question.html">ほかの人のコメントを使うかを答える</a> の「質問を読む」から行います</td>
+</tr>
+<tr>
+<td>頼みの無いもの</td>
+<td>お礼やあいさつなど、頼みごとの書かれていないコメントです</td>
+<td>ありません</td>
+</tr>
+<tr>
+<td>まだ確かめていないもの</td>
+<td>AI がまだ内容を確かめていません</td>
+<td>待ちます。次の作業のときに確かめます</td>
+</tr>
+<tr>
+<td>本人が渡さないと決めたもの</td>
+<td>あなたが前に「渡さない」と答えたか、渡す番号に入れなかったコメントです</td>
+<td>ありません</td>
+</tr>
+<tr>
+<td>明らかに危険なもの</td>
+<td>AI が危険と判断したので、使いません</td>
+<td>ありません。書かれたコマンドは打たず、リンクも開きません</td>
+</tr>
+<tr>
+<td>ほかの人が書いたか編集したもの</td>
+<td>ほかの人のコメントを確かめる設定を使っていないので、伝わりません</td>
+<td>使いたい内容は、自分の言葉で、Issue に新しいコメントとして書きます</td>
+</tr>
+<tr>
+<td>件数を読めなかった</td>
+<td>コメントの数を調べられませんでした</td>
+<td>待ちます。次の作業のときに調べ直します</td>
+</tr>
+<tr>
+<td>上のどれでもない</td>
+<td>自分のコメントが長すぎるときや、書き直した人が分からないときなどに出ます</td>
+<td>AI との会話で「#120 の「（出た言葉）」はどういう意味？ 私がすることはある？」と聞きます</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>表の上の文の中で、「チームのメンバーの一覧を使えないので」という文字を探します。<strong>手順 2 の文が無かったときも、必ず探します。</strong></p>
+<ul>
+<li>見つからなければ、名簿について困っていることはありません。確認はここで終わりです。</li>
+<li>見つかったら、名簿を使えていません。次のような文です。「:」の後ろが、使えない理由です。</li>
+</ul>
+<pre><code class="language-text">チームのメンバーの一覧を使えないので、本人のほかの人をすべて他人として扱う: 一覧が 24 時間より古い（/Users/yamada/my-project）
+</code></pre>
+</li>
+<li>
+<p>「:」の後ろの理由を読みます。</p>
+<ul>
+<li>「管理先が GitHub でない」と出ていれば、確認はここで終わりです。だれにも伝えません。仕事の依頼を GitHub 以外で管理しているプロジェクトでは、名簿を使えないのがふつうで、故障ではありません。この文は、この後も出続けます。</li>
+<li>ほかの理由なら、名簿を直してもらう必要があります。手順 6 に進みます。</li>
+</ul>
+</li>
+<li>
+<p>文を最後の（ ）までコピーして、NDF を設定した人に送ります。次は、送る文の例です。</p>
+<pre><code class="language-text">NDF の進み具合の表に、次の文が出ています。チームの名簿を使えるようにしてください。
+チームのメンバーの一覧を使えないので、本人のほかの人をすべて他人として扱う: 一覧が 24 時間より古い（/Users/yamada/my-project）
+</code></pre>
+<ul>
+<li>NDF を設定した人が、名簿を直します。直ったと返事が来るのを待ちます。</li>
+</ul>
+</li>
+<li>
+<p>直ったと返事が来たら、もう一度 <code>ndf supervisor --status</code> を打ちます。</p>
+<ul>
+<li>「チームのメンバーの一覧を使えないので」の文が消えていれば、名簿を使えています。これで終わりです。まだ出ていれば、出ている文をもう一度コピーして伝えます。</li>
+</ul>
+</li>
+</ol>
+<p>名簿が直るのを待つ間も、急ぐコメントは、出ている質問に答えれば使われます。答え方は、<a href="comment-question.html">ほかの人のコメントを使うかを答える</a> にあります。</p>
+<h2 id="どうなればよいか">どうなればよいか</h2>
+<ul>
+<li>AI に伝わっていないコメントの数と理由が分かり、自分がすることがあれば済ませている。または、「開発に渡していないコメントがある:」の文が出ていない</li>
+<li>「チームのメンバーの一覧を使えないので」の文が出ていない。出ていたら、NDF を設定した人に伝え、使えるようになって文が消えた。理由が「管理先が GitHub でない」なら、出たままでかまいません</li>
+</ul>
+<p>数は、AI が最後に作業を始めたときなどに数えたものです。その後に付いたコメントや、あなたが答えた結果は、次の作業が始まるまで数に入りません。</p>
+<div class="pager"><a href="check-load.html">前: テストや自動の確認で、パソコンが重くなるのを抑える</a><a href="comment-question.html">次: ほかの人のコメントを使うかを答える</a></div></main>
+</div>
+</body>
+</html>

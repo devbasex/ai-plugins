@@ -1,0 +1,403 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>学ぶ問いに答える - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>学ぶ問いに答える</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/learning-question.md">docs/ndf/manual/learning-question.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に">始める前に</a></li><li class="h2"><a href="#画面を開いたら毎回フォルダーに移動する">画面を開いたら、毎回フォルダーに移動する</a></li><li class="h2"><a href="#ビギナーモードを使っているかを確かめる">ビギナーモードを使っているかを確かめる</a></li><li class="h2"><a href="#文字のコピーと貼り付けのしかた">文字のコピーと貼り付けのしかた</a></li><li class="h2"><a href="#学ぶ問いを探す">学ぶ問いを探す</a></li><li class="h2"><a href="#質問と選択肢を読む">質問と選択肢を読む</a></li><li class="h2"><a href="#答える">答える</a></li><li class="h3"><a href="#自分の言葉で答える">自分の言葉で答える</a></li><li class="h3"><a href="#説明してほしいとき">説明してほしいとき</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="学ぶ問いに答える">学ぶ問いに答える</h1>
+<p>ビギナーモードで AI とソフトウェアを作っていると、AI が「天気の通信がつながらないと、画面はどうなる？」のような質問を残すことがあります。いま作っているものを例に、作るときに気をつけることを自分で予想してみるための質問で、「学ぶ問い」と呼びます。</p>
+<p>このマニュアルを読むと、学ぶ問いを探して読み、答えることができます。</p>
+<p><strong>答えるかどうかは自由です。</strong> 答えなくても、AI の作業は止まりません。正解や点数もありません。</p>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>コマンドを入力する画面を開き、プロジェクトのフォルダーに移動します。<strong>画面を開き直したら、毎回行います。</strong></li>
+<li>ビギナーモードを使っているかを確かめます。初めの 1 回だけです。<strong>学ぶ問いは、ビギナーモードを使っているときだけ出ます。</strong> 使っていなければ、先に <a href="beginner-mode.html">ビギナーモードを使い始める・やめる</a> を行います。</li>
+<li>学ぶ問いがあるかを見ます。</li>
+<li>質問と選択肢を読みます。</li>
+<li>予想した選択肢で答えます。すぐに答えないときは「説明してほしい」か「あとで」を選べます。何もしなくても構いません。</li>
+</ol>
+<h2 id="始める前に">始める前に</h2>
+<p>NDF は、ソフトウェアを作る仕事を、Claude Code や Codex などの AI に順番どおり進めさせる道具です。このマニュアルの「AI」は、NDF を入れた Claude Code や Codex のことです。「NDF を設定した人」は、あなたのプロジェクトで NDF を使えるように準備した人で、ふつうはリーダーか、プログラムを作る担当の人です。</p>
+<p>学ぶ問いが出るのは、ビギナーモードを使う設定にしているときだけです。使い始め方は、<a href="beginner-mode.html">ビギナーモードを使い始める・やめる</a> にあります。ビギナーモードは、13 歳以上で、ソフトウェア作りが初めての人に向けた設定です。子ども向けのキッズモードでは出ません。</p>
+<p>次のものを用意します。</p>
+<ul>
+<li>ふだん AI にソフトウェア作りを頼んでいるパソコン。自分のパソコンで頼んでいるなら、それを使います</li>
+<li>コマンドを入力する画面。コマンドは、パソコンへの指示として、画面に打ち込む決まった形の文字です。この画面は、AI との会話の画面とは別に開きます。Mac なら「ターミナル」、Windows なら「Ubuntu」か「WSL」という名前です。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります</li>
+</ul>
+<p><strong>使うパソコンに迷ったとき:</strong> 学ぶ問いは、AI が作業をしたパソコンの中に残ります。ほかのパソコンでは見つかりません。AI に頼むパソコンが 2 台以上あるときや、会社の別のコンピューターにつないで頼んでいるときは、NDF を設定した人に「学ぶ問いに答えたいです。どのパソコンの、どの画面でコマンドを打てばよいですか」と聞いてください。</p>
+<p><code>nd-factory</code> という、ブラウザーで AI に仕事を頼むサービスを使っていて、その会話の画面に学ぶ問いが出ているときは、その画面で答えます。下のコマンドは打ちません。</p>
+<p><strong>答えは、必ず自分で送ります。</strong> AI との会話で「代わりに答えて」と頼んでも、受け付けられません。自分の考えを残すための質問だからです。</p>
+<h2 id="画面を開いたら毎回フォルダーに移動する">画面を開いたら、毎回フォルダーに移動する</h2>
+<p><strong>コマンドを入力する画面を開くたびに行います。</strong> 別の日に開き直したときも、画面を閉じて開き直したときも、もう一度行います。移動しないでコマンドを打つと、学ぶ問いがあっても見つかりません。</p>
+<ol>
+<li>コマンドを入力する画面で、プロジェクトのフォルダーに移動します。移動のしかたは、<a href="settings.html">NDF の設定を変える</a> の「プロジェクトのフォルダーに移動する」にあります。
+<ul>
+<li>エラーの文が出なければ、移動できています。</li>
+</ul>
+</li>
+<li><code>pwd</code> と打ち、Enter キーを押します。<code>pwd</code> は、今いるフォルダーの場所を出す命令です。
+<ul>
+<li>プロジェクトのフォルダーの場所が出れば、準備ができています。</li>
+</ul>
+</li>
+</ol>
+<h2 id="ビギナーモードを使っているかを確かめる">ビギナーモードを使っているかを確かめる</h2>
+<p>初めて学ぶ問いを探す前に、1 回だけ行います。前に確かめてあれば、「学ぶ問いを探す」に進みます。</p>
+<ol>
+<li>
+<p>次のコマンドを打ち、Enter キーを押します。</p>
+<pre><code class="language-bash">ndf settings get beginner.stage
+</code></pre>
+<ul>
+<li>表の <code>value</code> の列に <code>starter</code> と出れば、手順 2 に進みます。</li>
+<li><code>-</code> と出たら、ビギナーモードを使っていないので、学ぶ問いは出ません。使いたければ、<a href="beginner-mode.html">ビギナーモードを使い始める・やめる</a> の「使い始める」に進みます。使わないなら、することはありません。</li>
+<li><code>command not found</code> や「コマンドが見つかりません」と出たら、下の「うまくいかないとき」を見ます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ち、Enter キーを押します。</p>
+<pre><code class="language-bash">ndf settings get features.beginner_mode
+</code></pre>
+<ul>
+<li><code>value</code> の列が「はい」なら、使っています。次の章に進みます。「いいえ」なら、止めてあります。<a href="beginner-mode.html">ビギナーモードを使い始める・やめる</a> の「また使うとき」に進みます。</li>
+</ul>
+</li>
+</ol>
+<p>使い始めたばかりのときは、まだ学ぶ問いが 1 件も無いことがあります。AI と作業を進めるうちに残ります。</p>
+<h2 id="文字のコピーと貼り付けのしかた">文字のコピーと貼り付けのしかた</h2>
+<p>コマンドを入力する画面では、コピーと貼り付けの操作が、ふだんと違うことがあります。後の手順で「コピーします」「貼り付けます」と出たら、次の表のとおりにします。</p>
+<table>
+<thead>
+<tr>
+<th>すること</th>
+<th>Mac（ターミナル）</th>
+<th>Windows（Ubuntu・WSL）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>文字を選ぶ</td>
+<td>最初の文字の左でマウスのボタンを押し、押したまま最後の文字の右まで動かして、離します。選んだ所の色が変わります</td>
+<td>Mac と同じです</td>
+</tr>
+<tr>
+<td>コピーする</td>
+<td>command キーを押したまま C キーを押します</td>
+<td>色が変わった所の上で、マウスの右ボタンを 1 回押します</td>
+</tr>
+<tr>
+<td>貼り付ける</td>
+<td>command キーを押したまま V キーを押します</td>
+<td>何も選んでいないときに、画面の中でマウスの右ボタンを 1 回押します</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>コピーしても、画面には何も出ません。貼り付けると、打っている行に文字が出ます。</li>
+<li>Windows で、右ボタンを押してもコピーや貼り付けができないときは、Ctrl キーと Shift キーを押したまま、コピーは C キー、貼り付けは V キーを押します。右ボタンでメニューが出たときは、「コピー」か「貼り付け」を選びます。</li>
+<li>違う文字を貼り付けたときは、Enter キーを押さずに、消すキー（Mac は delete、Windows は Backspace）で消して、やり直します。</li>
+<li>どうしてもできないときは、表の文字を見ながら、キーボードで打っても構いません。</li>
+</ul>
+<h2 id="学ぶ問いを探す">学ぶ問いを探す</h2>
+<p>画面を開き直したばかりなら、先に、上の「<a href="#%E7%94%BB%E9%9D%A2%E3%82%92%E9%96%8B%E3%81%84%E3%81%9F%E3%82%89%E6%AF%8E%E5%9B%9E%E3%83%95%E3%82%A9%E3%83%AB%E3%83%80%E3%83%BC%E3%81%AB%E7%A7%BB%E5%8B%95%E3%81%99%E3%82%8B">画面を開いたら、毎回フォルダーに移動する</a>」を行います。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のコマンドを打ち、Enter キーを押します。</p>
+<pre><code class="language-bash">ndf ask list --kind learn
+</code></pre>
+<ul>
+<li>1 行目に「学ぶ問い 1 件（回答は任意）」のように件数が出て、その下に表が出ます。「0 件」なら、このパソコンに、答えていない学ぶ問いはありません。</li>
+<li>表の代わりに <code>command not found</code> や「コマンドが見つかりません」と出たら、この画面ではまだ NDF を使えません。下の「うまくいかないとき」を見ます。</li>
+</ul>
+<p>表示の見本です（右側に続く部分は省いています）。</p>
+<pre><code class="language-text">学ぶ問い 1 件（回答は任意）
+
+version  id                                source         issue  aspect      phase  question
+-------  --------------------------------  -------------  -----  ----------  -----  --------------------------------------------
+1        2f453150d03a41928059f018db10db38  ndf-ask:learn  123    exceptions  pr     天気の通信がつながらないと、画面はどうなる？
+</code></pre>
+<p><strong>見るのは、<code>question</code> と <code>id</code> の 2 つの列だけです。</strong></p>
+<table>
+<thead>
+<tr>
+<th>列の名前</th>
+<th>書かれていること</th>
+<th>読むか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>question</code></td>
+<td>質問の文</td>
+<td>読みます。どれに答えるかを選ぶのに使います</td>
+</tr>
+<tr>
+<td><code>id</code></td>
+<td>質問の番号（32 文字の英数字）</td>
+<td>使います。次の手順でコピーします</td>
+</tr>
+<tr>
+<td><code>version</code>・<code>source</code>・<code>issue</code>・<code>aspect</code>・<code>phase</code> など、ほかの列</td>
+<td>NDF が使う記録</td>
+<td>読まなくて構いません</td>
+</tr>
+</tbody>
+</table>
+<p><strong>2 件以上並んでいるときは、答えたい質問を 1 件だけ選びます。</strong> どれから選んでも、1 件だけ答えて終わりにしても構いません。ほかにも答えたければ、答え終わった後に、この章の手順 1 から繰り返します。</p>
+</li>
+<li>
+<p>選んだ質問の行の、<code>id</code> の列にある、32 文字の英数字を、マウスで選びます。これが<strong>質問の番号</strong>です。</p>
+<ul>
+<li>選んだ所の色が変わります。見本なら <code>2f453150d03a41928059f018db10db38</code> です。左の列の <code>1</code> や、前後の空白は含めません。</li>
+</ul>
+</li>
+<li>
+<p>選んだ文字をコピーします。</p>
+<ul>
+<li>画面には何も出ません。正しくコピーできたかは、次の章で貼り付けたときに、目で見て確かめます。</li>
+</ul>
+</li>
+</ol>
+<p>学ぶ問いは、<code>--kind learn</code> を付けない <code>ndf ask list</code> には出ません。Slack などの知らせも届きません。見たいときに、上のコマンドで見ます。</p>
+<h2 id="質問と選択肢を読む">質問と選択肢を読む</h2>
+<ol>
+<li>
+<p>次の文字を打ちます。最後の <code>show</code> の後に、空白を 1 つ入れます。Enter キーは、まだ押しません。</p>
+<pre><code class="language-text">ndf --output-format=json ask show
+</code></pre>
+<ul>
+<li>打った文字が、そのまま画面に出ます。</li>
+</ul>
+</li>
+<li>
+<p>続けて、コピーした質問の番号を貼り付けます。</p>
+<ul>
+<li><code>show</code> の後に空白が 1 つあり、その右に質問の番号が出ます。見本の番号なら、次のようになります。</li>
+</ul>
+<pre><code class="language-text">ndf --output-format=json ask show 2f453150d03a41928059f018db10db38
+</code></pre>
+</li>
+<li>
+<p>貼り付けた文字を、上に出ている表の <code>id</code> の文字と見比べます。</p>
+<ul>
+<li>最初の 4 文字と最後の 4 文字が同じで、前後に余分な文字が無ければ、正しく貼り付いています。違うときは、貼り付けた文字を消し、<code>id</code> のコピーからやり直します。</li>
+</ul>
+</li>
+<li>
+<p>Enter キーを押します。</p>
+<ul>
+<li>質問の全文が、改行の無いひと続きの文字で出ます。</li>
+</ul>
+</li>
+<li>
+<p><code>&quot;question&quot;</code> の右の文を読みます。</p>
+<ul>
+<li>これが質問です。</li>
+</ul>
+</li>
+<li>
+<p><code>&quot;options&quot;</code> の後にある、<code>&quot;label&quot;</code> の右の言葉を読みます。</p>
+<ul>
+<li>これが選択肢の名前です。2 つか 3 つあります。</li>
+</ul>
+<p>見本です。読みやすいように改行し、読まなくてよい所を「（略）」にしています。</p>
+<pre><code class="language-text">&quot;question&quot;: &quot;天気の通信がつながらないと、画面はどうなる？&quot;,
+&quot;options&quot;: [
+  {&quot;label&quot;: &quot;止まる&quot;, &quot;changes&quot;: &quot;画面が白いままになる&quot;, &quot;reason&quot;: &quot;失敗したときの動きを書いていないため&quot;, （略）},
+  {&quot;label&quot;: &quot;前の天気が出る&quot;, &quot;changes&quot;: &quot;古い天気が残る&quot;, &quot;reason&quot;: &quot;前の結果を取っておくため&quot;, （略）}
+],
+</code></pre>
+</li>
+</ol>
+<p><code>&quot;changes&quot;</code> の右はその選択肢を選ぶとどうなるか、<code>&quot;reason&quot;</code> の右はその理由です。先に自分で予想したいときは、選択肢の名前だけを読んで答え、後からこの 2 つを読みます。</p>
+<h2 id="答える">答える</h2>
+<ol>
+<li>
+<p>次の表から、送る答えを 1 つ決めます。</p>
+<table>
+<thead>
+<tr>
+<th>選ぶもの</th>
+<th>選ぶとき</th>
+<th>答えた後</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>選択肢の名前（見本なら「止まる」）</td>
+<td>予想ができた</td>
+<td>答えが残り、この質問は終わります。後から変えられません</td>
+</tr>
+<tr>
+<td>説明してほしい</td>
+<td>質問の意味が分からない</td>
+<td>「説明してほしい」が残ります。質問は終わらず、後から答えられます</td>
+</tr>
+<tr>
+<td>あとで</td>
+<td>今は考える時間が無い</td>
+<td>「あとで」が残ります。質問は終わらず、後から答えられます</td>
+</tr>
+</tbody>
+</table>
+<p>選択肢に合うものが無いときは、自分の言葉で答えられます。そのときは、手順 2 から後の代わりに、下の「自分の言葉で答える」を行います。</p>
+</li>
+<li>
+<p>次の文字を打ちます。最後の <code>answer</code> の後に、空白を 1 つ入れます。Enter キーは、まだ押しません。</p>
+<pre><code class="language-text">ndf ask answer
+</code></pre>
+<ul>
+<li>打った文字が、そのまま画面に出ます。</li>
+</ul>
+</li>
+<li>
+<p>続けて、コピーした質問の番号を貼り付けます。</p>
+<ul>
+<li><code>answer</code> の右に番号が出ます。表の <code>id</code> と同じかを、もう一度見比べます。別の文字が出たら、消して、<code>id</code> のコピーからやり直します。</li>
+</ul>
+</li>
+<li>
+<p>空白を 1 つ入れ、続けて <code>--option</code> と空白と、決めた答えを打ちます。</p>
+<ul>
+<li>見本の番号で「止まる」と答えるなら、次のようになります。</li>
+</ul>
+<pre><code class="language-bash">ndf ask answer 2f453150d03a41928059f018db10db38 --option 止まる
+</code></pre>
+<p><strong>選択肢の名前の途中に空白があるときは、名前の全体を <code>&quot;</code> で囲みます。</strong> <code>&quot;</code> は、日本語の入力を切って打つ、半角の記号です。囲まないと、名前が途中で切れて、答えが届きません。</p>
+<table>
+<thead>
+<tr>
+<th>選択肢の名前</th>
+<th>打ち方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>止まる（空白が無い）</td>
+<td><code>--option 止まる</code></td>
+</tr>
+<tr>
+<td>前の 天気が 出る（途中に空白がある）</td>
+<td><code>--option &quot;前の 天気が 出る&quot;</code></td>
+</tr>
+</tbody>
+</table>
+<p>空白があるか迷ったら、囲んで打ちます。空白が無い名前を囲んでも、同じように届きます。</p>
+</li>
+<li>
+<p>Enter キーを押します。</p>
+<ul>
+<li>選択肢の名前で答えたときは、1 行目に「質問 … に回答した」と出ます。「…」の所には、質問の番号が入ります。答えが残り、この質問は終わりです。</li>
+<li>「説明してほしい」か「あとで」のときは、1 行目に「後から回答できる」で終わる文が出ます。</li>
+</ul>
+</li>
+</ol>
+<p>これで 1 件が終わりです。ほかの学ぶ問いにも答えたければ、「学ぶ問いを探す」の手順 1 から、同じ手順を 1 件ずつ繰り返します。やめても構いません。</p>
+<h3 id="自分の言葉で答える">自分の言葉で答える</h3>
+<p>この答えも、選択肢の名前で答えたときと同じように残り、後から変えられません。</p>
+<ol>
+<li>
+<p>上の手順 2 と 3 を行い、<code>ndf ask answer</code> の後に質問の番号を貼り付けます。</p>
+<ul>
+<li>貼り付けた番号が、表の <code>id</code> と同じなら次へ進みます。</li>
+</ul>
+</li>
+<li>
+<p>空白を 1 つ入れ、続けて <code>--note</code> と空白を打ち、<code>&quot;</code> と <code>&quot;</code> の間に、考えたことを改行せずに書きます。<code>&quot;</code> は半角で打ちます。</p>
+<ul>
+<li>見本の番号なら、次のようになります。</li>
+</ul>
+<pre><code class="language-bash">ndf ask answer 2f453150d03a41928059f018db10db38 --note &quot;前の天気と、つながらないことの両方を出すと思う&quot;
+</code></pre>
+</li>
+<li>
+<p>Enter キーを押します。</p>
+<ul>
+<li>1 行目に「質問 … に回答した」と出ます。「…」の所には、質問の番号が入ります。これが出れば、書いた答えが残り、この質問は終わりです。続けてすることはありません。</li>
+</ul>
+</li>
+</ol>
+<h3 id="説明してほしいとき">説明してほしいとき</h3>
+<p>「説明してほしい」を選んでも、コマンドを入力する画面に説明は出ません。すぐに知りたいときは、AI との会話で、質問の番号を入れて頼みます。</p>
+<ol>
+<li>
+<p>AI との会話の画面で、次の見本のように送ります。<code>2f453150d03a41928059f018db10db38</code> の所を、自分がコピーした 32 文字の番号に置き換えます。「質問の番号」という文字は打ちません。</p>
+<pre><code class="language-text">2f453150d03a41928059f018db10db38 の学ぶ問いの意味を説明して。答えは言わないで
+</code></pre>
+<ul>
+<li>質問の意味が、文で返ってきます。分かったら、上の「答える」の手順で答えられます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>起きたこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「学ぶ問い 0 件（回答は任意）」と出る</td>
+<td>ビギナーモードを使っていないか、学ぶ問いがまだ無いか、もう答え終わっています。または、違うフォルダーで打っています。先に、上の「画面を開いたら、毎回フォルダーに移動する」を行って、もう一度打ちます。ビギナーモードを使っているかは、上の「ビギナーモードを使っているかを確かめる」で分かります。使っていれば、することはありません。AI が質問を残したと言っているのに 0 件のときは、別のパソコンで打っているかもしれません。「始める前に」の「使うパソコンに迷ったとき」を見ます</td>
+</tr>
+<tr>
+<td><code>command not found</code> や「コマンドが見つかりません」と出る</td>
+<td>この画面で NDF を使う準備が済んでいないか、使うパソコンが違います。NDF を設定した人に、使うパソコンと画面が合っているかを聞きます。合っていれば、<a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> の「コマンドを入力する画面でも使えるようにする」を行います</td>
+</tr>
+<tr>
+<td>「質問が無い」と出る</td>
+<td>質問の番号が違います。「学ぶ問いを探す」の手順で、<code>id</code> の列の 32 文字をコピーし直し、貼り付けた文字が <code>id</code> と同じかを見比べます</td>
+</tr>
+<tr>
+<td>「選択肢に無い名前」と出る</td>
+<td>続けて表示される選択肢の名前から 1 つを選び、そのままの文字で打ち直します。名前の途中に空白があれば、全体を <code>&quot;</code> で囲みます</td>
+</tr>
+<tr>
+<td>「回答済みなので受けない」と出る</td>
+<td>もう答えが届いています。することはありません</td>
+</tr>
+<tr>
+<td>「学ぶ問いへの回答は人だけが記録する」と出る</td>
+<td>AI との会話の画面でコマンドを打っているか、AI に打たせています。答えは届いていません。AI との会話の画面とは別に、「ターミナル」「Ubuntu」「WSL」という名前の、コマンドを入力する画面を自分で開きます。プロジェクトのフォルダーに移動してから、同じコマンドを打ち直します</td>
+</tr>
+</tbody>
+</table>
+<p>解決しないときは、NDF を設定した人に、表示された文を添えて相談してください。だれか分からないときは、プロジェクトのリーダーか、NDF を使うように案内してくれた人に聞きます。</p>
+<div class="pager"><a href="kept-design-changes.html">前: 使われなかった書きかけの設計が残ったとき</a><a href="local-env.html">次: 自分のパソコンの中でアプリを動かして確かめる</a></div></main>
+</div>
+</body>
+</html>

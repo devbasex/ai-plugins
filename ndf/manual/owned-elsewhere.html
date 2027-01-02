@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ほかの所で始めた仕事が担当しているとき - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>ほかの所で始めた仕事が担当しているとき</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/owned-elsewhere.md">docs/ndf/manual/owned-elsewhere.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#2-つの表示の違い">2 つの表示の違い</a></li><li class="h2"><a href="#理由の文を読む">理由の文を読む</a></li><li class="h2"><a href="#承認の質問が出ているかを確かめる">承認の質問が出ているかを確かめる</a></li></ul></nav>
+<main>
+<h1 id="ほかの所で始めた仕事が担当しているとき">ほかの所で始めた仕事が担当しているとき</h1>
+<p>進み具合の表で、自分の Issue の行に <code>owned_elsewhere</code> か <code>locked</code> と出たときに、理由の文の意味を読むためのマニュアルです。別のパソコンか、同じパソコンのもう 1 つのフォルダーで始めた仕事が、その Issue を担当しているときに出ます。</p>
+<p>NDF は、ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。「Issue」（イシュー）は、してほしい仕事を 1 件ずつ書いて、GitHub（仕事の依頼や、作ったものを置いておく Web サイト）に登録したものです。<code>#120</code> のような番号が付きます。表の出し方は、<a href="progress.html">進み具合を見る</a> にあります。どちらが Issue を担当するかのルールは、<a href="two-plans.html">2 つの所で同時に仕事を進めるときのルール</a> にあります。</p>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>理由の列の文を読み、どこで始めた仕事が担当しているかを知ります。</li>
+<li>文に「人へ聞いている」とあれば、そのパソコンに出ている質問を、だれが答えるかを決めます。</li>
+<li>ほかの文なら、待ちます。</li>
+</ol>
+<p><strong>この画面で、あなたがすることはありません。</strong> その Issue は、ほかの所で始めた仕事が担当していて、そちらで進みます。この画面で頼み直す必要はありません。<strong>担当している側を見に行くのは、そちらに質問が出ていて、自分が答えるときだけです。</strong> 見分け方は、次の表と、下の「<a href="#%E6%89%BF%E8%AA%8D%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%8C%E5%87%BA%E3%81%A6%E3%81%84%E3%82%8B%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">承認の質問が出ているかを確かめる</a>」にあります。担当している側が動いている間は、同じ Issue を二重に進めないように、この表の側では始まりません。</p>
+<h2 id="2-つの表示の違い">2 つの表示の違い</h2>
+<p>どちらも、「ほかの所で始めた仕事が担当しているので、この表の側では進めない」という意味です。</p>
+<table>
+<thead>
+<tr>
+<th>表示</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>owned_elsewhere</code></td>
+<td>ほかの所の仕事が、この Issue の担当に決まっています。今、作業しているときも、人の答えなどを待って休んでいるときも出ます</td>
+</tr>
+<tr>
+<td><code>locked</code></td>
+<td>ほかの所で、今、この Issue の作業をしています</td>
+</tr>
+</tbody>
+</table>
+<p><strong>違いを気にする必要はありません。</strong> どちらが出ていても、次の「理由の文を読む」で、理由の列の文を読んで、することを決めます。</p>
+<h2 id="理由の文を読む">理由の文を読む</h2>
+<p>理由の列（<code>reason</code> か「理由」と書いてある列）には、次のどれかの文が出ます。文の中の「計画」は、予定表や書類ではなく、AI にまとめて任せて、NDF が進めている仕事のまとまりのことです。</p>
+<table>
+<thead>
+<tr>
+<th>理由の列の文</th>
+<th>意味</th>
+<th>あなたがすること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「（パソコンの名前）の計画が受け持っている」</td>
+<td>そのパソコンで動いている仕事のまとまりが、この Issue を担当しています</td>
+<td>ふつうは待つだけです。答える質問があるか気になるときは、下の「<a href="#%E6%89%BF%E8%AA%8D%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%8C%E5%87%BA%E3%81%A6%E3%81%84%E3%82%8B%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">承認の質問が出ているかを確かめる</a>」を行います</td>
+</tr>
+<tr>
+<td>「（パソコンの名前）の前のバージョンの計画が人へ聞いている」</td>
+<td>そのパソコンで、古い NDF のまま動いている仕事のまとまりが、この Issue の質問を人に出して、答えを待っています。<strong>質問は、名前の出たパソコンにだけ出ています。この画面には出ません</strong></td>
+<td><strong>名前の出たパソコンをほかの人が使っているなら、</strong> 答えるのはその人です。あなたは待つだけです。<strong>自分が使っているパソコンなら、</strong> 答えるのはあなたです。待っているだけでは進みません。そのパソコンに移り、<a href="other-computer.html">別のパソコンに出た承認の質問に答える</a> の「質問が出ているパソコンで答える」の手順 2 から行います。<strong>どちらか分からないときは、</strong> <a href="other-computer.html#%E3%83%91%E3%82%BD%E3%82%B3%E3%83%B3%E3%81%AE%E5%90%8D%E5%89%8D%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">パソコンの名前を確かめる</a> を行います</td>
+</tr>
+<tr>
+<td>「他のマシン（パソコンの名前）が流している」</td>
+<td>別のパソコンが、この Issue を担当して進めています。「マシン」は、パソコンのことで、「流している」は、仕事を進めているという意味です。後ろに付く「（工程: …・最後に進んだ時刻: …）」は、進み具合なので、読まなくてかまいません</td>
+<td>待つだけです</td>
+</tr>
+</tbody>
+</table>
+<p>担当しているのは、次のどちらかです。文の中の、パソコンの名前で見分けます。今使っているパソコンの名前は、<a href="other-computer.html#%E3%83%91%E3%82%BD%E3%82%B3%E3%83%B3%E3%81%AE%E5%90%8D%E5%89%8D%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">パソコンの名前を確かめる</a> の手順で分かります。</p>
+<table>
+<thead>
+<tr>
+<th>出ている名前</th>
+<th>担当しているもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>別のパソコンの名前</td>
+<td>そのパソコンで始めた仕事です</td>
+</tr>
+<tr>
+<td>今使っているパソコンの名前</td>
+<td>同じパソコンの別の場所に、このプロジェクトのフォルダーがもう 1 つあり、そちらで始めた仕事です。例えば、同じプロジェクトを 2 つのフォルダーに置き、別々の画面でそれぞれ AI に仕事を頼んだときに起きます</td>
+</tr>
+</tbody>
+</table>
+<p>名前の後ろに、次の文が付くことがあります。どちらも、あなたがすることはありません。</p>
+<table>
+<thead>
+<tr>
+<th>付く文</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「（識別値 3f9a）」</td>
+<td>「識別値」は、パソコンの名前だけでは区別できないときに、NDF が仕事のまとまりを見分けるために付ける、4 文字の目印です。<code>3f9a</code> は例で、文字そのものに意味はありません。<strong>覚えたり、調べたりする必要はありません。</strong> これが付いていたら、今使っているパソコンの、もう 1 つのフォルダーで始めた仕事が担当していると読みます</td>
+</tr>
+<tr>
+<td>「（12:00 UTC から進んでいない。14:00 UTC の後に引き継げる）」</td>
+<td>担当している側で、仕事が進んでいません。後ろの時刻を過ぎても進まなければ、動いているほかの仕事のうち 1 つが、自動で引き継ぎます。<strong>待つだけです。</strong> UTC は世界共通の時刻で、9 時間を足すと日本の時刻になります。この例は、「日本の 21:00 から進んでいない。日本の 23:00 の後に引き継げる」と読みます。足して 24 時を超えたら、次の日の時刻です。16:00 UTC なら、日本では次の日の 1:00 です</td>
+</tr>
+</tbody>
+</table>
+<h2 id="承認の質問が出ているかを確かめる">承認の質問が出ているかを確かめる</h2>
+<p><strong>承認の質問</strong> は、「この内容で作ってよいか」「この設計で進めてよいか」のように、仕事を先へ進めてよいかを、NDF が人に聞く質問です。人が答えるまで、その仕事は先へ進みません。どの仕事にも出るわけではありません。</p>
+<p>質問は、その Issue を担当しているパソコンにだけ出ます。出る所は、次の 2 つです。メールなどの知らせは届きません。</p>
+<ul>
+<li>質問の一覧。「ターミナル」や「Ubuntu」という名前の、コマンド（文字で打つ命令）を入力する画面に、<code>ndf ask list</code> と打つと出る表です</li>
+<li>そのパソコンで仕事を頼んだ、AI との会話の画面</li>
+</ul>
+<p><strong>質問があるかを知るだけなら、コマンドを打つ必要はありません。</strong> 下の手順のとおりに、AI に聞けば分かります。自分で一覧を出したいときは、<a href="progress.html#%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%82%92%E5%85%A5%E5%8A%9B%E3%81%99%E3%82%8B%E7%94%BB%E9%9D%A2%E3%82%92%E9%96%8B%E3%81%8F">コマンドを入力する画面を開く</a> を行い、その画面で <a href="settings.html#%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%81%AE%E3%83%95%E3%82%A9%E3%83%AB%E3%83%80%E3%83%BC%E3%81%AB%E7%A7%BB%E5%8B%95%E3%81%99%E3%82%8B">プロジェクトのフォルダーに移動する</a> を行ってから打ちます。</p>
+<p>担当しているのが別のパソコンか、もう 1 つのフォルダーなら、今の画面に質問が無いのは故障ではありません。<strong>「人へ聞いている」と出ていないのに、仕事が長く進まず、自分の答えを待っているのではないかと気になるとき</strong> は、次の順で確かめます。</p>
+<ol>
+<li>
+<p>この表を出したパソコンの、AI との会話で、次のように聞きます。<code>#120</code> は、自分の Issue の番号に置き換えます。</p>
+<pre><code class="language-text">#120 について、人の答えを待っている質問は、今ある？ あるなら、どのパソコンに出ているか、名前を教えて。もう答えが届いているなら、それも教えて。
+</code></pre>
+<ul>
+<li>質問があるかどうかが返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>返事を次の表で探し、同じ行の「すること」を行います。</p>
+<ul>
+<li>待つか、答えるかが 1 つに決まります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>AI の返事</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>質問は無い。または、もう答えが届いている</td>
+<td>待つだけです</td>
+</tr>
+<tr>
+<td>質問があり、出ているのは、ほかの人が使っているパソコン</td>
+<td>答えるのはその人です。急ぐときは、その人に「#120 の質問に答えてほしい」と伝えて、待ちます</td>
+</tr>
+<tr>
+<td>質問があり、出ているのは、自分が使っているパソコン</td>
+<td>答えるのはあなたです。<a href="other-computer.html">別のパソコンに出た承認の質問に答える</a> の「質問が出ているパソコンで答える」を、手順 2 から行います。ただし、出ている名前が、今使っているパソコンの名前なら、質問が出ているほうのプロジェクトのフォルダーに移動してから、手順 3 から行います。そのフォルダーの場所が分からなければ、NDF を設定した人（このプロジェクトで NDF を使えるように準備した人）に聞きます</td>
+</tr>
+<tr>
+<td>分からない</td>
+<td><a href="other-computer.html">別のパソコンに出た承認の質問に答える</a> の「質問が出ているパソコンで答える」を、手順 1 から行います</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<div class="pager"><a href="others-request.html">前: ほかの人が書いた依頼を使ってよいかを答える</a><a href="patrol-schedule.html">次: 自動の点検が次にいつ始まるかを見る</a></div></main>
+</div>
+</body>
+</html>

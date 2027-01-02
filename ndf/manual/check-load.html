@@ -1,0 +1,368 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>テストや自動の確認で、パソコンが重くなるのを抑える - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>テストや自動の確認で、パソコンが重くなるのを抑える</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/check-load.md">docs/ndf/manual/check-load.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h3"><a href="#進み具合の表に-checks_busy_stopped-と出たとき">進み具合の表に checks_busy_stopped と出たとき</a></li><li class="h3"><a href="#この設定が効く範囲">この設定が効く範囲</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h2"><a href="#打つ画面を確かめる">打つ画面を確かめる</a></li><li class="h2"><a href="#割合を変える">割合を変える</a></li><li class="h2"><a href="#待ち時間を見て割合がよいかを確かめる">待ち時間を見て、割合がよいかを確かめる</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="テストや自動の確認でパソコンが重くなるのを抑える">テストや自動の確認で、パソコンが重くなるのを抑える</h1>
+<p>AI に仕事をいくつも同時に任せると、テストや、プログラムの書き方の間違いを探す自動の確認（型検査・lint と呼ばれます）が重なり、パソコンが重くなることがあります。このマニュアルでは、それらが同時に使ってよい量を、このパソコンに合わせて変えられるようになります。</p>
+<p><strong>設定しなくても、NDF（ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具）が自動で抑えています。</strong> 初めの設定は、パソコンの計算する力（CPU）の 70% までです。超える分のテストや確認は、始まるのを待ちます。</p>
+<p>このマニュアルでは、次の言葉を使います。</p>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Issue（イシュー）</td>
+<td>AI にしてほしいことを 1 件ずつ書いて、GitHub という Web サイトに登録したページです。<code>#120</code> のような番号で見分けます</td>
+</tr>
+<tr>
+<td>まとめて任せる</td>
+<td>AI との会話で「<code>ndf supervisor</code> で流し続けて」と頼み、登録してある Issue を、NDF に次々と自動で進めさせることです。「#120 を進めて」のように 1 件ずつ頼むのは、当てはまりません</td>
+</tr>
+<tr>
+<td>進み具合の表</td>
+<td>頼んだ仕事が進んでいるか、待っているかが出る表です。コマンドを入力する画面で <code>ndf supervisor --status</code> と打つと出ます。手順は、<a href="progress.html#%E9%80%B2%E3%81%BF%E5%85%B7%E5%90%88%E3%81%AE%E8%A1%A8%E3%82%92%E5%87%BA%E3%81%99">進み具合を見る</a> の「進み具合の表を出す」にあります</td>
+</tr>
+</tbody>
+</table>
+<p><strong>テストや確認が待っていても、故障ではありません。あなたが何もしなくても、自動で始まります。</strong> 待つ理由は、次の 2 つです。</p>
+<table>
+<thead>
+<tr>
+<th>待っている理由</th>
+<th>いつ始まるか</th>
+<th>あなたがすること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>前のテストや確認が、まだ動いている</td>
+<td>前のものが終わり、順番が来れば、自動で始まります</td>
+<td>ありません</td>
+</tr>
+<tr>
+<td>AI やほかのアプリで、パソコンが混み合っている</td>
+<td>混雑が収まれば、自動で始まります。混んだままでも、10 分ほど待った後は、ほかに動いているテストや確認が無ければ 1 つずつ始まります</td>
+<td>ありません</td>
+</tr>
+</tbody>
+</table>
+<p>もう動いているものは、混み合っても、そのまま続きます。30 分ほど待っても始まれなかったときだけ、そのテストや確認は待つのをやめます。それで頼んだ仕事が止まったときは、<a href="stopped-work.html">止まった仕事を続ける・自分で止める</a> の「止まったとき」を行います。</p>
+<h3 id="進み具合の表に-checks_busy_stopped-と出たとき">進み具合の表に <code>checks_busy_stopped</code> と出たとき</h3>
+<p>NDF にまとめて任せているときだけ出ます。<strong>あなたがすることは、待つだけです。頼み直しません。</strong></p>
+<ul>
+<li><strong>出る理由:</strong> テストや確認の待ちが、10 分（初めの設定）を超えて続いています。</li>
+<li><strong>この間、始まらないもの:</strong> 新しい Issue と、直したほうがよい所を NDF が探す点検（課題発見）です。</li>
+<li><strong>この間も続くもの:</strong> もう進んでいる仕事です。</li>
+<li><strong>待ちが解けると:</strong> 新しい Issue も点検も、自動で始まります。表から <code>checks_busy_stopped</code> の行が消えます。</li>
+</ul>
+<h3 id="この設定が効く範囲">この設定が効く範囲</h3>
+<p>初めの設定の 70% や、このマニュアルで選ぶ数字は目安です。テストの作り方によっては、決めた量より多く使うこともあります。</p>
+<p>この設定は、そのパソコンで NDF を使う、<strong>すべてのプロジェクト</strong>に効きます。AI を同時に動かせる数は変わりません。</p>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>コマンドを打つ画面を確かめます。用意した画面をそのまま使えるか、別の画面を新しく開くかが決まります。</li>
+<li>新しい割合を選び、コマンドを打って変えます。</li>
+<li>変わったことを確かめます。この後、進み具合の表に <code>checks_busy_stopped</code> と出ることがあっても、頼み直さずに待ちます。</li>
+<li>1 日使った後に、待ち時間を見て、割合がちょうどよいかを確かめます。上げたときは、上げる前と待ち時間を比べて決めます。</li>
+</ol>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>NDF に仕事を任せているパソコン。手順は、すべてこのパソコンで行います</li>
+<li>仕事を任せた、AI との会話の画面（Claude Code か Codex を開いて、AI に文を送る画面）</li>
+<li>コマンドを入力する画面（文字を打ってパソコンに命令する画面）。開き方は、<a href="progress.html#%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%82%92%E5%85%A5%E5%8A%9B%E3%81%99%E3%82%8B%E7%94%BB%E9%9D%A2%E3%82%92%E9%96%8B%E3%81%8F">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります。この画面をそのまま使えるかは、すぐ下の「打つ画面を確かめる」で分かります</li>
+</ul>
+<h2 id="打つ画面を確かめる">打つ画面を確かめる</h2>
+<p><strong>設定を変えるコマンドは、「コンテナ」の外の画面で打ちます。</strong> 「コンテナ」は、パソコンの中に作った、別のパソコンのような場所です。AI をこの中で動かしているプロジェクトがあります。コンテナの中の画面では、この設定を変えられません。</p>
+<p>どの画面を使うかは、AI が動いている場所で決まります。</p>
+<table>
+<thead>
+<tr>
+<th>AI が動いている場所</th>
+<th>使う画面</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>コンテナの外（コンテナを使っていない）</td>
+<td>用意した「コマンドを入力する画面」を、そのまま使います</td>
+</tr>
+<tr>
+<td>コンテナの中</td>
+<td>用意した画面がコンテナの中のこともあるので、別の画面を新しく開き、コンテナの外かを確かめてから使います</td>
+</tr>
+</tbody>
+</table>
+<ol>
+<li>
+<p>AI との会話の画面で、次の文を送ります。</p>
+<pre><code class="language-text">今動いている場所は、コンテナの中？ /.dockerenv か /run/.containerenv のどちらかのファイルがあれば「中」、どちらも無ければ「外」と答えて
+</code></pre>
+<ul>
+<li>「外」と返ってきたら、用意した画面をそのまま使います。手順 2 と 3 は行わず、下の「割合を変える」へ進みます。</li>
+<li>「中」と返ってきたら、手順 2 へ進みます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面を、新しく開きます。Mac なら「ターミナル」、Windows なら「Ubuntu」か「WSL」という名前のアプリです。<strong>AI との会話が出ている画面や、プログラムを書くアプリの中にある画面は使いません。</strong> コンテナの中のことがあるためです。</p>
+<ul>
+<li>文字を打てる、新しい画面が出ます。</li>
+</ul>
+</li>
+<li>
+<p>開いた画面で、次のように打ち、Enter キーを押します。見るだけで、何も変わりません。</p>
+<pre><code class="language-bash">ls /.dockerenv /run/.containerenv
+</code></pre>
+<ul>
+<li>
+<p>ファイルごとに 1 行ずつ、全部で 2 行出ます。あるファイルは、名前だけの行になります。無いファイルは、「No such file or directory」か「そのようなファイルやディレクトリはありません」（どちらも、その名前のものは無いという意味）の付いた行になります。</p>
+</li>
+<li>
+<p><strong>名前だけの行が 1 つでもあれば、コンテナの中の画面です。</strong> もう 1 行に「No such file or directory」と出ていても、中です。例えば、次のように出たときは、2 行目が名前だけなので、中です。</p>
+<pre><code class="language-text">ls: cannot access '/run/.containerenv': No such file or directory
+/.dockerenv
+</code></pre>
+</li>
+<li>
+<p><strong>2 行とも「No such file or directory」などの付いた行のときだけ、コンテナの外の画面です。</strong> 例えば、次のように出たときです。</p>
+<pre><code class="language-text">ls: cannot access '/.dockerenv': No such file or directory
+ls: cannot access '/run/.containerenv': No such file or directory
+</code></pre>
+</li>
+<li>
+<p>外の画面なら、この画面を、次の「割合を変える」で使います。</p>
+</li>
+<li>
+<p>中の画面なら、この画面では設定を変えずに、<a href="settings.html#ndf-%E3%82%92%E8%A8%AD%E5%AE%9A%E3%81%97%E3%81%9F%E4%BA%BA%E3%81%AB%E9%A0%BC%E3%82%80%E3%81%A8%E3%81%8D">NDF を設定した人</a> に「コンテナの外の画面を開きたい」と頼みます。</p>
+</li>
+</ul>
+</li>
+</ol>
+<h2 id="割合を変える">割合を変える</h2>
+<ol>
+<li>
+<p>したいことを次の表から選び、右の数字を控えます。</p>
+<table>
+<thead>
+<tr>
+<th>したいこと</th>
+<th>数字</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>パソコンを軽くする。テストや確認の待ち時間は長くなります</td>
+<td><code>50</code></td>
+</tr>
+<tr>
+<td>初めの設定に戻す</td>
+<td><code>70</code></td>
+</tr>
+<tr>
+<td>テストや確認を早く進める。パソコンは重くなりやすくなります</td>
+<td><code>90</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>1 から 100 までの、ほかの数字にもできます。半角で、<code>%</code> は付けません。</li>
+</ul>
+</li>
+<li>
+<p>「打つ画面を確かめる」で決めた画面（コンテナの外の画面）で、次のように打ち、Enter キーを押します。<code>50</code> の所は、手順 1 で控えた数字にします。</p>
+<pre><code class="language-bash">ndf settings set resources.checks.cpu_percent 50 --scope pc
+</code></pre>
+<ul>
+<li>「resources.checks.cpu_percent を pc に書いた」で始まる文が出れば、書けています。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話の画面で、次の文を送ります。</p>
+<pre><code class="language-text">`ndf settings get resources.checks.cpu_percent` を打って、value の数字を教えて。設定は変えないで
+</code></pre>
+<ul>
+<li>手順 1 で控えた数字が返ってくれば、変わっています。次に始まるテストや確認から効きます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="待ち時間を見て割合がよいかを確かめる">待ち時間を見て、割合がよいかを確かめる</h2>
+<p>ふだんどおりに 1 日使った後に行います。割合を変えたときは、変える前の待ち時間が混ざらないように、変えてから丸 1 日（24 時間）たった後に行います。</p>
+<ol>
+<li>
+<p>AI との会話の画面で、次の文を送ります。見るだけで、何も変わりません。</p>
+<pre><code class="language-text">`ndf test-slot report --since 1d` を打って、次の 2 つを教えて。設定は変えないで
+・1 本あたりの待ち時間（waited_seconds を、runs と light_runs を足した本数で割って、分に直す。0 本なら「0 本」と答える）
+・待ちがあった時間（waiting_ratio を % に直す）
+</code></pre>
+<ul>
+<li>
+<p>直近 1 日の、2 つの答えが返ってきます。それぞれ、次の意味です。<strong>後で比べるので、「1 本あたりの待ち時間」を控えます。</strong></p>
+<table>
+<thead>
+<tr>
+<th>返ってくるもの</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 本あたりの待ち時間</td>
+<td>テストや確認の 1 つが、始まるまでに待った時間の平均です</td>
+</tr>
+<tr>
+<td>待ちがあった時間</td>
+<td>1 日（24 時間）のうち、始まるのを待っているテストや確認が、1 つでもあった時間の長さです。50% なら、12 時間です</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>「0 本」と返ってきたら、この 1 日はテストや確認が動いていません。数字はそのままにし、仕事を任せた日の後に、もう一度行います。</p>
+</li>
+</ul>
+</li>
+<li>
+<p>次の表を上の行から順に見て、<strong>初めに当てはまった行だけ</strong>を行います。</p>
+<table>
+<thead>
+<tr>
+<th>様子</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>パソコンの重さにも、テストや確認が遅いことにも、困っていない</td>
+<td>数字はそのままにします。ここで終わりです</td>
+</tr>
+<tr>
+<td>パソコンが重くて困っている</td>
+<td>「割合を変える」で、数字を下げます。今が <code>70</code> なら <code>50</code> にします。ここで終わりです</td>
+</tr>
+<tr>
+<td>テストや確認が遅くて困っているが、待ちがあった時間は 0%</td>
+<td>数字はそのままにします。待ちは無かったので、数字を上げても早くなりません。ここで終わりです</td>
+</tr>
+<tr>
+<td>テストや確認が遅くて困っていて、待ちもあった</td>
+<td>「割合を変える」で、数字を上げて試します。今が <code>70</code> なら <code>90</code> にします。次の手順へ進みます。もう <code>90</code> 以上なら、上げずにそのままにし、使っていないアプリを閉じます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>数字を上げて試すのは、待った原因が、割合の上限のこともあれば、ほかのアプリや AI の混雑のこともあるためです。上げて待ち時間が短くなれば、上限が原因だったと見ます。</li>
+</ul>
+</li>
+<li>
+<p>数字を上げてから丸 1 日たったら、手順 1 の文をもう一度送ります。</p>
+<ul>
+<li>新しい「1 本あたりの待ち時間」が返ってきます。「0 本」なら、仕事を任せた日の後に、もう一度送ります。</li>
+</ul>
+</li>
+<li>
+<p>新しい待ち時間を、上げる前に控えた待ち時間と比べます。次の表を上の行から順に見て、<strong>初めに当てはまった行だけ</strong>を行います。</p>
+<table>
+<thead>
+<tr>
+<th>上げた後の様子</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>パソコンが重くて困るようになった</td>
+<td>「割合を変える」で、上げる前の数字に戻します</td>
+</tr>
+<tr>
+<td>待ち時間が、はっきり短くなった（目安は、上げる前の 7 割以下。10 分だったなら 7 分以下）</td>
+<td>上げた数字のまま使います</td>
+</tr>
+<tr>
+<td>待ち時間が、あまり変わらないか、長くなった</td>
+<td>「割合を変える」で、上げる前の数字に戻します。ほかのアプリや AI で混んでいることが考えられるので、使っていないアプリを閉じます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>使い続ける数字が決まります。待ち時間は、その日に頼んだ仕事の量でも変わるので、比べた結果は目安です。</li>
+</ul>
+</li>
+</ol>
+<p>アプリを閉じるときも、仕事を頼んだ AI との会話の画面と、NDF が動いている画面は閉じません。閉じると、仕事が止まることがあります。見分け方は「<a href="progress.html#%E9%96%89%E3%81%98%E3%81%A6%E3%81%AF%E3%81%84%E3%81%91%E3%81%AA%E3%81%84%E7%94%BB%E9%9D%A2%E3%81%A8%E9%96%89%E3%81%98%E3%81%A6%E3%82%88%E3%81%84%E7%94%BB%E9%9D%A2">閉じてはいけない画面と、閉じてよい画面</a>」にあります。</p>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>出た文や様子</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「pc には書けない」</td>
+<td>コンテナの中の画面で打っています。何も変わっていません。「打つ画面を確かめる」の手順 2 で、コンテナの外の画面を開き直します</td>
+</tr>
+<tr>
+<td>「command not found」</td>
+<td>その画面では NDF を使えません。<a href="settings.html#ndf-%E3%82%92%E8%A8%AD%E5%AE%9A%E3%81%97%E3%81%9F%E4%BA%BA%E3%81%AB%E9%A0%BC%E3%82%80%E3%81%A8%E3%81%8D">NDF を設定した人</a> に、変えたい数字を伝えて頼みます</td>
+</tr>
+<tr>
+<td>「割合を変える」の手順 3 で、違う数字が返ってきた</td>
+<td>変えた設定が、AI の動いている場所に届いていません。NDF を設定した人に「このパソコンで変えた NDF の設定を、AI の動いている場所へ渡してほしい」と頼みます</td>
+</tr>
+<tr>
+<td>50 にしても、パソコンが重い</td>
+<td>テストや確認のほかに、AI やほかのアプリも計算する力を使います。使っていないアプリを閉じます。それでも重ければ、NDF を設定した人に相談します</td>
+</tr>
+<tr>
+<td>テストや確認がなかなか始まらない</td>
+<td><strong>故障ではありません。</strong> 前のものが終わるのを待っているか、ほかのアプリや AI でパソコンが混んでいて、収まるのを待っています。何もしなくても、自動で始まります。早く始めたいときだけ、使っていないアプリを閉じます。割合を下げていれば、<code>70</code> に戻してもかまいません</td>
+</tr>
+<tr>
+<td>まとめて任せた新しい Issue が始まらず、進み具合の表に <code>checks_busy_stopped</code> と出ている</td>
+<td><strong>故障ではありません。</strong> テストや確認の待ちが長いので、新しい Issue を始めるのを控えています。待ちが解ければ、自動で始まります。頼み直しません</td>
+</tr>
+</tbody>
+</table>
+<p>ここに無いことで困ったときは、NDF を設定した人に、打ったコマンドと出た文を伝えて聞きます。</p>
+<div class="pager"><a href="change-order.html">前: 進む順番を変える・ほかの Issue を待たせる</a><a href="comment-notice.html">次: AI に伝わっていないコメントと、チームの名簿の知らせを見る</a></div></main>
+</div>
+</body>
+</html>

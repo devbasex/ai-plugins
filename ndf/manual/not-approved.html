@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>承認しなかった後に、やり直しを頼む - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>承認しなかった後に、やり直しを頼む</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/not-approved.md">docs/ndf/manual/not-approved.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#承認しなかった後にどうなるかを知る">承認しなかった後に、どうなるかを知る</a></li><li class="h2"><a href="#作り直しているか止まっているかを確かめる">作り直しているか、止まっているかを確かめる</a></li><li class="h2"><a href="#直してほしい所を添えてやり直しを頼む">直してほしい所を添えて、やり直しを頼む</a></li><li class="h2"><a href="#進み具合の表で見分ける">進み具合の表で見分ける</a></li></ul></nav>
+<main>
+<h1 id="承認しなかった後にやり直しを頼む">承認しなかった後に、やり直しを頼む</h1>
+<p>AI が出した承認の質問に「承認しない」と答えた後、待てばよいのか、自分でやり直しを頼むのかを見分け、止まっていたらやり直しを頼むためのマニュアルです。</p>
+<p>承認の質問に答える方法は、<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「承認に答える」にあります。会話でなく GitHub で答えたときは、<a href="github-approval.html">GitHub で承認に答える</a> を先に読みます。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Issue</td>
+<td>仕事の依頼を 1 件ずつ書いた、GitHub（依頼や作ったものを置く Web サイト）のページです。<code>#120</code> のような番号が付きます</td>
+</tr>
+<tr>
+<td>取り込む</td>
+<td>出来上がった変更を、プロジェクトの中身に加えることです</td>
+</tr>
+<tr>
+<td>ラベル</td>
+<td>GitHub の Issue のページに付ける目印です</td>
+</tr>
+<tr>
+<td>段階</td>
+<td>プロジェクトがどのくらい使われているかの区分です。「初期開発」「立ち上げ」「運用中」の 3 つがあります</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>下の表で、作り直されるか、止まるかの見当を付けます。</li>
+<li>答えた後に、作り直しているか、止まっているかを AI に聞いて確かめます。</li>
+<li>止まっていたら、直してほしい所を添えて、やり直しを頼みます。作り直していたら、待ちます。</li>
+<li>もう一度承認の質問が出たら、答えます。</li>
+</ol>
+<h2 id="承認しなかった後にどうなるかを知る">承認しなかった後に、どうなるかを知る</h2>
+<p>承認しなかった後に、待てばよいのか、自分でやり直しを頼むのかは、次の表のとおりです。上の行から順に読み、最初に当てはまった行を使います。</p>
+<table>
+<thead>
+<tr>
+<th>承認しなかった質問</th>
+<th>その後どうなるか</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>取り込む前の質問で、Issue に <code>ndf: approve-before-merge</code> のラベルを付けていた</td>
+<td>AI が、直してほしい所をもとに自動で作り直します</td>
+<td>待ちます。もう一度質問が出ます</td>
+</tr>
+<tr>
+<td>取り込む前の質問で、<a href="file-approval.html">決めておいたファイル</a>が変わるため、または、AI が取り込む前に決めてほしいことを残したために出た。どちらかに当たるときは、承認が要る理由として、変わるファイルの名前か、決めてほしいことが、質問の中に出ています</td>
+<td>どの段階でも、AI が、直してほしい所をもとに自動で作り直します</td>
+<td>待ちます。やり直しを重ねて頼む必要はありません。もう一度質問が出ます</td>
+</tr>
+<tr>
+<td>上の 2 行に当たらない取り込む前の質問で、段階が「立ち上げ」か「運用中」、または決めていない</td>
+<td>ふつうは自動で作り直します。ただし、小さな直しや、すぐに元へ戻せる不具合の直しだと AI が決めた Issue と、キッズモードのゲームは、作り直さずに止まります</td>
+<td>答えた後に、下の「作り直しているか、止まっているかを確かめる」を行い、どちらになったかを必ず確かめます。答える前に知りたいときは、この表のすぐ下の聞き方で確かめます</td>
+</tr>
+<tr>
+<td>上の 2 行に当たらない取り込む前の質問で、段階が「初期開発」。このときは、ふつうは質問が出ません。出るのは、段階とは別に「本番へ入れる前に、いつも承認を取る」とプロジェクトで決めているときだけです</td>
+<td>作り直さずに止まります</td>
+<td>下の「直してほしい所を添えて、やり直しを頼む」を行います</td>
+</tr>
+<tr>
+<td>新しいバージョンを出してよいかの質問</td>
+<td>そのバージョンは出ないまま待ちます</td>
+<td><a href="new-version.html">新しいバージョンを出す・一部だけ直してから出す</a> の「新しいバージョンを出さないと答えた後」を読みます</td>
+</tr>
+</tbody>
+</table>
+<p><strong>自分の Issue が、作り直さずに止まるほうかを知るには:</strong> 見た目では分からないので、AI に聞きます。</p>
+<ul>
+<li>答える前: 承認の質問が出ている間に、会話で「#120 は、承認しなかったら自動で作り直す？ それとも、作り直さずに止まる？」と聞きます。聞いただけでは、答えたことになりません。聞かずに答えても構いません</li>
+<li>答えた後: 直してほしい所を送り、AI が返事をしたら、下の「作り直しているか、止まっているかを確かめる」を行います。答える前に聞いていても、ここでもう一度確かめます</li>
+</ul>
+<p>作り始める前の質問に答えた後のことは、<a href="requirement-approval.html">作り始める前の承認に答える</a> にあります。</p>
+<p>止まっても、出来上がっていた分は残っています。取り込まれてもいません。表のどれに当たるか分からないときも、次の「作り直しているか、止まっているかを確かめる」を行えば見分けられます。</p>
+<h2 id="作り直しているか止まっているかを確かめる">作り直しているか、止まっているかを確かめる</h2>
+<ol>
+<li>
+<p>AI との会話で、「#120 は、直した内容で作り直している途中？ それとも止まっている？」と聞きます。</p>
+<ul>
+<li>作り直しているか、止まっているかが返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>返事に合わせて、次の表から選びます。</p>
+<table>
+<thead>
+<tr>
+<th>AI の返事</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>作り直している</td>
+<td>待ちます。直した内容で、もう一度承認の質問が出ます。やり直しを頼む必要はありません</td>
+</tr>
+<tr>
+<td>もう一度、承認を待っている</td>
+<td><a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「承認に答える」の手順で答えます。やり直しを頼む必要はありません</td>
+</tr>
+<tr>
+<td>止まっている</td>
+<td>待っていても進みません。下の「直してほしい所を添えて、やり直しを頼む」を行います</td>
+</tr>
+<tr>
+<td>ほかの返事、または分からない</td>
+<td>「#120 を進めるために、私がすることはある？」と聞き、返事のとおりにします</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>待つのか、答えるのか、頼むのかが決まります。</li>
+</ul>
+</li>
+</ol>
+<p>AI に聞かずに、下の「進み具合の表で見分ける」の方法で確かめることもできます。</p>
+<h2 id="直してほしい所を添えてやり直しを頼む">直してほしい所を添えて、やり直しを頼む</h2>
+<p>作り直さずに止まっていたときに行います。</p>
+<ol>
+<li>
+<p>AI との会話で、次のように頼みます。<code>#120</code> と「直してほしい所」の中身は、自分のものに置き換えます。</p>
+<pre><code class="language-text">#120 は、私が承認しなかったので止まっている。次の所を直して、作る所からやり直して。
+直してほしい所: ボタンの名前を「送る」でなく「申し込む」にする
+</code></pre>
+<ul>
+<li>AI が、やり直しを始めたと返事をします。</li>
+</ul>
+</li>
+<li>
+<p>もう一度承認の質問が出るのを待ちます。</p>
+<ul>
+<li>直した内容で、質問が出ます。</li>
+</ul>
+</li>
+<li>
+<p><a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「承認に答える」の手順で答えます。</p>
+<ul>
+<li>承認すると、続きが進みます。</li>
+</ul>
+</li>
+</ol>
+<p>「#120 の続きを進めて」だけでは、直してほしい所が伝わらず、同じ内容の質問がもう一度出ることがあります。直さずに、やはり承認したくなったときは、「#120 の続きを進めて」と頼み、もう一度出た質問に「承認する」と答えます。</p>
+<h2 id="進み具合の表で見分ける">進み具合の表で見分ける</h2>
+<p><a href="progress.html">進み具合を見る</a> の手順で表を出し、#120 の行を見ます。表は、仕事の頼み方によって 2 種類あり、今の状態が出る列の名前も、出る言葉も違います。自分の頼み方の列だけを読みます。</p>
+<table>
+<thead>
+<tr>
+<th>#120 の様子</th>
+<th>番号を選んで頼んだとき（<code>状態</code> の列を見る）</th>
+<th>まとめて任せたとき（<code>result</code> の列を見る）</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>作り直している</td>
+<td><code>running</code>（進んでいる）</td>
+<td><code>running</code>（進んでいる）</td>
+<td>待ちます</td>
+</tr>
+<tr>
+<td>もう一度、承認を待っている</td>
+<td><code>waiting</code>（人の答えを待っている）</td>
+<td><code>asking</code>（人に質問している）</td>
+<td><a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「承認に答える」の手順で答えます</td>
+</tr>
+<tr>
+<td>止まっている</td>
+<td><code>stopped</code>（止まっている）</td>
+<td><code>stuck</code>（進めなくなって止まっている）</td>
+<td>上の「直してほしい所を添えて、やり直しを頼む」を行います</td>
+</tr>
+</tbody>
+</table>
+<p>止まっているときは、同じ行の、止まった理由が出る列も読みます。この列は、どちらの表にもありますが、名前が違います。</p>
+<table>
+<thead>
+<tr>
+<th>頼み方</th>
+<th>止まった理由が出る列の名前</th>
+<th>どこにあるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>番号を選んで頼んだとき</td>
+<td><code>理由</code></td>
+<td>左から 4 列目</td>
+</tr>
+<tr>
+<td>まとめて任せたとき</td>
+<td><code>reason</code></td>
+<td>左から 5 列目。<code>result</code> の列のすぐ右</td>
+</tr>
+</tbody>
+</table>
+<p>この列に「却下された」と出ていれば、承認しなかったために止まっています。ほかの言葉が出ていたら、AI との会話で「#120 は、直した内容で作り直している途中？ それとも止まっている？」と聞きます。</p>
+<div class="pager"><a href="new-version.html">前: 新しいバージョンを出す・一部だけ直してから出す</a><a href="not-started.html">次: まだ始まらない仕事が、何を待っているかを見分ける</a></div></main>
+</div>
+</body>
+</html>

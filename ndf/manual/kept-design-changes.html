@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>使われなかった書きかけの設計が残ったとき - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>使われなかった書きかけの設計が残ったとき</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/kept-design-changes.md">docs/ndf/manual/kept-design-changes.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h2"><a href="#書きかけの設計を確かめて使うかを決める">書きかけの設計を確かめて、使うかを決める</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="使われなかった書きかけの設計が残ったとき">使われなかった書きかけの設計が残ったとき</h1>
+<p>頼んだ仕事のページ（Issue のページ）に、「ndf run が残した、マージ済みの設計に無い変更」という見出しが付いたときに読むマニュアルです。「Issue」は、GitHub（仕事の依頼や、作ったものを置いておく Web サイト）にある、仕事の依頼を 1 件ずつ書いたページのことです。読み終えると、残った設計を使うかどうかを決めて、使いたい所を AI に伝えられます。</p>
+<p><strong>この見出しは、故障のお知らせではありません。使われなかった書きかけの設計を、捨てずに取ってある、というお知らせです。</strong> 書きかけの設計は、あなたが頼まない限り使われません。<strong>要らないと分かっていれば、何もしなくて構いません。ここで終わりです。</strong></p>
+<p>AI が設計を作る作業が途中で止まっている間に、同じ仕事の設計が、別のパソコンや人の手で先に取り込まれる（製品の正式なファイルに加えられる。「マージ」とも言います）ことがあります。すると、止まっていた作業の書きかけが余ります。それを取っておいたときに、この見出しが付きます。見出しの「マージ済みの設計」は、先に取り込まれた設計のことです。</p>
+<p>見出しの始めの「ndf run」は、頼んだ仕事を AI に順番に進めさせる仕組みの名前です。この見出しは仕組みが自動で書いたもので、あなたが「ndf run」と打つ必要はありません。</p>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>見出しの下の「残した場所」の行で、パソコンの名前を見ます。</li>
+<li>そのパソコンの AI に、取り込まれた設計との違いを説明してもらいます。</li>
+<li>使いたい所が無ければ、何もせずに終わりです。あれば、設計の承認に答える前なら「変更要求」で答え、承認した後なら、承認した後の変更要求の手順で伝えます。</li>
+</ol>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>GitHub を開けるブラウザー</li>
+<li>書きかけの設計が残っているパソコンの、AI との会話の画面。どのパソコンかは、下の手順 1 で分かります。画面の開き方は、<a href="requirement-approval.html">作り始める前の承認に答える</a> の「始める前に用意するもの」にあります</li>
+</ul>
+<h2 id="書きかけの設計を確かめて使うかを決める">書きかけの設計を確かめて、使うかを決める</h2>
+<ol>
+<li>
+<p>Issue のページで、「ndf run が残した、マージ済みの設計に無い変更」という見出しの下の「残した場所」の行を見ます。</p>
+<ul>
+<li>「マシン」のすぐ後ろに、パソコンの名前が見えます。次の見本では <code>office-pc</code> です。書きかけの設計は、そのパソコンの中にだけあります。その後ろの文字は、読まなくて構いません。</li>
+</ul>
+<pre><code class="language-text">残した場所: マシン office-pc のリポジトリの手元のブランチ kept/run-123-0a1b2c3d4e5f
+</code></pre>
+<ul>
+<li>どのパソコンの名前か分からなければ、NDF を設定した人に、この行を見せて聞きます。</li>
+</ul>
+</li>
+<li>
+<p>そのパソコンで、この仕事を頼んでいるプロジェクトの、AI との会話の画面を開きます。自分のパソコンでなければ、そのパソコンを使っている人に、手順 3 の文を送ってもらいます。</p>
+<ul>
+<li>AI に文を送れる状態になります。</li>
+</ul>
+</li>
+<li>
+<p>次の文を送ります。<code>#123</code> は、自分の Issue の番号に置き換えます。</p>
+<pre><code class="language-text">#123 の本文の「ndf run が残した、マージ済みの設計に無い変更」を読んで。取り込まれた設計と何が違うかを、専門の言葉を使わずに教えて。まだ何も変えないで
+</code></pre>
+<ul>
+<li>取り込まれた設計と、書きかけの設計の違いの説明が返ってきます。</li>
+<li>書きかけの設計が見つからないと返ってきたら、パソコンが違うかもしれません。手順 1 のパソコンの名前を確かめ直します。</li>
+</ul>
+</li>
+<li>
+<p>説明を読んで、書きかけの設計に使いたい所があるかを決め、次の表のとおりにします。</p>
+<ul>
+<li>することが 1 つに決まります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>使いたい所</th>
+<th>設計の承認</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>無い</td>
+<td>どちらでも</td>
+<td><strong>何もしません。これで終わりです。</strong> 見出しは、残したままで構いません</td>
+</tr>
+<tr>
+<td>ある</td>
+<td>まだ答えていない</td>
+<td>「設計を承認するか」の質問に、<a href="design-approval.html">設計の承認に答える</a> の「答えを送る」の手順で「変更要求」と答えます。直してほしい所に、使いたい内容を書きます。質問がまだ出ていなければ、出るまで待ってから答えます</td>
+</tr>
+<tr>
+<td>ある</td>
+<td>もう「承認する」と答えた</td>
+<td><a href="design-approval.html#%E8%A8%AD%E8%A8%88%E3%82%92%E6%89%BF%E8%AA%8D%E3%81%97%E3%81%9F%E5%BE%8C%E3%81%AE%E5%A4%89%E6%9B%B4%E8%A6%81%E6%B1%82">設計の承認に答える</a> の「設計を承認した後の変更要求」の手順を行います。「直してほしい所:」の後ろに、使いたい内容を書きます。作ったソフトウェアの変更の取り込みが済んでいたら、そこにあるとおり、新しい Issue で頼みます</td>
+</tr>
+</tbody>
+</table>
+<p>使いたい内容は、「絞り込みの欄を、一覧の左に置く」のように、文で書きます。「書きかけの設計のとおりに」とだけ書くと、ほかのパソコンの AI には中身が分かりません。</p>
+<p>もう答えたかを覚えていなければ、AI との会話で「#123 の設計に、私はもう「承認する」と答えてある？」と聞きます。</p>
+<p>「変更要求」が伝わると、AI が設計を直し、「設計を承認するか」がもう一度出ます。出たら、直った設計を見て答えます。</p>
+</li>
+</ol>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<p>AI の説明を読んでも決められないときや、書きかけの設計が見つからないときは、NDF（AI に仕事を順番どおり進めさせる道具）を設定した人に、Issue のページの見出しの下の文を見せて相談してください。</p>
+<div class="pager"><a href="judge-compare.html">前: 計画を決める AI の、頼み方を比べる</a><a href="learning-question.html">次: 学ぶ問いに答える</a></div></main>
+</div>
+</body>
+</html>

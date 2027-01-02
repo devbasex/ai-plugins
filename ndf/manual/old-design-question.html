@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>以前の設計の質問が残っているとき - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>以前の設計の質問が残っているとき</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/old-design-question.md">docs/ndf/manual/old-design-question.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h2"><a href="#もう答えてあるかを確かめる">もう答えてあるかを確かめる</a></li><li class="h2"><a href="#もう承認すると答えてあるとき">もう「承認する」と答えてあるとき</a></li><li class="h2"><a href="#まだ承認すると答えていないとき">まだ「承認する」と答えていないとき</a></li><li class="h2"><a href="#以前の設計の資料を見たいとき">以前の設計の資料を見たいとき</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="以前の設計の質問が残っているとき">以前の設計の質問が残っているとき</h1>
+<p>設計を先に見て決める設定を使っていないのに、「設計を承認するか」という以前の質問が残っているときに、何をすればよいかを決めるためのマニュアルです。<a href="design-approval.html">設計の承認に答える</a> の「答える必要があるかを確かめる」で、設定が「いいえ」と出た人が読みます。</p>
+<p>「Issue」は、GitHub（仕事の依頼や、作ったものを置いておく Web サイト）にある、仕事の依頼を 1 件ずつ書いたページのことです。</p>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>コマンド（文字で打つ命令）を入力する画面、AI との会話の画面、GitHub を開けるブラウザー。どの画面を使うかは、<a href="requirement-approval.html">作り始める前の承認に答える</a> の「始める前に用意するもの」にあります</li>
+<li>コマンドを入力する画面で、プロジェクトのフォルダーに移動しておきます。手順は、<a href="requirement-approval.html">作り始める前の承認に答える</a> の「プロジェクトのフォルダーに移動する」にあります</li>
+<li>頼んだ Issue の番号</li>
+</ul>
+<h2 id="もう答えてあるかを確かめる">もう答えてあるかを確かめる</h2>
+<p><strong>先に、以前の設計に、もう「承認する」と答えてあるかを確かめます。</strong> 覚えていなくても、AI に聞けば分かります。AI との会話で、「#123 の設計に、私はもう「承認する」と答えてある？ Issue のページに残っている答えの記録を見て、答えた日も教えて」と聞きます。<code>#123</code> は、頼んだ Issue の番号に置き換えます。</p>
+<table>
+<thead>
+<tr>
+<th>AI の返事</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「承認する」と答えてある</td>
+<td>することはありません。すぐ下の「もう「承認する」と答えてあるとき」を読めば終わりです</td>
+</tr>
+<tr>
+<td>まだ答えていない。または、「変更要求」（直してから、もう一度見せてほしいという答え）と答えてある</td>
+<td>下の「まだ「承認する」と答えていないとき」を行います</td>
+</tr>
+<tr>
+<td>記録が見つからない、分からない</td>
+<td>まだ答えていないものとして、下の「まだ「承認する」と答えていないとき」を行います</td>
+</tr>
+</tbody>
+</table>
+<h2 id="もう承認すると答えてあるとき">もう「承認する」と答えてあるとき</h2>
+<p>この後の手順は行わず、新しい質問も待たなくて構いません。前の答えがそのまま使われるので、「要求を承認するか」という新しい質問は出ません。AI が、承認した設計のとおりに作り始めます。設計の資料だけを頼んだ仕事なら、作り始めずに終わりへ進みます。どちらの仕事かは、<a href="design-approval.html">設計の承認に答える</a> の「承認した後に何が起きるかを確かめる」で見分けられます。</p>
+<h2 id="まだ承認すると答えていないとき">まだ「承認する」と答えていないとき</h2>
+<p>設計を先に見て決める設定を使っていないのに「設計を承認するか」が出ているときは、以前の質問が残っています。<strong>この古い質問には、答えなくて構いません。</strong> 代わりに「要求を承認するか」という新しい質問が出るかは、仕事の様子で決まります。</p>
+<table>
+<thead>
+<tr>
+<th>仕事の様子</th>
+<th>新しい質問</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>まだ作り始めていなくて、あなたの承認を待っている</td>
+<td>出ます。古い質問は、NDF が自動で取り下げます</td>
+<td>新しい質問にだけ答えます</td>
+</tr>
+<tr>
+<td>もう作り始めている</td>
+<td>出ません</td>
+<td>ありません。新しい質問は待ちません</td>
+</tr>
+<tr>
+<td>途中で止まっている</td>
+<td>止まっている間は、出ません</td>
+<td>AI に、続きを進めるように頼みます</td>
+</tr>
+</tbody>
+</table>
+<p>どの様子かが分からなくても、下の手順 1 から順に行えば分かります。<strong>あなたの承認を待っている仕事なら、段階が「初期開発」でも、新しい質問が出ます。</strong> <a href="skip-design-review.html">設計の見本を見ずに、早く作ってほしくなったとき</a> には、「初期開発」ならふつうは質問が出ないとありますが、それは設定が「はい」のときの話です。設定が「いいえ」のこのマニュアルでは、段階を調べなくて構いません。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面で <code>ndf ask list</code> と打ち、Enter キーを押します。あなたの答えを待っている質問の一覧を出すコマンドです。</p>
+<ul>
+<li>1 行目に「回答を待つ質問 1 件」のように件数が出て、その下に、質問が 1 件ずつ並んだ表が出ます。「0 件」なら、表は出ません。</li>
+</ul>
+</li>
+<li>
+<p>表の中から、頼んだ Issue の番号が入った質問を探し、次の表のとおりにします。</p>
+<ul>
+<li>「#123『一覧に絞り込みを足す』の要求を承認するか」のように、自分の Issue の番号と「要求を承認するか」が入った質問があれば、新しい質問が出ています。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>一覧の様子</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「要求を承認するか」がある</td>
+<td><a href="requirement-approval.html">作り始める前の承認に答える</a> の「質問を読む」と「質問に答える」の手順で答えます</td>
+</tr>
+<tr>
+<td>まだ「設計を承認するか」がある</td>
+<td>古い質問です。答えずに、10 分ほど待って、手順 1 からもう一度行います。もう一度見ても同じなら、手順 3 に進みます</td>
+</tr>
+<tr>
+<td>どちらも無い</td>
+<td>置き換えの途中かもしれません。故障ではありません。10 分ほど待って、手順 1 からもう一度行います。もう一度見ても同じなら、手順 3 に進みます</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>10 分ほど待ってもう一度見ても、新しい質問が出ていないときは、AI との会話で「#123 は、今どうなっている？ 私の「要求を承認するか」の答えを待っている、もう作り始めている、質問の準備をしている、止まっている、のどれ？」と聞きます。<code>#123</code> は、頼んだ Issue の番号に置き換えます。</p>
+<ul>
+<li>今の様子が返ってきます。次の表のとおりにします。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>AI の返事</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>答えを待っている</td>
+<td>もう一度だけ <code>ndf ask list</code> を打ちます。「要求を承認するか」があれば、<a href="requirement-approval.html">作り始める前の承認に答える</a> の「質問を読む」と「質問に答える」の手順で答えます。<strong>無ければ、手順 1 には戻らず、手順 4 に進みます</strong></td>
+</tr>
+<tr>
+<td>もう作り始めている</td>
+<td>することはありません。新しい質問は待ちません</td>
+</tr>
+<tr>
+<td>質問の準備をしている</td>
+<td>10 分ほど待って、もう一度だけ <code>ndf ask list</code> を打ちます。「要求を承認するか」があれば、答えます。無ければ、手順 4 に進みます</td>
+</tr>
+<tr>
+<td>止まっている。または、まだ始まっていない</td>
+<td>AI との会話で、「#123 の続きを進めて」と頼みます。頼んだら 10 分ほど待って、もう一度だけ <code>ndf ask list</code> を打ちます。「要求を承認するか」があれば、答えます。無ければ、手順 4 に進みます</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>もう一度見ても「要求を承認するか」が無かったときだけ、次の表を上から順に見ます。始めに当てはまった行のとおりにします。</p>
+<ul>
+<li>どこで答えるか、だれに相談するかが決まります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>今の様子</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ndf ask list</code> の 1 行目に「一番古い 1 件だけを出し、残りは回答の後に出す」とあり、表に別の Issue の質問が出ている</td>
+<td>目的の質問が、まだ隠れていることがあります。先に、出ている質問に答えてから、もう一度 <code>ndf ask list</code> を打ちます</td>
+</tr>
+<tr>
+<td>AI との会話に、頼んだ Issue の承認の質問が届いている</td>
+<td><a href="approval-not-listed.html">質問の一覧に出ない承認に答える</a> の手順で答えます</td>
+</tr>
+<tr>
+<td>2 台以上のパソコンで、同じプロジェクトを進めている</td>
+<td><a href="other-computer.html">別のパソコンに出た承認の質問に答える</a> の手順で、質問が出ているパソコンを調べて答えます</td>
+</tr>
+<tr>
+<td>どれでもない</td>
+<td>待つのをやめて、NDF を設定した人（このプロジェクトで NDF を使えるように準備した人）に相談します。「#123 の「要求を承認するか」が、待っても一覧に出ない」と、手順 3 の AI の返事を伝えます</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<h2 id="以前の設計の資料を見たいとき">以前の設計の資料を見たいとき</h2>
+<p>以前の設計の資料は、そのまま残っています。読まなくても答えられますが、見たいときは次の手順で開きます。</p>
+<ol>
+<li>新しい質問の番号で、<a href="requirement-approval.html">作り始める前の承認に答える</a> の「質問の全文を読む」のコマンドを打ちます。
+<ul>
+<li>終わりのほうに「## 分かったこと・資料」という見出しがあります。</li>
+</ul>
+</li>
+<li>「## 分かったこと・資料」の下にある「材料の設計の PR」という文字を探します。これは、「承認するかを決めるときの参考になる、設計の資料のページ」という意味です。「材料」は判断の参考にするもの、「PR」は変更の内容をまとめた GitHub のページのことです。
+<ul>
+<li>すぐ右に、<code>https://</code> で始まる資料の場所が見えます。この文字が無ければ、以前の設計の資料はありません。</li>
+<li>見本: <code>材料の設計の PR: https://github.com/example/sample/pull/120</code></li>
+</ul>
+</li>
+<li><code>https://</code> から行の終わりまでをコピーし、<a href="design-approval.html">設計の承認に答える</a> の「資料と見本を見る」の手順 5 と 6 と同じように、ブラウザーで開きます。
+<ul>
+<li>以前の設計の説明が書かれたページが開きます。開けないときは、コピーした文字の終わりに <code>&quot;</code> が付いていないかを見て、付いていれば消します。</li>
+</ul>
+</li>
+<li>ページの上のほうにある「Files changed」を押します。
+<ul>
+<li>設計の資料の本文が見えます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<p>答えが届かないときにすることは、<a href="requirement-approval.html">作り始める前の承認に答える</a> の「うまくいかないとき」にあります。解決しないときは、NDF を設定した人に、表示された文を添えて相談してください。</p>
+<div class="pager"><a href="not-started.html">前: まだ始まらない仕事が、何を待っているかを見分ける</a><a href="old-ndf-computer.html">次: 古い NDF のパソコンを新しくする</a></div></main>
+</div>
+</body>
+</html>

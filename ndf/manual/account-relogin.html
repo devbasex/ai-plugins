@@ -1,0 +1,477 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>切れたログイン・切れそうなログインをやり直す - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>切れたログイン・切れそうなログインをやり直す</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/account-relogin.md">docs/ndf/manual/account-relogin.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#始める前に">始める前に</a></li><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#いつやり直すか">いつやり直すか</a></li><li class="h2"><a href="#ログインをやり直す">ログインをやり直す</a></li><li class="h3"><a href="#違うメールアドレスでログインしているとき">違うメールアドレスでログインしているとき</a></li><li class="h2"><a href="#認可コードを会話に残さずに渡す">認可コードを会話に残さずに渡す</a></li><li class="h2"><a href="#利用上限に達していると出て会話が始まらないとき">「利用上限に達している」と出て、会話が始まらないとき</a></li><li class="h2"><a href="#ai-との会話が始まらないときに自分でやり直す">AI との会話が始まらないときに、自分でやり直す</a></li><li class="h3"><a href="#先にやり直すアカウントを確かめる">先に、やり直すアカウントを確かめる</a></li><li class="h3"><a href="#一覧で再登録が要るが見つからないとき">一覧で「再登録が要る」が見つからないとき</a></li><li class="h3"><a href="#ログインをやり直して会話を始める">ログインをやり直して、会話を始める</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="切れたログイン切れそうなログインをやり直す">切れたログイン・切れそうなログインをやり直す</h1>
+<p>NDF に登録した Claude のアカウントの、ログインをやり直すためのマニュアルです。読み終えると、AI の案内に沿ってログインをやり直し、同じアカウントをまた使えるようになります。</p>
+<p>あなたがすることは、ブラウザーでの許可と、そこで出た文字列を渡すことの 2 つです。どのアカウントをやり直すかを調べることや、できたかを確かめることは、AI が行います。</p>
+<h2 id="始める前に">始める前に</h2>
+<p>NDF に Claude のアカウントを登録して使っている人のためのマニュアルです。登録しているか分からないときは、AI との会話で「NDF に登録したアカウントはある？」と聞きます。登録が無いと返ってきたときや、Codex・GitHub などのログインが切れたときは、<a href="stopped-work.html">止まった仕事を続ける・自分で止める</a> の「ログインし直す」を行います。</p>
+<p>用意するもの:</p>
+<ul>
+<li>Claude のアカウントに、ブラウザーでログインできること</li>
+<li>10 分ほどの、続けて操作できる時間。URL が出てから 10 分以内に、許可して認可コードを渡し終える必要があります</li>
+</ul>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>Claude Code や Codex という会話ソフトの、AI に文を送る画面です。ふだん AI に頼んでいる画面を使います</td>
+</tr>
+<tr>
+<td>アカウントの名前</td>
+<td>NDF に登録したときに付けた、アカウントを区別する名前です。このマニュアルでは <code>work1</code> を例にします</td>
+</tr>
+<tr>
+<td>組織</td>
+<td>Claude を契約している会社やチーム、または個人の契約のことです。1 つのメールアドレスで、2 つ以上の組織に入っていることがあります</td>
+</tr>
+<tr>
+<td>URL</td>
+<td>Web ページの場所を表す、<code>https://</code> で始まる文字列です</td>
+</tr>
+<tr>
+<td>認可コード</td>
+<td>ブラウザーで許可した後に出る、1 回だけ使える文字列です。AI の道具に、許可したことを伝えるために使います</td>
+</tr>
+<tr>
+<td>NDF を設定した人</td>
+<td>このプロジェクトで NDF を使えるように準備した人です。だれか分からないときにすることは、<a href="settings.html">NDF の設定を変える</a> の「「NDF を設定した人」に頼むとき」にあります</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>AI が、ログインの期限が近いか、切れたと知らせます。知らせを待たずに、自分から頼むこともできます。</li>
+<li>AI が出した URL をブラウザーで開いて、許可します。</li>
+<li>ブラウザーに出た認可コードを渡します。<strong>2 と 3 は、URL が出てから 10 分以内に終えます。</strong> 過ぎたら、新しい URL を出してもらい、2 からやり直します。</li>
+<li>AI が、ログインをやり直せたかを確かめて知らせます。</li>
+</ol>
+<p>AI との会話が始まらず、AI に頼めないときは、画面に出た文を見ます。「利用上限に達している」と出ていれば、ログインのやり直しは要りません。下の「「利用上限に達している」と出て、会話が始まらないとき」を行います。出ていなければ、「AI との会話が始まらないときに、自分でやり直す」を行います。</p>
+<h2 id="いつやり直すか">いつやり直すか</h2>
+<p>ログインは、約 4 週間で切れます。切れると、やり直すまでそのアカウントを使えません。</p>
+<table>
+<thead>
+<tr>
+<th>今の状態</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>切れるまで 3 日以内</td>
+<td>今やり直せます。そのアカウントで進んでいる会話や仕事は、止めなくてかまいません</td>
+</tr>
+<tr>
+<td>もう切れた</td>
+<td>そのアカウントで動いている会話を終えてから、やり直します。どの会話かは AI が知らせます</td>
+</tr>
+<tr>
+<td>切れるまで 3 日より長い</td>
+<td>まだやり直せません。3 日前になるまで待ちます</td>
+</tr>
+</tbody>
+</table>
+<p>Claude Code では、切れる 3 日前から、AI が会話の中で 1 日に 1 回まで知らせます。Codex の会話では知らせが出ないので、気になるときは自分から聞きます。</p>
+<h2 id="ログインをやり直す">ログインをやり直す</h2>
+<ol>
+<li>AI との会話で、「アカウントを再登録したい」と頼みます。AI から「やり直しますか」と聞かれているときは、「はい」と答えます。
+<ul>
+<li>やり直すアカウントの名前と期限が出ます。続けて、URL・ログインするメールアドレス・選ぶ組織の名前が出ます。</li>
+<li>「動いている会話を終えてください」と出たときは、その会話の画面で <code>/exit</code> と打って Enter キーを押し、終わったことを AI に伝えます。</li>
+</ul>
+</li>
+<li>AI が出した URL を、すぐにブラウザーで開きます。<strong>URL が出てから 10 分以内に、手順 7 まで終えてください。</strong>
+<ul>
+<li>Claude のログインか、許可を求めるページが出ます。</li>
+<li>10 分を過ぎたら、その URL と認可コードは使えません。会話で「新しい URL を出して」と頼み、新しい URL でこの手順 2 からやり直します。</li>
+</ul>
+</li>
+<li>ログインを求められたら、AI が出したメールアドレスでログインします。
+<ul>
+<li>許可を求めるページが出ます。</li>
+<li>ログインを求められずに許可を求めるページが出たときは、ブラウザーが前のログインのままです。ページに出ているメールアドレスが、AI が出したものと同じかを見ます。違うときや、メールアドレスが出ていなくて分からないときは、許可しません。下の「違うメールアドレスでログインしているとき」を行います。</li>
+</ul>
+</li>
+<li>組織を選ぶ所があれば、AI が出した名前の組織を選びます。
+<ul>
+<li>選んだ組織の名前が、ページに出ます。違う組織を選ぶと、やり直しは断られます。</li>
+</ul>
+</li>
+<li>許可するボタンを押します。
+<ul>
+<li>認可コードが出ます。</li>
+</ul>
+</li>
+<li>認可コードをコピーします。</li>
+<li>AI との会話に、認可コードを貼って送ります。会話に残したくないときは、送らずに、下の「認可コードを会話に残さずに渡す」を行います。
+<ul>
+<li>AI が、ログインをやり直せたことと、新しい期限を知らせます。期限は約 4 週間先になります。</li>
+<li>違うアカウントや組織だと断られたときは、下の「違うメールアドレスでログインしているとき」を行います。登録は変わっていないので、やり直せます。断る文に <code>ndf relay account remove</code> と出ていても、打ちません。打つと、そのアカウントの登録と会話の履歴が消えます。</li>
+</ul>
+</li>
+</ol>
+<p>やり直すアカウントが 2 つ以上あるときは、AI が 1 つずつ案内します。1 つ終わると次の URL が出るので、手順 2 から繰り返します。</p>
+<h3 id="違うメールアドレスでログインしているとき">違うメールアドレスでログインしているとき</h3>
+<p>ブラウザーが別のメールアドレスでログインしたままだと、新しい URL を開いても、同じ間違いになります。先に Claude からログアウトし、正しいメールアドレスでログインし直します。</p>
+<ol>
+<li>URL を開いたのと同じブラウザーで、<code>https://claude.ai</code> を開きます。
+<ul>
+<li>Claude の画面が出ます。ログインを求めるページが出たときは、もうログアウトしているので、手順 4 に進みます。</li>
+</ul>
+</li>
+<li>画面の左下にある、自分の名前かアイコンを押します。
+<ul>
+<li>メニューが開きます。</li>
+</ul>
+</li>
+<li>メニューの「ログアウト」（英語の画面では「Log out」）を押します。
+<ul>
+<li>ログインを求めるページが出ます。</li>
+</ul>
+</li>
+<li>AI が出したメールアドレスでログインします。
+<ul>
+<li>Claude の画面が出ます。</li>
+</ul>
+</li>
+<li>AI との会話で、「新しい URL を出して」と頼みます。
+<ul>
+<li>新しい URL と、ログインするメールアドレス、選ぶ組織の名前が出ます。前の URL は使いません。</li>
+</ul>
+</li>
+<li>上の「ログインをやり直す」の手順 2 に戻り、新しい URL を同じブラウザーで開いて続けます。
+<ul>
+<li>許可を求めるページが出ます。組織を選ぶ所では、AI が出した名前の組織を選びます。</li>
+</ul>
+</li>
+</ol>
+<p>メールアドレスは合っていて、組織だけを間違えたときは、ログアウトは要りません。手順 5 から行い、AI が出した名前の組織を選びます。</p>
+<h2 id="認可コードを会話に残さずに渡す">認可コードを会話に残さずに渡す</h2>
+<p>会話に貼った文字列は、会話の記録に残ります。残したくないときは、コマンド（文字で打つ命令）を入力する画面で渡します。このときも、URL が出てから 10 分以内に、手順 3 まで終えます。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面を開きます。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります。AI との会話の画面には打ちません。</p>
+<ul>
+<li>文字を打てる新しい画面が開きます。</li>
+</ul>
+</li>
+<li>
+<p>次のように打って、Enter キーを押します。<code>work1</code> は、AI が知らせたアカウントの名前に置き換えます。</p>
+<pre><code class="language-bash">ndf relay account add work1 --code -
+</code></pre>
+<ul>
+<li><code>認可コード（表示しない）:</code> と出ます。</li>
+</ul>
+</li>
+<li>
+<p>認可コードを貼って、Enter キーを押します。</p>
+<ul>
+<li>貼った文字は画面に出ません。何も出なくても、貼れています。</li>
+<li>「登録した: work1」で始まる文が出ます。</li>
+<li>違うアカウントや組織だと断る文が出たら、上の「違うメールアドレスでログインしているとき」を行います。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「済んだ」と伝えます。認可コードは書きません。</p>
+<ul>
+<li>AI が、ログインをやり直せたことと、新しい期限を知らせます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="利用上限に達していると出て会話が始まらないとき">「利用上限に達している」と出て、会話が始まらないとき</h2>
+<p>Claude には、決まった期間に使える量の上限（利用上限）があります。登録したアカウントがすべて上限に達していて、ほかに使えるログインも無いと、会話は始まらず、次のような文が出ます。</p>
+<pre><code class="language-text">ndf-relay: 起動できる登録済みのアカウントがすべて利用上限に達している（work1、work2）。いちばん早いリセットは 12-29 09:00 JST（work2）。認証の無い会話を始めずに止めた。ログインし直す必要は無い。リセットの後に同じコマンドをもう一度実行する
+</code></pre>
+<p>リセットとは、使える量が元に戻ることです。この例では、12 月 29 日の 9 時に <code>work2</code> が使えるようになります。<strong>ログインは切れていないので、やり直しません。</strong></p>
+<ol>
+<li>画面の文から、「いちばん早いリセットは」の後の日時を書き留めます。
+<ul>
+<li>日時の後ろが <code>JST</code> なら日本の時刻です。<code>UTC</code> なら、9 時間を足すと日本の時刻になります。</li>
+<li>「リセットの時刻は分からない」と出ているときは、日時は出ません。NDF を設定した人に、いつ使えるようになるかを聞きます。</li>
+</ul>
+</li>
+<li>その日時を過ぎるまで待ちます。
+<ul>
+<li>待つ間に、画面を閉じてもかまいません。</li>
+</ul>
+</li>
+<li>ふだんと同じ方法で、AI との会話を始めます。
+<ul>
+<li>会話の画面が出て、AI に文を送れます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="ai-との会話が始まらないときに自分でやり直す">AI との会話が始まらないときに、自分でやり直す</h2>
+<p>登録したアカウントのログインがすべて切れると、会話が始まらず、AI に案内を頼めないことがあります。そのときは、コマンドを入力する画面で、自分でやり直します。使えるアカウントが 1 つ戻れば会話を始められるので、ここでやり直すのは 1 つだけです。</p>
+<h3 id="先にやり直すアカウントを確かめる">先に、やり直すアカウントを確かめる</h3>
+<ol>
+<li>
+<p>コマンドを入力する画面を、新しく開きます。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります。</p>
+<ul>
+<li>文字を打てる新しい画面が開きます。</li>
+</ul>
+</li>
+<li>
+<p>次の 1 行をそのままコピーして貼り、Enter キーを押します。登録したアカウントを一覧にするコマンドです。</p>
+<pre><code class="language-bash">ndf relay account list | python3 -m json.tool --no-ensure-ascii | grep -E '&quot;(name|email|org_name|state)&quot;'
+</code></pre>
+<ul>
+<li>出るまで、少し時間がかかることがあります。次の文字を打てる状態に戻るまで待ちます。</li>
+<li>次のような 4 行のまとまりが、アカウントの数だけ出ます。</li>
+</ul>
+<pre><code class="language-text">            &quot;name&quot;: &quot;work1&quot;,
+            &quot;email&quot;: &quot;yamada@example.com&quot;,
+            &quot;org_name&quot;: &quot;山田商事&quot;,
+            &quot;state&quot;: &quot;再登録が要る&quot;,
+</code></pre>
+<ul>
+<li>このまとまりが出ないときや、「再登録が要る」が 1 つも無いときは、次の手順に進まず、下の「一覧で「再登録が要る」が見つからないとき」を行います。</li>
+</ul>
+</li>
+<li>
+<p><code>&quot;state&quot;</code> の行が「再登録が要る」になっているまとまりを 1 つ選び、次の 3 つを書き留めます。2 つ以上あれば、自分がログインできるメールアドレスのものを選びます。</p>
+<table>
+<thead>
+<tr>
+<th>行</th>
+<th>何が書いてあるか</th>
+<th>どこで使うか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>&quot;name&quot;</code></td>
+<td>アカウントの名前</td>
+<td>この後に打つコマンド</td>
+</tr>
+<tr>
+<td><code>&quot;email&quot;</code></td>
+<td>ログインするメールアドレス</td>
+<td>ブラウザーでのログイン</td>
+</tr>
+<tr>
+<td><code>&quot;org_name&quot;</code></td>
+<td>選ぶ組織の名前</td>
+<td>ブラウザーでの組織の選択</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>3 つとも書き留められたら、次に進みます。<code>&quot;email&quot;</code> が <code>&quot;&quot;</code>（空）か、<code>&quot;org_name&quot;</code> が <code>null</code>（記録が無い）のときは、推測で選ばず、NDF を設定した人に、どれを選べばよいかを聞きます。</li>
+<li>会話を始めようとした画面にも、「ndf-relay: アカウント work1 は再登録が要る。」で始まる行が出ています。この <code>work1</code> の所が、同じアカウントの名前です。</li>
+</ul>
+</li>
+<li>
+<p>開いたままの Claude Code の会話があれば、その画面で <code>/exit</code> と打ち、Enter キーを押します。</p>
+<ul>
+<li>会話が終わります。ログインを求める画面のままで <code>/exit</code> と打てないときは、その画面を閉じます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="一覧で再登録が要るが見つからないとき">一覧で「再登録が要る」が見つからないとき</h3>
+<p>次の表で、画面に出たものに当たる行を行います。</p>
+<table>
+<thead>
+<tr>
+<th>画面に出たもの</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>何も出ずに、次の文字を打てる状態に戻った</td>
+<td>同じ 1 行を、もう一度コピーして貼り、Enter キーを押します。また何も出なければ、アカウントが登録されていないか、一覧を作れていません。NDF を設定した人に「アカウントを一覧にするコマンドを打っても、何も出ない」と伝えます</td>
+</tr>
+<tr>
+<td><code>ndf: command not found</code> か「コマンドが見つかりません」と出た</td>
+<td>この画面では NDF を使えない状態です。出た文を書き留めて、NDF を設定した人に相談します</td>
+</tr>
+<tr>
+<td>ほかのエラーの文が出て、4 行のまとまりは出ない（<code>Expecting value</code> で始まる文など）</td>
+<td>同じ 1 行を、もう一度コピーして貼り、Enter キーを押します。また出たら、出た文を書き留めて、NDF を設定した人に伝えます</td>
+</tr>
+<tr>
+<td>まとまりは出たが、<code>&quot;state&quot;</code> の行がどれも「再登録が要る」ではない</td>
+<td>ここではログインをやり直しません。<code>&quot;state&quot;</code> の行を見て、次の表のとおりにします</td>
+</tr>
+</tbody>
+</table>
+<p>「再登録が要る」のまとまりが 1 つでもあれば、ほかの文が一緒に出ていても、上の手順 3 に進んでかまいません。</p>
+<p><code>&quot;state&quot;</code> の行がどれも「再登録が要る」ではないとき:</p>
+<table>
+<thead>
+<tr>
+<th><code>&quot;state&quot;</code> の行</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「使える」が 1 つでもある</td>
+<td>ふだんと同じ方法で、AI との会話をもう一度始めます。始まらなければ、そのとき画面に出た文と <code>&quot;state&quot;</code> の行を書き留めて、NDF を設定した人に伝えます</td>
+</tr>
+<tr>
+<td>すべて「上限」</td>
+<td>使える量の上限に達しています。上の「「利用上限に達している」と出て、会話が始まらないとき」を行います。日時が画面に出ていなければ、NDF を設定した人に、いつ使えるようになるかを聞きます</td>
+</tr>
+<tr>
+<td>上の 2 つのどちらでもない（「使用率を取れなかった」・「残量不明」・<code>broken</code> など）</td>
+<td>インターネットにつながっているかを確かめて、同じ 1 行をもう一度打ちます。変わらなければ、<code>&quot;state&quot;</code> の行を書き留めて、NDF を設定した人に伝えます</td>
+</tr>
+</tbody>
+</table>
+<h3 id="ログインをやり直して会話を始める">ログインをやり直して、会話を始める</h3>
+<p><strong>手順 1 で URL が出てから 10 分以内に、手順 8 まで終えてください。</strong> 過ぎたら、その URL と認可コードは使えません。手順 1 からやり直すと、新しい URL が出ます。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面で次のように打ち、Enter キーを押します。<code>work1</code> は、書き留めたアカウントの名前に置き換えます。</p>
+<pre><code class="language-bash">ndf relay account add work1
+</code></pre>
+<ul>
+<li>「work1 のログインを始めました。」に続けて、いつまでに終えればよいかの時刻と、<code>https://</code> で始まる URL が出ます。</li>
+</ul>
+</li>
+<li>
+<p>出た URL をコピーして、ブラウザーで開きます。</p>
+<ul>
+<li>Claude のログインか、許可を求めるページが出ます。</li>
+</ul>
+</li>
+<li>
+<p>ログインを求められたら、書き留めたメールアドレスでログインします。</p>
+<ul>
+<li>許可を求めるページが出ます。</li>
+<li>違うメールアドレスでログインしていると分かったら、許可しません。同じブラウザーで <code>https://claude.ai</code> を開き、画面の左下の自分の名前かアイコンを押して、「ログアウト」（英語の画面では「Log out」）を押します。その後、同じ URL をもう一度開いて、書き留めたメールアドレスでログインします。</li>
+</ul>
+</li>
+<li>
+<p>組織を選ぶ所があれば、書き留めた名前の組織を選びます。</p>
+<ul>
+<li>選んだ組織の名前が、ページに出ます。</li>
+</ul>
+</li>
+<li>
+<p>許可するボタンを押します。</p>
+<ul>
+<li>認可コードが出ます。</li>
+</ul>
+</li>
+<li>
+<p>認可コードをコピーします。</p>
+</li>
+<li>
+<p>コマンドを入力する画面に戻り、次のように打って Enter キーを押します。<code>work1</code> は、手順 1 と同じ名前に置き換えます。</p>
+<pre><code class="language-bash">ndf relay account add work1 --code -
+</code></pre>
+<ul>
+<li><code>認可コード（表示しない）:</code> と出ます。</li>
+</ul>
+</li>
+<li>
+<p>認可コードを貼って、Enter キーを押します。</p>
+<ul>
+<li>貼った文字は画面に出ません。何も出なくても、貼れています。</li>
+<li>「登録した: work1」に続けて、メールアドレスと組織の名前が出ます。書き留めたものと同じなら、やり直せています。</li>
+<li>違うアカウントや組織だと断る文が出たら、登録は変わっていません。文の中に <code>ndf relay account remove</code> と出ていても、打ちません。打つと、そのアカウントの登録と会話の履歴が消えます。先に、手順 3 に書いた方法で Claude からログアウトします。次に手順 1 からやり直して新しい URL を開き、書き留めたメールアドレスでログインして、書き留めた名前の組織を選びます。</li>
+</ul>
+</li>
+<li>
+<p>ふだんと同じ方法で、AI との会話を始めます。</p>
+<ul>
+<li>会話の画面が出て、AI に文を送れます。ほかにも切れたアカウントがあれば、ここからは「アカウントを再登録したい」と AI に頼めます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>困ったこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>URL を出してから 10 分が過ぎた</td>
+<td>会話で「新しい URL を出して」と頼み、「ログインをやり直す」の 2 から行います。前の URL と認可コードは使えません</td>
+</tr>
+<tr>
+<td>違うアカウントや組織だと断られた</td>
+<td>ブラウザーが別のメールアドレスでログインしたままのことがあります。いったん Claude からログアウトし、AI が出したメールアドレスでログインし直してから、会話で「新しい URL を出して」と頼み、出た URL を開きます。ログアウトのしかたは、「ログインをやり直す」の中の「違うメールアドレスでログインしているとき」にあります。メールアドレスが合っていたときは、新しい URL を開いて、AI が出した名前の組織を選びます。AI に頼めず自分でやり直しているときは、「ログインをやり直して、会話を始める」の手順 8 に書いたとおりにします</td>
+</tr>
+<tr>
+<td>使っている会話があると断られた</td>
+<td>AI が知らせた会話を <code>/exit</code> で終えてから、もう一度頼みます</td>
+</tr>
+<tr>
+<td><code>ndf: command not found</code> か「コマンドが見つかりません」と出た</td>
+<td>コマンドを入力する画面では NDF を使えない状態です。AI との会話が始まらないときは、NDF を設定した人に相談します。会話ができるときは、会話で「新しい URL を出して」と頼み、認可コードを会話に貼って渡します。貼りたくないときは、NDF を設定した人に相談します</td>
+</tr>
+<tr>
+<td>アカウントを一覧にするコマンドを打つと、エラーが出る・何も出ない・「再登録が要る」が 1 つも無い</td>
+<td>上の「一覧で「再登録が要る」が見つからないとき」の表で、当てはまる行を行います</td>
+</tr>
+<tr>
+<td>すべてのアカウントが切れて、AI との会話が始まらない</td>
+<td>上の「AI との会話が始まらないときに、自分でやり直す」を行います</td>
+</tr>
+<tr>
+<td>「利用上限に達している」と出て、AI との会話が始まらない</td>
+<td>ログインはやり直さず、上の「「利用上限に達している」と出て、会話が始まらないとき」を行います</td>
+</tr>
+<tr>
+<td>解決しない</td>
+<td>NDF を設定した人に、画面に出た文を伝えます。認可コードとパスワードは伝えません</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="acceptance-check.html">前: 人にしかできない確認を、AI に途中まで進めてもらう</a><a href="answer-in-chat.html">次: 会話の画面で質問に答える</a></div></main>
+</div>
+</body>
+</html>

@@ -1,0 +1,204 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>設定のファイルを読めないとき - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>設定のファイルを読めないとき</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/setting-file-unreadable.md">docs/ndf/manual/setting-file-unreadable.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#出た文を見てすることを決める">出た文を見て、することを決める</a></li><li class="h2"><a href="#line-と-column-があるとき">line と column があるとき</a></li><li class="h2"><a href="#line-と-column-が無いとき">line と column が無いとき</a></li></ul></nav>
+<main>
+<h1 id="設定のファイルを読めないとき">設定のファイルを読めないとき</h1>
+<p>NDF（ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具）の設定のコマンド（文字で打つ命令）から、「JSON の形でない」「を読めない」「が読めない」という文が出たときに、直すためのマニュアルです。「JSON」（ジェイソン）は、設定のファイルに使う書き方の名前です。</p>
+<p>コマンドは、AI との会話の画面とは別の、コマンドを入力する画面で打ちます。開き方は、<a href="setting-errors.html#%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%82%92%E6%89%93%E3%81%A4%E7%94%BB%E9%9D%A2">コマンドを打つ画面</a> にあります。自分で打っていないのに文が出たときは、先に「<a href="setting-errors.html#%E8%87%AA%E5%8B%95%E3%81%A7%E6%89%93%E3%81%9F%E3%82%8C%E3%81%9F%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%81%8B%E3%82%89%E6%96%87%E3%81%8C%E5%87%BA%E3%81%9F%E3%81%A8%E3%81%8D">自動で打たれたコマンドから文が出たとき</a>」を読みます。ほかの文が出たときは、<a href="setting-errors.html">設定のコマンドで、エラーの文が出たとき</a> の表で調べます。</p>
+<p>手順に出てくる「PR」（Pull Request）は、「この変更を取り込んでよいか」を確かめるための、GitHub（変更を置く Web サイト）のページです。</p>
+<h2 id="出た文を見てすることを決める">出た文を見て、することを決める</h2>
+<p><strong>いつ出るか:</strong> 新しいバージョンに合わせて設定を直すコマンド <code>ndf settings upgrades</code> や、設定を見るコマンド <code>ndf settings get</code> などを打ったときに出ます。設定のファイルを読めないので、<strong>コマンドは何も書かずに止まっています。</strong> 直すまで、先へ進めません。</p>
+<p>ファイルによって、文の形が少し違います。次の 3 つは、どれも、設定のファイルの書き方（JSON という形）が崩れているときの例です。</p>
+<pre><code class="language-text">.ndf/upgrades.json が JSON の形でない（Expecting property name enclosed in double quotes: line 2 column 1 (char 15)）
+/Users/yamada/my-project/.ndf/project.json を読めない: Expecting property name enclosed in double quotes: line 2 column 1 (char 15)
+.ndf/project.json を JSON として読めない: Expecting property name enclosed in double quotes: line 2 column 1 (char 15)
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>文の中の言葉</th>
+<th>何が書いてあるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>.ndf/upgrades.json</code>、<code>.ndf/project.json</code> など</td>
+<td>読めなかったファイルです。プロジェクトのフォルダーの中にあります</td>
+</tr>
+<tr>
+<td><code>line 2 column 1</code></td>
+<td>読めなくなった場所です。2 行目の 1 文字目という意味です。間違いは、その行か、すぐ上の行にあります</td>
+</tr>
+</tbody>
+</table>
+<p>出た文の中に、<code>line</code> と <code>column</code> があるかを見ます。</p>
+<table>
+<thead>
+<tr>
+<th>出た文</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>line</code> と <code>column</code> がある</td>
+<td>すぐ下の「<code>line</code> と <code>column</code> があるとき」を行います</td>
+</tr>
+<tr>
+<td><code>line</code> と <code>column</code> が無い</td>
+<td>「<code>line</code> と <code>column</code> が無いとき」を行います</td>
+</tr>
+</tbody>
+</table>
+<h2 id="line-と-column-があるとき"><code>line</code> と <code>column</code> があるとき</h2>
+<ol>
+<li>
+<p>AI との会話で、次のように頼みます。出た文を貼る前に、<a href="settings.html">NDF の設定を変える</a> の「貼ったり伝えたりしてはいけない文字列」が無いかを確かめます。かっこの所は、自分が打ったコマンドと、出た文に置き換えます。</p>
+<pre><code class="language-text">設定のコマンドを打ったら、次の文が出て止まった。示されたファイルの、示された行の書き方の間違いだけを直して。
+設定の値は変えないで。何をどう直したかも教えて。
+打ったコマンド:（例: ndf settings upgrades）
+出た文:（ここに貼る）
+</code></pre>
+<ul>
+<li>直した所が返ってきます。多いのは、<code>,</code> や <code>&quot;</code> の抜けや余りと、<code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> で始まる行の残りです。<code>&lt;&lt;&lt;&lt;&lt;&lt;&lt;</code> の行は、2 つの変更が同じ所を別々に書き換えていて、自動で 1 つにまとめられなかったときに、「ここを人が選んでください」という目印として入ります。</li>
+</ul>
+</li>
+<li>
+<p>文が出たときと同じコマンドを、もう一度打ちます。自分で打っていないときは、打つ代わりに、「<a href="setting-errors.html#%E8%87%AA%E5%8B%95%E3%81%A7%E6%89%93%E3%81%9F%E3%82%8C%E3%81%9F%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%81%8B%E3%82%89%E6%96%87%E3%81%8C%E5%87%BA%E3%81%9F%E3%81%A8%E3%81%8D">自動で打たれたコマンドから文が出たとき</a>」の手順 2 を行います。</p>
+<ul>
+<li>
+<p>「JSON の形でない」「読めない」と出なければ、自分のパソコンでは直っています。手順 3 に進みます。</p>
+</li>
+<li>
+<p><strong>別のファイルの名前で同じ文が出たときは、</strong> そのファイルも手順 1 から直します。</p>
+</li>
+<li>
+<p><strong>同じファイルの名前で、また文が出たときは、</strong> 間違いがほかにも残っていることがあります。新しく出た文に <code>line</code> と <code>column</code> があれば、AI との会話で、次のように頼みます。貼る前に、「<a href="settings.html#%E8%B2%BC%E3%81%A3%E3%81%9F%E3%82%8A%E4%BC%9D%E3%81%88%E3%81%9F%E3%82%8A%E3%81%97%E3%81%A6%E3%81%AF%E3%81%84%E3%81%91%E3%81%AA%E3%81%84%E6%96%87%E5%AD%97%E5%88%97">貼ったり伝えたりしてはいけない文字列</a>」が無いかを確かめます。</p>
+<pre><code class="language-text">直してもらった後に同じコマンドを打ったら、同じファイルの名前で、また文が出た。
+そのファイルに残っている書き方の間違いを、全部直して。設定の値は変えないで。何をどう直したかも教えて。
+打ったコマンド:（例: ndf settings upgrades）
+新しく出た文:（ここに貼る）
+</code></pre>
+<p>直した所が返ってきたら、手順 2 をもう一度行います。</p>
+</li>
+<li>
+<p><strong>それでも同じファイルの名前で出るときや、新しく出た文に <code>line</code> と <code>column</code> が無いときは、</strong> <a href="settings.html#ndf-%E3%82%92%E8%A8%AD%E5%AE%9A%E3%81%97%E3%81%9F%E4%BA%BA%E3%81%AB%E9%A0%BC%E3%82%80%E3%81%A8%E3%81%8D">NDF を設定した人</a>に、打ったコマンド、新しく出た文、AI に直してもらったことを伝えます。「直した」と返事が来たら、手順 2 をもう一度行います。</p>
+</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、次のように聞きます。直したのは自分のパソコンの中のファイルなので、GitHub にあるほうも直すかを決めるためです。</p>
+<pre><code class="language-text">さっき直した設定のファイルは、GitHub にあるものと違っている？ 全員に共通のファイル？ PR を作って取り込む必要がある？
+</code></pre>
+<ul>
+<li>返事を次の表で見ると、続けてすることが決まります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>AI の返事</th>
+<th>PR で取り込むか</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>GitHub にあるファイルも壊れている、または、直した分だけ違っている（<code>upgrades.json</code> など、全員に共通のファイル）</td>
+<td><strong>要ります。</strong> 取り込まないと、ほかの人のパソコンでは壊れたままです</td>
+<td>手順 4 に進みます</td>
+</tr>
+<tr>
+<td>GitHub にあるものと同じになった（壊れていたのは、自分のパソコンの中だけ）</td>
+<td>要りません</td>
+<td>これで終わりです</td>
+</tr>
+<tr>
+<td><code>settings.local.json</code> など、自分だけの設定のファイルである</td>
+<td>要りません。GitHub には置かないファイルです</td>
+<td>これで終わりです</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>AI との会話で、「直した設定のファイルだけを入れた PR を作って」と頼みます。</p>
+<ul>
+<li>AI が PR を作り、ページの場所を返します。</li>
+</ul>
+</li>
+<li>
+<p>PR のページを開き、「Files changed」（変わった所を見る画面）を押します。</p>
+<ul>
+<li>手順 1 で AI が教えた所だけが、赤色の行（消える内容）と緑色の行（新しく書かれる内容）で見えれば、合っています。ほかの所も変わっていれば、取り込まずに、AI に「直した所だけにして」と頼みます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「この PR を取り込んで」と頼みます。</p>
+<ul>
+<li>取り込みが終わったと返事が来れば、終わりです。承認の質問が出たときは、<a href="settings.html">NDF の設定を変える</a> の「設定を変える PR に、承認の質問が出たとき」のとおりに答えます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="line-と-column-が無いとき"><code>line</code> と <code>column</code> が無いとき</h2>
+<p>書き方の間違いの場所は、文からは分かりません。ファイルを開く許可が無い、ファイルの文字が壊れている、などの理由があります。次は、開く許可が無いときの例です。</p>
+<pre><code class="language-text">.ndf/project.json が読めない（[Errno 13] Permission denied: '/Users/yamada/my-project/.ndf/project.json'）
+</code></pre>
+<p><strong>ファイルを自分で直したり、消したりしません。</strong> 設定が無くなるおそれがあります。</p>
+<ol>
+<li>
+<p>NDF を設定した人に、次のように伝えます。かっこの所は、自分が打ったコマンドと、出た文に置き換えます。送る前に、<a href="settings.html">NDF の設定を変える</a> の「貼ったり伝えたりしてはいけない文字列」が無いかを確かめます。</p>
+<pre><code class="language-text">NDF の設定のコマンドを打ったら、設定のファイルを読めないという文が出て止まりました。
+line と column が無いので、書き方の間違いの場所は分かりません。
+ファイルを開けるかと、中身が壊れていないかを見て、直してください。
+打ったコマンド:（例: ndf settings get project.phase）
+出た文:（ここに貼る）
+</code></pre>
+<ul>
+<li>「直した」と返事が来ます。だれか分からないときや、自分で準備したときは、<a href="settings.html">NDF の設定を変える</a> の「「NDF を設定した人」に頼むとき」を読みます。</li>
+</ul>
+</li>
+<li>
+<p>文が出たときと同じコマンドを、もう一度打ちます。自分で打っていないときは、打つ代わりに、「<a href="setting-errors.html#%E8%87%AA%E5%8B%95%E3%81%A7%E6%89%93%E3%81%9F%E3%82%8C%E3%81%9F%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%81%8B%E3%82%89%E6%96%87%E3%81%8C%E5%87%BA%E3%81%9F%E3%81%A8%E3%81%8D">自動で打たれたコマンドから文が出たとき</a>」の手順 2 を行います。</p>
+<ul>
+<li>「読めない」と出なければ、直っています。まだ出るときは、新しく出た文を、同じ人に伝えます。</li>
+</ul>
+</li>
+</ol>
+<div class="pager"><a href="setting-errors.html">前: 設定のコマンドで、エラーの文が出たとき</a><a href="setting-files.html">次: 設定が置いてある場所</a></div></main>
+</div>
+</body>
+</html>

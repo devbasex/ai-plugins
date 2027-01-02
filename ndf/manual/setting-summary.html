@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>設定の質問に答える必要があるかを見る - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>設定の質問に答える必要があるかを見る</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/setting-summary.md">docs/ndf/manual/setting-summary.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルを行う人">このマニュアルを行う人</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h2"><a href="#表の上の文を読む">表の上の文を読む</a></li><li class="h3"><a href="#数も待ち先も出ないとき">数も「待ち先:」も出ないとき</a></li><li class="h3"><a href="#答える質問を表で見つける">答える質問を、表で見つける</a></li><li class="h2"><a href="#数の読み方">数の読み方</a></li></ul></nav>
+<main>
+<h1 id="設定の質問に答える必要があるかを見る">設定の質問に答える必要があるかを見る</h1>
+<p>NDF（ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具）に仕事をまとめて任せている人が、設定について自分の答えを待っている質問があるかを見分けるためのマニュアルです。</p>
+<p>まとめて任せたときは、NDF が 1 日に 1 回、NDF の設定を見直します。この資料で「見直し」と呼ぶもので、画面には「調べ」や「定期の調べ」と出ます。どれも同じものです。その結果が、<code>ndf supervisor --status</code> で出る表の上の文に入ります。<strong>表を出したら、自分の Issue の行だけでなく、この文も見ます。</strong> あなたの答えを待っている質問が、あるかもしれないためです。</p>
+<p>このマニュアルに出てくる「Issue」は、頼みたい仕事を 1 件ずつ書いた、GitHub（仕事の依頼や、作ったものを置いておく Web サイト）のページです。1 件ごとに、<code>#120</code> のような番号が付いています。</p>
+<p>いくつものプロジェクトを一緒に任せているときは、その中に<strong>サブリポジトリ</strong>があることがあります。サブリポジトリは、中心のプロジェクトを支える、別のプロジェクトのことです。例えば、中心のプロジェクトが使う部品や道具を作っているプロジェクトです。<strong>サブリポジトリでは、設定の質問は出ません。</strong> 自分のプロジェクトが当たるかは、表の上の文で分かります。</p>
+<h2 id="このマニュアルを行う人">このマニュアルを行う人</h2>
+<p>仕事を AI にどう頼んだかで決まります。</p>
+<table>
+<thead>
+<tr>
+<th>AI との会話で、どう頼んだか</th>
+<th>このマニュアルを行うか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「<code>ndf supervisor</code> で流し続けて」のように、Issue の番号を付けずに頼んだ（<strong>まとめて任せた</strong>）</td>
+<td>行います</td>
+</tr>
+<tr>
+<td>「#120 を進めて」や <code>/ndf:development-workflow #120</code> のように、進めたい Issue の番号を付けて頼んだ（<strong>番号を選んで頼んだ</strong>）</td>
+<td>行いません。この頼み方の表には、設定の文が出ません</td>
+</tr>
+<tr>
+<td>どちらか分からない、両方した</td>
+<td>行います。表を見るだけなので、間違えて行っても、仕事には影響しません</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>進み具合の表を出します。</li>
+<li>表の上の長い文から、「の設定:」と続く所を探します。</li>
+<li>その中の言葉を表で引き、答えるか、待つかを決めます。「サブリポジトリなので、質問も Issue も出さない」とあれば、そのプロジェクトですることはありません。</li>
+<li>答える質問があれば、その質問の行を表で見つけ、どのプロジェクトの質問かを確かめてから答えます。</li>
+</ol>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>コマンド（文字で打つ命令）を入力する画面。開き方と、表の出し方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」と「進み具合の表を出す」にあります</li>
+</ul>
+<h2 id="表の上の文を読む">表の上の文を読む</h2>
+<ol>
+<li><code>ndf supervisor --status</code> で表を出し、表の上の、「計画の状態は」で始まる長い文を見ます。
+<ul>
+<li>いくつもの文が、つながって出ています。</li>
+</ul>
+</li>
+<li>長い文の中で、プロジェクトのフォルダーの場所のすぐ後に「の設定:」と続く所を探します。終わりのほうにあります。
+<ul>
+<li>
+<p>次のような文が見えます。<code>/Users/yamada/my-project</code> の所は、自分のフォルダーの場所になります。</p>
+<pre><code class="language-text">/Users/yamada/my-project の設定: リポジトリは決めた 30・まだ決めていない 12（前の回から -3）・決めなくてよい 20、PC と個人は決めた 4・まだ決めていない 2（前の回から +0）・決めなくてよい 9。待ち先: 質問の回答 1 件・Issue #130
+</code></pre>
+<p>見本の中の言葉の意味は、次のとおりです。</p>
+<ul>
+<li><strong>「リポジトリ」:</strong> ふだんは、プロジェクトのファイルを置いてある、GitHub の中の場所のことです。<strong>この文の中では、「プロジェクトの全員に効く設定」を指します。</strong> その場所に置いてあり、全員が同じものを使う設定だからです。</li>
+<li><strong>「PC と個人」:</strong> 自分や、自分のパソコンにだけ効く設定です。</li>
+<li><strong>「このリポジトリ」:</strong> 質問の文に出る言葉です。「このプロジェクト」と読み替えます。設定のことではありません。</li>
+</ul>
+</li>
+<li>
+<p>「の設定:」が見つからなければ、まだ一度も見直していません。することはありません。<strong>見直しに失敗したことを知らせる文も、「の設定:」の後ろにだけ出ます。</strong> このため、「の設定:」が無いときは、失敗の文をほかの所で探す必要はありません。</p>
+</li>
+<li>
+<p>「の設定:」の後ろに、数も「待ち先:」も無いときは、初めての見直しの途中か、失敗しています。「設定を調べられない」とあれば、失敗です。手順 4 へ進みます。無ければ、すぐ下の「<a href="#%E6%95%B0%E3%82%82%E5%BE%85%E3%81%A1%E5%85%88%E3%82%82%E5%87%BA%E3%81%AA%E3%81%84%E3%81%A8%E3%81%8D">数も「待ち先:」も出ないとき</a>」を行います。</p>
+</li>
+<li>
+<p>プロジェクトをいくつも任せているときは、「の設定:」が、プロジェクトごとに 1 つずつ出ます。手順 3 と 4 を、それぞれに行います。</p>
+</li>
+</ul>
+</li>
+<li>文の中の「待ち先:」の後ろを読みます。「待ち先」は、何を待っているかのことです。
+<ul>
+<li>「待ち先:」が無く、代わりに「サブリポジトリなので、質問も Issue も出さない」とあれば、<strong>そのプロジェクトはサブリポジトリです。</strong> 故障ではなく、何もしなくて構いません。</li>
+<li>「質問の回答 1 件」のように**「質問の回答」とあれば、あなたが答えます。** 無ければ、ふつうは待っていて構いません。見本では、質問が 1 件と、<code>#130</code> の Issue の仕事が残っています。</li>
+<li><strong>もう答えた人は、答え直さなくて構いません。</strong> 答えた質問も、次の見直しまでの 1 日ほどは、「質問の回答」の件数に入ったままです。答えた覚えのない質問が混じっていないかは、AI との会話で「設定の質問で、私がまだ答えていないものはある？」と聞けば分かります。</li>
+</ul>
+</li>
+<li>「の設定:」の後ろを<strong>最後まで</strong>読み、出ている言葉を、<strong>すぐ下の表</strong>の左の列で探します。表の言葉は、どれも「の設定:」の後ろに出ます。「待ち先:」より後ろに続くこともあります。見つかったら、同じ行の「すること」を行います。2 つ以上あれば、それぞれの行を行います。
+<ul>
+<li>答えるか、待つかが決まります。どの言葉も無ければ、することはありません。</li>
+</ul>
+</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>文の言葉</th>
+<th>意味</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「質問の回答 1 件」</td>
+<td>設定の質問が、答えを待っています。表にも <code>setting</code> の行が出ています（下の「<a href="#%E7%AD%94%E3%81%88%E3%82%8B%E8%B3%AA%E5%95%8F%E3%82%92%E8%A1%A8%E3%81%A7%E8%A6%8B%E3%81%A4%E3%81%91%E3%82%8B">答える質問を、表で見つける</a>」）</td>
+<td>まだ答えていない質問なら、先に「<a href="#%E7%AD%94%E3%81%88%E3%82%8B%E8%B3%AA%E5%95%8F%E3%82%92%E8%A1%A8%E3%81%A7%E8%A6%8B%E3%81%A4%E3%81%91%E3%82%8B">答える質問を、表で見つける</a>」で、どのプロジェクトの質問かを確かめます。次に、<a href="setting-choice.html">設定の値を選ぶ質問に答える</a> を行います。「NDF の設定を行うか」の質問なら、<a href="setup-answer.html">設定をまとめて決めるかどうかに答える</a> を行います</td>
+</tr>
+<tr>
+<td>「Issue #130」</td>
+<td>AI が決める設定か、答えた設定を、プロジェクトに入れる仕事が残っています</td>
+<td>何もしません。ほかの Issue と同じように進みます</td>
+</tr>
+<tr>
+<td>「「行わない」と回答した」</td>
+<td>設定をまとめて決めないと答えてあります</td>
+<td>何もしません。始めたくなったら、<a href="setup-answer.html#%E7%AD%94%E3%81%88%E3%82%92%E5%A4%89%E3%81%88%E3%81%9F%E3%81%84%E3%81%A8%E3%81%8D">設定をまとめて決めるかどうかに答える</a> を行います</td>
+</tr>
+<tr>
+<td>「サブリポジトリなので、質問も Issue も出さない」</td>
+<td>この文の前に書いてあるフォルダーのプロジェクトは、サブリポジトリ（中心のプロジェクトを支える、別のプロジェクト）です。そのため、設定の質問は出ません。<strong>故障ではありません</strong></td>
+<td><strong>何もしません。</strong> 後ろに「始めるなら <code>ndf settings setup yes</code>」と出ていても、打つ必要はありません。そのプロジェクトの設定もまとめて決めたいときは、<a href="setup-answer.html#%E6%94%AF%E3%81%88%E3%82%8B%E5%81%B4%E3%81%AE%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%81%A7%E8%B3%AA%E5%95%8F%E3%81%8C%E5%87%BA%E3%81%AA%E3%81%84%E3%81%A8%E3%81%8D">設定をまとめて決めるかどうかに答える</a> を見ます</td>
+</tr>
+<tr>
+<td>「前の定期の調べから減っていない」</td>
+<td>まだ決めていない設定が、前の日の見直しのときから減っていません。「定期の調べ」は、1 日に 1 回の見直しのことです。理由が（ ）の中に出ます</td>
+<td>（ ）の中に「回答待ち」とあれば、上の「質問の回答」の行と同じです。まだ答えていない質問に、<a href="setting-choice.html">設定の値を選ぶ質問に答える</a> のとおりに答えます。「NDF の設定を行うか」の質問なら、<a href="setup-answer.html">設定をまとめて決めるかどうかに答える</a> を見ます。もう答えた人と、ほかの理由の人は、待って構いません</td>
+</tr>
+<tr>
+<td>「設定を調べられない」（「の設定:」のすぐ後ろか、「待ち先:」の文の後ろに出ます）</td>
+<td>設定の見直しに失敗しました。ほかの仕事は止まりません</td>
+<td>次の日に自動でやり直します。次の日も同じなら、NDF を設定した人に、出た文を伝えます</td>
+</tr>
+<tr>
+<td>「「NDF の設定を行うか」の回答が決まっていない」</td>
+<td>「行う」と「行わない」のどちらとも決まらないまま、質問が終わっています</td>
+<td><a href="setup-answer.html#%E7%AD%94%E3%81%88%E3%82%92%E6%AE%8B%E3%81%99">設定をまとめて決めるかどうかに答える</a> の「答えを残す」を行います</td>
+</tr>
+<tr>
+<td>「待ち先: 次の調べ」</td>
+<td>次の日の見直しを待っています。「調べ」は、見直しのことです</td>
+<td>何もしません</td>
+</tr>
+</tbody>
+</table>
+<h3 id="数も待ち先も出ないとき">数も「待ち先:」も出ないとき</h3>
+<p>「の設定:」の後ろに、数も「待ち先:」も「設定を調べられない」も無いときに行います。</p>
+<ol>
+<li>
+<p>15 分ほど待ちます。</p>
+<ul>
+<li>初めての見直しが、途中のことがあります。待つ間にすることはありません。</li>
+</ul>
+</li>
+<li>
+<p><code>ndf supervisor --status</code> をもう一度打ち、Enter キーを押します。</p>
+<ul>
+<li>数か「待ち先:」が出たら、「<a href="#%E8%A1%A8%E3%81%AE%E4%B8%8A%E3%81%AE%E6%96%87%E3%82%92%E8%AA%AD%E3%82%80">表の上の文を読む</a>」の手順 3 へ進みます。「設定を調べられない」と出たら、「表の上の文を読む」の手順 4 へ進みます。</li>
+<li>同じ表示なら、もう 1 回だけ、手順 1 と 2 を行います。<strong>やり直すのは、合わせて 2 回までです。</strong></li>
+</ul>
+</li>
+<li>
+<p>2 回やり直しても変わらなければ、待つのをやめて、AI との会話で次のように聞きます。</p>
+<pre><code class="language-text">ndf supervisor --status の「の設定:」の後ろに、数も「待ち先:」も出ない。30 分待っても同じ。
+ndf supervisor は今、動いている？ 設定の見直しは終わっている？ 私がすることはある？
+調べるだけで、始めたり止めたりはしないで
+</code></pre>
+<ul>
+<li>動いているか、見直しが終わっているか、することがあるかが返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>返事を、次の表で見ます。</p>
+<ul>
+<li>次にすることが決まります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>返事</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>動いていて、見直しの途中</td>
+<td>次の日に、表をもう一度見ます。ほかの仕事は止まりません</td>
+</tr>
+<tr>
+<td><code>ndf supervisor</code> が動いていない</td>
+<td>見直しは進みません。仕事をまとめて任せた人に、「止まっているが、また動かしてよいか」と聞きます。自分で任せたなら、AI との会話で「<code>ndf supervisor</code> で流し続けて」と頼みます。任せてあるほかの仕事も進み始めます</td>
+</tr>
+<tr>
+<td>失敗している、原因が分からない、次の日も同じ</td>
+<td>NDF を設定した人（このプロジェクトで NDF を使えるように準備した人）に、表の上の文と、AI の返事を伝えます</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<h3 id="答える質問を表で見つける">答える質問を、表で見つける</h3>
+<ol>
+<li>長い文の下の表で、左端の <code>kind</code> の列が <code>setting</code> の行を探します。
+<ul>
+<li>下の見本のような行が見えます。1 行が、質問 1 件です。</li>
+</ul>
+</li>
+<li>その行の <code>reason</code> の列で、<strong>質問の文の始めにある名前</strong>を見ます。
+<ul>
+<li><code>example/my-project:</code> のような、プロジェクトの GitHub での名前が見えます。<strong>これが、どのプロジェクトの質問かを表します。</strong> GitHub に置いていないプロジェクトでは、フォルダーの名前が出ます。</li>
+</ul>
+</li>
+<li>その名前が、自分が答えるプロジェクトのものかを確かめます。
+<ul>
+<li>自分のプロジェクトなら、質問の文の続きを読み、上の表の「質問の回答 1 件」の行のとおりに答えます。</li>
+<li>違うプロジェクトなら答えずに、そのプロジェクトのリーダーに、質問が出ていることを伝えます。</li>
+</ul>
+</li>
+</ol>
+<p>表は、次のように出ます。</p>
+<pre><code class="language-text">kind     name                              repo                      result  reason
+-------  --------------------------------  ------------------------  ------  ------------------------------------------------
+setting  38a0c3e5f1b24d7c9a6e0b83d52c417f  /Users/yamada/my-project  asking  example/my-project: このリポジトリの段階を、どれ…
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>見る列</th>
+<th>出ているもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kind</code></td>
+<td><code>setting</code>。設定の質問の行だという印です</td>
+</tr>
+<tr>
+<td><code>name</code></td>
+<td>質問の番号です。<strong>数字だけではなく、英字と数字が混じった長い文字列の全体が、1 つの番号です。</strong> 見本では <code>38a0c3e5f1b24d7c9a6e0b83d52c417f</code> の全部です。<code>#120</code> のような Issue の番号とは、別のものです。コマンドで答えるときに使います</td>
+</tr>
+<tr>
+<td><code>repo</code></td>
+<td>その質問が出たプロジェクトの、自分のパソコンでのフォルダーの場所です。<strong>ふだんは見なくて構いません。</strong> <code>reason</code> の列の名前で、どのプロジェクトか分からないときだけ見ます</td>
+</tr>
+<tr>
+<td><code>result</code></td>
+<td><code>asking</code>。答えを待っているという印です</td>
+</tr>
+<tr>
+<td><code>reason</code></td>
+<td>始めに、質問の文が出ます。見直しで出た質問の文は、<code>example/my-project</code> のような、プロジェクトの GitHub での名前で始まります。見本の「このリポジトリ」は、このプロジェクトのことです。その後ろは答え方の説明で、長いので <code>…</code> で切れています</td>
+</tr>
+</tbody>
+</table>
+<p><strong>答えた後も、この行はすぐには消えません。</strong> 次の見直しまでの 1 日ほど、<code>asking</code> のまま残ります。故障ではないので、答え直しません。次の日も残っていたら、AI との会話で「この設定の質問に答えたが、表に残っている。答えは届いている？」と聞きます。「この設定の質問」の所は、<code>name</code> の列にある、英字と数字の長い文字列に置き換えます。</p>
+<h2 id="数の読み方">数の読み方</h2>
+<p>数は、「リポジトリ」（プロジェクトの全員に効く設定）と、「PC と個人」（自分や自分のパソコンにだけ効く設定）の、それぞれの設定の個数です。「前の回から -3」は、まだ決めていない設定が、前に見直したときより 3 個減ったという意味です。数を見て、何かをする必要はありません。</p>
+<p>答えた質問は、次の見直しまでの 1 日ほど、「質問の回答」に残ることがあります。もう答えてあれば、答え直す必要はありません。</p>
+<div class="pager"><a href="setting-returned.html">前: 決めた設定が「まだ決めていない」に戻ったとき</a><a href="setting-value-guide.html">次: 承認・取り込む人・出し方を選ぶ目安</a></div></main>
+</div>
+</body>
+</html>

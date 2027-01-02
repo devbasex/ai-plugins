@@ -1,0 +1,337 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>自動の点検が次にいつ始まるかを見る - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>自動の点検が次にいつ始まるかを見る</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/patrol-schedule.md">docs/ndf/manual/patrol-schedule.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#見る方法を選ぶ">見る方法を選ぶ</a></li><li class="h2"><a href="#ai-に聞く">AI に聞く</a></li><li class="h2"><a href="#進み具合の表で見る">進み具合の表で見る</a></li><li class="h3"><a href="#の巡回が見つからないとき">「の巡回:」が見つからないとき</a></li><li class="h2"><a href="#点検の名前と時期の読み方">点検の名前と時期の読み方</a></li><li class="h3"><a href="#vision-への提案には答えが要る">Vision への提案には、答えが要る</a></li><li class="h3"><a href="#-の中の読み方">（ ）の中の読み方</a></li><li class="h2"><a href="#点検が始まらないとき">点検が始まらないとき</a></li></ul></nav>
+<main>
+<h1 id="自動の点検が次にいつ始まるかを見る">自動の点検が次にいつ始まるかを見る</h1>
+<p>NDF が自動で行う点検の名前と、次に始まる時期を知るためのマニュアルです。NDF は、ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。NDF には、プロジェクトを定期的に点検し、直す所を見つけて Issue（イシュー）にする働きがあります。Issue は、してほしいことを 1 件ずつ書いて、GitHub（仕事の依頼や、作ったものを置いておく Web サイト）に登録したものです。画面では、これを「巡回」と呼びます。中心のプロジェクトを支える別のプロジェクト（サブリポジトリ）について、どの点検をどのくらいの間隔で行うかを設定していると、次の時期が<a href="progress.html">進み具合の表</a>の上の文に出ます。ほとんどの点検では、することはありません。<strong>「Vision への提案」という点検だけは、届いた提案にあなたが答えないと、次が始まりません。</strong></p>
+<p>この文が出るのは、次の 2 つがそろっているときだけです。</p>
+<ul>
+<li><strong>NDF に「まとめて任せて」いる。</strong> AI との会話で「<code>ndf supervisor</code> で流し続けて」と頼み、どの Issue から進めるかも NDF に決めさせている状態です。「#120 を進めて」のように、番号を選んで頼んだだけのときは、当てはまりません。</li>
+<li>NDF を設定した人が、<a href="sub-repository.html">サブリポジトリの点検を設定</a>している。NDF を設定した人は、このプロジェクトで NDF を使えるように準備した人です。</li>
+</ul>
+<p>まとめて任せているか分からないときは、AI との会話で「このプロジェクトは今、NDF にまとめて任せている？」と聞きます。任せていなければ、自動の点検は始まりません。することはありません。</p>
+<h2 id="見る方法を選ぶ">見る方法を選ぶ</h2>
+<p><strong>迷ったら、「AI に聞く」を選びます。どちらか 1 つで足ります。</strong></p>
+<table>
+<thead>
+<tr>
+<th>方法</th>
+<th>向いている人</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AI に聞く</td>
+<td>だれでも使えます。ふだん AI に仕事を頼んでいる画面で、文を送るだけです</td>
+</tr>
+<tr>
+<td>進み具合の表で見る</td>
+<td>コマンドを打ったことがある人。コマンドは、「ターミナル」などの専用の画面に打って、パソコンを動かす、決まった形の文です。Codex だけを使っている人は、この方法を使えません</td>
+</tr>
+</tbody>
+</table>
+<p>Codex（コーデックス）は、文を送って AI に仕事を頼む道具の名前です。同じような道具に、Claude Code（クロード コード）があります。自分がどちらを使っているか分からない人も、「AI に聞く」を選びます。</p>
+<h2 id="ai-に聞く">AI に聞く</h2>
+<p>AI との会話（ふだん AI に仕事を頼んでいる画面）で、次のように聞きます。</p>
+<pre><code class="language-text">自動の点検（巡回）は、次にいつ始まる？ 点検の名前と、始まる時期を、ふつうの言葉で教えて。
+点検が始まらないなら、その理由と、私がすることも教えて
+</code></pre>
+<ul>
+<li>点検の名前と、次に始まる時期が返ってきます。「Vision への提案」だけは、時期が来ても、前の提案に答えるまで次が始まりません。この名前があれば、下の「<a href="#vision-%E3%81%B8%E3%81%AE%E6%8F%90%E6%A1%88%E3%81%AB%E3%81%AF%E7%AD%94%E3%81%88%E3%81%8C%E8%A6%81%E3%82%8B">Vision への提案には、答えが要る</a>」で、答えを待っているものが無いかも確かめます。</li>
+<li>時期のほかのことが返ってきたら、次の表で、することを決めます。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>返ってきた答え</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>点検の設定が無い</td>
+<td>自動の点検は使われていません。することはありません</td>
+</tr>
+<tr>
+<td>NDF にまとめて任せていない、または別のパソコンで任せている</td>
+<td>下の「<a href="#%E3%81%AE%E5%B7%A1%E5%9B%9E%E3%81%8C%E8%A6%8B%E3%81%A4%E3%81%8B%E3%82%89%E3%81%AA%E3%81%84%E3%81%A8%E3%81%8D">「の巡回:」が見つからないとき</a>」の手順 2 の表で、同じ理由の行を見ます</td>
+</tr>
+<tr>
+<td>Vision への提案の答えを待っている</td>
+<td>下の「<a href="#vision-%E3%81%B8%E3%81%AE%E6%8F%90%E6%A1%88%E3%81%AB%E3%81%AF%E7%AD%94%E3%81%88%E3%81%8C%E8%A6%81%E3%82%8B">Vision への提案には、答えが要る</a>」を行います</td>
+</tr>
+<tr>
+<td>「自動で巡回しない」「次の時期を読めない」など、点検が始まらない、ほかの理由</td>
+<td>下の「<a href="#%E7%82%B9%E6%A4%9C%E3%81%8C%E5%A7%8B%E3%81%BE%E3%82%89%E3%81%AA%E3%81%84%E3%81%A8%E3%81%8D">点検が始まらないとき</a>」の表で、近い文の行を見ます。近い文が無ければ、返ってきた文をコピーして、NDF を設定した人に見せ、することを聞きます</td>
+</tr>
+<tr>
+<td>分からない</td>
+<td>下の「<a href="#%E9%80%B2%E3%81%BF%E5%85%B7%E5%90%88%E3%81%AE%E8%A1%A8%E3%81%A7%E8%A6%8B%E3%82%8B">進み具合の表で見る</a>」で、自分で見ます。Codex だけを使っている人や、コマンドを打てない人は、NDF を設定した人に、返ってきた文を見せて聞きます</td>
+</tr>
+</tbody>
+</table>
+<h2 id="進み具合の表で見る">進み具合の表で見る</h2>
+<p>コマンドで表を出せる人は、次の手順で見ます。</p>
+<ol>
+<li>
+<p><a href="progress.html">進み具合を見る</a> の「進み具合の表を出す」の手順で、<code>ndf supervisor --status</code> を打ちます。</p>
+<ul>
+<li>短い文と、表が出ます。</li>
+</ul>
+</li>
+<li>
+<p>表の上の文の中で、「の巡回:」という文字を探します。</p>
+<ul>
+<li>次のような文が見つかります。「の巡回:」の前が、点検するプロジェクトのフォルダーの場所です。見つからなければ、下の「<a href="#%E3%81%AE%E5%B7%A1%E5%9B%9E%E3%81%8C%E8%A6%8B%E3%81%A4%E3%81%8B%E3%82%89%E3%81%AA%E3%81%84%E3%81%A8%E3%81%8D">「の巡回:」が見つからないとき</a>」を行います。</li>
+</ul>
+<pre><code class="language-text">/Users/yamada/my-tool の巡回: 課題発見 7 日ごと（次は 2026-12-30T09:00+09:00）、負債の測定とリファクタリング マージ 20 本ごと（あと 8 本）・14 日ごと（次は 2027-01-05T09:00+09:00）
+</code></pre>
+</li>
+<li>
+<p>知りたい点検の名前を探し、すぐ後ろの間隔と、（ ）の中を読みます。</p>
+<ul>
+<li>次に始まる時期が分かります。読み方は、下の「点検の名前と時期の読み方」にあります。<strong>「Vision への提案」だけは、時期のほかに、前の提案に答えたかも確かめます。</strong> 答えていなければ、時期が来ても始まりません。</li>
+</ul>
+</li>
+</ol>
+<h3 id="の巡回が見つからないとき">「の巡回:」が見つからないとき</h3>
+<p>理由は、点検の設定が無いことだけではありません。NDF にまとめて任せていないときも、この文は出ません。</p>
+<ol>
+<li>
+<p>AI との会話の画面で、次の文を送ります。<strong>書き換えずに、そのまま送ります。</strong> 文の中の <code>queue.sub_patrols</code> は、サブリポジトリでどの点検を行うかを決める、設定の項目の名前です。AI が設定を見つけるための目印なので、覚える必要はありません。</p>
+<pre><code class="language-text">このプロジェクトの自動の点検（巡回）の時期が、進み具合の表に出ない。次の 2 つを、設定は変えずに、ふつうの言葉で教えて。
+・このプロジェクトは今、NDF にまとめて任せている（`ndf supervisor` で流し続けている）？ 任せているなら、どのパソコン？
+・サブリポジトリの点検の設定（`queue.sub_patrols`）は、中心のプロジェクトにある？
+</code></pre>
+<ul>
+<li>まとめて任せているかと、点検の設定があるかが返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>返ってきた答えを、次の表の左の列から探します。</p>
+<table>
+<thead>
+<tr>
+<th>見つからない理由</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF にまとめて任せていない</td>
+<td>することはありません。自動の点検は始まりません。点検も任せたいときだけ、<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> を読んで、まとめて任せます</td>
+</tr>
+<tr>
+<td>まとめて任せているが、点検の設定が無い</td>
+<td>することはありません。この文は、設定があるときだけ出ます。点検の種類や間隔を決めたいときだけ、NDF を設定した人に頼みます</td>
+</tr>
+<tr>
+<td>別のパソコンでまとめて任せている</td>
+<td>そのパソコンで、上の「進み具合の表で見る」の手順 1 から行います</td>
+</tr>
+<tr>
+<td>まとめて任せていて、設定もある</td>
+<td>設定したばかりなら、10 分ほど待って、もう一度表を出します。それでも出なければ、NDF を設定した人に「点検の設定があるのに、進み具合の表に「の巡回:」が出ない」と伝えます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>することが 1 つに決まります。答えが「分からない」なら、NDF を設定した人に、返ってきた文を見せて聞きます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="点検の名前と時期の読み方">点検の名前と時期の読み方</h2>
+<p>左の列は、画面に出る名前です。ふだん使わない言い方もありますが、画面にもこのとおりに出ます。何をする点検かは、右の列で分かります。</p>
+<table>
+<thead>
+<tr>
+<th>画面に出る点検の名前</th>
+<th>何をするか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>課題発見</td>
+<td>直したほうがよい所を探します</td>
+</tr>
+<tr>
+<td>負債の測定とリファクタリング</td>
+<td>「負債」は、プログラムが複雑になって、直しにくくなった所のことです。<strong>借金やお金の話ではありません。</strong> 「リファクタリング」は、プログラムの動きを変えずに、中を整理し直すことです。つまり、直しにくくなった所が無いかを測り、あれば、整理し直すための Issue を作る点検です</td>
+</tr>
+<tr>
+<td>健全さの見張り</td>
+<td>開発にかかる時間と費用の点検です。定期的に測り、前より時間がかかったり、費用が増えたりしていないかを調べます。人の健康を調べるものではありません</td>
+</tr>
+<tr>
+<td>棚卸し</td>
+<td>たまった Issue を見直します</td>
+</tr>
+<tr>
+<td>文書の巡回</td>
+<td>使い方の説明などが、古くなっていないかを調べます</td>
+</tr>
+<tr>
+<td>依存の巡回</td>
+<td>「依存」は、ほかの人が作って公開しているプログラムの部品のことです。使っている部品に、新しいバージョンが出ていないかを調べます</td>
+</tr>
+<tr>
+<td>Vision への提案</td>
+<td>「Vision」は、プロダクトが将来どうなっていたいかを書いた文で、「目指す姿」のことです。そこに近づくために、何を足し、何をやめるとよいかを AI が考えて、<strong>あなたへの質問にして届けます。答えが要る点検です。</strong> すぐ下の「Vision への提案には、答えが要る」を読みます</td>
+</tr>
+</tbody>
+</table>
+<h3 id="vision-への提案には答えが要る">Vision への提案には、答えが要る</h3>
+<p>ほかの点検と、次の始まり方が違います。</p>
+<table>
+<thead>
+<tr>
+<th>点検</th>
+<th>次が始まるとき</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Vision への提案</td>
+<td><strong>前に届いた提案にあなたが答えていて、</strong> そのうえで時期が来たとき。答えるまでは、時期が来ても始まりません</td>
+</tr>
+<tr>
+<td>ほかの点検</td>
+<td>時期が来たとき。あなたが答えるものはありません</td>
+</tr>
+</tbody>
+</table>
+<p>答えずに置いておくと、次の提案は、いつまでも始まりません。画面でも、この点検の間隔の後ろに「前の提案への回答の後に始まる」と出ます。</p>
+<p>次の手順で、答えを待っている提案があるかを見ます。</p>
+<ol>
+<li>
+<p>AI との会話の画面で、次の文を送ります。</p>
+<pre><code class="language-text">Vision への提案で、私の答えを待っているものはある？ あれば、どのパソコンに質問が出ているかも教えて。答えは私が決めるので、代わりに答えないで
+</code></pre>
+<ul>
+<li>「ある」と返ってきたら、質問の出ているパソコンの名前も分かります。手順 2 へ進みます。</li>
+<li>「無い」と返ってきたら、することはありません。次の時期を待ちます。</li>
+</ul>
+</li>
+<li>
+<p>質問の出ているパソコンで、<a href="vision-proposals.html#%E6%8F%90%E6%A1%88%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%AB%E7%AD%94%E3%81%88%E3%82%8B">目指す姿に近づける提案を受け取って、作るものを選ぶ</a> の「提案の質問に答える」を行います。提案ごとに「作る」「後で」「作らない」のどれかを選びます。</p>
+<ul>
+<li>「質問 … に回答した」と出れば、答えは届いています。<strong>答えたので、次の提案が始まるようになりました。</strong> 時期がもう来ていれば、まもなく始まります。まだなら、時期が来ると始まります。答えを送っていない間は、どちらも始まりません。</li>
+</ul>
+</li>
+</ol>
+<h3 id="-の中の読み方">（ ）の中の読み方</h3>
+<p><strong>「Vision への提案」だけは、（ ）の中の時期が来ても、前の提案に答えるまで始まりません。</strong> ほかの点検は、時期が来れば始まります。</p>
+<table>
+<thead>
+<tr>
+<th>（ ）の中など</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>次は 2026-12-30T09:00+09:00</td>
+<td>2026 年 12 月 30 日の 9 時を過ぎると始まります。<code>T</code> の後ろが時刻で、<code>+09:00</code> は日本の時刻という印です</td>
+</tr>
+<tr>
+<td>あと 8 本</td>
+<td>あと 8 回、出来上がった変更がプロジェクトに取り込まれると始まります。「マージ」は、取り込むことです</td>
+</tr>
+<tr>
+<td>あと 380 行</td>
+<td>プログラムの変更が、あと 380 行たまると始まります</td>
+</tr>
+<tr>
+<td>あと 1 回</td>
+<td>点検されるプロジェクト（「の巡回:」の前に出ているプロジェクト）が、新しいバージョンをあと 1 回出すと始まります。バージョンは、そのプロジェクトのソフトウェアを、<code>1.2.0</code> のような番号を付けて利用者に届ける区切りです。出すのは、そのプロジェクトを進めている人か、任された NDF です。NDF の新しいバージョンのことではありません。点検のために、あなたがバージョンを出す必要もありません。文書の巡回では、前の点検からプログラムが変わっていなければ、バージョンを出しても始まりません</td>
+</tr>
+<tr>
+<td>時期が来ている</td>
+<td>始める時期になっています。まもなく始まります。Vision への提案だけは、前の提案に答えていなければ、答えるまで始まりません</td>
+</tr>
+<tr>
+<td>前の提案への回答の後に始まる</td>
+<td>Vision への提案の後ろに、いつも出る文です。答えを待っている提案があれば、答えるまで次は始まりません。あるかどうかは、上の「Vision への提案には、答えが要る」で確かめます</td>
+</tr>
+<tr>
+<td>最短の間隔があるので … より前には始まらない</td>
+<td>「最短の間隔」は、同じ点検を短い間に何度も行わないよう、前の点検から最低でも空ける時間のことです。「あと 380 行」などの時期が先に来ても、この時間がたつまでは始まりません。文の中の日時は、その時間が終わるときです。たとえば「2026-12-30T09:00+09:00 より前には始まらない」なら、12 月 30 日の 9 時までは待ちます。故障ではなく、することはありません</td>
+</tr>
+<tr>
+<td>自動で巡回しない</td>
+<td>自動の点検を行わない設定になっています。故障ではありません</td>
+</tr>
+</tbody>
+</table>
+<p>「・」で区切って 2 つ以上の間隔が出ている点検は、どれか 1 つの時期が来ると始まります。点検の間隔を変えたいときは、NDF を設定した人に頼みます。</p>
+<h2 id="点検が始まらないとき">点検が始まらないとき</h2>
+<p>点検が始まらないことを表す文は、いくつかあります。<strong>「自動で巡回しない」とだけ出ているときは、伝えなくてかまいません。</strong> 次の表で、出た文と比べます。</p>
+<table>
+<thead>
+<tr>
+<th>「の巡回:」の後に出る文</th>
+<th>どういう状態か</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「自動で巡回しない」だけ</td>
+<td>設定のとおりに、点検を行っていません</td>
+<td>ありません。点検を始めたいときだけ、NDF を設定した人に頼みます</td>
+</tr>
+<tr>
+<td>「文書の巡回 文書の目次の設定（workflow.doc_patrol）が無いので巡回しない」</td>
+<td>文書の点検を行うことになっているのに、必要な設定が足りず、行えていません</td>
+<td>文をコピーして、NDF を設定した人に伝えます。<code>workflow.doc_patrol</code> は設定の項目の名前です。意味を知る必要はなく、文をそのまま写して伝えれば通じます</td>
+</tr>
+<tr>
+<td>「次の時期を読めない:」の入った文</td>
+<td>その点検が次にいつ始まるかを、調べられませんでした</td>
+<td>文をコピーして、NDF を設定した人に伝えます</td>
+</tr>
+<tr>
+<td>「巡回の決まりか前回の時期を読めない:」で始まる文</td>
+<td>点検の設定か、前に点検した時期を、調べられませんでした</td>
+<td>文をコピーして、NDF を設定した人に伝えます</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="owned-elsewhere.html">前: ほかの所で始めた仕事が担当しているとき</a><a href="plan-and-run.html">次: 仕事を頼んで、出来上がるまで見守る</a></div></main>
+</div>
+</body>
+</html>

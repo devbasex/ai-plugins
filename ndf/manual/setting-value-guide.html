@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>承認・取り込む人・出し方を選ぶ目安 - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>承認・取り込む人・出し方を選ぶ目安</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/setting-value-guide.md">docs/ndf/manual/setting-value-guide.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#この資料に出てくる言葉">この資料に出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#迷ったとき">迷ったとき</a></li><li class="h2"><a href="#承認取り込む人出し方の質問が出たとき">承認・取り込む人・出し方の質問が出たとき</a></li><li class="h3"><a href="#承認の取り方を選ぶ">承認の取り方を選ぶ</a></li><li class="h3"><a href="#取り込む人新しいバージョンの出し方を選ぶ">取り込む人・新しいバージョンの出し方を選ぶ</a></li><li class="h3"><a href="#段階で決まる形に戻すを選ぶと承認は要るか">「段階で決まる形に戻す」を選ぶと、承認は要るか</a></li><li class="h3"><a href="#どれを選んでも承認が要るとき">どれを選んでも、承認が要るとき</a></li><li class="h3"><a href="#github-のレビューで承認するとは">GitHub のレビューで承認するとは</a></li><li class="h2"><a href="#届け方の質問が出たとき">届け方の質問が出たとき</a></li></ul></nav>
+<main>
+<h1 id="承認取り込む人出し方を選ぶ目安">承認・取り込む人・出し方を選ぶ目安</h1>
+<p>NDF（ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具）が出した設定の質問で、どれを選ぶかを決めるためのマニュアルです。承認の取り方、変更をだれが取り込むか、新しいバージョンの出し方、変更の届け方の質問で使います。</p>
+<p><a href="setting-choice.html">設定の値を選ぶ質問に答える</a> の「答える前に確かめる」の手順 8 で、ここを読むように案内されたときに見ます。</p>
+<h2 id="この資料に出てくる言葉">この資料に出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>本体</td>
+<td>利用者に出すソフトウェアのもとになる、プロジェクトの正式な中身です。作っている途中の変更は、まだ本体に入っていません。出来上がった変更を本体へ加えると、正式なものになります</td>
+</tr>
+<tr>
+<td>承認</td>
+<td>出来上がった変更を見て、「本体へ加えてよい」と人が答えることです</td>
+</tr>
+<tr>
+<td>取り込む</td>
+<td>出来上がった変更を、本体などの決められた場所へ入れることです。承認は「よい」と答えること、取り込みは実際に入れることで、別のことです</td>
+</tr>
+<tr>
+<td>段階</td>
+<td>プロジェクトを使っている人の広さを表す区分です。「初期開発」「立ち上げ」「運用中」の 3 つがあります</td>
+</tr>
+<tr>
+<td>GitHub（ギットハブ）</td>
+<td>作ったものと、変更の記録を置いておく Web サイトです。ブラウザーで開きます</td>
+</tr>
+<tr>
+<td>PR（ピーアール）</td>
+<td>変更 1 件ごとに作られる、GitHub のページです。変わる内容を見て、「この変更を取り込んでよいか」を決めるために使います</td>
+</tr>
+<tr>
+<td>レビュー</td>
+<td>PR のページで変わる内容を読み、よいかどうかの答えを送ることです。「Approve」（承認する）を選んで送ると、承認になります</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>
+<p>今の動き方で困っているかを考えます。</p>
+<ul>
+<li>次に進む所が、次の表で決まります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>今の様子</th>
+<th>次に進む所</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>困っていない、または迷っている</td>
+<td>選ぶものは「今のままにする」に決まりです。<strong>まだ質問には答えません。</strong> 手順 2 と 3 は飛ばして、手順 4 へ進みます</td>
+</tr>
+<tr>
+<td>変えたいことがある</td>
+<td>手順 2 へ進みます</td>
+</tr>
+<tr>
+<td>今の動き方が分からない</td>
+<td>下の「<a href="#%E8%BF%B7%E3%81%A3%E3%81%9F%E3%81%A8%E3%81%8D">迷ったとき</a>」の文で AI に聞いてから、この表に戻ります</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>変えたいことがある人だけが行います。質問の文を見て、読む章を次の表で 1 つ選びます。</p>
+<ul>
+<li>読む章が決まります。もう一方の章は、読まなくて構いません。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>質問の文</th>
+<th>読む章</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「変更を、どう利用者へ届けますか」とある</td>
+<td><a href="#%E5%B1%8A%E3%81%91%E6%96%B9%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%8C%E5%87%BA%E3%81%9F%E3%81%A8%E3%81%8D">届け方の質問が出たとき</a></td>
+</tr>
+<tr>
+<td>承認の取り方、変更をだれが取り込むか、新しいバージョンの出し方の、どれかを聞いている</td>
+<td><a href="#%E6%89%BF%E8%AA%8D%E5%8F%96%E3%82%8A%E8%BE%BC%E3%82%80%E4%BA%BA%E5%87%BA%E3%81%97%E6%96%B9%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%8C%E5%87%BA%E3%81%9F%E3%81%A8%E3%81%8D">承認・取り込む人・出し方の質問が出たとき</a></td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>選んだ章の表で、自分の考えに近い行を探します。</p>
+<ul>
+<li>選ぶものの名前が決まります。<strong>まだ答えません。</strong></li>
+</ul>
+</li>
+<li>
+<p>「<a href="setting-choice.html#%E7%AD%94%E3%81%88%E3%82%8B%E5%89%8D%E3%81%AB%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">答える前に確かめる</a>」の手順 8 へ戻り、続きの手順 9 へ進みます。「今のままにする」に決めた人も、同じです。</p>
+<ul>
+<li>選んだものの内容を確かめた後に、答える手順へ案内されます。<strong>質問に答えるのは、そのときです。</strong></li>
+</ul>
+</li>
+</ol>
+<h2 id="迷ったとき">迷ったとき</h2>
+<p><strong>迷ったときは、「今のままにする」を選ぶことに決めます。</strong> 設定の値は変わらず、今までと同じ動き方が続きます。後から変えたくなったら、いつでも AI に頼めます。今の動き方が分からないときは、答える前に、AI との会話で次のように聞きます。</p>
+<pre><code class="language-text">このプロジェクトでは今、変更を本体へ加える前に、人の承認を取っている？ 会話と GitHub のどちらで取る？
+段階は、初期開発、立ち上げ、運用中のどれ？ それとも、決めていない？
+変更を取り込むのは、NDF と人のどちら？ 新しいバージョンは、どう出している？
+調べるだけで、何も変えないで
+</code></pre>
+<p>返ってきた今の動き方で困っていなければ、「今のままにする」に決めます。<strong>まだ答えずに、</strong> 上の「<a href="#%E5%85%A8%E4%BD%93%E3%81%AE%E6%B5%81%E3%82%8C">全体の流れ</a>」の手順 4 へ進みます。「今のままにする」が並んでいないときは、答えずに、「<a href="setting-reask.html#%E8%B3%AA%E5%95%8F%E3%82%92%E5%87%BA%E3%81%97%E7%9B%B4%E3%81%97%E3%81%A6%E3%82%82%E3%82%89%E3%81%86">質問を出し直してもらう</a>」を行います。</p>
+<h2 id="承認取り込む人出し方の質問が出たとき">承認・取り込む人・出し方の質問が出たとき</h2>
+<p>質問が聞いていることが、この 3 つのどれか 1 つのときに読みます。質問に出ている答えの説明を読み、次の表で読む所を選びます。<strong>どの質問でも、今の動き方で困っていないときや、迷っているときに選ぶのは、「今のままにする」です。</strong></p>
+<table>
+<thead>
+<tr>
+<th>質問が聞いていること</th>
+<th>読む所</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>承認の取り方</td>
+<td>すぐ下の「<a href="#%E6%89%BF%E8%AA%8D%E3%81%AE%E5%8F%96%E3%82%8A%E6%96%B9%E3%82%92%E9%81%B8%E3%81%B6">承認の取り方を選ぶ</a>」</td>
+</tr>
+<tr>
+<td>変更をだれが取り込むか、新しいバージョンの出し方</td>
+<td>「<a href="#%E5%8F%96%E3%82%8A%E8%BE%BC%E3%82%80%E4%BA%BA%E6%96%B0%E3%81%97%E3%81%84%E3%83%90%E3%83%BC%E3%82%B8%E3%83%A7%E3%83%B3%E3%81%AE%E5%87%BA%E3%81%97%E6%96%B9%E3%82%92%E9%81%B8%E3%81%B6">取り込む人・新しいバージョンの出し方を選ぶ</a>」</td>
+</tr>
+</tbody>
+</table>
+<h3 id="承認の取り方を選ぶ">承認の取り方を選ぶ</h3>
+<p>承認の取り方には、<strong>別々の 2 つの設定</strong>があります。</p>
+<ul>
+<li><strong>①承認を取るかどうか:</strong> いつも取る、取らない、段階で決まる、のどれか</li>
+<li><strong>②承認をどこで取るか:</strong> AI との会話か、GitHub か</li>
+</ul>
+<p><strong>1 つの質問で選べる答えは、1 つだけです。</strong> ふつうは、変えるように頼んだほうの答えだけが並びます。先に、並んでいる答えの説明を見て、①と②のどちらの話かを確かめます。</p>
+<table>
+<thead>
+<tr>
+<th>並んでいる答え</th>
+<th>選び方</th>
+<th>もう片方の設定</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>①だけ</td>
+<td>下の①の表から選びます</td>
+<td>②は今のままです。今、会話で承認しているなら、会話のままです</td>
+</tr>
+<tr>
+<td>②だけ</td>
+<td>下の②の表から選びます</td>
+<td>①は今のままです。今、承認を取っていないなら、②を変えても、承認を取るようにはなりません</td>
+</tr>
+<tr>
+<td>①と②の両方</td>
+<td>今いちばん変えたいものを、1 つだけ選びます</td>
+<td>選ばなかったほうは、今のままです</td>
+</tr>
+</tbody>
+</table>
+<p>両方を変えたいときは、先に片方を決めます。その変更の PR を取り込み終わってから、AI との会話で、もう片方を変えるように頼みます。1 つの答えの説明に、①と②の両方を変えると書いてあるときは、その答えだけで両方が変わります。</p>
+<p><strong>①承認を取るかどうか</strong></p>
+<table>
+<thead>
+<tr>
+<th>こんなとき</th>
+<th>選ぶもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>変更を本体へ加える前に、必ず人が内容を見たい。見る人の時間も取れる</td>
+<td>いつも承認を取る</td>
+</tr>
+<tr>
+<td>間違った変更が入っても困る人が少なく、毎回の確認をなくして速く進めたい</td>
+<td>承認を取らない。ふつうは、人が確かめないまま本体へ加わるようになるので、迷うなら選びません。<strong>選んでも、承認が要るときがあります。</strong> 下の「<a href="#%E3%81%A9%E3%82%8C%E3%82%92%E9%81%B8%E3%82%93%E3%81%A7%E3%82%82%E6%89%BF%E8%AA%8D%E3%81%8C%E8%A6%81%E3%82%8B%E3%81%A8%E3%81%8D">どれを選んでも、承認が要るとき</a>」を見ます</td>
+</tr>
+<tr>
+<td>前に「いつも取る」か「取らない」と決めたが、使う人の広さ（段階）に合わせて決まる形でよくなった</td>
+<td>段階で決まる形に戻す。<strong>承認が要るかは、今の段階で変わります。</strong> 下の「<a href="#%E6%AE%B5%E9%9A%8E%E3%81%A7%E6%B1%BA%E3%81%BE%E3%82%8B%E5%BD%A2%E3%81%AB%E6%88%BB%E3%81%99%E3%82%92%E9%81%B8%E3%81%B6%E3%81%A8%E6%89%BF%E8%AA%8D%E3%81%AF%E8%A6%81%E3%82%8B%E3%81%8B">「段階で決まる形に戻す」を選ぶと、承認は要るか</a>」で確かめてから選びます</td>
+</tr>
+</tbody>
+</table>
+<p><strong>②承認をどこで取るか</strong></p>
+<p>①で「取らない」になっていても、どこで取るかの設定は残ります。「<a href="#%E3%81%A9%E3%82%8C%E3%82%92%E9%81%B8%E3%82%93%E3%81%A7%E3%82%82%E6%89%BF%E8%AA%8D%E3%81%8C%E8%A6%81%E3%82%8B%E3%81%A8%E3%81%8D">どれを選んでも、承認が要るとき</a>」などで承認が要るときに、使われます。</p>
+<table>
+<thead>
+<tr>
+<th>こんなとき</th>
+<th>選ぶもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>承認する人が、AI との会話を使っている</td>
+<td>承認を会話で取る。AI との会話に出る質問に「承認する」と答えると、承認になります</td>
+</tr>
+<tr>
+<td>承認する人が AI との会話を使わず、GitHub（変更の記録を置く Web サイト）の画面で答えたい。<strong>変更を出した人とは別の人が、いつも承認できる</strong></td>
+<td>承認を GitHub のレビューで取る。<strong>1 人で使っているプロジェクトでは選びません。</strong> だれが何をすると承認になるかは、下の「<a href="#github-%E3%81%AE%E3%83%AC%E3%83%93%E3%83%A5%E3%83%BC%E3%81%A7%E6%89%BF%E8%AA%8D%E3%81%99%E3%82%8B%E3%81%A8%E3%81%AF">GitHub のレビューで承認するとは</a>」にあります</td>
+</tr>
+</tbody>
+</table>
+<h3 id="取り込む人新しいバージョンの出し方を選ぶ">取り込む人・新しいバージョンの出し方を選ぶ</h3>
+<table>
+<thead>
+<tr>
+<th>質問が聞いていること</th>
+<th>こんなとき</th>
+<th>選ぶもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>変更をだれが取り込むか</td>
+<td>承認が済んだ変更や、承認の要らない変更は、待たずに取り込まれてよい</td>
+<td>NDF に任せる</td>
+</tr>
+<tr>
+<td>変更をだれが取り込むか</td>
+<td>取り込む日や時間を、人が毎回決めたい。GitHub で取り込みのボタンを押す人も決まっている</td>
+<td>人が GitHub で取り込む。<strong>押すまで、その変更は先へ進みません</strong></td>
+</tr>
+<tr>
+<td>新しいバージョンの出し方</td>
+<td>出来た変更を、1 件ずつすぐに本体へ加えたい</td>
+<td>1 件ごとに本体へ加えて、そこから出す</td>
+</tr>
+<tr>
+<td>新しいバージョンの出し方</td>
+<td>変更をためておき、区切りのよいときに、全部まとめて出したい</td>
+<td>ためた変更を全部まとめて出す</td>
+</tr>
+<tr>
+<td>新しいバージョンの出し方</td>
+<td>変更をためておき、先に出すものと、後にするものを選びたい</td>
+<td>ためた中から、出すものを選んで出す</td>
+</tr>
+</tbody>
+</table>
+<h3 id="段階で決まる形に戻すを選ぶと承認は要るか">「段階で決まる形に戻す」を選ぶと、承認は要るか</h3>
+<p>段階は、プロジェクトを使っている人の広さで分けた区分です。この答えを選ぶと、前に決めた「いつも取る」や「取らない」が無くなり、変更を本体へ加える前の承認が要るかは、今の段階で次のように決まります。段階そのものは変わりません。</p>
+<table>
+<thead>
+<tr>
+<th>今の段階</th>
+<th>使っている人</th>
+<th>選んだ後、本体へ加える前の承認</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>初期開発</td>
+<td>作っている人だけ</td>
+<td><strong>ふつうは要りません。</strong> 人が確かめないまま、変更が本体へ加わります</td>
+</tr>
+<tr>
+<td>立ち上げ</td>
+<td>作っている人のほかにも、使う人が出てきた</td>
+<td><strong>要ります</strong></td>
+</tr>
+<tr>
+<td>運用中</td>
+<td>多くの人が仕事で使っている</td>
+<td><strong>要ります</strong></td>
+</tr>
+<tr>
+<td>決めていない</td>
+<td>－</td>
+<td><strong>要ります。</strong>「運用中」と同じに扱われます</td>
+</tr>
+</tbody>
+</table>
+<p>今の段階が分からないときは、上の「<a href="#%E8%BF%B7%E3%81%A3%E3%81%9F%E3%81%A8%E3%81%8D">迷ったとき</a>」の文で AI に聞きます。段階が「初期開発」でも、人が必ず確かめたいなら、この答えは選ばず、「いつも承認を取る」を選びます。</p>
+<p>この表は、変更を 1 件ずつ本体へ加えるプロジェクトのものです。変更をためておくプロジェクトでは、すぐ下の「<a href="#%E3%81%A9%E3%82%8C%E3%82%92%E9%81%B8%E3%82%93%E3%81%A7%E3%82%82%E6%89%BF%E8%AA%8D%E3%81%8C%E8%A6%81%E3%82%8B%E3%81%A8%E3%81%8D">どれを選んでも、承認が要るとき</a>」のとおりです。</p>
+<h3 id="どれを選んでも承認が要るとき">どれを選んでも、承認が要るとき</h3>
+<p>次のときは、①で「いつも承認を取る」「承認を取らない」「段階で決まる形に戻す」「今のままにする」の<strong>どれを選んでも</strong>、承認が要ります。段階も関係ありません。</p>
+<table>
+<thead>
+<tr>
+<th>どんなとき</th>
+<th>いつ承認が要るか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>変更をためておき、新しいバージョンとしてまとめて出すプロジェクト</td>
+<td><strong>新しいバージョンを出す前に、毎回 1 回。</strong> ためた変更が、そのときにまとめて本体へ加わるためです</td>
+</tr>
+<tr>
+<td>必ず人が確かめると決めておいたファイルが、変わるとき</td>
+<td>その変更を取り込む前</td>
+</tr>
+<tr>
+<td>AI が、取り込む前に人に決めてほしいことを残したとき</td>
+<td>その変更を取り込む前</td>
+</tr>
+</tbody>
+</table>
+<p><strong>変更をためておくプロジェクトで「承認を取らない」を選ぶと:</strong> 変更を 1 件ずつためていく間は、ふつう承認は要りません。新しいバージョンを出す前の承認は、無くなりません。「いつも承認を取る」を選んでも、承認が要るのは、ふつうは新しいバージョンを出す前だけで、1 件ごとには増えません。</p>
+<p>自分のプロジェクトがどちらか分からないときは、AI との会話で「このプロジェクトは、変更を 1 件ずつ本体へ加える？ それとも、ためておいて、まとめて出す？ 調べるだけで、何も変えないで」と聞きます。</p>
+<h3 id="github-のレビューで承認するとは">GitHub のレビューで承認するとは</h3>
+<p>「承認を GitHub のレビューで取る」を選ぶと、承認は、AI との会話ではなく、GitHub の PR のページで行うようになります。PR は、変更 1 件ごとに作られ、変わる内容が見えるページです。</p>
+<table>
+<thead>
+<tr>
+<th>知りたいこと</th>
+<th>答え</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>だれが承認するか</td>
+<td>その PR を作った人<strong>とは別の人</strong>です。その人も、GitHub に自分のアカウントで入れる必要があります</td>
+</tr>
+<tr>
+<td>どこで、何をするか</td>
+<td>ブラウザーで PR のページを開き、変わる内容を読み、「Approve」（承認する）を選んで、「Submit review」（答えを送る）を押します</td>
+</tr>
+<tr>
+<td>いつ承認になるか</td>
+<td>「Submit review」を押して送ったときです。送るまで、変更は取り込まれずに待ちます</td>
+</tr>
+<tr>
+<td>自分の PR を、自分で承認できるか</td>
+<td><strong>できません。</strong> AI に作ってもらった PR も、あなたの GitHub の名前で作られていれば、あなたの PR です。1 人で使っていると承認できる人がいないので、この答えは選びません</td>
+</tr>
+</tbody>
+</table>
+<p>押すボタンの順番は、承認するときに、「<a href="setting-choice.html#github-%E3%81%AE%E3%83%AC%E3%83%93%E3%83%A5%E3%83%BC%E3%81%A7%E6%89%BF%E8%AA%8D%E3%81%99%E3%82%8B%E3%81%A8%E3%81%8D%E3%81%AB%E6%8A%BC%E3%81%99%E3%82%82%E3%81%AE">GitHub のレビューで承認するときに押すもの</a>」を見ます。どれを選ぶかを決めるだけなら、今は読まなくて構いません。</p>
+<h2 id="届け方の質問が出たとき">届け方の質問が出たとき</h2>
+<p>質問の文に「変更を、どう利用者へ届けますか」とあるときに読みます。頼んでいないのに出た質問で、この文になることがあります。</p>
+<p><strong>この質問は、次の 3 つの設定を、1 つの答えでまとめて決めるものです。</strong> 3 つの質問が別々に出る代わりに、この質問が 1 つ出ます。</p>
+<ul>
+<li>承認の取り方</li>
+<li>変更をだれが取り込むか</li>
+<li>新しいバージョンの出し方</li>
+</ul>
+<p>このため、<strong>上の「承認・取り込む人・出し方の質問が出たとき」の章は見ず、次の表だけで選びます。</strong> 段階は、この質問には入りません。今のプロジェクトで作れない答えは、並びません。</p>
+<table>
+<thead>
+<tr>
+<th>質問に出る答え</th>
+<th>選ぶとき</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>そのまま届ける</td>
+<td>変更を本体へ加えたら、そのまま利用者に届いてよいとき。利用者へ出す前に、まとめて確かめる時間は取れません</td>
+</tr>
+<tr>
+<td>リリースにまとめる</td>
+<td>変更をまとめて、番号の付いた新しいバージョンとして出したいとき。「リリース」は、新しいバージョンを出すことです</td>
+</tr>
+<tr>
+<td>クラウド検証環境を通す</td>
+<td><strong>確かめる場所（クラウド検証環境）を、もう用意してあるときだけ選べます。</strong> そのうえで、利用者に出す前に、そこで実際の動きを見たいとき。<strong>用意が無いときや、あるか分からないときは、選びません</strong></td>
+</tr>
+<tr>
+<td>今のままにする</td>
+<td>今の届け方で困っていないとき。迷ったとき</td>
+</tr>
+</tbody>
+</table>
+<p><strong>「クラウド検証環境を通す」を選ぶ前に、確かめる場所があるかを確かめます。</strong> 「クラウド検証環境」は、利用者に出す前に動きを確かめるための場所です。インターネットを通して借りて使う、ほかの会社のコンピューター（クラウド）の中に用意します。この答えを選んでも、場所は自動では用意されません。<strong>質問に並んでいても、もう用意してあるという意味ではありません。</strong></p>
+<ol>
+<li>
+<p>AI との会話で、次のように聞きます。</p>
+<pre><code class="language-text">このプロジェクトに、利用者に出す前に動きを確かめるクラウド検証環境は、もう用意してある？
+あるなら、その場所の名前か URL を教えて。調べるだけで、何も変えないで
+</code></pre>
+<ul>
+<li>用意してあるかどうかの答えが返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>返ってきた答えを、次の表で見ます。</p>
+<ul>
+<li>「クラウド検証環境を通す」を選べるかが決まります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>AI の答え</th>
+<th>選べるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>用意してあり、場所の名前か URL も分かった</td>
+<td>選べます</td>
+</tr>
+<tr>
+<td>用意していない</td>
+<td><strong>選びません。</strong> 表のほかの答えから選びます。迷ったら「今のままにする」を選びます</td>
+</tr>
+<tr>
+<td>分からない、はっきりしない</td>
+<td><strong>選びません。</strong>「今のままにする」を選びます</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<p>この質問では、3 つの設定が一緒に変わることがあります。「今のままにする」のほかを選ぶなら、「<a href="setting-choice.html#%E7%AD%94%E3%81%88%E3%82%8B%E5%89%8D%E3%81%AB%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">答える前に確かめる</a>」の手順 9 と 10 で、変わる内容を確かめてから答えます。</p>
+<div class="pager"><a href="setting-summary.html">前: 設定の質問に答える必要があるかを見る</a><a href="settings.html">次: NDF の設定を変える</a></div></main>
+</div>
+</body>
+</html>

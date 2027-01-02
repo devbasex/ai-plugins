@@ -1,0 +1,279 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>1 件だけ、取り込む前に確かめる - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>1 件だけ、取り込む前に確かめる</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/one-issue-check.md">docs/ndf/manual/one-issue-check.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h2"><a href="#ラベルが効くかを確かめる">ラベルが効くかを確かめる</a></li><li class="h2"><a href="#ラベルを付けて仕事を頼む">ラベルを付けて、仕事を頼む</a></li><li class="h2"><a href="#ラベルを外して確かめるのをやめる">ラベルを外して、確かめるのをやめる</a></li></ul></nav>
+<main>
+<h1 id="1-件だけ取り込む前に確かめる">1 件だけ、取り込む前に確かめる</h1>
+<p>NDF（ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具）に頼んだ仕事のうち、決まった 1 件だけを、取り込む前に自分で確かめられるようにするマニュアルです。</p>
+<p>この資料には、次の言葉が何度も出てきます。</p>
+<ul>
+<li><strong>GitHub:</strong> 仕事の依頼や、出来上がった変更を置いておく Web サイトです。ブラウザーで開きます</li>
+<li><strong>Issue:</strong> GitHub の中の、仕事の依頼を 1 件ずつ書いたページです</li>
+<li><strong>取り込む:</strong> 出来上がった変更 1 件を、ほかの出来上がった変更と同じ所へ加えることです</li>
+<li><strong>本体:</strong> プロジェクトの正式な中身です。利用者が使うソフトウェアは、ここから作られます</li>
+<li><strong>本番:</strong> 利用者が実際に使っているソフトウェアのことです</li>
+<li><strong>本番へ入れる:</strong> 変更を、本番のもとになる本体に加えることです</li>
+</ul>
+<p>「取り込む」と「本番へ入れる」が同じことかは、プロジェクトで違います。</p>
+<table>
+<thead>
+<tr>
+<th>プロジェクト</th>
+<th>取り込むと、どうなるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 件ごとに本番へ入れる</td>
+<td>変更が、そのまま本体に加わります。「取り込む」と「本番へ入れる」は、同時に起きます</td>
+</tr>
+<tr>
+<td>変更を集めてから本番へ出す</td>
+<td>変更は、集めておく場所に加わるだけです。まだ本番へは入りません。後で新しいバージョンを出すときに、集めた変更がまとめて本番へ入ります。「新しいバージョンを出す」は、たまった変更をまとめ、新しい番号を付けて使えるようにすることです</td>
+</tr>
+</tbody>
+</table>
+<p>自分のプロジェクトがどちらかは、下の「ラベルが効くかを確かめる」で AI に聞いて確かめます。</p>
+<p>確かめたい Issue のページに、<code>ndf: approve-before-merge</code> という目印（ラベル）を付けます。付けると、その 1 件を取り込む直前に、承認の質問（この内容で進めてよいかの質問）が出ます。プロジェクト全体の設定は変わりません。全部の仕事で確かめたいときは、<a href="approval-setting.html#%E6%9C%AC%E7%95%AA%E3%81%B8%E5%85%A5%E3%82%8C%E3%82%8B%E5%89%8D%E3%81%AB%E3%81%84%E3%81%A4%E3%82%82%E6%89%BF%E8%AA%8D%E3%82%92%E5%8F%96%E3%82%8B%E8%A8%AD%E5%AE%9A%E3%81%AB%E3%81%99%E3%82%8B">本番へ入れる前の承認を変える</a> の「本番へ入れる前に、いつも承認を取る設定にする」を行います。</p>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>ラベルが効くプロジェクトかを、AI に聞いて確かめます。</li>
+<li>Issue のページで、ラベルを付けます。</li>
+<li>AI に、その Issue の仕事を頼みます。</li>
+<li>取り込む直前に出る質問に答えます。</li>
+<li>確かめるのをやめたくなったら、ラベルを外します。</li>
+</ol>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>AI との会話の画面（Claude Code や Codex など、ふだん AI に頼んでいる画面）</li>
+<li>GitHub を開けるブラウザーと、Issue にラベルを付けられる GitHub のアカウント</li>
+</ul>
+<h2 id="ラベルが効くかを確かめる">ラベルが効くかを確かめる</h2>
+<p>「取り込む前に確かめる」という目印（ラベル）が効くかは、承認を「1 件ごとに取る」設定か、「まとめて取る」設定かで決まります。1 件ごとに本番へ入れるプロジェクトでも、承認を「まとめて取る」設定なら効きません。「1 件ごと」という言葉が同じでも、本番へ入れる方法と、承認の取り方は、別の設定です。仕事を頼む前に確かめます。</p>
+<ol>
+<li>
+<p>AI との会話で、次の文を送ります。</p>
+<pre><code class="language-text">このプロジェクトについて、3 つ教えて。
+(1) 変更を 1 件ごとに本番へ入れる設定？ それとも、集めてから本番へ出す設定？
+(2) 承認を 1 件ごとに取る設定？ それとも、新しいバージョンを出すときに、まとめて取る設定？
+(3) Issue に `ndf: approve-before-merge` のラベルを付けたら、取り込む前に私の承認を取る？
+</code></pre>
+<ul>
+<li>3 つの答えが返ってきます。(1) は、ラベルが効かないときにすることを選ぶために使います。(2) と (3) は、ラベルが効くかを決めるために使います。</li>
+</ul>
+</li>
+<li>
+<p>(2) と (3) の答えを、次の表と見比べます。</p>
+<ul>
+<li>ラベルが効くかが分かります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>(2) の答え</th>
+<th>(3) の答え</th>
+<th>分かること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 件ごとに取る</td>
+<td>取る</td>
+<td>ラベルは効きます。手順 3 に進みます</td>
+</tr>
+<tr>
+<td>まとめて取る</td>
+<td>取らない</td>
+<td>ラベルは効きません。手順 3 に進みます</td>
+</tr>
+<tr>
+<td>1 件ごとに取る</td>
+<td>取らない</td>
+<td>2 つの答えが食い違っています。<strong>まだ仕事は頼みません。</strong> この表の下にある文を AI に送ります</td>
+</tr>
+<tr>
+<td>まとめて取る</td>
+<td>取る</td>
+<td>上の行と同じです</td>
+</tr>
+</tbody>
+</table>
+<p>食い違ったときは、次の文を送ります。</p>
+<pre><code class="language-text">(2) と (3) の答えが食い違っている。プロジェクトの設定を見直して、承認の取り方と、`ndf: approve-before-merge` のラベルが効くかを、もう一度教えて。どの設定でそうなるかも教えて
+</code></pre>
+<p>送ると、(2) と (3) の答えがもう一度返ってきます。上の表の 1 行目か 2 行目と同じになれば、その行のとおりに進みます。まだ食い違うときは、ラベルには頼らず、仕事を頼む前に、NDF を設定した人（このプロジェクトで NDF を使えるように準備した人）に、AI の答えを見せて相談します。</p>
+</li>
+<li>
+<p>ラベルが効くかと、(1) の答えに合う行を、次の表で読みます。</p>
+<ul>
+<li>次にすることが決まります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>(2) 承認の取り方</th>
+<th>(1) 本番へ入れる方法</th>
+<th>ラベルが効くか</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 件ごとに取る</td>
+<td>1 件ごとに本番へ入れる</td>
+<td><strong>効きます。</strong> どの段階でも、その 1 件を取り込む前に質問が出ます</td>
+<td>下の「ラベルを付けて、仕事を頼む」に進みます</td>
+</tr>
+<tr>
+<td>まとめて取る</td>
+<td>1 件ごとに本番へ入れる</td>
+<td><strong>効きません。</strong> ラベルを付けても、質問が出ないまま取り込まれます</td>
+<td>ラベルには頼りません。NDF を設定した人に「承認を 1 件ごとに取る設定に変えたい」と相談します</td>
+</tr>
+<tr>
+<td>まとめて取る</td>
+<td>集めてから本番へ出す</td>
+<td><strong>効きません。</strong> ラベルを付けても、質問が出ないまま、集めておく場所に加わります</td>
+<td>ラベルには頼りません。変更が本番へ入る前に必ず出る、新しいバージョンを出してよいかの質問で確かめます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>「1 件ごとに取る」と「集めてから本番へ出す」の組み合わせは、ありません。そう返ってきたら、手順 2 の、食い違ったときの文を送ります。</li>
+<li>ラベルが効かなくても、確かめたいファイルが決まっているなら、どちらのプロジェクトでも <a href="file-approval.html">決まったファイルが変わるときだけ、取り込む前に確かめる</a> が使えます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="ラベルを付けて仕事を頼む">ラベルを付けて、仕事を頼む</h2>
+<p>「ラベルが効くかを確かめる」で、効くと分かったときだけ行います。</p>
+<ol>
+<li>GitHub で、確かめたい Issue のページを開きます。開き方が分からなければ、<a href="plan-and-run.html#issue-%E3%81%AE%E3%83%9A%E3%83%BC%E3%82%B8%E3%82%92%E9%96%8B%E3%81%8F">仕事を頼んで、出来上がるまで見守る</a> の「Issue のページを開く」を見ます。
+<ul>
+<li>Issue の題と説明が見えます。ページの右側に「Labels」（ラベル）という見出しがあります。画面の幅が狭いときは、ページの下のほうにあります。</li>
+</ul>
+</li>
+<li>「Labels」という見出しを押します。見出しの横に歯車のマークがあれば、そのマークを押してもかまいません。
+<ul>
+<li>ラベルの名前が並んだ一覧が開きます。開かないときは、この手順のすぐ下の「一覧が開かないとき、名前が見つからないとき」を行います。</li>
+</ul>
+</li>
+<li>一覧の中の <code>ndf: approve-before-merge</code> を押します。
+<ul>
+<li>名前の横に、選んだ印が付きます。名前が見つからないときは、すぐ下の「一覧が開かないとき、名前が見つからないとき」を行います。</li>
+</ul>
+</li>
+<li>一覧の外の、何も無い所を押します。
+<ul>
+<li>一覧が閉じます。「Labels」の下に <code>ndf: approve-before-merge</code> が見えれば、ラベルが付いています。</li>
+</ul>
+</li>
+<li>開いている Issue のページで、題の横にある「#」と数字を見ます。
+<ul>
+<li>「#120」のように出ています。これが Issue の番号です。</li>
+</ul>
+</li>
+<li>AI との会話で、その Issue の仕事を頼みます。<code>#120</code> は、手順 5 で見た番号に置き換えます。Claude Code なら <code>/ndf:development-workflow #120</code> と打ちます。<code>/ndf:development-workflow</code> は、NDF に仕事を頼むときに、文の始めに打つ決まった言葉です。Codex なら「development-workflow を使って、Issue #120 の仕事を進めて」と打ちます。
+<ul>
+<li>作業が進み、取り込む直前になると、承認を求める質問が出ます。</li>
+</ul>
+</li>
+<li>質問に答えます。答え方は、<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「承認に答える」にあります。
+<ul>
+<li>承認すると、その 1 件が取り込まれます。</li>
+</ul>
+</li>
+</ol>
+<p><strong>一覧が開かないとき、名前が見つからないとき:</strong> AI に付けてもらいます。どの Issue かが伝わるように、Issue のページのアドレス（ページの場所を表す文字）を写して、一緒に送ります。</p>
+<ol>
+<li>ブラウザーで Issue のページを開き、一番上の欄を 1 回押します。
+<ul>
+<li><code>https://github.com/example/sample/issues/120</code> のようなアドレスが出ていて、全体の色が変わります。変わらなければ、もう 1 回押します。</li>
+</ul>
+</li>
+<li>Mac なら command キー、Windows なら Ctrl キーを押したまま、C キーを押します。
+<ul>
+<li>画面は変わりませんが、写せています。</li>
+</ul>
+</li>
+<li>AI との会話の、文を打つ欄に、「次の Issue に <code>ndf: approve-before-merge</code> のラベルを付けて。ラベルが無ければ作って」と打ちます。まだ送りません。
+<ul>
+<li>打った文が、欄に見えます。</li>
+</ul>
+</li>
+<li>打った文の後ろで、手順 2 と同じキー（command か Ctrl）を押したまま、V キーを押します。
+<ul>
+<li>写したアドレスが、文の後ろに出ます。出なければ、Windows では Ctrl キーと Shift キーを押したまま V キーを押します。</li>
+</ul>
+</li>
+<li>Enter キーを押して送ります。
+<ul>
+<li>ラベルを付けたと返事が来ます。</li>
+</ul>
+</li>
+<li>Issue のページを開き直します。
+<ul>
+<li>「Labels」の下に <code>ndf: approve-before-merge</code> が見えれば、付いています。上の「ラベルを付けて、仕事を頼む」の手順 5 に進みます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="ラベルを外して確かめるのをやめる">ラベルを外して、確かめるのをやめる</h2>
+<ol>
+<li>GitHub で、その Issue のページを開きます。
+<ul>
+<li>ページの右側の「Labels」の下に、<code>ndf: approve-before-merge</code> が見えます。</li>
+</ul>
+</li>
+<li>「Labels」という見出しを押します。見出しの横に歯車のマークがあれば、そのマークを押してもかまいません。
+<ul>
+<li>ラベルの一覧が開きます。付いているラベルには、選んだ印が付いています。</li>
+</ul>
+</li>
+<li>一覧の中の <code>ndf: approve-before-merge</code> を押します。
+<ul>
+<li>選んだ印が消えます。</li>
+</ul>
+</li>
+<li>一覧の外の、何も無い所を押します。
+<ul>
+<li>一覧が閉じます。「Labels」の下から <code>ndf: approve-before-merge</code> が消えていれば、外れています。</li>
+</ul>
+</li>
+</ol>
+<p>一覧が開かないときは、AI との会話で「#120 から <code>ndf: approve-before-merge</code> のラベルを外して」と、番号を自分のものに置き換えて頼みます。</p>
+<div class="pager"><a href="old-ndf-computer.html">前: 古い NDF のパソコンを新しくする</a><a href="other-computer.html">次: 別のパソコンに出た承認の質問に答える</a></div></main>
+</div>
+</body>
+</html>

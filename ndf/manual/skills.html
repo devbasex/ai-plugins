@@ -1,0 +1,948 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>目的に合う Skill を選んで使う - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>目的に合う Skill を選んで使う</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/skills.md">docs/ndf/manual/skills.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h3"><a href="#承認を求められたとき">承認を求められたとき</a></li><li class="h3"><a href="#取り込むと新しいバージョンを出すの違い">「取り込む」と「新しいバージョンを出す」の違い</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h3"><a href="#設定を決める見直すときの流れ">設定を決める・見直すときの流れ</a></li><li class="h3"><a href="#仕事を頼むときの流れ">仕事を頼むときの流れ</a></li><li class="h2"><a href="#skill-の使い方">Skill の使い方</a></li><li class="h3"><a href="#名前を打って頼む">名前を打って頼む</a></li><li class="h3"><a href="#codex-で名前を打って頼む-skill">Codex で、名前を打って頼む Skill</a></li><li class="h3"><a href="#ふつうの文で頼む">ふつうの文で頼む</a></li><li class="h2"><a href="#したいことから選ぶ">したいことから選ぶ</a></li><li class="h3"><a href="#ログインが切れた切れそうなとき">ログインが切れた・切れそうなとき</a></li><li class="h3"><a href="#仕事の続きを別のパソコンで進めたいとき">仕事の続きを、別のパソコンで進めたいとき</a></li><li class="h3"><a href="#仕事を最初から最後まで任せる">仕事を最初から最後まで任せる</a></li><li class="h3"><a href="#ndf-の設定を決める見直す">NDF の設定を決める・見直す</a></li><li class="h3"><a href="#何を作るかを考える">何を作るかを考える</a></li><li class="h3"><a href="#出来上がった変更を確かめて直す">出来上がった変更を確かめて直す</a></li><li class="h3"><a href="#動いている機能を別のリポジトリに分けたいとき">動いている機能を、別のリポジトリに分けたいとき</a></li><li class="h3"><a href="#文書を作る整える">文書を作る・整える</a></li><li class="h3"><a href="#slack-の内容を調べる">Slack の内容を調べる</a></li><li class="h3"><a href="#困ったとき片付けるとき">困ったとき・片付けるとき</a></li><li class="h2"><a href="#codex-では使えないもの">Codex では使えないもの</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="目的に合う-skill-を選んで使う">目的に合う Skill を選んで使う</h1>
+<p>NDF に入っている機能の中から、したいことに合うものを選んで使うためのマニュアルです。読み終えると、「この仕事には、これを頼めばよい」と選んで、AI に頼めるようになります。</p>
+<p><strong>NDF の設定を決めたいときや、今の設定を見直したいときも、設定の名前を知らなくてかまいません。</strong> 「毎回、承認で止まる」のように、困っていることをふつうの文で書けば、AI が今の動きを調べて説明します。頼んだだけでは、設定は変わりません。このために開いた人は、下の「<a href="#ndf-%E3%81%AE%E8%A8%AD%E5%AE%9A%E3%82%92%E6%B1%BA%E3%82%81%E3%82%8B%E8%A6%8B%E7%9B%B4%E3%81%99">NDF の設定を決める・見直す</a>」へ進みます。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。提案書など、文書だけの仕事にも使えます</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>Claude Code や Codex という会話ソフトの、AI に文を送る画面です。ふだん AI に頼んでいる画面を使います</td>
+</tr>
+<tr>
+<td>Skill（スキル）</td>
+<td>仕事の種類ごとに用意された、AI のための手順書です。AI は Skill を読んで、その手順どおりに作業します</td>
+</tr>
+<tr>
+<td>URL</td>
+<td>ブラウザー（Chrome や Edge など、Web ページを見るソフト）で開くページの住所です。<code>http://</code> か <code>https://</code> で始まる文字で書かれています。AI が会話に URL を出したら、それを押すか、コピーしてブラウザーの上の欄に貼ると、ページが開きます</td>
+</tr>
+<tr>
+<td>GitHub</td>
+<td>仕事の依頼や、作ったものを置いておく Web サイトです</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>GitHub の中の、依頼を 1 件ずつ書いたページです。「#120」のような番号が付きます</td>
+</tr>
+<tr>
+<td>Pull Request（PR）</td>
+<td>「この変更を取り込んでよいか」を確かめるための、GitHub のページです。Issue と同じように番号が付きます</td>
+</tr>
+<tr>
+<td>取り込む（マージ）</td>
+<td>出来上がった変更を、プロジェクトの本体に加えることです。<strong>取り込んだだけで利用者に届くかは、プロジェクトによって違います。</strong> 下の「「取り込む」と「新しいバージョンを出す」の違い」で分かります</td>
+</tr>
+<tr>
+<td>本体</td>
+<td>利用者が使うもののもとになる、プロジェクトの正式な中身です</td>
+</tr>
+<tr>
+<td>バージョン</td>
+<td>利用者に届けるために、ある時点の本体の中身をひとまとめにして、「1.4.0」のような番号を付けたものです。スマートフォンのアプリの「新しいバージョン」と同じ意味です</td>
+</tr>
+<tr>
+<td>リリース</td>
+<td>新しいバージョンを出して、利用者が使えるようにすることです。このマニュアルの「新しいバージョンを出す」と同じ意味で、AI の返事や画面に出ることがあります</td>
+</tr>
+<tr>
+<td>承認</td>
+<td>AI の質問の内容を確かめて、「進めてよい」と答えることです。答え方は、すぐ下の「承認を求められたとき」にあります</td>
+</tr>
+<tr>
+<td>テスト</td>
+<td>作ったものが正しく動くかを、コンピューターに自動で確かめさせることです</td>
+</tr>
+</tbody>
+</table>
+<h3 id="承認を求められたとき">承認を求められたとき</h3>
+<p>AI は、大事な所で作業を止めて、「この内容で進めてよいか」と質問します。あなたが答えるまで、その先へは進みません。</p>
+<ol>
+<li>質問を読みます。
+<ul>
+<li>何をしようとしているかと、承認するとすぐに何が起きるかが分かります。分からなければ、答える前に「承認すると何が起きる？ 元に戻せる？」と AI に聞きます。</li>
+</ul>
+</li>
+<li>内容が、自分の頼んだことと合っているかを確かめます。
+<ul>
+<li>進めてよいか、直してほしいかが決まります。</li>
+</ul>
+</li>
+<li>質問に書かれている答え方で答えます。
+<ul>
+<li>進めてよければ、「承認する」などの、進める答えを選びます。これが承認です。AI が続きを始めます。</li>
+<li>違う所や心配な所があれば、承認せずに、直してほしい所を答えます。</li>
+</ul>
+</li>
+</ol>
+<p>作る内容や設計の質問への答え方は、<a href="requirement-approval.html">作り始める前の承認に答える</a> にくわしくあります。</p>
+<h3 id="取り込むと新しいバージョンを出すの違い">「取り込む」と「新しいバージョンを出す」の違い</h3>
+<p>「取り込む」は、出来上がった変更を、プロジェクトの中身に加えることです。「新しいバージョンを出す」は、取り込んだ変更をまとめて番号を付け、利用者が使えるようにすることです。</p>
+<table>
+<thead>
+<tr>
+<th>プロジェクト</th>
+<th>取り込んだとき</th>
+<th>新しいバージョンを出したとき</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>バージョンを出して届ける</td>
+<td>利用者には、まだ届きません</td>
+<td>利用者に届きます</td>
+</tr>
+<tr>
+<td>取り込むと、すぐ届く</td>
+<td>利用者に届きます</td>
+<td>届けるために出す必要はありません</td>
+</tr>
+</tbody>
+</table>
+<p>自分のプロジェクトがどちらかは、AI との会話で「このプロジェクトの変更は、いつ利用者に届く？ 取り込んだとき？ 新しいバージョンを出したとき？」と聞けば分かります。</p>
+<h2 id="全体の流れ">全体の流れ</h2>
+<p>したいことによって、進む所が違います。</p>
+<table>
+<thead>
+<tr>
+<th>したいこと</th>
+<th>進む所</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF の設定を決める・見直す（承認で毎回止まる、承認したのに取り込まれない、など）</td>
+<td>すぐ下の「設定を決める・見直すときの流れ」</td>
+</tr>
+<tr>
+<td>そのほかの仕事を頼む</td>
+<td>その下の「仕事を頼むときの流れ」</td>
+</tr>
+</tbody>
+</table>
+<h3 id="設定を決める見直すときの流れ">設定を決める・見直すときの流れ</h3>
+<ol>
+<li>下の「<a href="#ndf-%E3%81%AE%E8%A8%AD%E5%AE%9A%E3%82%92%E6%B1%BA%E3%82%81%E3%82%8B%E8%A6%8B%E7%9B%B4%E3%81%99">NDF の設定を決める・見直す</a>」にある表で、困っていることに合う行を探します。</li>
+<li>行にある例のように、AI にふつうの文で頼みます。</li>
+<li>AI の説明を読みます。今の動きと、変えた後の違いが書かれています。</li>
+<li>変えるかどうかを、AI に伝えます。変えないなら、ここで終わりです。</li>
+<li>変えるなら、AI が出す質問に答えて、設定の値を選びます。細かい設定では、質問が出ずに、そのまま 6 へ進むこともあります。</li>
+<li>AI が作った PR の内容を確かめて、取り込みます。<strong>ここで初めて、新しい設定になります。</strong> 頼んだだけ、質問に答えただけでは、設定は変わりません。</li>
+</ol>
+<p>くわしい手順も、同じ章にあります。</p>
+<h3 id="仕事を頼むときの流れ">仕事を頼むときの流れ</h3>
+<ol>
+<li>下の「したいことから選ぶ」の表で、使う Skill を探します。</li>
+<li>AI との会話で、名前を打つか、ふつうの文で頼みます。</li>
+<li>AI の返事に、頼んだ仕事を始めたと書かれているかを確かめます。違う仕事を始めていたら、下の「ふつうの文で頼む」の 3 の手順で止め、続けて 4 の手順で、Skill の名前を入れて頼み直します。3 だけで終えると、仕事は止まったままです。</li>
+</ol>
+<p><strong>迷ったら、名前を打たずにふつうの文で頼んでください。</strong> 合う Skill を AI が選びます。</p>
+<p><strong>ただし、Codex（Claude Code とは別の会話ソフト）では、ふつうの文で頼んでも使われない Skill が 1 つあります。</strong> 気づいていない問題を探す <code>issue-discovery</code> です。Codex でこの Skill を使うときは、<code>$ndf:issue-discovery</code> と打ちます。手順は、下の「<a href="#codex-%E3%81%A7%E5%90%8D%E5%89%8D%E3%82%92%E6%89%93%E3%81%A3%E3%81%A6%E9%A0%BC%E3%82%80-skill">Codex で、名前を打って頼む Skill</a>」にあります。</p>
+<p><strong>仕事の続きを別のパソコンで進めたいときは、「#120 を、別のパソコンで続けて」のように、ふつうの文で頼みます。</strong> 渡せる仕事と、渡せない仕事があります。頼む前に、下の「仕事の続きを、別のパソコンで進めたいとき」で見分けます。</p>
+<h2 id="skill-の使い方">Skill の使い方</h2>
+<h3 id="名前を打って頼む">名前を打って頼む</h3>
+<p>使う Skill が決まっているときの、Claude Code での頼み方です。会話ソフトを起動したとき、画面の上に「Claude Code」と出れば Claude Code です。下の表で「ふつうの文で頼む」とある Skill も、この方法で頼めます。ただし <code>document-drafting</code> は候補に出ないので、ふつうの文で頼みます。</p>
+<ol>
+<li>
+<p>AI との会話の画面を開きます。</p>
+</li>
+<li>
+<p><code>/ndf:</code> と打ちます。</p>
+<ul>
+<li>使える Skill の候補が並びます。</li>
+</ul>
+</li>
+<li>
+<p>続けて Skill の名前を打ちます。</p>
+<ul>
+<li>候補が、打った名前のものだけになります。</li>
+</ul>
+</li>
+<li>
+<p>下の表の「使う場面」に「PR の番号を付けます」か「Issue の番号を付けます」とある Skill なら、半角の空白を 1 つ入れて、その番号を打ちます。どちらも書いていない Skill では、番号を打たずに手順 5 に進みます。番号に <code>#</code> を付けるかは、同じ行の「頼み方」の列にある文に合わせます。</p>
+<ul>
+<li>次のように見えます。</li>
+</ul>
+<pre><code class="language-text">/ndf:pr-review 123
+</code></pre>
+<ul>
+<li><strong>PR に付いた指摘を直してもらうときだけは、番号の前に <code>--fix</code> も打ちます。</strong> 打ち方は、下の「<a href="#%E6%8C%87%E6%91%98%E3%82%92%E7%9B%B4%E3%81%97%E3%81%A6%E3%82%82%E3%82%89%E3%81%86%E3%81%A8%E3%81%8D%E3%81%AF---fix-%E3%82%92%E4%BB%98%E3%81%91%E3%82%8B">指摘を直してもらうときは <code>--fix</code> を付ける</a>」にあります。ほかの Skill には付けません。</li>
+</ul>
+</li>
+<li>
+<p>Enter キーを押します。</p>
+<ul>
+<li>AI が作業を始め、していることを会話に書きます。</li>
+</ul>
+</li>
+</ol>
+<p>Codex（別の会話ソフト）を使っているときは、次の「ふつうの文で頼む」の方法で、文の中に Skill の名前を入れて頼みます。ただし <code>issue-discovery</code> は、下の「Codex で、名前を打って頼む Skill」の方法で頼みます。番号が必要な Skill では、Skill の名前の後に「PR」か「Issue」と書き、続けて番号を書きます。次の文は、番号を自分のものに置き換えれば、そのまま打てます。</p>
+<p>PR の番号が必要なとき:</p>
+<pre><code class="language-text">pr-review を使って、PR #123 を確かめて
+</code></pre>
+<p>PR に付いた指摘を直してほしいとき（Claude Code で <code>/ndf:pr-review --fix 123</code> と打つのと同じ頼み方です。Codex では <code>--fix</code> を打ちません）:</p>
+<pre><code class="language-text">pr-review を使って、PR #123 に付いた指摘を直して
+</code></pre>
+<p>Issue の番号が必要なとき:</p>
+<pre><code class="language-text">development-workflow を使って、Issue #120 の仕事を進めて
+</code></pre>
+<p>番号の要らない Skill では、Skill の名前の後に、してほしいことだけを書きます。</p>
+<p>PR を作ってほしいとき:</p>
+<pre><code class="language-text">pr を使って、この変更の PR を作って
+</code></pre>
+<p>新しいバージョンを出してほしいとき（Claude Code で <code>/ndf:release</code> と打つ代わりです。<strong>送る前に、下の「<a href="#release-%E3%82%92%E6%89%93%E3%81%A4%E5%89%8D%E3%81%AB%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B"><code>release</code> を打つ前に確かめる</a>」を行います</strong>）:</p>
+<pre><code class="language-text">release を使って、取り込みが済んだ変更を、新しいバージョンとして出して。出す前に、私の承認を取って
+</code></pre>
+<p>ほかの Skill では、<code>pr-review</code> や <code>development-workflow</code> の所を、下の表の Skill の名前に替えます。PR と Issue のどちらの番号かは、下の表の「使う場面」に、「PR の番号を付けます」「Issue の番号を付けます」と書いてあります。文の終わりも、してほしいことに合わせます。例:「cross-review を使って、PR #123 を確かめて直して」</p>
+<h3 id="codex-で名前を打って頼む-skill">Codex で、名前を打って頼む Skill</h3>
+<p><code>issue-discovery</code> は、Codex では、ふつうの文で頼んでも使われません。名前の前に <code>$ndf:</code> を付けて打ちます。</p>
+<ol>
+<li>AI との会話の画面を開きます。</li>
+<li>下の表の「頼み方」の列にある文を打ちます。
+<ul>
+<li><code>$ndf:</code> から打ちます。<code>$issue-discovery</code> のように <code>ndf:</code> を抜くと、使われません。</li>
+</ul>
+</li>
+<li>Enter キーを押します。
+<ul>
+<li>AI が作業を始め、していることを会話に書きます。</li>
+</ul>
+</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>してほしいこと</th>
+<th>頼み方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>気づいていない問題を探す</td>
+<td><code>$ndf:issue-discovery</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="ふつうの文で頼む">ふつうの文で頼む</h3>
+<ol>
+<li>AI との会話の画面を開きます。</li>
+<li>してほしいことを文で書き、Enter キーを押します。例:「この変更で PR を作って」
+<ul>
+<li>AI が合う Skill を選んで、作業を始めます。</li>
+</ul>
+</li>
+<li>思ったものと違う作業が始まったら、Esc キーを押して止めます。
+<ul>
+<li>AI の作業が止まり、文を打てるようになります。まだ頼み直していないので、続けて 4 を行います。</li>
+</ul>
+</li>
+<li>「<code>pr-review</code> を使って」のように、下の表にある Skill の名前を入れて打ち、Enter キーを押します。<code>issue-discovery</code> に頼み直すときは、この文の代わりに、Claude Code なら上の「名前を打って頼む」、Codex なら上の「Codex で、名前を打って頼む Skill」の方法で打ちます。
+<ul>
+<li>AI が、頼み直した内容で作業を始めます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="したいことから選ぶ">したいことから選ぶ</h2>
+<p>どの表でも、「頼み方」の列にある文のとおりに打ちます。文の中の番号は例なので、自分の Issue か PR の番号に置き換えます。番号の前に <code>#</code> があれば付けたまま、無ければ付けずに打ちます。<code>/ndf:</code> で始まる文は、Claude Code での打ち方です。Codex では、上の「Skill の使い方」にある Codex の打ち方で頼みます。「ふつうの文で頼む」と書いた Skill は、文の例のように頼めば使われます。</p>
+<h3 id="ログインが切れた切れそうなとき">ログインが切れた・切れそうなとき</h3>
+<p><strong>Claude のアカウントのログインが切れた、または切れそうなときは、AI との会話で「アカウントを再登録したい」と頼みます。</strong> AI が、やり直すアカウントを調べて案内します。</p>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF に登録した Claude のアカウントのログインが切れた、または切れそう</td>
+<td><code>account-relogin</code></td>
+<td>ふつうの文で頼む。例:「アカウントを再登録したい」</td>
+<td>また使えるようになったアカウント。途中で、AI が出す URL を 10 分以内に開いて許可します</td>
+</tr>
+</tbody>
+</table>
+<p>くわしい手順と、AI との会話が始まらないときにすることは、<a href="account-relogin.html">切れたログイン・切れそうなログインをやり直す</a> にあります。Codex や GitHub など、ほかのログインが切れたときは、<a href="stopped-work.html">止まった仕事を続ける・自分で止める</a> の「ログインし直す」を行います。</p>
+<h3 id="仕事の続きを別のパソコンで進めたいとき">仕事の続きを、別のパソコンで進めたいとき</h3>
+<p><strong>元のパソコン（今、仕事を進めているパソコン）の AI との会話で、「別のパソコンで続けて」と、ふつうの文で頼みます。</strong> ただし、この方法で渡せるのは、AI に「まとめて任せた」仕事だけです。頼む前に、自分の仕事が当てはまるかを確かめます。</p>
+<p>「まとめて任せる」とは、AI との会話で「<code>ndf supervisor</code> で流し続けて」と頼むことです。</p>
+<ul>
+<li><code>ndf supervisor</code> は、Skill ではありません。たくさんの Issue の順番を決めて、次々に進める、NDF のコマンド（パソコンに仕事をさせるための命令）です。あなたがコマンドを打つ必要はなく、文で頼めば AI が代わりに動かします</li>
+<li>Skill ではないので、<code>/ndf:</code> と打って出る候補にはありません</li>
+<li><strong>たくさんの Issue をまとめて進めてほしいときだけ、自分で頼みます。</strong> 頼み方は、下の「<a href="#%E4%BB%95%E4%BA%8B%E3%82%92%E6%9C%80%E5%88%9D%E3%81%8B%E3%82%89%E6%9C%80%E5%BE%8C%E3%81%BE%E3%81%A7%E4%BB%BB%E3%81%9B%E3%82%8B">仕事を最初から最後まで任せる</a>」の表にあります。1 件だけなら、<code>development-workflow</code> を使います</li>
+<li>仕事を別のパソコンに渡したいだけなら、新しく頼むものではありません。自分の仕事が、もうまとめて任せてあるかを見分けるための言葉として、知っておくだけで足ります</li>
+<li>「流し続けて」は、「Issue を 1 件ずつ頼まなくても、終わったら次へと、続けて進めて」という意味です。こう頼むと、AI は、あなたが担当になっている Issue などから進めるものを選び、作るところから取り込むところまでを、次々に行います</li>
+</ul>
+<h4 id="渡せる仕事かを見分ける">渡せる仕事かを見分ける</h4>
+<ol>
+<li>
+<p>元のパソコンで、いつも仕事を頼んでいる、AI との会話の画面を開きます。</p>
+<ul>
+<li>AI に文を送れる画面が見えます。</li>
+</ul>
+</li>
+<li>
+<p>次の文を送ります。<code>#120</code> は、渡したい Issue の番号に置き換えます。</p>
+<pre><code class="language-text">#120 は、このパソコンの `ndf supervisor` にまとめて任せている仕事に入っている？ 別のパソコンに渡せる？ まだ渡さずに、答えだけ教えて
+</code></pre>
+<ul>
+<li>入っているかと、今渡せるかが返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>返事に合う行を、次の表で読みます。</p>
+<ul>
+<li>次にすることが分かります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>返事や、今の様子</th>
+<th>渡せるか</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>まとめて任せた仕事に入っていて、渡せる</td>
+<td>渡せます</td>
+<td>下の表の文で頼みます</td>
+</tr>
+<tr>
+<td>まとめて任せた仕事に入っているが、今は渡せない（あなたの承認や答えを待っている、変更を取り込んでいる途中など）</td>
+<td>渡せません</td>
+<td>元のパソコンで最後まで進めます。質問が出ていれば、元のパソコンで答えます</td>
+</tr>
+<tr>
+<td>入っていない。<code>/ndf:development-workflow #120</code> のように番号を付けて頼み、もう始まっている</td>
+<td>この方法では渡しません</td>
+<td>元のパソコンで最後まで進めます</td>
+</tr>
+<tr>
+<td>入っていない。まだだれも始めていない</td>
+<td>渡す必要がありません</td>
+<td>続けたいパソコンの AI との会話で、<code>/ndf:development-workflow #120</code> のように、番号を付けて頼みます。元のパソコンでは頼みません</td>
+</tr>
+<tr>
+<td>Issue の番号が無い仕事（会話だけで頼んだ文書作りなど）</td>
+<td>渡せません</td>
+<td>元のパソコンで最後まで進めます</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<p>渡せないときに、渡すためだけに「<code>ndf supervisor</code> で流し続けて」と頼まないでください。渡したい Issue のほかの Issue も、進み始めることがあります。</p>
+<h4 id="渡すように頼む">渡すように頼む</h4>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>まとめて任せた仕事の続きを、別のパソコンで進めたい。頼む文に、渡す Issue の番号を付けます</td>
+<td><code>session-transfer</code></td>
+<td>ふつうの文で頼む。例:「#120 を、別のパソコンで続けて」</td>
+<td>別のパソコンに渡した Issue と、渡す先のパソコンで AI に送る文</td>
+</tr>
+</tbody>
+</table>
+<p>頼んだだけでは、別のパソコンで続きは始まりません。AI の返事にある「渡す先のパソコンで AI に送る文」を、渡す先のパソコンの AI との会話に送ると、続きが始まります。返事にその文が無ければ、「渡す先で最初に送る文を教えて」と頼みます。</p>
+<p>両方のパソコンでの準備と、くわしい手順は、<a href="session-transfer.html">進めている仕事を、別のパソコンに渡す</a> にあります。頼む前に読みます。</p>
+<h3 id="仕事を最初から最後まで任せる">仕事を最初から最後まで任せる</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Issue に書いた仕事を、取り込むところまで進めてほしい。Issue の番号を付けます</td>
+<td><code>development-workflow</code></td>
+<td><code>/ndf:development-workflow #120</code></td>
+<td>変更が取り込まれ、Issue が終了になります</td>
+</tr>
+<tr>
+<td>たくさんの Issue を、1 件ずつ頼まずに、まとめて次々に進めてほしい。<strong>頼むと、自分が担当の Issue などが、番号を選ばなくても進み始めます。</strong> 1 件だけ進めたいときは、上の行の <code>development-workflow</code> を使います</td>
+<td>なし（<code>ndf supervisor</code> という NDF のコマンドを、AI が代わりに動かします）</td>
+<td>ふつうの文で頼む。「<code>ndf supervisor</code> で流し続けて」</td>
+<td>変更が次々に取り込まれ、済んだ Issue が終了になります。途中で、承認の質問が出ることがあります</td>
+</tr>
+<tr>
+<td>取り込んだ変更を、新しいバージョンとして利用者に届けたい。<strong>確認の質問が出ないまま、利用者に届くことがあります。</strong> 打つ前に、すぐ下の「<code>release</code> を打つ前に確かめる」を行います</td>
+<td><code>release</code></td>
+<td><code>/ndf:release</code></td>
+<td>新しいバージョン（取り込んだ変更をまとめて番号を付け、利用者が使えるようにしたもの）</td>
+</tr>
+<tr>
+<td>出したバージョンが、実際に動くか確かめたい</td>
+<td><code>release-verification</code></td>
+<td><code>/ndf:release-verification</code></td>
+<td>確かめた結果の報告</td>
+</tr>
+</tbody>
+</table>
+<p><strong>変更を取り込んだだけで利用者に届くかは、プロジェクトによって違います。</strong> 上の「<a href="#%E5%8F%96%E3%82%8A%E8%BE%BC%E3%82%80%E3%81%A8%E6%96%B0%E3%81%97%E3%81%84%E3%83%90%E3%83%BC%E3%82%B8%E3%83%A7%E3%83%B3%E3%82%92%E5%87%BA%E3%81%99%E3%81%AE%E9%81%95%E3%81%84">「取り込む」と「新しいバージョンを出す」の違い</a>」で確かめます。取り込むとすぐ届くプロジェクトなら、届けるために <code>release</code> を打つ必要はありません。</p>
+<p>進み方と承認の答え方は、<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> にあります。</p>
+<h4 id="release-を打つ前に確かめる"><code>release</code> を打つ前に確かめる</h4>
+<p><code>/ndf:release</code> は、新しいバージョンを利用者に出すための文です。<strong>試しに打たないでください。</strong> 打った後にどうなるかは、プロジェクトの設定で違います。</p>
+<table>
+<thead>
+<tr>
+<th>設定</th>
+<th><code>/ndf:release</code> と打つと</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>出す前に聞かれる設定</td>
+<td>途中で「出してよいか」という質問が出ます。あなたが承認するまで、利用者には出ません</td>
+</tr>
+<tr>
+<td>聞かれない設定</td>
+<td><strong>質問は出ません。テストなどの準備が済むと、そのまま利用者に出ます</strong></td>
+</tr>
+</tbody>
+</table>
+<p>どちらの設定かは、次の手順で確かめます。</p>
+<ol>
+<li>
+<p>AI との会話で、次の文を送ります。設定を聞くだけの文なので、バージョンは出ません。</p>
+<pre><code class="language-text">このプロジェクトで、新しいバージョンを出すように頼んだら（`/ndf:release`）、利用者に出す前に、私に「出してよいか」と聞く設定？ 聞かずに出す設定？ まだ何も出さずに、答えと、どの設定でそうなるかだけを教えて
+</code></pre>
+<ul>
+<li>「聞く」か「聞かない」が返ってきます。</li>
+<li>「分からない」と返ってきたら、このプロジェクトで NDF を使えるように準備した人に、「新しいバージョンを出す前に、承認の質問が出る設定ですか」と聞きます。</li>
+</ul>
+</li>
+<li>
+<p>次の表で、することを選びます。</p>
+<ul>
+<li>打つ文が決まります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>今の状態</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>まだ出すつもりがない</td>
+<td>何も打ちません</td>
+</tr>
+<tr>
+<td>出したい。「聞く」設定だった</td>
+<td>Claude Code なら <code>/ndf:release</code> と打ちます。Codex なら、この表のすぐ下にある文を送ります。質問が出たら、内容を読んで答えます</td>
+</tr>
+<tr>
+<td>出したい。「聞かない」設定だった、またはどちらか分からない</td>
+<td>Claude Code でも Codex でも、この表のすぐ下にある文を送ります。<code>/ndf:release</code> は打ちません</td>
+</tr>
+</tbody>
+</table>
+<pre><code class="language-text">release を使って、取り込みが済んだ変更を、新しいバージョンとして出して。出す前に、私の承認を取って
+</code></pre>
+<ul>
+<li>この文を送ると、「聞かない」設定でも、利用者に出る前に質問が出ます。承認するまで、利用者には出ません。</li>
+</ul>
+</li>
+</ol>
+<p>出すつもりがないのに打ってしまったら、すぐに Esc キーを押して AI を止めます。続けて「新しいバージョンを出すのをやめて。もう利用者に出た？」と送り、出ていないかを確かめます。</p>
+<p>どの変更が入るかの確かめ方と、出し終えるまでの手順は、<a href="new-version.html">新しいバージョンを出す・一部だけ直してから出す</a> にあります。</p>
+<h3 id="ndf-の設定を決める見直す">NDF の設定を決める・見直す</h3>
+<p>設定の名前を知らなくても、困っていることを文で書けば頼めます。<strong>頼んだだけでは、設定は変わりません。</strong> AI が今の動きと、変えるとどうなるかを説明し、大事な設定では、どの値にするかをあなたに聞きます。新しい設定になるのは、最後に PR を取り込んだときです。</p>
+<p>次の表は、困っていることに合う行を探すためのものです。</p>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>プロジェクトで NDF を使い始めるので、最初の設定を決めたい</td>
+<td><code>ndf-setup</code></td>
+<td>ふつうの文で頼む。例:「このプロジェクトで NDF を使い始めたい」</td>
+<td>プロジェクトの段階（どのくらい使われているかの区分）などを決めた設定</td>
+</tr>
+<tr>
+<td>承認を求められる回数や、承認する場所を変えたい</td>
+<td><code>approval-settings</code></td>
+<td>ふつうの文で頼む。例:「毎回、承認で止まる。減らせる？」</td>
+<td>止まる理由の説明と、承認の取り方を変えた設定</td>
+</tr>
+<tr>
+<td>承認したのに取り込まれない。または、取り込む人を変えたい</td>
+<td><code>merge-settings</code></td>
+<td>ふつうの文で頼む。例:「承認したのにマージされない」</td>
+<td>取り込まれない理由の説明と、取り込む人を変えた設定</td>
+</tr>
+<tr>
+<td>新しいバージョンの出し方を決めたい</td>
+<td><code>release-settings</code></td>
+<td>ふつうの文で頼む。例:「リリースの形を決めたい」（リリースは、新しいバージョンを出すことです）</td>
+<td>バージョンの出し方を決めた設定。バージョンは出ません</td>
+</tr>
+</tbody>
+</table>
+<ol>
+<li>
+<p>上の表の「使う場面」の列で、困っていることに合う行を探します。</p>
+<ul>
+<li>同じ行の「頼み方」の列に、頼む文の例が見えます。合う行が無くても、困っていることをそのまま文で書けば頼めます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、例のように頼みます。</p>
+<ul>
+<li>AI が、今の設定での動きと、変えるとどうなるかを説明します。設定は、まだ変わっていません。</li>
+</ul>
+</li>
+<li>
+<p>説明を読みます。</p>
+<ul>
+<li>今の動きと、変えた後の違いが分かります。分からない所があれば、「変えると、私がすることはどう変わる？」のように聞きます。</li>
+</ul>
+</li>
+<li>
+<p>変えるかどうかを AI に伝えます。例:「説明のとおりに変えて、PR を作って」「変えないで」</p>
+<ul>
+<li>変えないなら、ここで終わりです。設定は元のままです。変えるなら、手順 5 へ進みます。</li>
+</ul>
+</li>
+<li>
+<p>AI の返事を見て、次の表のとおりにします。</p>
+<table>
+<thead>
+<tr>
+<th>AI の返事</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>設定の値を選ぶ質問が出た。<strong>上の表の困りごとでは、ふつうは出ます</strong></td>
+<td><a href="setting-choice.html">設定の値を選ぶ質問に答える</a> のとおりに答えて、値を選びます</td>
+</tr>
+<tr>
+<td>質問が出ずに、PR を作ったと返ってきた。AI が値を決めてよい細かい設定では、質問は出ません</td>
+<td>答えるものはありません。手順 6 へ進みます</td>
+</tr>
+<tr>
+<td>質問も、PR の場所も出ない</td>
+<td>「設定を変える作業は、今どこまで進んだ？ 私が答える質問はある？」と聞きます。質問があれば、答えます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>終わりには、どの場合も、設定を変える PR のページの場所が返ってきます。設定は、まだ変わっていません。</li>
+</ul>
+</li>
+<li>
+<p>「設定の質問に答えた後にすること」という資料の「<a href="setting-answered.html#pr-%E3%81%8C%E3%81%A7%E3%81%8D%E3%81%9F%E5%BE%8C%E3%81%AB%E3%81%99%E3%82%8B%E3%81%93%E3%81%A8">PR ができた後にすること</a>」を開き、そのとおりに PR の内容を確かめて取り込みます。</p>
+<ul>
+<li>取り込みが終わると、新しい設定になります。</li>
+</ul>
+</li>
+</ol>
+<h3 id="何を作るかを考える">何を作るかを考える</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>まだまとまっていない考えを、AI と話しながら整理したい</td>
+<td><code>theme</code></td>
+<td>ふつうの文で頼む。例:「問い合わせ対応をどう減らすか、一緒に考えて」</td>
+<td>決めたことと、次に考えることのメモ。だれが決めたかが、<code>[本人]</code>（あなた）か <code>[AI]</code> の印で分かります。読み方は、すぐ下の「<a href="#%E8%80%83%E3%81%88%E3%82%92%E6%95%B4%E7%90%86%E3%81%97%E3%81%9F%E3%83%A1%E3%83%A2%E3%81%AE%E3%81%A0%E3%82%8C%E3%81%8C%E6%B1%BA%E3%82%81%E3%81%9F%E3%81%8B%E3%81%AE%E3%83%9E%E3%83%BC%E3%82%AB%E3%83%BC">考えを整理したメモの、だれが決めたかのマーカー</a>」にあります</td>
+</tr>
+<tr>
+<td>要望を「何ができれば完成か」がはっきりした形にしたい</td>
+<td><code>requirements-design</code></td>
+<td>ふつうの文で頼む。例:「この要望の完成の条件を整理して」</td>
+<td>完成の条件の一覧</td>
+</tr>
+<tr>
+<td>たまった Issue を整理し、どれから始めるか決めたい</td>
+<td><code>backlog-refinement</code></td>
+<td>ふつうの文で頼む。例:「Issue を棚卸しして」</td>
+<td>整理された Issue と、始める順番の案</td>
+</tr>
+<tr>
+<td>気づいていない問題を、AI に探してほしい</td>
+<td><code>issue-discovery</code></td>
+<td><code>/ndf:issue-discovery</code></td>
+<td>根拠のある問題だけが、新しい Issue になります</td>
+</tr>
+</tbody>
+</table>
+<h4 id="考えを整理したメモのだれが決めたかのマーカー">考えを整理したメモの、だれが決めたかのマーカー</h4>
+<p><code>theme</code> が作るメモを読むときに使います。メモの「決めたことと理由」の行には、<code>[本人]</code> か <code>[AI]</code> のマーカー（目印の文字）が付きます。<code>[本人]</code> はあなた、<code>[AI]</code> は AI です。<strong>付いている場所で、意味が違います。</strong></p>
+<table>
+<thead>
+<tr>
+<th>マーカーの場所</th>
+<th>表すこと</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>日付の後ろ</td>
+<td><strong>決めた人</strong></td>
+</tr>
+<tr>
+<td>「理由:」の後ろ</td>
+<td><strong>理由を言った人</strong></td>
+</tr>
+<tr>
+<td>どこにも無い</td>
+<td>マーカーを付けるようになる前に書かれた行です。<strong>だれが決めたかは分かりません</strong></td>
+</tr>
+</tbody>
+</table>
+<p>例えば、次のメモは「あなたが決めて、理由は AI が言った」という意味です。</p>
+<pre><code class="language-text">- 2026-12-16 [本人] 最初は請求の問い合わせから始める
+  - 理由: [AI] 件数が一番多い
+</code></pre>
+<p>日付の後ろが <code>[AI]</code> の行は、AI が決めたことです。違うと思ったら、AI との会話で「この決定は、こう変えて」と頼みます。</p>
+<h3 id="出来上がった変更を確かめて直す">出来上がった変更を確かめて直す</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>自分のパソコンにある変更を、ほかの人に確かめてもらいたい</td>
+<td><code>pr</code></td>
+<td><code>/ndf:pr</code></td>
+<td>PR のページ</td>
+</tr>
+<tr>
+<td>PR を AI に読んで、問題が無いか見てほしい。PR の番号を付けます</td>
+<td><code>pr-review</code></td>
+<td><code>/ndf:pr-review 123</code></td>
+<td>良し悪しの判定と、直すべき所の指摘</td>
+</tr>
+<tr>
+<td>大事な変更の PR を、いくつもの AI に読んで、直してほしい。PR の番号を付けます</td>
+<td><code>cross-review</code></td>
+<td><code>/ndf:cross-review 123</code></td>
+<td>指摘が無くなるまで直した PR。1 つの AI に頼むより、時間と費用がかかります</td>
+</tr>
+<tr>
+<td>PR に付いた指摘（「ここを直したほうがよい」という書き込み）を直してほしい。<code>--fix</code> と、PR の番号を付けます。打ち方は、この表の下の「指摘を直してもらうときは <code>--fix</code> を付ける」にあります</td>
+<td><code>pr-review</code></td>
+<td><code>/ndf:pr-review --fix 123</code></td>
+<td>直した PR と、指摘への返事</td>
+</tr>
+<tr>
+<td>PR の説明に書いてある「確かめること」の一覧を、AI に確かめてほしい。PR の番号を付けます</td>
+<td><code>quality-gates</code></td>
+<td><code>/ndf:quality-gates 123</code></td>
+<td>PR に書き込まれたテストの結果</td>
+</tr>
+<tr>
+<td>安全面の弱点が無いか調べてほしい</td>
+<td><code>qa-security-scan</code></td>
+<td><code>/ndf:qa-security-scan</code></td>
+<td>見つかった弱点と、直し方の案</td>
+</tr>
+<tr>
+<td>作っているアプリを、自分のパソコンの中で動かして確かめたい</td>
+<td><code>local-env</code></td>
+<td>ふつうの文で頼む。例:「このアプリを、自分のパソコンの中で動かして確かめたい」</td>
+<td>ブラウザーで開けるアプリの画面と、その URL</td>
+</tr>
+</tbody>
+</table>
+<p>アプリを動かして確かめる手順と止め方は、<a href="local-env.html">自分のパソコンの中でアプリを動かして確かめる</a> にあります。</p>
+<h4 id="指摘を直してもらうときは---fix-を付ける">指摘を直してもらうときは <code>--fix</code> を付ける</h4>
+<p><code>--fix</code> は、<code>pr-review</code> に「確かめるのではなく、もう付いている指摘を直して」と伝えるための印です。付けるかどうかで、AI がすることが変わります。</p>
+<table>
+<thead>
+<tr>
+<th>打つ文</th>
+<th>AI がすること</th>
+<th>PR の中身</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/ndf:pr-review 123</code>（付けない）</td>
+<td>PR を読み、良し悪しの判定と、直すべき所の指摘を PR に書き込みます</td>
+<td>変わりません</td>
+</tr>
+<tr>
+<td><code>/ndf:pr-review --fix 123</code>（付ける）</td>
+<td>PR にもう付いている指摘を読み、直す必要があるものを直して、指摘に返事を書き込みます。小さな指摘などは、直さずに、その理由を返事に書くことがあります</td>
+<td>直した内容に変わります</td>
+</tr>
+</tbody>
+</table>
+<p>Claude Code では、次の順に打ちます。<code>123</code> は、自分の PR の番号に置き換えます。</p>
+<ol>
+<li>
+<p>AI との会話の画面で、<code>/ndf:pr-review</code> と打ちます。</p>
+<ul>
+<li>文を打つ欄に <code>/ndf:pr-review</code> と見えます。</li>
+</ul>
+</li>
+<li>
+<p>半角の空白を 1 つ入れます。</p>
+<ul>
+<li><code>/ndf:pr-review</code> の後ろが、1 文字分あきます。</li>
+</ul>
+</li>
+<li>
+<p><code>--fix</code> と打ちます。先頭は、半角の <code>-</code>（マイナスの記号）を 2 つ続けます。<code>--</code> と <code>fix</code> の間は空けません。</p>
+<ul>
+<li><code>/ndf:pr-review --fix</code> と見えます。</li>
+</ul>
+</li>
+<li>
+<p>半角の空白を、もう 1 つ入れます。</p>
+<ul>
+<li><code>--fix</code> の後ろが、1 文字分あきます。</li>
+</ul>
+</li>
+<li>
+<p>PR の番号を、<code>#</code> を付けずに打ちます。</p>
+<ul>
+<li>次のように見えます。</li>
+</ul>
+<pre><code class="language-text">/ndf:pr-review --fix 123
+</code></pre>
+</li>
+<li>
+<p>Enter キーを押します。</p>
+<ul>
+<li>AI が、指摘を読んで直す作業を始めます。</li>
+</ul>
+</li>
+</ol>
+<p>Codex では、<code>--fix</code> を打つ代わりに、次の文を送ります。番号を自分のものに置き換えれば、そのまま打てます。</p>
+<pre><code class="language-text">pr-review を使って、PR #123 に付いた指摘を直して
+</code></pre>
+<p><code>--fix</code> を付け忘れると、PR を確かめるだけで、指摘は直りません。作業が終わってから、<code>--fix</code> を付けて打ち直します。</p>
+<h3 id="動いている機能を別のリポジトリに分けたいとき">動いている機能を、別のリポジトリに分けたいとき</h3>
+<p>リポジトリとは、1 つのプロジェクトのファイルと、その変更の記録をまとめた、GitHub の置き場です。</p>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>もう動いている機能を、今のリポジトリから取り出して、別のリポジトリに移したい</td>
+<td><code>repository-split</code></td>
+<td>ふつうの文で頼む。例:「通知の機能を、新しいリポジトリに切り出したい」</td>
+<td>機能が別のリポジトリで動き、元のリポジトリから古い中身が消えます</td>
+</tr>
+</tbody>
+</table>
+<p>途中で、あなたの承認（質問の内容を確かめて、進めてよいと答えること）や操作が必要になります。くわしい手順は、<a href="repository-split.html">動いている機能を、別のリポジトリに分ける</a> にあります。</p>
+<h3 id="文書を作る整える">文書を作る・整える</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>提案書・稟議書・報告書・マニュアルを書いてほしい</td>
+<td><code>document-drafting</code></td>
+<td>ふつうの文で頼む。例:「この内容で稟議書を書いて」</td>
+<td>文書の下書き</td>
+</tr>
+<tr>
+<td>書き終えた文書を、読みやすく組み直してほしい</td>
+<td><code>document-rebuild</code></td>
+<td>ふつうの文で頼む。例:「この文書を読みやすく直して」</td>
+<td>順番と文を整えた文書</td>
+</tr>
+<tr>
+<td>文字のはみ出しなど、見た目の崩れを見てほしい</td>
+<td><code>layout-review</code></td>
+<td>ふつうの文で頼む。例:「この資料の見た目を確かめて」</td>
+<td>崩れている所の指摘</td>
+</tr>
+<tr>
+<td>Word・Excel・PowerPoint・PDF のファイルにしたい</td>
+<td><code>official-skills-autoloader</code></td>
+<td>ふつうの文で頼む。例:「この表を Excel にして」</td>
+<td>頼んだ形のファイル。初めて使うときは、ファイルを作るための追加の Skill を入れてよいか聞かれます。使うなら「はい」と答えます</td>
+</tr>
+</tbody>
+</table>
+<h3 id="slack-の内容を調べる">Slack の内容を調べる</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Slack の会話を探して読んでほしい。Claude Code で頼みます</td>
+<td><code>url-login</code></td>
+<td>ふつうの文で頼む。例:「Slack の公開チャンネルで、日程がどう決まったか調べて」</td>
+<td>調べた結果。初めて使うときは、AI が出す URL を開いて許可します</td>
+</tr>
+</tbody>
+</table>
+<p>許可のしかたは、<a href="slack-reading.html">Slack の内容を AI に読んでもらう</a> にあります。</p>
+<h3 id="困ったとき片付けるとき">困ったとき・片付けるとき</h3>
+<table>
+<thead>
+<tr>
+<th>使う場面</th>
+<th>Skill</th>
+<th>頼み方</th>
+<th>出来上がるもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>不具合の原因を調べて直してほしい</td>
+<td><code>problem-solving</code></td>
+<td>ふつうの文で頼む。例:「一覧が開かない原因を調べて直して」</td>
+<td>原因の説明と、直した変更</td>
+</tr>
+<tr>
+<td>取り込みが終わった仕事の、作業用のフォルダーを片付けたい</td>
+<td><code>worktree</code></td>
+<td>ふつうの文で頼む。例:「マージが終わった仕事を片付けて」</td>
+<td>取り込みが済んだ仕事のために AI が作ったフォルダーが消え、自分のパソコンのプロジェクトが最新になります</td>
+</tr>
+<tr>
+<td>会話が長くなったので、続きを新しい会話で始めたい</td>
+<td><code>restart</code></td>
+<td><code>/ndf:restart</code></td>
+<td>前の会話の続きから始まる、新しい会話。自動で切り替わらないときは、次にすることが会話に出るので、そのとおりに進めます</td>
+</tr>
+</tbody>
+</table>
+<p>仕事の続きを別のパソコンで進めたいときは、上の「仕事の続きを、別のパソコンで進めたいとき」を見ます。</p>
+<h2 id="codex-では使えないもの">Codex では使えないもの</h2>
+<p>上の表のうち、<code>official-skills-autoloader</code> と <code>restart</code> は Claude Code だけで使えます。</p>
+<p><strong>Slack の内容を調べるとき（<code>url-login</code>）は、Claude Code を使ってください。</strong> Codex で Slack を読めるかは、まだ確かめられていないため、Codex では試さずに、Claude Code の会話で頼みます。Claude Code が無いときは、このプロジェクトで NDF を使えるように準備した人に、「Slack を AI に読ませたいので、Claude Code を使えるようにしたい」と相談します。</p>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>困ったこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>/ndf:</code> と打っても候補が出ない</td>
+<td>NDF が入っていないか、入れた後に会話ソフトを起動し直していません。<a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> の手順で確かめます</td>
+</tr>
+<tr>
+<td>打っても、AI が番号を聞き返してくる</td>
+<td>上の表の「使う場面」で、Issue と PR のどちらの番号を付けるかを確かめ、その番号を付けて、もう一度打ちます。Codex での書き方は、上の「名前を打って頼む」の終わりの例と、「Codex で、名前を打って頼む Skill」の表を見ます</td>
+</tr>
+<tr>
+<td>Codex で <code>$ndf:</code> から打っても、その Skill の作業が始まらない</td>
+<td><code>$ndf:</code> と Skill の名前の間に空白が無いかと、名前のつづりを確かめて、もう一度打ちます。それでも始まらなければ、<a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> の手順で、Codex に NDF が入っているかを確かめます</td>
+</tr>
+<tr>
+<td>どの Skill が合うか分からない</td>
+<td>会話で「〇〇をしたい。どの Skill が合う？」と聞きます</td>
+</tr>
+<tr>
+<td>解決しない</td>
+<td>NDF を設定した人に、打った文と、AI の返事を伝えます</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="setup-answer.html">前: 設定をまとめて決めるかどうかに答える</a><a href="skip-design-review.html">次: 設計の見本を見ずに、早く作ってほしくなったとき</a></div></main>
+</div>
+</body>
+</html>

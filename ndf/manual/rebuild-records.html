@@ -1,0 +1,764 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>壊れた記録を作り直して、仕事を続ける - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>壊れた記録を作り直して、仕事を続ける</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/rebuild-records.md">docs/ndf/manual/rebuild-records.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#いつ行うか">いつ行うか</a></li><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#作り直すとどうなるか">作り直すと、どうなるか</a></li><li class="h2"><a href="#始める前に-コマンドを打つ画面を開く">始める前に: コマンドを打つ画面を開く</a></li><li class="h2"><a href="#手順">手順</a></li><li class="h3"><a href="#ndf-supervisor---stop-が終わらないとき">ndf supervisor --stop が終わらないとき</a></li><li class="h3"><a href="#動いている-ndf-run-が出たとき">動いている ndf run が出たとき</a></li><li class="h3"><a href="#見えない画面を開いて止める">見えない画面を開いて止める</a></li><li class="h3"><a href="#番号で止める">番号で止める</a></li><li class="h2"><a href="#断られたとき">断られたとき</a></li><li class="h2"><a href="#計画の記録が壊れたとき">計画の記録が壊れたとき</a></li><li class="h3"><a href="#作り直すと計画はどうなるか">作り直すと、計画はどうなるか</a></li><li class="h3"><a href="#計画の記録を作り直す手順">計画の記録を作り直す手順</a></li><li class="h3"><a href="#引き継ぐファイルを読めないとき">引き継ぐファイルを読めないとき</a></li><li class="h2"><a href="#人が決めたことを残せないと出たとき">「人が決めたことを残せない」と出たとき</a></li><li class="h2"><a href="#この方法で守れないもの">この方法で守れないもの</a></li><li class="h3"><a href="#控えを取る">控えを取る</a></li><li class="h3"><a href="#控えを使って別のパソコンで続ける">控えを使って、別のパソコンで続ける</a></li></ul></nav>
+<main>
+<h1 id="壊れた記録を作り直して仕事を続ける">壊れた記録を作り直して、仕事を続ける</h1>
+<p>NDF は、Issue（作業の依頼）ごとの進み具合を、パソコンの中のファイルに記録しています。このファイルが壊れると、NDF は壊れたファイルを別の場所へよけて止まり、作り直すコマンドを打つまで進みません。このマニュアルを読み終えると、記録を作り直して、仕事の続きを進められるようになります。</p>
+<p>仕事が止まったほかの理由は、<a href="stopped-work.html">止まった仕事を続ける・自分で止める</a> にあります。</p>
+<h2 id="いつ行うか">いつ行うか</h2>
+<p><code>ndf run</code> か <code>ndf supervisor</code> が、次の文を出して止まったときに行います。作り直すまでは、何度打っても同じ文で止まります。</p>
+<pre><code class="language-text">実行の記録が壊れていたので退避した: /home/me/app/.ndf/run/broken/dbos-20270102T101500.sqlite。引き継ぐものは無く、次の ndf run は GitHub の今の状態から続ける。失うもの: 使用量の合計、工程の時刻、直した回数、承認の記録（承認はもう一度求める）。ndf run と ndf supervisor をすべて止めてから、このリポジトリで ndf run --rebuild を打つ
+</code></pre>
+<p>文が「計画の記録が壊れていたので退避した」で始まるときは、下の「計画の記録が壊れたとき」へ進みます。両方の文が出たときも、先にそこを読みます。どの手順をどこまで行うかが書いてあります。</p>
+<p>「退避した」は、壊れたファイルを消さずに、別の場所へ移したという意味です。この文が出ていないときは、行う必要がありません。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>リポジトリ</td>
+<td>1 つのソフトウェアのファイルと、その変更の記録をまとめた置き場です。GitHub にあり、同じものがパソコンの中のフォルダーにも入っています。このマニュアルで使うのは、パソコンの中のフォルダーです</td>
+</tr>
+<tr>
+<td>コマンド</td>
+<td>パソコンへの指示として打つ、決まった形の文字です</td>
+</tr>
+<tr>
+<td>コマンドを入力する画面</td>
+<td>コマンドを打つ画面です。Mac なら「ターミナル」、Windows なら「Ubuntu」か「WSL」という名前です。AI との会話の画面とは別に開きます</td>
+</tr>
+<tr>
+<td><code>ndf run</code></td>
+<td>番号を選んだ Issue を進めるコマンドです。AI に番号を付けて頼んだときは、AI が代わりに打っています</td>
+</tr>
+<tr>
+<td><code>ndf supervisor</code></td>
+<td>たくさんの Issue をまとめて任せ、次々に進めさせるコマンドです</td>
+</tr>
+<tr>
+<td>ブランチ</td>
+<td>製品の本体に入れる前の変更を、本体とは分けて置いておく場所です</td>
+</tr>
+<tr>
+<td>Redmine（レッドマイン）</td>
+<td>GitHub の代わりに、Issue を登録して管理できるサービスの名前です。画面の文には「GitHub か Redmine」と出ますが、Redmine を使っていない人は気にしなくてかまいません</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>動いている <code>ndf run</code> と <code>ndf supervisor</code> を、この順ですべて止めます。</li>
+<li><code>ndf run --rebuild</code> を 1 回打ちます。</li>
+<li>いつもどおり仕事を頼むと、続きが進みます。</li>
+</ol>
+<h2 id="作り直すとどうなるか">作り直すと、どうなるか</h2>
+<table>
+<thead>
+<tr>
+<th>もの</th>
+<th>どうなるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Issue・Pull Request（変更を取り込む依頼。PR）・作業のブランチ（製品の本体とは分けて、作りかけの変更を置く場所）</td>
+<td>GitHub にあるので、そのまま残ります。続きは、その今の状態から決まります</td>
+</tr>
+<tr>
+<td>閉じた Issue・取り込みが済んだ PR</td>
+<td>もう一度作り直しません</td>
+</tr>
+<tr>
+<td>途中だった Issue</td>
+<td>最初の工程から進め直します。開いている PR があれば、その PR を使います</td>
+</tr>
+<tr>
+<td>待っていた承認・済んだ承認</td>
+<td>まだ取り込んでいない PR の承認は、もう一度求められます</td>
+</tr>
+<tr>
+<td>使用量の合計・工程の時刻・直した回数</td>
+<td>失います</td>
+</tr>
+<tr>
+<td>よけた壊れたファイル</td>
+<td>消さずに残ります。よけてから 14 日を過ぎると、その後に NDF を動かしたときに消えます</td>
+</tr>
+</tbody>
+</table>
+<h2 id="始める前に-コマンドを打つ画面を開く">始める前に: コマンドを打つ画面を開く</h2>
+<p>コマンドは、AI との会話ではなく、コマンドを入力する画面に打ちます。1 つ打つごとに、Enter キーを押します。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面を、新しく 1 つ開きます。押すキーの順番は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります。</p>
+<ul>
+<li>文字を打てる新しい画面が開きます。</li>
+</ul>
+</li>
+<li>
+<p>止まったときに出た文の中の、<code>/</code> で始まる長い文字を見ます。<code>/.ndf/</code> より前の部分が、移る先のフォルダーの場所です。</p>
+<ul>
+<li>上の例の <code>/home/me/app/.ndf/run/broken/…</code> なら、<code>/home/me/app</code> です。</li>
+</ul>
+</li>
+<li>
+<p><code>cd</code> と半角の空白の後に、その場所を <code>&quot;</code> で囲んで打ちます。<code>cd</code> は、フォルダーへ移るコマンドです。</p>
+<pre><code class="language-bash">cd &quot;/home/me/app&quot;
+</code></pre>
+<ul>
+<li>エラーの文が出ずに、次の文字を打てる状態になれば、移れています。</li>
+<li>「No such file or directory」と出たら、場所の打ち間違いです。<a href="progress.html">進み具合を見る</a> の「エラーの文が出たとき」を見て、打ち直します。</li>
+</ul>
+</li>
+</ol>
+<p>この画面を、この後の手順でずっと使います。下では「手順用の画面」と呼びます。</p>
+<h2 id="手順">手順</h2>
+<ol>
+<li>
+<p><code>ndf run</code> を自分で打った画面が開いていれば、その画面で、Ctrl キーを押しながら C を押します。Mac では、Ctrl キーは control キーのことです（この後も同じです）。いくつもあれば、すべてで行います。自分で打っていなければ、手順 2 へ進みます。</p>
+<ul>
+<li>次のコマンドを打てる状態に戻れば、止まっています。</li>
+<li><code>ndf run --stop &lt;番号&gt;</code> では止められません。壊れた記録を読めないためです。</li>
+<li>必ず手順 2 より先に行います。自分で打った <code>ndf run</code> が残っていると、手順 2 のコマンドがいつまでも終わりません。</li>
+</ul>
+</li>
+<li>
+<p>手順用の画面で、次のコマンドを打ち、<code>ndf supervisor</code> を止めます。まとめて任せていなければ、手順 3 へ進みます。</p>
+<pre><code class="language-bash">ndf supervisor --stop
+</code></pre>
+<ul>
+<li>「計画を止めた」と出れば、止まっています。</li>
+<li>進めている仕事が区切りのよい所で止まるのを待つので、何も出ないまま時間がかかることがあります。5 分ほど待っても終わらなければ、すぐ下の「<code>ndf supervisor --stop</code> が終わらないとき」を行います。</li>
+</ul>
+</li>
+<li>
+<p>手順用の画面で、次のコマンドを打ち、動いている <code>ndf run</code> が残っていないことを確かめます。長いので、コピーして貼り付けます。</p>
+<pre><code class="language-bash">ps axww -o pid,args | grep -E &quot;(start\.py|/src) run &quot;
+</code></pre>
+<ul>
+<li><strong>何も出ずに、次のコマンドを打てる状態に戻れば、残っていません。</strong> 手順 4 へ進みます。</li>
+<li>行が出たら、まだ動いています。下の「動いている <code>ndf run</code> が出たとき」を行います。</li>
+<li>この確かめは、必ず行います。古いバージョンの NDF で始めた <code>ndf run</code> は、手順 4 のコマンドでは見つからないことがあり、残したまま作り直すと、同じ Issue が二重に進むことがあるためです。<strong>どのバージョンで、いつ始めたものかを見分ける必要はありません。</strong> 出た行は、すべて同じように止めます。</li>
+</ul>
+</li>
+<li>
+<p>手順用の画面で、次のコマンドを 1 回だけ打ちます。</p>
+<pre><code class="language-bash">ndf run --rebuild
+</code></pre>
+<ul>
+<li>「実行の記録を作り直せるようにした」と出れば、できています。</li>
+<li>「作り直す必要が無い」と出たら、記録は壊れていません。何も変わっていません。</li>
+<li>「動いているプロセスがある」と出たら、まだ止まっていない NDF があります。「プロセス」は、ここでは、動いている最中の NDF のことです。下の「断られたとき」を行います。</li>
+</ul>
+</li>
+<li>
+<p><strong>「計画の記録が壊れていたので退避した」という文も出ていたら、この手順 5 は行わず、</strong> 下の「計画の記録を作り直す手順」の手順 3 へ進みます。出ていなければ、いつもどおりに仕事を頼みます。AI との会話で頼んでいる人は、「#120 の続きを進めて」か「<code>ndf supervisor</code> で流し続けて」と頼みます。自分でコマンドを打っている人は、<code>ndf run &lt;番号&gt;</code> か <code>ndf supervisor</code> を打ちます。</p>
+<ul>
+<li>壊れていたという文が出ずに進めば、完了です。</li>
+</ul>
+</li>
+</ol>
+<h3 id="ndf-supervisor---stop-が終わらないとき"><code>ndf supervisor --stop</code> が終わらないとき</h3>
+<p>まだ動いている <code>ndf run</code> を待っています。待たずに止めてかまいません。途中だった Issue は、作り直した後に、どちらにしても最初の工程から進め直すためです。</p>
+<ol>
+<li>手順用の画面はそのままにして、コマンドを入力する画面を、もう 1 つ開きます。
+<ul>
+<li>文字を打てる新しい画面が開きます。フォルダーを移る <code>cd</code> は要りません。</li>
+</ul>
+</li>
+<li>新しい画面で、上の手順 3 の <code>ps</code> で始まるコマンドを打ちます。
+<ul>
+<li>動いている <code>ndf run</code> の行が出ます。何も出なければ、すぐ下の 3 は行わず、4 へ進みます。</li>
+</ul>
+</li>
+<li>下の「動いている <code>ndf run</code> が出たとき」を行い、出た行を止めます。そこに「手順用の画面で」とある操作は、すべて新しい画面で行います。
+<ul>
+<li>新しい画面で手順 3 のコマンドを打っても、何も出なくなります。</li>
+</ul>
+</li>
+<li>手順用の画面に戻り、1 分ほど待ちます。
+<ul>
+<li>「計画を止めた」と出れば、止まっています。上の手順 3 へ進みます。</li>
+<li>それでも終わらなければ、AI との会話で「<code>ndf supervisor --stop</code> が終わらない。残っているものを調べて止めて」と頼みます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="動いている-ndf-run-が出たとき">動いている <code>ndf run</code> が出たとき</h3>
+<p>手順 3 で、次のような行が出たときに行います。1 つの <code>ndf run</code> で、似た行が 2 つ出ることがあります。</p>
+<pre><code class="language-text"> 4321 /home/me/…/bin/start.py run 120
+ 4388 /home/me/…/bin/start.py run 130 --detached /home/me/app/.ndf/run/detached-runs/ndf-run-app-1.json
+</code></pre>
+<p>行の一番左の数字は、動いているものの番号です。<code>run</code> の後ろの数字は、進めている Issue の番号です。ほかのプロジェクトの <code>ndf run</code> も、この一覧に出ます。見分けがつかなければ、すべて止めてかまいません。止めたほかのプロジェクトの仕事は、後でもう一度頼めば続きから進みます。</p>
+<ol>
+<li>
+<p>出た行が、どの画面で動いているかを見分けて、止めます。<code>--detached</code> と出ていない行は、画面を探すのが難しければ、表の一番下の方法で止めてかまいません。<code>--detached</code> と出ている行は、番号で止めると自動で始まり直すことがあるので、先に 2 行目の方法を行います。</p>
+<table>
+<thead>
+<tr>
+<th>出た行</th>
+<th>止め方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>run</code> の後ろの番号を、自分で打った覚えがある</td>
+<td><code>ndf run 120</code> のように、同じ番号を打った画面を開き、Ctrl キーを押しながら C を押します。次のコマンドを打てる状態に戻れば、止まっています</td>
+</tr>
+<tr>
+<td><code>--detached</code> と出ている</td>
+<td>見えない画面の中で動いています。行の終わりの <code>ndf-run-app-1</code> のような名前を使って、下の「見えない画面を開いて止める」を行います</td>
+</tr>
+<tr>
+<td>打った画面が見つからない、覚えが無い</td>
+<td>下の「番号で止める」を行います。まとめて任せた仕事や、AI が始めた仕事には、打った画面がありません</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>手順用の画面で、上の手順 3 のコマンドを、もう一度打ちます。</p>
+<ul>
+<li>何も出なくなれば、すべて止まっています。上の手順 4 へ進みます。「<code>ndf supervisor --stop</code> が終わらないとき」から来たときは、そこの 4 へ戻ります。</li>
+<li>まだ行が出たら、止まるまでに少しかかっていることがあります。1 分ほど待って、もう一度打ちます。</li>
+<li>それでも行が残るときや、左の数字が変わってまた出るときは、出た行をコピーして AI との会話に貼り、「この <code>ndf run</code> を止めて。また始まらないようにして」と頼みます。止めたと返ってきたら、もう一度この手順 2 を行います。</li>
+</ul>
+</li>
+</ol>
+<h3 id="見えない画面を開いて止める">見えない画面を開いて止める</h3>
+<p><code>ndf-run-app-1</code> は例です。自分の画面に出た名前に置き換えます。</p>
+<ol>
+<li>
+<p>手順用の画面で、次のコマンドを打ちます。</p>
+<pre><code class="language-bash">tmux -L ndf-run-app-1 attach
+</code></pre>
+<ul>
+<li>手順用の画面の中身が、<code>ndf run</code> を動かしている画面に切り替わります。</li>
+<li>切り替わらずに「no sessions」「no server running」「error connecting」のどれかが出たら、その画面はもうありません。手順 2 は行いません。</li>
+</ul>
+</li>
+<li>
+<p>Ctrl キーを押しながら C を押します。</p>
+<ul>
+<li><code>[exited]</code> と出て、手順用の画面に自動で戻ります。次のコマンドを打てる状態になれば、止まっています。自分で画面を戻す操作は要りません。</li>
+<li>1 分ほど待っても戻らなければ、Ctrl キーを押しながら B を押し、両方の指を離してから D を押します。<code>[detached</code> で始まる文が出て、手順用の画面に戻ります。<code>ndf run</code> はまだ動いているので、下の「番号で止める」を行います。</li>
+</ul>
+</li>
+</ol>
+<h3 id="番号で止める">番号で止める</h3>
+<ol>
+<li>
+<p>手順用の画面で、<code>kill</code> と半角の空白の後に、止めるものの番号を打ちます。番号は、手順 3 で出た行の一番左の数字か、「断られたとき」の文の「pid」の後ろの数字です。</p>
+<pre><code class="language-bash">kill 4321
+</code></pre>
+<ul>
+<li>何も出ずに、次のコマンドを打てる状態に戻ります。これで、止める指示は届いています。</li>
+<li>「No such process」（その番号のものは無い）や「no such process」と出たら、もう止まっています。</li>
+</ul>
+</li>
+<li>
+<p>10 秒ほど待ってから、手順 3 のコマンドをもう一度打ちます。</p>
+<ul>
+<li>その番号の行が消えていれば、止まっています。</li>
+</ul>
+</li>
+</ol>
+<h2 id="断られたとき">断られたとき</h2>
+<p><code>ndf run --rebuild</code> か <code>ndf supervisor --rebuild</code> を打ったとき、止まっていないものがあると、何も変えずに、次のような文が出ます。これは <code>ndf run --rebuild</code> を打ったときの例です。<code>ndf supervisor --rebuild</code> を打ったときは、文の中のコマンドも <code>ndf supervisor --rebuild</code> になります。止め方は、どちらも同じです。</p>
+<pre><code class="language-text">動いているプロセスがあるので、何も変えていない。止めてから ndf run --rebuild をもう一度打つ: ndf run（pid 4321・ホスト my-pc・画面は tmux -L ndf-run-app-1 attach -t =ndf-run-app-1）
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>出た言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>プロセス</td>
+<td>動いている最中の NDF のことです</td>
+</tr>
+<tr>
+<td>pid</td>
+<td>動いているものの番号です</td>
+</tr>
+<tr>
+<td>ホスト</td>
+<td>動いているパソコンの名前です</td>
+</tr>
+<tr>
+<td>画面は打った端末</td>
+<td>「端末」は、コマンドを入力する画面のことです。<code>ndf run</code> や <code>ndf supervisor</code> を打った、その画面で動いているという意味です</td>
+</tr>
+</tbody>
+</table>
+<ol>
+<li>
+<p>「もう一度打つ:」の後ろに出たものを、次の表の方法で止めます。いくつも出たら、表の上の行に当たるものから順に、すべて止めます。</p>
+<table>
+<thead>
+<tr>
+<th>出たもの</th>
+<th>止め方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ndf run</code> で、「画面は」の後ろが <code>tmux</code> で始まる</td>
+<td><code>-L</code> の後ろの <code>ndf-run-app-1</code> のような名前を使って、上の「見えない画面を開いて止める」を行います</td>
+</tr>
+<tr>
+<td><code>ndf run</code> で、「画面は打った端末」と出ている</td>
+<td><code>ndf run</code> を打った画面を開き、Ctrl キーを押しながら C を押します。次のコマンドを打てる状態に戻れば、止まっています</td>
+</tr>
+<tr>
+<td><code>ndf supervisor</code></td>
+<td>手順用の画面で <code>ndf supervisor --stop</code> を打ちます。「計画を止めた」と出れば、止まっています。5 分ほど待っても終わらなければ、上の「<code>ndf supervisor --stop</code> が終わらないとき」を行います</td>
+</tr>
+<tr>
+<td><code>ndf run</code> で、打った画面が見つからない</td>
+<td>「pid」の後ろの番号を使って、上の「番号で止める」を行います</td>
+</tr>
+<tr>
+<td>「記録を使う ndf」（<code>ndf supervisor --rebuild</code> のときだけ出ます）</td>
+<td>「画面は」の後ろが <code>tmux</code> で始まれば、上の「見えない画面を開いて止める」を行います。ほかは、「pid」の後ろの番号を使って、上の「番号で止める」を行います</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>手順用の画面で、上の手順 3 のコマンドを打ちます。</p>
+<ul>
+<li>何も出なければ、残っている <code>ndf run</code> はありません。</li>
+</ul>
+</li>
+<li>
+<p>手順用の画面で、断られたコマンドを、もう一度打ちます。どちらを打っていたかで、次の表の行を選びます。</p>
+<ul>
+<li>表の「出ればよい文」が出れば、できています。「次に進む所」へ進みます。</li>
+<li>また「動いているプロセスがある」と出たら、この章の手順 1 から、もう一度行います。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>作り直している記録</th>
+<th>もう一度打つコマンド</th>
+<th>出ればよい文</th>
+<th>次に進む所</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>実行の記録</td>
+<td><code>ndf run --rebuild</code></td>
+<td>「実行の記録を作り直せるようにした」</td>
+<td>上の「手順」の手順 5</td>
+</tr>
+<tr>
+<td>計画の記録</td>
+<td><code>ndf supervisor --rebuild</code></td>
+<td>「計画の記録を作り直せるようにした」</td>
+<td>下の「計画の記録を作り直す手順」の手順 4。出た文は、そこの手順 5 で使うので、消さずに残しておきます</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<h2 id="計画の記録が壊れたとき">計画の記録が壊れたとき</h2>
+<p><code>ndf supervisor</code> は、どの Issue をどの順で進めるかという計画を、別のファイルに記録しています。この計画の記録は、<code>ndf run --rebuild</code> ではなく、<code>ndf supervisor --rebuild</code> で作り直します。</p>
+<p>どちらの記録が壊れたかは、出た文の始まりで見分けます。</p>
+<p><strong>両方の文が出たときは、</strong> 次の順で行います。途中で仕事を頼むと、計画の記録が壊れたまま止まるので、最後まで頼みません。</p>
+<ol>
+<li>上の「始める前に: コマンドを打つ画面を開く」を行います。移る先は、「<strong>実行の記録が</strong>壊れていたので退避した」の文に出た場所です。
+<ul>
+<li>手順用の画面で、コマンドを打てる状態になります。</li>
+</ul>
+</li>
+<li>上の「手順」の手順 1 から 4 までを行います。<strong>手順 5 は行いません。</strong>
+<ul>
+<li>「実行の記録を作り直せるようにした」と出たら、そこで止めます。</li>
+</ul>
+</li>
+<li>同じ画面で、下の「計画の記録を作り直す手順」を、手順 3 から最後まで行います。手順 1 と 2 は、もう済んでいるので要りません。
+<ul>
+<li>仕事を頼むのは、そこの手順 4 です。</li>
+</ul>
+</li>
+</ol>
+<p>片方の文だけが出たときは、次の表のとおりにします。</p>
+<table>
+<thead>
+<tr>
+<th>出た文の始まり</th>
+<th>壊れたもの</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「<strong>実行の記録が</strong>壊れていたので退避した」</td>
+<td>Issue ごとの進み具合の記録</td>
+<td>上の「手順」を行います</td>
+</tr>
+<tr>
+<td>「<strong>計画の記録が</strong>壊れていたので退避した」</td>
+<td>計画の記録</td>
+<td>下の「計画の記録を作り直す手順」を行います</td>
+</tr>
+<tr>
+<td>「<strong>計画の記録</strong> … <strong>が無い</strong>」</td>
+<td>計画の記録のファイルが、消えてなくなっています</td>
+<td>下の「計画の記録を作り直す手順」を行います。壊れたときと同じです</td>
+</tr>
+</tbody>
+</table>
+<p>計画の記録が壊れたときは、次のような文が出ます。作り直すまでは、何度打っても同じ文で止まります。</p>
+<pre><code class="language-text">計画の記録が壊れていたので退避した: /home/me/.local/state/ndf/queue/broken/dbos-20270102T101500.sqlite。引き継げるもの: リポジトリ 2 件、待たせている Issue 1 件、「まだ出さない」の回答 1 件、名指しした Issue 0 件（2027-01-02 10:12 に書いた）。残りは GitHub か Redmine の今の状態から作り直す。失うもの: 並び順、使用量の合計、失敗の回数。直前に送った要望と回答は、ファイルに入っていないことがあるので、作り直した後にもう一度送る。ndf run と ndf supervisor を止めてから、ndf supervisor --rebuild を打つ
+</code></pre>
+<h3 id="作り直すと計画はどうなるか">作り直すと、計画はどうなるか</h3>
+<p>NDF は、人が決めたことを、計画の記録とは別のファイル <code>plan-decisions.json</code> にも書いています。計画の記録と同じフォルダーにあります。作り直すときは、このファイルに残っているものだけを引き継ぎます。</p>
+<table>
+<thead>
+<tr>
+<th>もの</th>
+<th>どうなるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>まとめて任せているリポジトリの一覧</td>
+<td>引き継ぎます。フォルダーが無くなったリポジトリは計画に入れず、その場所を画面に出します</td>
+</tr>
+<tr>
+<td>「#130 が終わるまで #120 を待たせて」と頼んだ Issue</td>
+<td>引き継ぎます。待たせたままです</td>
+</tr>
+<tr>
+<td>新しいバージョンを「まだ出さない」と答えたこと</td>
+<td>引き継ぎます</td>
+</tr>
+<tr>
+<td>名前を挙げて「進めて」と頼んだ Issue</td>
+<td>引き継ぎます。閉じた Issue は外れます</td>
+</tr>
+<tr>
+<td>「保留して」と頼んだ Issue</td>
+<td>別のファイルにあるので、保留のまま残ります</td>
+</tr>
+<tr>
+<td>開いている Issue の一覧</td>
+<td>Issue を登録しているサービス（ふつうは GitHub）の、今の状態から読み直します。壊れている間に作られた Issue も入ります</td>
+</tr>
+<tr>
+<td>途中だった Issue</td>
+<td>順番の先頭に入り、続きから進みます。待たせている・保留した Issue は入りません</td>
+</tr>
+<tr>
+<td>まだ反映していなかった頼みごとと、承認の返事</td>
+<td>自動では行いません。済んでいるかもしれないことを、二重に行わないためです。文だけを画面に出します</td>
+</tr>
+<tr>
+<td>順番の変更・急ぎの指定・使用量の合計・失敗の回数</td>
+<td>失います</td>
+</tr>
+<tr>
+<td>よけた壊れたファイル</td>
+<td>消さずに残ります。よけてから 14 日を過ぎると、その後に NDF を動かしたときに消えます</td>
+</tr>
+</tbody>
+</table>
+<h3 id="計画の記録を作り直す手順">計画の記録を作り直す手順</h3>
+<ol>
+<li>
+<p>上の「始める前に: コマンドを打つ画面を開く」を行います。移る先のフォルダーは、<code>ndf supervisor</code> で任せているプロジェクトのフォルダーです。止まったときの文に出た場所ではありません。いくつも任せていれば、どれか 1 つでかまいません。計画の記録は、全部のプロジェクトで 1 つだけだからです。</p>
+</li>
+<li>
+<p>上の「手順」の 1 から 3 を行い、<code>ndf run</code> と <code>ndf supervisor</code> をすべて止めます。</p>
+<ul>
+<li><code>ndf supervisor --stop</code> は、計画の記録が壊れていても使えます。</li>
+</ul>
+</li>
+<li>
+<p>手順用の画面で、次のコマンドを 1 回だけ打ちます。</p>
+<pre><code class="language-bash">ndf supervisor --rebuild
+</code></pre>
+<ul>
+<li>「計画の記録を作り直せるようにした」と出れば、できています。<strong>出た文は、手順 5 で使うので、消さずに残しておきます。</strong></li>
+<li>「作り直す必要が無い」と出たら、記録は壊れていません。何も変わっていません。</li>
+<li>「動いているプロセスがある」と出たら、上の「断られたとき」を行います。もう一度打つコマンドと、その後に進む所は、そこの手順 3 の表の「計画の記録」の行にあります。</li>
+<li>「人が決めたことのファイル … を読めない」と出たら、下の「引き継ぐファイルを読めないとき」を行います。</li>
+</ul>
+</li>
+<li>
+<p>いつもどおり <code>ndf supervisor</code> を打ちます。AI に任せている人は、AI との会話で「<code>ndf supervisor</code> で流し続けて」と頼みます。</p>
+<ul>
+<li>壊れていたという文が出ずに進めば、計画が始まっています。<strong>Issue を 1 件ずつ入れ直す必要はありません。</strong></li>
+<li>この途中でパソコンが止まっても、もう一度打てば、引き継いで始まります。</li>
+</ul>
+</li>
+<li>
+<p>手順 3 の文に「引き継がなかった要望と回答」が出ていたら、まだ必要なものだけを、もう一度頼みます。</p>
+<ul>
+<li><strong>壊れる直前に頼んだことは、この文にも出ないことがあります。</strong> 覚えがあれば、もう一度頼みます。</li>
+<li>承認の返事は、次に承認を求められたときに答えます。</li>
+</ul>
+</li>
+<li>
+<p>「#120 は急ぎ」のように、順番を自分で頼んでいたら、もう一度頼みます。頼み方は、<a href="change-order.html">進む順番を変える・ほかの Issue を待たせる</a> にあります。</p>
+</li>
+</ol>
+<h3 id="引き継ぐファイルを読めないとき">引き継ぐファイルを読めないとき</h3>
+<p><code>ndf supervisor --rebuild</code> が、次のような文を出して断ったときに行います。何も変わっていません。</p>
+<pre><code class="language-text">何も変えていない。人が決めたことのファイル /home/me/.local/state/ndf/queue/plan-decisions.json を読めない（JSONDecodeError: …）。直すか、別の場所へ移してから ndf supervisor --rebuild をもう一度打つ。移すと、引き継ぐもの無しで作り直す
+</code></pre>
+<p>このファイルには、任せているプロジェクトの一覧や、待たせている Issue などが書かれています。直せれば、それを引き継いで作り直せます。<strong>直すのは、AI に頼んでかまいません。</strong> AI に頼めないときは、NDF を設定した人（このプロジェクトで NDF を使えるように準備した人）に、同じ文で頼みます。ファイルはこのパソコンの中にあるので、このパソコンを見てもらいます。</p>
+<ol>
+<li>
+<p>次の文の 2 か所を書き換えて、AI との会話に送ります。1 か所目には画面に出た文の全部を、2 か所目には「人が決めたことのファイル」の後ろに出た、<code>/</code> で始まる場所を入れます。</p>
+<pre><code class="language-text">ndf supervisor --rebuild を打ったら、次の文が出て断られました。
+（ここに、画面に出た文を全部貼る）
+
+このパソコンの中の、次のファイルを読める形に直してください。
+/home/me/.local/state/ndf/queue/plan-decisions.json
+
+・直す前に、同じフォルダーに、別の名前でコピーを残してください。
+・読み取れない所を、推測で埋めないでください。
+・ほかのファイルは変えないでください。ndf run と ndf supervisor も打たないでください。
+・直せたか、直せなかったかを教えてください。
+</code></pre>
+<ul>
+<li>「直せた」か「直せなかった」という返事が来ます。</li>
+<li><strong>直せたら、</strong> 上の「計画の記録を作り直す手順」の手順 3 へ戻ります。そこで「計画の記録を作り直せるようにした」と出れば、直っています。また「読めない」と出たら、この章の手順 2 へ進みます。</li>
+<li><strong>直せなければ、</strong> 手順 2 へ進みます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「直せなかったファイルから、任せていたプロジェクトの場所、待たせていた Issue、『まだ出さない』と答えたバージョンを、読める分だけ教えて」と聞き、返事を書き留めます。</p>
+<ul>
+<li>後の手順で頼み直すものの一覧になります。返事に無いものは、覚えている分を書き足します。</li>
+</ul>
+</li>
+<li>
+<p>手順用の画面で、ファイルの名前を変えます。2 つの場所は、文に出た場所に置き換えます。</p>
+<pre><code class="language-bash">mv &quot;/home/me/.local/state/ndf/queue/plan-decisions.json&quot; &quot;/home/me/.local/state/ndf/queue/plan-decisions.old&quot;
+</code></pre>
+<ul>
+<li>何も出なければ、変わっています。</li>
+</ul>
+</li>
+<li>
+<p>手順用の画面で、もう一度 <code>ndf supervisor --rebuild</code> を打ちます。</p>
+<ul>
+<li>「計画の記録を作り直せるようにした」と出れば、できています。前に決めたことは引き継がれないので、次の手順から頼み直します。</li>
+</ul>
+</li>
+<li>
+<p>任せていたプロジェクトの 1 つ目を、もう一度任せます。AI に任せている人は、そのプロジェクトの AI との会話で「<code>ndf supervisor</code> で流し続けて」と頼みます。自分でコマンドを打っている人は、手順用の画面で、<code>cd</code> を使ってそのプロジェクトのフォルダーに移ってから、<code>ndf supervisor</code> を打ちます。</p>
+<ul>
+<li>AI に頼んだときは、計画を始めたという返事が来れば、次へ進めます。</li>
+<li>自分で打ったときは、1 分ほど待っても、エラーの文が出ず、次のコマンドを打てる状態にも戻らなければ、動いています。<strong>この画面は閉じずに、そのままにします。</strong></li>
+</ul>
+</li>
+<li>
+<p>そのプロジェクトに、待たせていた Issue があれば、すぐに頼み直します。そのプロジェクトの AI との会話で、「#120 は、#130 が終了（クローズ）するまで始めないで」と頼みます。無ければ、この手順は要りません。</p>
+<ul>
+<li>頼みを受け付けたという返事が来ます。<strong>頼み直すまでは、待たせていた Issue が進むことがあります。</strong></li>
+</ul>
+</li>
+<li>
+<p>そのプロジェクトで、新しいバージョンを「まだ出さない」と答えていたら、同じ会話で「1.4.0 はまだ出さない」と伝えます。番号は、自分のものに置き換えます。無ければ、この手順は要りません。</p>
+<ul>
+<li>伝わったという返事が来ます。後で、そのバージョンを出すかをもう一度聞かれたら、同じように答えます。</li>
+</ul>
+</li>
+<li>
+<p>任せていたプロジェクトがほかにもあれば、次のプロジェクトを任せます。AI に任せている人は、次のプロジェクトの AI との会話で、手順 5 と同じ文で頼みます。自分で打っている人は、コマンドを入力する画面をもう 1 つ開き、次のプロジェクトのフォルダーに移ってから、<code>ndf supervisor</code> を打ちます。無ければ、手順 10 へ進みます。</p>
+<ul>
+<li>AI に頼んだときは、計画に足したか、始めたという返事が来ます。</li>
+<li>自分で打ったときは、「（そのフォルダーの場所）を計画へ足した」と出て、次のコマンドを打てる状態に戻ります。これが出れば、次へ進めます。</li>
+<li>「計画をまだ起動中」と出たら、まだ足せていません。1 分ほど待って、もう一度打ちます。</li>
+</ul>
+</li>
+<li>
+<p>足したプロジェクトについて、手順 6 と 7 を行います。その後、残りのプロジェクトの分だけ、手順 8 と 9 を繰り返します。</p>
+<ul>
+<li>任せていたプロジェクトが、すべて済みます。</li>
+</ul>
+</li>
+<li>
+<p>上の「計画の記録を作り直す手順」の手順 6 へ進みます。手順 4 と 5 は要りません。</p>
+<ul>
+<li>そこでは、急ぎや順番の頼み直しをします。「#140 を進めて」のように番号を挙げて頼んでいた Issue も引き継がれないので、まだ必要なら、同じ文でもう一度頼みます。</li>
+<li>どちらも頼んでいなければ、これで終わりです。</li>
+</ul>
+</li>
+</ol>
+<h2 id="人が決めたことを残せないと出たとき">「人が決めたことを残せない」と出たとき</h2>
+<p><code>ndf supervisor --status</code>（計画の様子を見るコマンド）の結果に、「人が決めたことを残せない（計画の記録が壊れると失う）」と出ることがあります。引き継ぐためのファイルに書き込めていないという意味です。<strong>仕事は止まっていません。</strong> ただし、このまま計画の記録が壊れると、書き込めなかった分は引き継げません。</p>
+<ol>
+<li>文の後ろに出た理由を見ます。「No space left on device」なら、ディスクの空きがありません。要らないファイルを消して、空きを増やします。
+<ul>
+<li>「Permission denied」など、ほかの理由なら、文をコピーして AI との会話に貼り、「書き込めるようにして」と頼みます。</li>
+</ul>
+</li>
+<li>少し待ってから、もう一度 <code>ndf supervisor --status</code> を打ちます。
+<ul>
+<li>この文が出なくなれば、書き込めています。</li>
+</ul>
+</li>
+</ol>
+<h2 id="この方法で守れないもの">この方法で守れないもの</h2>
+<p>引き継ぐためのファイルは、計画の記録と同じディスク（データをしまう部品）にあります。<strong>ディスクごと壊れたときや、パソコンをなくしたときは、両方を失うので、引き継げません。</strong> Issue と PR は、GitHub などのサービスの側にあるので残ります。</p>
+<p>別のパソコンでも続けられるようにしておきたいときは、記録が壊れる前に、次の手順で控え（万一のためのコピー）を取っておきます。</p>
+<h3 id="控えを取る">控えを取る</h3>
+<p>控えに入るのは、取った時点までの様子です。その後に進んだ分は入らないので、ときどき取り直します。仕事を進めたままでも取れます。</p>
+<ol>
+<li>
+<p>上の「始める前に: コマンドを打つ画面を開く」の 1 と 3 を行います。移る先は、まとめて任せているプロジェクトのフォルダーです。いくつも任せていれば、どれか 1 つでかまいません。全部のプロジェクトの記録が、1 つのファイルに入ります。</p>
+<ul>
+<li>その画面で、次の文字を打てる状態になります。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを、そのまま打ちます。<code>$HOME</code> は、パソコンの中の自分用のフォルダーを表す文字です。書き換えません。</p>
+<pre><code class="language-bash">ndf supervisor --export &quot;$HOME/ndf-records.sqlite&quot;
+</code></pre>
+<ul>
+<li>「2 件の記録を /home/me/ndf-records.sqlite へ書き出した」のように出れば、できています。件数と場所は、人によって違います。下に表や「計数」の行が続いても、気にしなくてかまいません。</li>
+<li>「0 件の記録を」と出たら、まだ控えるものがありません。フォルダーが違うことがあるので、手順 1 を確かめます。</li>
+<li>前に取った同じ名前のファイルがあれば、新しいものに置き換わります。</li>
+<li>「計画にある … が無いので、その記録を書き出していない」と出たら、そのプロジェクトの分だけが入っていません。フォルダーを消したか、動かしたプロジェクトです。</li>
+<li>「記録を書き出せない」と出たら、控えは取れていません。出た文を AI との会話に貼り、「控えを取れるようにして」と頼みます。</li>
+<li>「壊れていたので退避した」と出たら、もう記録が壊れています。このマニュアルの「いつ行うか」へ戻ります。</li>
+</ul>
+</li>
+<li>
+<p>控えのあるフォルダーを、画面に開きます。使っているパソコンに合うコマンドを、1 つだけ打ちます。</p>
+<table>
+<thead>
+<tr>
+<th>パソコン</th>
+<th>打つコマンド</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Mac</td>
+<td><code>open &quot;$HOME&quot;</code></td>
+</tr>
+<tr>
+<td>Windows</td>
+<td><code>explorer.exe &quot;$(wslpath -w &quot;$HOME&quot;)&quot;</code></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>フォルダーの中身が開き、<code>ndf-records.sqlite</code> が見えます。ダブルクリックして開く必要はありません。</li>
+</ul>
+</li>
+<li>
+<p><code>ndf-records.sqlite</code> を、USB メモリーや会社の共有フォルダーなど、このパソコンの外にコピーします。仕事の内容が入っているので、関係の無い人が見られる所には置きません。</p>
+<ul>
+<li>コピーした先に、<code>ndf-records.sqlite</code> が見えます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="控えを使って別のパソコンで続ける">控えを使って、別のパソコンで続ける</h3>
+<p><strong>元のパソコンが使えなくなったときに、新しいパソコンで行います。</strong> 同じパソコンで記録だけが壊れたときは、控えは使わず、上の手順で作り直します。元のパソコンがまだ動くなら、控えではなく、<a href="session-transfer.html">進めている仕事を、別のパソコンに渡す</a> を行います。</p>
+<p>控えで戻るのは、取った時点の進み具合と計画です。GitHub に送っていなかった作りかけの変更と、NDF の設定、「保留して」と頼んだことは入っていません。</p>
+<ol>
+<li>
+<p>新しいパソコンで、NDF を使えるようにします。方法は、<a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> にあります。<strong>まだ、仕事は頼みません。</strong> 先に頼むと新しい記録ができ、控えを戻せなくなります。</p>
+<ul>
+<li>NDF が入ります。</li>
+</ul>
+</li>
+<li>
+<p>任せていたプロジェクトのフォルダーを、元のパソコンと同じ場所に用意します。自分でできなければ、NDF を設定した人に、「元のパソコンと同じ場所（例: <code>/home/me/app</code>）に、このプロジェクトを GitHub から取ってきて」と頼みます。いくつも任せていれば、すべて用意します。</p>
+<ul>
+<li>元と同じ場所に、プロジェクトのフォルダーができます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面を開き、<code>cd</code> で、用意したプロジェクトのフォルダーの 1 つに移ります。</p>
+<ul>
+<li>エラーの文が出ずに、次の文字を打てる状態になります。</li>
+</ul>
+</li>
+<li>
+<p>上の「控えを取る」の手順 3 と同じコマンドで、自分用のフォルダーを画面に開きます。</p>
+<ul>
+<li>フォルダーの中身が見えます。</li>
+</ul>
+</li>
+<li>
+<p>開いたフォルダーに、控えの <code>ndf-records.sqlite</code> をコピーします。</p>
+<ul>
+<li>フォルダーの中に、<code>ndf-records.sqlite</code> が見えます。</li>
+</ul>
+</li>
+<li>
+<p>手順 3 の画面で、次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf supervisor --import &quot;$HOME/ndf-records.sqlite&quot;
+</code></pre>
+<ul>
+<li>「2 件の記録を読み戻した」のように出れば、戻せています。</li>
+<li>「記録を読み戻せない」と出たら、何も変わっていません。「リポジトリが無い」とあれば、文に出た場所にプロジェクトのフォルダーが無いので、手順 2 を行います。「既に記録がある」など、ほかの理由なら、消さずに、出た文を NDF を設定した人に伝えます。</li>
+</ul>
+</li>
+<li>
+<p>いつもどおりに仕事を頼みます。まとめて任せていた人は、AI との会話で「<code>ndf supervisor</code> で流し続けて」と頼みます。番号を選んで頼んでいた人は、「#120 の続きを進めて」と頼みます。</p>
+<ul>
+<li>仕事を進め始めたという返事が来れば、完了です。</li>
+</ul>
+</li>
+<li>
+<p>控えを取った後に頼んだことと、「保留して」と頼んでいたことがあれば、もう一度頼みます。</p>
+<ul>
+<li>頼みを受け付けたという返事が来ます。</li>
+</ul>
+</li>
+</ol>
+<div class="pager"><a href="progress.html">前: 進み具合を見る</a><a href="remove-waiting.html">次: 待っている Issue をまとめて外す</a></div></main>
+</div>
+</body>
+</html>

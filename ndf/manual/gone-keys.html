@@ -1,0 +1,409 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>「公開の設定から外したキーがある」と出たとき - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>「公開の設定から外したキーがある」と出たとき</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/gone-keys.md">docs/ndf/manual/gone-keys.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#どういう意味か">どういう意味か</a></li><li class="h2"><a href="#直す手順">直す手順</a></li><li class="h2"><a href="#元のパソコンから写した設定が残っているとき">元のパソコンから写した設定が残っているとき</a></li><li class="h2"><a href="#それでも直らないとき">それでも直らないとき</a></li></ul></nav>
+<main>
+<h1 id="公開の設定から外したキーがあると出たとき">「公開の設定から外したキーがある」と出たとき</h1>
+<p>NDF は、ソフトウェアを作る仕事を、Claude Code や Codex などの AI に順番どおり進めさせる道具です。NDF の動き方は「設定」で決まります。「キー」は、設定の名前のことです。</p>
+<p>これは、NDF を新しくした後に、「…に、公開の設定から外したキーがあるので止まった」という文が出たときのマニュアルです。無くなった設定を消して、NDF をまた使えるようにします。文が出た時点では、設定は変わっていません。</p>
+<p>全体の流れは、次のとおりです。</p>
+<ol>
+<li>出た文を読み、残っている設定を消してよいかを確かめます。</li>
+<li>設定が残っている所に合わせて、AI に頼むか、コマンド（文字で打つ命令）を打って消します。</li>
+<li>止まったときと同じ操作をもう一度行い、同じ文が出ないことを確かめます。</li>
+</ol>
+<p>ほかの文が出たときは、<a href="setting-errors.html">設定のコマンドで、エラーの文が出たとき</a> を読みます。</p>
+<p><strong>用意するもの:</strong> 次の 2 つです。</p>
+<ul>
+<li>文が出た画面。直し終わるまで閉じません。コマンドを打つ手順もあります。打つ画面の開き方は、「<a href="setting-errors.html#%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%82%92%E6%89%93%E3%81%A4%E7%94%BB%E9%9D%A2">コマンドを打つ画面</a>」にあります。</li>
+<li>このプロジェクトで使っている、AI との会話の画面</li>
+</ul>
+<p>このマニュアルに出てくる PR（Pull Request）は、「この変更を取り込んでよいか」を確かめるための、GitHub（変更を置く Web サイト）のページです。「取り込む」は、その変更をプロジェクトの中身に加えることです。</p>
+<h2 id="どういう意味か">どういう意味か</h2>
+<p>前のバージョンにあった設定のうち、NDF が値を決めるようにしたものと、使われていなかったものを無くしました。その設定が残っているので、NDF のコマンドは何もせずに止まっています。<strong>残っている設定を消すまで、NDF に仕事を頼めません。</strong> 消した後は、NDF が決めた値で動きます。使われていなかった設定は、消しても動き方は変わりません。</p>
+<pre><code class="language-text">.ndf/settings.json に、公開の設定から外したキーがあるので止まった。
+- run.repairs: 書いてある値は 7。NDF が内部で決める値にした（外した時点の既定は 3）。消すと、NDF の値で動く
+次にすること: ndf settings migrate --root /home/user/my-project を打って差分を利用者に示し、利用者が承認してから --apply &lt;差分のハッシュ&gt; を付けて打ち直す。承認を得ずに --apply を打たない
+変える必要がある値なら、消す前に NDF のリポジトリの Issue に、値と困っていることを書く
+</code></pre>
+<p>使われていなかった設定が残っているときは、「- 」で始まる行が、次のようになります。「読む所が無かった」と「消しても動きは変わらない」は、同じ行に並んで出ます。</p>
+<pre><code class="language-text">- review.fixer_sessions: 書いてある値は true。読む所が無かった（外した時点の既定は false）。消しても動きは変わらない
+</code></pre>
+<p><strong>最後の「変える必要がある値なら…」の行は、あなたがしなくてかまいません。</strong> この行の「Issue」は、困りごとや頼みごとを書く、GitHub のページです。「NDF のリポジトリの Issue に書く」は、NDF を作っている人に、そのページで困りごとを伝えるという意味です。書くかどうかを決めるのも、書くのも、<a href="settings.html#ndf-%E3%82%92%E8%A8%AD%E5%AE%9A%E3%81%97%E3%81%9F%E4%BA%BA%E3%81%AB%E9%A0%BC%E3%82%80%E3%81%A8%E3%81%8D">NDF を設定した人</a>に任せます。あなたは、今までの値でないと困るときに、下の手順 1 のとおりに NDF を設定した人に聞き、返事を待つだけです。</p>
+<table>
+<thead>
+<tr>
+<th>文の中の言葉</th>
+<th>何が書いてあるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「に、公開の設定から外したキーが」の前</td>
+<td>設定が残っているファイル。2 つ以上のファイルに残っていれば、ファイルごとに並びます</td>
+</tr>
+<tr>
+<td>「- 」の後ろ</td>
+<td>無くなった設定の名前。例では <code>run.repairs</code> です</td>
+</tr>
+<tr>
+<td>「書いてある値は」の後ろ</td>
+<td>今まで使っていた値</td>
+</tr>
+<tr>
+<td>「読む所が無かった」</td>
+<td>使われていなかった設定です。だから、消しても動き方は変わりません</td>
+</tr>
+<tr>
+<td>「消しても動きは変わらない」</td>
+<td>「読む所が無かった」と同じ行の終わりに出ます。2 つは同じ設定についての説明で、「読む所が無かった」が理由、こちらが消した後のことです</td>
+</tr>
+<tr>
+<td>「値を固定した」「NDF が内部で決める値にした」</td>
+<td>NDF が値を決めるようにした設定です。消すと、NDF が決めた値で動きます</td>
+</tr>
+<tr>
+<td>「外した時点の既定は」の後ろ</td>
+<td>設定を書いていないときに使われていた値。書いてある値と同じなら、消しても今までと同じ値で動きます。出ない設定もあります</td>
+</tr>
+<tr>
+<td>「次にすること:」の後ろ</td>
+<td>設定を消すためのコマンド</td>
+</tr>
+<tr>
+<td>「変える必要がある値なら」で始まる行</td>
+<td>NDF を設定した人に任せること。あなたは何も書きません</td>
+</tr>
+</tbody>
+</table>
+<h2 id="直す手順">直す手順</h2>
+<ol>
+<li>
+<p>「- 」で始まる行ごとに、「書いてある値は」と「外した時点の既定は」の値を比べます。</p>
+<ul>
+<li>値が違う設定は、消すと動き方が変わることがあります。当てはまる行が 2 つあれば、上の行を選びます。消して困るかどうかで、次にすることを決めます。「- 」の行が 2 つ以上あるときは、全部が「手順 2 に進みます」になってから進みます。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>値を比べた結果</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「読む所が無かった」か「消しても動きは変わらない」と書いてある。どちらか片方しか見えないときも、この行です</td>
+<td>値が違っていても、「外した時点の既定は」が無くても、手順 2 に進みます</td>
+</tr>
+<tr>
+<td>値が同じ。または、違っていても困らない</td>
+<td>手順 2 に進みます</td>
+</tr>
+<tr>
+<td>設定の名前が <code>instructions.released.source</code> で、書いてある値が <code>&quot;tags&quot;</code></td>
+<td>消しても動き方は変わりません。手順 2 に進みます</td>
+</tr>
+<tr>
+<td>値が違っていて、今までの値でないと困る。または、困るかどうか分からない</td>
+<td><strong>まだ消しません。</strong> <a href="settings.html#ndf-%E3%82%92%E8%A8%AD%E5%AE%9A%E3%81%97%E3%81%9F%E4%BA%BA%E3%81%AB%E9%A0%BC%E3%82%80%E3%81%A8%E3%81%8D">NDF を設定した人</a>に、設定の名前、書いてある値、困ることを伝えて、「消してよいか」を聞きます。<strong>返事が来るまで、手順 2 に進まずに待ちます</strong></td>
+</tr>
+<tr>
+<td>そのほかの設定で、「外した時点の既定は」が文に無い</td>
+<td>上の「困るかどうか分からない」と同じようにします</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>返事を待つときは、来た返事で、次にすることが決まります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>来た返事</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「消してよい」</td>
+<td>手順 2 に進みます</td>
+</tr>
+<tr>
+<td>「まだ消さないで」「調べるので待って」など</td>
+<td>消さずに、「消してよい」と返事が来るまで待ちます。待つ間は、NDF に仕事を頼めません。急ぐ仕事があれば、そのことも伝えます</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>「次にすること:」で始まる行を全部探し、1 行ずつ、どのコマンドが書いてあるかを次の表で確かめます。</p>
+<table>
+<thead>
+<tr>
+<th>1 つの行に書いてあるコマンド</th>
+<th>設定が残っている所</th>
+<th>行う手順</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ndf settings migrate</code></td>
+<td>プロジェクトの設定（全員に共通）</td>
+<td>手順 3 から 6</td>
+</tr>
+<tr>
+<td><code>ndf settings unset</code> だけ</td>
+<td>自分のパソコンの設定</td>
+<td>手順 7 と 8</td>
+</tr>
+<tr>
+<td><code>ndf settings unset</code> と <code>ndf settings receive</code> の両方</td>
+<td>元のパソコンから写した設定</td>
+<td>自分では消しません。下の「<a href="#%E5%85%83%E3%81%AE%E3%83%91%E3%82%BD%E3%82%B3%E3%83%B3%E3%81%8B%E3%82%89%E5%86%99%E3%81%97%E3%81%9F%E8%A8%AD%E5%AE%9A%E3%81%8C%E6%AE%8B%E3%81%A3%E3%81%A6%E3%81%84%E3%82%8B%E3%81%A8%E3%81%8D">元のパソコンから写した設定が残っているとき</a>」</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>当てはまった行が 1 つだけなら、</strong> その行の手順を行います。</li>
+<li><strong>2 つ以上なら、表の上の行から順に、当てはまったものを全部行います。</strong> 途中では手順 9 に進みません。たとえば <code>migrate</code> の行と <code>unset</code> だけの行があれば、手順 3 から 6 でプロジェクトの設定を消し、続けて手順 7 と 8 で自分のパソコンの設定を消し、その後で手順 9 に進みます。片方だけでは、まだ止まったままです。</li>
+<li>出た文は、手順 7 でも使います。全部終わるまで、画面を閉じないか、文をメモなどに写しておきます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、次のように頼みます。最後の行は、出た文に置き換えます。<code>migrate</code> のほかのコマンドの行もあるときは、<code>migrate</code> の行と、そのすぐ上にある「- 」の行、「…に、公開の設定から外したキーがあるので止まった。」の行だけを貼ります。貼る前に、<a href="settings.html#%E8%B2%BC%E3%81%A3%E3%81%9F%E3%82%8A%E4%BC%9D%E3%81%88%E3%81%9F%E3%82%8A%E3%81%97%E3%81%A6%E3%81%AF%E3%81%84%E3%81%91%E3%81%AA%E3%81%84%E6%96%87%E5%AD%97%E5%88%97">NDF の設定を変える</a> の「貼ったり伝えたりしてはいけない文字列」が無いかを確かめます。</p>
+<pre><code class="language-text">NDF のコマンドが、次の文を出して止まった。
+消す設定の名前と値を、先に私に見せて。私がよいと言ったら消して、PR を作って。
+出た文:（ここに貼る）
+</code></pre>
+<ul>
+<li>消す設定の名前と値が返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>AI が見せた名前を、手順 3 で貼った文の「- 」の後ろの名前と見比べます。「- 」の行が 2 つ以上あれば、全部を見比べます。</p>
+<ul>
+<li>
+<p><strong>全部同じなら、</strong> AI に「消してよい」と答えます。AI が設定を消して PR を作り、ページの場所を返します。</p>
+</li>
+<li>
+<p><strong>足りない名前は無く、<code>branch_strategy.sprint.doc_prs</code> か <code>branch_strategy.sprint.integrate</code> だけが多いなら、</strong> AI の間違いではありません。この 2 つも無くなった設定ですが、残っていても NDF は止まらないので、出た文には書かれません。<strong>プロジェクトを使う全員の NDF が 13.0.7 以降になるまで、この 2 つは消しません。</strong> 前のバージョンの NDF は、この 2 つが無いと止まるためです。使っている全員に、NDF のバージョンを聞きます。次の文を、そのまま送れます。</p>
+<pre><code class="language-text">いま使っている NDF のバージョンを教えてください。調べ方は、次のとおりです。
+1. 「ターミナル」などの、コマンドを入力する画面を開きます。
+2. Claude Code を使っているなら claude plugin list、Codex を使っているなら codex plugin list と打ち、Enter キーを押します。両方を使っているなら、両方を打ちます。
+3. 「ndf@ai-plugins」を探し、Claude Code ならその下の「Version」、Codex なら同じ行に出ている、14.0.3 のような番号を返信してください。
+分からなければ、分からないと返信してください。
+</code></pre>
+<p>全員の返事がそろったら、次のどちらかにします。番号は、左から順に比べます。<code>13.0.10</code> や <code>14.0.3</code> は、<code>13.0.7</code> より新しいバージョンです。</p>
+<table>
+<thead>
+<tr>
+<th>全員の NDF のバージョン</th>
+<th>AI への答え方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>全員が 13.0.7 以降だと確かめた</td>
+<td>「消してよい」と答えます</td>
+</tr>
+<tr>
+<td>前のバージョンの人がいるか、分からない</td>
+<td>「<code>branch_strategy.sprint.doc_prs</code> と <code>branch_strategy.sprint.integrate</code> は残して、ほかだけを消して」と頼みます</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p><strong>ほかにも違う名前がある、または足りないなら、「消してよい」とは答えません。</strong> AI に、次のように返します。<code>run.repairs</code> は、貼った文の「- 」の後ろの名前に置き換えます。2 つ以上あれば、全部書きます。</p>
+<pre><code class="language-text">まだ消さないで。出た文に書いてある設定は run.repairs だけで、見せてくれた名前と違う。
+違う理由を教えて。消す設定の名前と値を、もう一度見せて
+</code></pre>
+<p>もう一度見せてもらった名前で、手順 4 を行います。まだ違うときは、消さずに、<a href="settings.html#ndf-%E3%82%92%E8%A8%AD%E5%AE%9A%E3%81%97%E3%81%9F%E4%BA%BA%E3%81%AB%E9%A0%BC%E3%82%80%E3%81%A8%E3%81%8D">NDF を設定した人</a>に、出た文と、AI が見せた名前を伝えて相談します。</p>
+</li>
+</ul>
+</li>
+<li>
+<p>PR のページを開き、「Files changed」（変わった所を見る画面）を押します。</p>
+<ul>
+<li>確かめた設定が、赤色の行（消える内容）に見えます。ほかの設定も消えていれば、取り込まずに、AI に「確かめた設定だけを消して」と頼みます。前後の行の <code>,</code> や、行の始まりの空白だけが変わるのは、問題ありません。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、「この PR を取り込んで、手元のプロジェクトも最新にして」と頼みます。</p>
+<ul>
+<li>
+<p>終わったと返事が来ます。承認の質問が出たときは、「<a href="settings.html#%E8%A8%AD%E5%AE%9A%E3%82%92%E5%A4%89%E3%81%88%E3%82%8B-pr-%E3%81%AB%E6%89%BF%E8%AA%8D%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%8C%E5%87%BA%E3%81%9F%E3%81%A8%E3%81%8D">設定を変える PR に、承認の質問が出たとき</a>」のとおりに答えます。</p>
+</li>
+<li>
+<p><strong>「取り込めなかった」と返ってきたら、</strong> 設定はまだ残っています。AI との会話で、次のように頼みます。</p>
+<pre><code class="language-text">この PR を取り込めなかった理由を、やさしく教えて。
+あなたが直せることなら、直して、もう一度取り込んで。人がすることがあるなら、だれが何をすればよいかを教えて。
+消す設定は、さっき確かめたものだけにして
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>AI の返事</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>取り込めた</td>
+<td>続けてすることを、下の表で選びます</td>
+</tr>
+<tr>
+<td>テストなどの結果を待っている</td>
+<td>30 分ほど待ってから、「取り込みは終わった？」と聞きます</td>
+</tr>
+<tr>
+<td>自分に、取り込む権限が無い。ほかの人の確かめが要る</td>
+<td>名前の出た人に、PR のページの場所を送り、「この変更を確かめて、取り込んでください」と頼みます。だれか分からなければ、<a href="settings.html#ndf-%E3%82%92%E8%A8%AD%E5%AE%9A%E3%81%97%E3%81%9F%E4%BA%BA%E3%81%AB%E9%A0%BC%E3%82%80%E3%81%A8%E3%81%8D">NDF を設定した人</a>に頼みます</td>
+</tr>
+<tr>
+<td>直せない、または理由が分からない</td>
+<td>NDF を設定した人に、PR のページの場所と、AI の返事の文を伝えます</td>
+</tr>
+</tbody>
+</table>
+<p>取り込みが終わるまで、次の手順には進みません。</p>
+</li>
+<li>
+<p>続けてすることは、手順 2 で確かめたコマンドで決まります。</p>
+</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th><code>migrate</code> のほかに書いてあったコマンド</th>
+<th>次に行うこと</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>無い</td>
+<td>手順 9 に進みます</td>
+</tr>
+<tr>
+<td><code>unset</code> だけの行がある</td>
+<td><strong>手順 7 に進みます。</strong> 自分のパソコンの設定が、まだ残っています</td>
+</tr>
+<tr>
+<td><code>unset</code> だけの行は無く、<code>unset</code> と <code>receive</code> の両方がある行がある</td>
+<td>下の「<a href="#%E5%85%83%E3%81%AE%E3%83%91%E3%82%BD%E3%82%B3%E3%83%B3%E3%81%8B%E3%82%89%E5%86%99%E3%81%97%E3%81%9F%E8%A8%AD%E5%AE%9A%E3%81%8C%E6%AE%8B%E3%81%A3%E3%81%A6%E3%81%84%E3%82%8B%E3%81%A8%E3%81%8D">元のパソコンから写した設定が残っているとき</a>」に進みます</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p><code>ndf settings unset</code> だけが書いてある「次にすること:」の行から、打つ部分だけをコピーします。打つ部分は、<code>ndf</code> から始まり、「を打つ」のすぐ前で終わります。「次にすること:」と「を打つ」は、コピーしません。</p>
+<p>文の例は 2 つあります。設定の名前や、フォルダーの場所は、人によって違います。<strong>例の文字でなく、自分の画面に出た文からコピーします。</strong></p>
+<p><strong>例 1: 終わりに <code>--root</code> とフォルダーの場所が付いている文</strong></p>
+<pre><code class="language-text">/Users/yamada/my-project/.ndf/settings.local.json に、公開の設定から外したキーがあるので止まった。
+- run.repairs: 書いてある値は 7。NDF が内部で決める値にした（外した時点の既定は 3）。消すと、NDF の値で動く
+次にすること: ndf settings unset run.repairs --scope local --root /Users/yamada/my-project を打つ
+</code></pre>
+<p>例 1 で打つのは、次の部分だけです。</p>
+<pre><code class="language-bash">ndf settings unset run.repairs --scope local --root /Users/yamada/my-project
+</code></pre>
+<p><strong>例 2: <code>--root</code> が付いていない文</strong></p>
+<pre><code class="language-text">/Users/yamada/.config/ndf/settings/pc.json に、公開の設定から外したキーがあるので止まった。
+- run.repairs: 書いてある値は 7。NDF が内部で決める値にした（外した時点の既定は 3）。消すと、NDF の値で動く
+次にすること: ndf settings unset run.repairs --scope pc を打つ
+</code></pre>
+<p>例 2 で打つのは、次の部分だけです。</p>
+<pre><code class="language-bash">ndf settings unset run.repairs --scope pc
+</code></pre>
+<ul>
+<li>コピーしたものが <code>ndf</code> で始まり、終わりに「を打つ」が付いていなければ、合っています。</li>
+</ul>
+</li>
+<li>
+<p>コピーしたものを、コマンドを入力する画面に貼り、Enter キーを押します。</p>
+<ul>
+<li>「公開の設定から外したキー run.repairs（local）: 消した」のように、終わりに「消した」と付いた文が出れば、消えています。「書いていないので、何も変えていない」と出たときも、もう消えているので、そのまま進みます。</li>
+<li><code>unset</code> だけの行が 2 つ以上あったときは、手順 7 と 8 を、1 行ずつ繰り返します。</li>
+<li>全部消えたら、手順 9 に進みます。<code>unset</code> と <code>receive</code> の両方がある行もあったときは、手順 9 の代わりに、下の「<a href="#%E5%85%83%E3%81%AE%E3%83%91%E3%82%BD%E3%82%B3%E3%83%B3%E3%81%8B%E3%82%89%E5%86%99%E3%81%97%E3%81%9F%E8%A8%AD%E5%AE%9A%E3%81%8C%E6%AE%8B%E3%81%A3%E3%81%A6%E3%81%84%E3%82%8B%E3%81%A8%E3%81%8D">元のパソコンから写した設定が残っているとき</a>」に進みます。</li>
+<li>ほかの文が出たときは、打ったコマンドと出た文を、NDF を設定した人に伝えます。</li>
+</ul>
+</li>
+<li>
+<p>「次にすること:」の行に書いてあったことが全部終わったら、止まったときと同じ操作を、もう一度行います。自分で打っていないコマンドが止まったときは、その代わりに、「<a href="setting-errors.html#%E8%87%AA%E5%8B%95%E3%81%A7%E6%89%93%E3%81%9F%E3%82%8C%E3%81%9F%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%81%8B%E3%82%89%E6%96%87%E3%81%8C%E5%87%BA%E3%81%9F%E3%81%A8%E3%81%8D">自動で打たれたコマンドから文が出たとき</a>」の手順 2 を行います。</p>
+<ul>
+<li>「公開の設定から外したキーがある」と出なければ、直っています。別の設定の名前で同じ文が出たら、手順 1 から行います。</li>
+</ul>
+</li>
+</ol>
+<h2 id="元のパソコンから写した設定が残っているとき">元のパソコンから写した設定が残っているとき</h2>
+<p>上の手順 2 で、1 つの行に <code>ndf settings unset</code> と <code>ndf settings receive</code> の両方が書いてあったときに行います。<code>migrate</code> の行や、<code>unset</code> だけの行もあったときは、先に「直す手順」の手順 3 から 8 のうち、当てはまるものを終わらせます。残っている設定は、元のパソコンにある設定の写しです。元のパソコンで消して、写し直す作業は、NDF を設定した人に任せます。あなたがするのは、頼むことと、返事の後に確かめることです。</p>
+<ol>
+<li>
+<p>出た文に、<a href="settings.html#%E8%B2%BC%E3%81%A3%E3%81%9F%E3%82%8A%E4%BC%9D%E3%81%88%E3%81%9F%E3%82%8A%E3%81%97%E3%81%A6%E3%81%AF%E3%81%84%E3%81%91%E3%81%AA%E3%81%84%E6%96%87%E5%AD%97%E5%88%97">貼ったり伝えたりしてはいけない文字列</a>が無いかを確かめます。</p>
+<ul>
+<li>無ければ、手順 2 に進みます。あれば、リンク先の説明のとおりにしてから進みます。</li>
+</ul>
+</li>
+<li>
+<p><a href="settings.html#ndf-%E3%82%92%E8%A8%AD%E5%AE%9A%E3%81%97%E3%81%9F%E4%BA%BA%E3%81%AB%E9%A0%BC%E3%82%80%E3%81%A8%E3%81%8D">NDF を設定した人</a>に、次の文を送ります。かっこの所は、出た文に置き換えます。</p>
+<pre><code class="language-text">NDF のコマンドが、次の文を出して止まりました。
+元のパソコンで、文に出ている設定を消して、写し直してください。終わったら「消して写し直した」と返事をください。
+出た文:（ここに貼る）
+</code></pre>
+<ul>
+<li>送った文が、相手とのやり取りの画面に見えれば、頼めています。</li>
+</ul>
+</li>
+<li>
+<p>「消して写し直した」という返事を待ちます。</p>
+<ul>
+<li>返事が来たら、手順 4 に進みます。待つ間は、NDF に仕事を頼めません。急ぐ仕事があれば、そのことも相手に伝えます。</li>
+</ul>
+</li>
+<li>
+<p>止まったときと同じ操作を、もう一度行います。たとえば、コマンドを打って止まったなら、同じコマンドを打ちます。自分で打っていないコマンドが止まったときは、その代わりに、「<a href="setting-errors.html#%E8%87%AA%E5%8B%95%E3%81%A7%E6%89%93%E3%81%9F%E3%82%8C%E3%81%9F%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%81%8B%E3%82%89%E6%96%87%E3%81%8C%E5%87%BA%E3%81%9F%E3%81%A8%E3%81%8D">自動で打たれたコマンドから文が出たとき</a>」の手順 2 を行います。</p>
+<ul>
+<li>「公開の設定から外したキーがある」と出なければ、直っています。続けて、いつもどおり NDF を使えます。</li>
+<li>同じ設定の名前で、また同じ文が出たときは、新しく出た文を NDF を設定した人に伝えます。返事が来たら、手順 4 をもう一度行います。</li>
+<li>別の設定の名前で同じ文が出たときは、上の「直す手順」の手順 1 から行います。</li>
+</ul>
+</li>
+</ol>
+<h2 id="それでも直らないとき">それでも直らないとき</h2>
+<p>NDF を設定した人に、打ったコマンドと、出た文を伝えます。</p>
+<div class="pager"><a href="github-approval.html">前: GitHub で承認に答える</a><a href="guardian-approval.html">次: 子どもの代わりに、見守る人が承認に答える</a></div></main>
+</div>
+</body>
+</html>

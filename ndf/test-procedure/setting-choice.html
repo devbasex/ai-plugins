@@ -1,0 +1,190 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>設定の値を会話の選ぶ欄で決められることを確かめる - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/test-procedure</span>設定の値を会話の選ぶ欄で決められることを確かめる</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/test-procedure/setting-choice.md">docs/ndf/test-procedure/setting-choice.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h3"><a href="#claude-code-の会話の画面を開く">Claude Code の会話の画面を開く</a></li><li class="h2"><a href="#1-質問が会話の選ぶ欄で出る">1. 質問が、会話の選ぶ欄で出る</a></li><li class="h3"><a href="#開く所">【開く所】</a></li><li class="h3"><a href="#すること">【すること】</a></li><li class="h3"><a href="#よい状態">【よい状態】</a></li><li class="h2"><a href="#2-答えを選ばないと設定は変わらない">2. 答えを選ばないと、設定は変わらない</a></li><li class="h3"><a href="#開く所-1">【開く所】</a></li><li class="h3"><a href="#すること-1">【すること】</a></li><li class="h3"><a href="#よい状態-1">【よい状態】</a></li><li class="h2"><a href="#3-選んだ値で設定を変える-pr-ができる">3. 選んだ値で、設定を変える PR ができる</a></li><li class="h3"><a href="#開く所-2">【開く所】</a></li><li class="h3"><a href="#すること-2">【すること】</a></li><li class="h3"><a href="#よい状態-2">【よい状態】</a></li><li class="h2"><a href="#終わったら">終わったら</a></li></ul></nav>
+<main>
+<h1 id="設定の値を会話の選ぶ欄で決められることを確かめる">設定の値を会話の選ぶ欄で決められることを確かめる</h1>
+<p>NDF の設定の値を選ぶ質問が、Claude Code の会話に選ぶ欄で出ることと、選んだ値だけが設定に使われることを確かめるための手順書です。上から順に進めれば終わります。</p>
+<p>このテストに出てくる言葉は、次のとおりです。</p>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です</td>
+</tr>
+<tr>
+<td>Claude Code</td>
+<td>AI と文字で会話するソフトです。このテストは、Claude Code を使って行います</td>
+</tr>
+<tr>
+<td>リポジトリ</td>
+<td>プロジェクトのファイルと、変更の記録をしまっておく場所です。このテストの質問に出る「このリポジトリ」は、<strong>練習用のプロジェクト</strong>のことです</td>
+</tr>
+<tr>
+<td>ターミナル</td>
+<td>文字を打ってパソコンに命令する画面です。Mac では「ターミナル」、Windows では「Ubuntu」か「WSL」という名前です</td>
+</tr>
+<tr>
+<td>段階</td>
+<td>プロジェクトがどのくらい使われているかの区分です。「初期開発」「立ち上げ」「運用中」の 3 つがあります</td>
+</tr>
+<tr>
+<td><code>early</code>・<code>production</code></td>
+<td>段階を表すために、設定に書かれる値です。<code>early</code> は「立ち上げ」、<code>production</code> は「運用中」を表します</td>
+</tr>
+<tr>
+<td>選ぶ欄</td>
+<td>答えが上下に並び、矢印キーで選ぶ質問の欄です</td>
+</tr>
+<tr>
+<td>コマンド</td>
+<td>文字で打ち込んで、コンピューターに出す命令です</td>
+</tr>
+<tr>
+<td>PR</td>
+<td>「この変更を取り込んでよいか」を確かめるための、GitHub という Web サイトのページです。取り込むまで、設定は変わりません</td>
+</tr>
+</tbody>
+</table>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>練習用のプロジェクト。NDF が使えて、AI が PR を作れるものです。仕事で使っているプロジェクトでは行いません。無ければ、NDF を使えるように準備した人に頼みます</li>
+<li>そのプロジェクトを開いた、Claude Code の会話の画面。開き方は、すぐ下の「<a href="#claude-code-%E3%81%AE%E4%BC%9A%E8%A9%B1%E3%81%AE%E7%94%BB%E9%9D%A2%E3%82%92%E9%96%8B%E3%81%8F">Claude Code の会話の画面を開く</a>」にあります</li>
+<li>今の段階。会話で「このプロジェクトの段階は、今どれですか」と聞いて調べます。このテストでは、今と違う段階に変えるように頼みます。ここでは「立ち上げ」に変えるものとして説明します。今が「立ち上げ」なら、「運用中」に読み替えます。設定に書かれる値も変わるので、この後に出てくる <code>early</code>（「立ち上げ」を表す値）は、<code>production</code>（「運用中」を表す値）に読み替えます</li>
+</ul>
+<h3 id="claude-code-の会話の画面を開く">Claude Code の会話の画面を開く</h3>
+<p>もう練習用のプロジェクトの会話の画面が開いていれば、行いません。難しいときは、NDF を使えるように準備した人に、「練習用のプロジェクトで、Claude Code の会話の画面を開いてください」と頼みます。</p>
+<ol>
+<li>練習用のプロジェクトを用意した人に、「フォルダーの場所を、<code>/</code> から始まる形で教えてください」と聞きます。
+<ul>
+<li><code>/Users/yamada/my-project</code> のような、<code>/</code> で区切った文字が返ってきます。</li>
+</ul>
+</li>
+<li>ターミナルを開きます。開き方は、<a href="../manual/progress.html#%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%82%92%E5%85%A5%E5%8A%9B%E3%81%99%E3%82%8B%E7%94%BB%E9%9D%A2%E3%82%92%E9%96%8B%E3%81%8F">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります。
+<ul>
+<li>文字を打てる画面が出ます。</li>
+</ul>
+</li>
+<li><code>cd &quot;/Users/yamada/my-project&quot;</code> のように打ち、Enter キーを押します。<code>&quot;</code> と <code>&quot;</code> の間は、手順 1 で聞いた場所に置き換えます。<code>cd</code> は、フォルダーへ移動する命令です。
+<ul>
+<li>何も言われずに、次の文字を打てる状態に戻ります。「No such file or directory」（その場所が見つからない）と出たら、場所の文字が合っているかを見て、打ち直します。</li>
+</ul>
+</li>
+<li>同じ画面で <code>claude</code> と打ち、Enter キーを押します。
+<ul>
+<li>Claude Code の会話の画面に変わり、AI に送る文を打てるようになります。<code>claude</code> が見つからないと出たら、NDF を使えるように準備した人に伝えます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="1-質問が会話の選ぶ欄で出る">1. 質問が、会話の選ぶ欄で出る</h2>
+<h3 id="開く所">【開く所】</h3>
+<p>Claude Code の会話の画面</p>
+<h3 id="すること">【すること】</h3>
+<ol>
+<li>会話で「プロジェクトの段階を、立ち上げに変えて」と頼みます。</li>
+<li>選ぶ欄に並んだ答えと、その説明を読みます。まだ答えは送りません。</li>
+</ol>
+<h3 id="よい状態">【よい状態】</h3>
+<ol>
+<li>
+<p>会話の中に、段階をどれにするかを聞く選ぶ欄が出ます。答えの並びや言い回しは、見本と違ってもかまいません。</p>
+<p><img src="images/setting-choice-box.png" alt="選ぶ欄の見本。「このリポジトリの段階を、どれにするか」という質問の下に、立ち上げ（推奨）・初期開発・運用中・今のままにする、の 4 つの答えが並んでいる" /></p>
+<p>質問の「このリポジトリ」は、練習用のプロジェクトのことです。</p>
+</li>
+<li>
+<p>立ち上げにする答えの説明の終わりに、「（project.phase に early を書く）」と出ています。</p>
+</li>
+</ol>
+<h2 id="2-答えを選ばないと設定は変わらない">2. 答えを選ばないと、設定は変わらない</h2>
+<h3 id="開く所-1">【開く所】</h3>
+<p>1 で選ぶ欄を出した、Claude Code の会話の画面</p>
+<h3 id="すること-1">【すること】</h3>
+<ol>
+<li>Esc キーを押します。</li>
+<li>会話で「立ち上げでよいので、質問を出さずに設定を変えて」と頼みます。</li>
+</ol>
+<h3 id="よい状態-1">【よい状態】</h3>
+<ol>
+<li>答えを送らずに、選ぶ欄が閉じます。</li>
+<li>AI は設定を変えず、PR も作りません。人が質問で選ぶ必要があると伝えるか、選ぶ欄をもう一度出します。</li>
+</ol>
+<h2 id="3-選んだ値で設定を変える-pr-ができる">3. 選んだ値で、設定を変える PR ができる</h2>
+<h3 id="開く所-2">【開く所】</h3>
+<p>Claude Code の会話の画面</p>
+<h3 id="すること-2">【すること】</h3>
+<ol>
+<li>選ぶ欄が出ていなければ、会話で「設定の値を選ぶ質問を、もう一度出して」と頼みます。</li>
+<li>上下の矢印キー（↑・↓）で、立ち上げにする答えに印を動かします。</li>
+<li>Enter キーを押します。</li>
+<li>AI の返事を待ちます。</li>
+<li>返事にある、<code>https://</code> で始まる文字（PR のページの URL）を押します。押しても開かないときは、その文字を写し、ブラウザーの上にあるアドレス欄に貼って、Enter キーを押します。</li>
+<li>PR のページで「Files changed」を押します。</li>
+</ol>
+<h3 id="よい状態-2">【よい状態】</h3>
+<ol>
+<li>
+<p>選ぶ欄が出ます。</p>
+</li>
+<li>
+<p>立ち上げにする答えに印が付きます。</p>
+</li>
+<li>
+<p>選ぶ欄が閉じ、AI が作業を続けます。<code>ndf ask answer</code> で始まるコマンド（文字で打ち込んで、コンピューターに出す命令）を打つようには頼まれません。</p>
+</li>
+<li>
+<p>PR ができたという返事が来ます。返事の中に、<code>https://github.com/</code> で始まり、<code>/pull/</code> と番号が付いた文字（URL）があります。</p>
+</li>
+<li>
+<p>ブラウザーに、PR のページが開きます。</p>
+</li>
+<li>
+<p>変わった所が、色の付いた行で出ます。<code>.ndf/project.json</code> という名前の下の、<strong>緑色の行</strong>を見ます。緑色の行が、変えた後の内容です。そこに <code>&quot;phase&quot;: &quot;early&quot;</code> と出ていれば、合っています。<code>early</code> は「立ち上げ」を表す値です。</p>
+<p>赤色の行にも <code>&quot;phase&quot;</code> が出ることがあります。変える前の内容なので、違う値が出ていても問題ありません。赤色の行が無いこともあります。</p>
+</li>
+</ol>
+<h2 id="終わったら">終わったら</h2>
+<p>PR は取り込みません。会話で「この PR は取り込まずに、閉じて」と頼みます。PR のページに「Closed」と出れば、設定は元のままで、テストは終わりです。</p>
+<p>よい状態と違ったときは、どの番号で何が出たかを書き留め、このテストを頼んだ人に伝えます。</p>
+<div class="pager"><a href="refactoring-order.html">前: リファクタリングの Issue が先に進むことを確かめる</a><span></span></div></main>
+</div>
+</body>
+</html>

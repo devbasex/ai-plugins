@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>確かめたほうがよい設定を見つけて、直す - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>確かめたほうがよい設定を見つけて、直す</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/setting-findings.md">docs/ndf/manual/setting-findings.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h2"><a href="#見つけてどうするかを決める">見つけて、どうするかを決める</a></li><li class="h2"><a href="#直すと決めたとき">直すと決めたとき</a></li><li class="h2"><a href="#今の値のままでよいと決めたとき">今の値のままでよいと決めたとき</a></li></ul></nav>
+<main>
+<h1 id="確かめたほうがよい設定を見つけて直す">確かめたほうがよい設定を見つけて、直す</h1>
+<p>NDF は、ソフトウェアを作る仕事を AI に順番どおり進めさせる道具です。NDF の動き方は「設定」で決まります。</p>
+<p>NDF は、値の誤り・プロジェクトの今の様子と合わない値・もう使われていない設定を見つけると、設定の一覧の <code>findings</code>（見つかったこと）の列に出します。このマニュアルでは、見つけてから、どうするかを決め、結果を確かめるまでを行います。</p>
+<p>設定を「だれが・なぜ決めたか」を見る・残す作業とは、別の作業です。そちらをしたいときは、<a href="setting-decisions.html">設定を「だれが・なぜ決めたか」を残す・確かめる</a> を読みます。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>設定の名前</td>
+<td>設定を 1 つずつ区別する英字の名前です。画面では「キー」と出ます。例: <code>project.phase</code></td>
+</tr>
+<tr>
+<td><code>state</code> の列</td>
+<td>設定の表にある列の 1 つです。その設定を「だれが・なぜ決めたか」が記録されているかを表します</td>
+</tr>
+<tr>
+<td><code>decided</code></td>
+<td><code>state</code> の列に出る言葉です。「この値でよいと決めて、その理由を残してある」という意味です。まだなら <code>undecided</code>、人が決めなくてよい設定なら <code>not_needed</code> と出ます</td>
+</tr>
+<tr>
+<td>プロジェクトの設定</td>
+<td>プロジェクトの全員に効く設定です。<code>--scope pc</code> を付けずに出した表にあります</td>
+</tr>
+<tr>
+<td>自分だけの設定</td>
+<td>自分や、自分のパソコンにだけ効く設定です。<code>--scope pc</code> を付けて出した表にあります</td>
+</tr>
+<tr>
+<td>PR</td>
+<td>「この変更をプロジェクトに加えてよいか」を確かめるための、GitHub（プロジェクトのファイルを置く Web サイト）のページです</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>GitHub の情報を読めることを確かめてから、プロジェクトの設定の一覧と、自分だけの設定の一覧を 1 つずつ出し、<code>findings</code> の列があるかを見ます。<strong>どちらにも列が無ければ、見つかったことは無いので、そこで終わりです。</strong></li>
+<li><code>kind=</code> の後ろの言葉から、何が見つかったのかを知ります。</li>
+<li>直すか、今の値のままでよいと理由を残すか、何もせずに置いておくかを決めます。<strong>ファイルの名前や置き場所が変わって見つからないだけなら、新しい名前や場所に直します。</strong></li>
+<li>決めたとおりに行います。置いておくと決めたら、何もせずに次の設定へ進みます。</li>
+<li>直したか、理由を残したら、その設定が出ていた一覧を、同じコマンドでもう一度出して、結果を確かめます。</li>
+</ol>
+<p>見つかった設定が 2 つ以上あるときは、2 から 5 を 1 つずつ行います。**直すか、理由を残すか、置いておくかを、見つかった設定の全部で決めて行えば、終わりです。**一覧を見るだけでは、設定の値は変わりません。</p>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>NDF を入れたパソコン</li>
+<li>AI との会話の画面</li>
+<li>コマンド（文字で打つ命令）を入力する画面。AI との会話の画面とは別に開きます。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります</li>
+<li>プロジェクトの設定を直すか、今の値でよい理由を残すときは、次の 2 つも要ります
+<ul>
+<li>プロジェクトのリーダーの了解。全員に効く設定だからです。始める前に取っておく必要はありません。取る時は、手順の中に書いてあります</li>
+<li>PR のページを見るための、ブラウザー（Chrome や Edge など）と、GitHub のログイン</li>
+</ul>
+</li>
+</ul>
+<p>コマンドを打つ前に、<a href="settings.html#%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%81%AE%E3%83%95%E3%82%A9%E3%83%AB%E3%83%80%E3%83%BC%E3%81%AB%E7%A7%BB%E5%8B%95%E3%81%99%E3%82%8B">プロジェクトのフォルダーに移動する</a> を行います。</p>
+<h2 id="見つけてどうするかを決める">見つけて、どうするかを決める</h2>
+<p><strong>どちらに問題があるか分からないときは、プロジェクトの設定と自分だけの設定の両方を調べます。</strong> 1 つのコマンドで両方は調べられないので、手順 2 と手順 4 で 1 回ずつ打ちます。自分だけの設定を調べればよいと分かっているときは、手順 4 から始めます。</p>
+<ol>
+<li>
+<p>AI との会話で、次のように頼みます。プロジェクトの設定は GitHub の情報とも見比べるので、先に、GitHub の情報を読めるかを確かめます。</p>
+<pre><code class="language-text">このパソコンから、このプロジェクトの GitHub の情報を、今、全部読める？
+ndf settings decisions が見るもの（新しいバージョンを公開した記録、ほかの人が使えるように公開したもの、仕事の依頼が書かれたページ、PR など）を、全部、実際に読んで確かめて、読めないものがあれば、その理由と、どうすれば読めるようになるかを教えて。まだ何も変えないで
+</code></pre>
+<ul>
+<li>「全部読める」と返ってきたら、手順 2 へ進みます。</li>
+<li>読めないものがあると返ってきたら、インターネットにつながっているかを見て、AI が教えたことを行い、もう一度同じ文で聞きます。自分で直せないときは、<a href="settings.html#ndf-%E3%82%92%E8%A8%AD%E5%AE%9A%E3%81%97%E3%81%9F%E4%BA%BA%E3%81%AB%E9%A0%BC%E3%82%80%E3%81%A8%E3%81%8D">NDF を設定した人</a>に、AI の返事を伝えて頼みます。</li>
+<li><strong>この確かめを飛ばさないでください。</strong> GitHub の情報を読めなくても、次のコマンドの画面には、読めなかったという知らせが出ません。いつもと同じ表が出て、見つかるはずのことだけが抜けます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、次のように打ち、Enter キーを押します。プロジェクトの設定を調べるコマンドです。</p>
+<pre><code class="language-bash">ndf settings decisions
+</code></pre>
+<ul>
+<li>「リポジトリの設定のキーは」で始まる行と、設定の表が出ます。「リポジトリの設定」は、プロジェクトの設定のことです。30 秒から 2 分ほどかかることがあります。</li>
+</ul>
+</li>
+<li>
+<p>表の一番上の見出しで、<code>findings</code> の列を探します。</p>
+<ul>
+<li>列があれば、プロジェクトの設定に、見つかったことがあります。</li>
+<li>列が無ければ、プロジェクトの設定には、見つかったことがありません。<strong>手順 1 で「全部読める」と返ってきていないときは、まだそう決められません。</strong> 手順 1 からもう一度行います。</li>
+<li>どちらのときも、手順 4 へ進みます。</li>
+</ul>
+</li>
+<li>
+<p>同じ画面で、次のように打ち、Enter キーを押します。自分だけの設定を調べるコマンドです。こちらは GitHub の情報を使わないので、つながっていなくても結果は変わりません。</p>
+<pre><code class="language-bash">ndf settings decisions --scope pc
+</code></pre>
+<ul>
+<li>「PC と個人の設定のキーは」で始まる行と、設定の表が出ます。「PC と個人の設定」は、自分だけの設定のことです。</li>
+</ul>
+</li>
+<li>
+<p>この表でも、一番上の見出しで、<code>findings</code> の列を探します。</p>
+<ul>
+<li><strong>2 つの表のどちらにも列が無ければ、ここで終わりです。</strong> 何も直さず、何も記録しなくてかまいません。</li>
+<li>どちらか 1 つにでも列があれば、手順 6 へ進みます。両方にあれば、プロジェクトの設定の表から始め、終わったら、自分だけの設定の表で、手順 6 から行います。</li>
+</ul>
+</li>
+<li>
+<p><code>findings</code> の列に <code>-</code> 以外が出ている行を 1 つ選び、<code>kind=</code> の後ろの言葉を、次の表で探します。</p>
+<ul>
+<li>何が見つかったのかが分かります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th><code>kind=</code> の後ろ</th>
+<th>見つかったこと</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>state_mismatch</code></td>
+<td>値が、プロジェクトの今の様子と合っていないようです。例: 「使うのは作る人だけ」という段階の設定なのに、新しいバージョンを公開した記録が、もう GitHub にある</td>
+</tr>
+<tr>
+<td><code>invalid</code></td>
+<td>次のどちらかです。(1) 値が、その設定では使えない形になっている。(2) 値に書いてあるファイルや、GitHub のプロジェクトの置き場所（リポジトリ）が見つからない。置き場所は、あなたに見る許可が無いだけのこともあります。どちらなのかは、手順 7 で AI に聞きます</td>
+</tr>
+<tr>
+<td><code>old_key</code></td>
+<td>設定の名前が新しくなったか、その設定が使われなくなったのに、前の名前のまま残っています</td>
+</tr>
+<tr>
+<td><code>gone_key</code></td>
+<td>もう使われていない設定が残っています</td>
+</tr>
+<tr>
+<td><code>unknown_key</code></td>
+<td>今の NDF が知らない名前の設定があります。書き間違いのこともあります</td>
+</tr>
+<tr>
+<td><code>unrecorded_value</code></td>
+<td>今の値が、決めた記録の値と違います</td>
+</tr>
+<tr>
+<td><code>changed_premise</code></td>
+<td>決めたときに判断のもとにしたことか、その設定の決まりが変わっています。例: 設定に書いてあるファイルが、決めたときにはあったのに、名前が変わって見つからなくなった</td>
+</tr>
+<tr>
+<td><code>unfinished</code></td>
+<td>設定が途中で終わっています。次の 3 つのどれかです。(1) 一緒に考える設定の一部だけが決まっている。(2) 必ず要る項目が無い。(3) NDF を新しくした後にすることが残っている。どれなのかは、手順 7 で AI に聞きます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>同じ行の <code>key</code> の列が、その設定の名前です。次の手順で使います。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、次のように頼みます。<code>project.phase</code> を、自分が選んだ設定の名前に置き換えます。自分だけの設定のときは、<code>ndf settings decisions</code> の後ろに <code>--scope pc</code> を足します。</p>
+<pre><code class="language-text">ndf settings decisions を打って、project.phase の findings を全部見せて。
+何を見てそう言っているのか、直したほうがよいか、直すと何が変わるかを、専門の言葉を使わずに教えて。
+invalid なら、値が使えない形なのか、書いてあるファイルや置き場所が見つからないのかも教えて。
+ファイルや置き場所が見つからないなら、名前や場所が変わったのか、消えたのか、書き間違いなのか、私に見る許可が無いだけなのかと、変わったなら新しい名前や場所も教えて。
+unfinished なら、次のどれなのかと、何を足すか、何をすればよいかも教えて。
+(1) 一緒に考える設定の一部だけが決まっている (2) 必ず要る項目が無い (3) NDF を新しくした後にすることが残っている
+まだ何も変えないで
+</code></pre>
+<ul>
+<li>見つかったことの全部と、NDF が見たもの（例: 新しいバージョンを公開した記録が、GitHub にあること。何回公開したかは出ません）、直したほうがよいかが返ってきます。表では、長い説明が途中までしか出ず、2 つ以上見つかっていても分からないので、ここで全部を見ます。</li>
+</ul>
+</li>
+<li>
+<p>返事を読み、次の表で、その設定に合う行を見ます。2 つ以上見つかっていて、1 つでも「残せない」があれば、直します。</p>
+<ul>
+<li>直すしかないのか、今の値のままでよいと理由を残すこともできるのかが分かります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>見つかったこと</th>
+<th>今の値のままでよいと、理由を残せるか</th>
+<th>理由を残した後の <code>findings</code> の列</th>
+<th>残せないとき・表示が残るときにすること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>state_mismatch</code></td>
+<td>残せる</td>
+<td>消える</td>
+<td>ありません。ただし、<strong>NDF が見たことも一緒に記録したときだけ</strong>消えます。記録のしかたは「<a href="#%E4%BB%8A%E3%81%AE%E5%80%A4%E3%81%AE%E3%81%BE%E3%81%BE%E3%81%A7%E3%82%88%E3%81%84%E3%81%A8%E6%B1%BA%E3%82%81%E3%81%9F%E3%81%A8%E3%81%8D">今の値のままでよいと決めたとき</a>」にあります。前に理由を残したのにまだ出ているときも、同じ方法でもう一度記録します</td>
+</tr>
+<tr>
+<td><code>invalid</code>（値が使えない形）</td>
+<td><strong>残せない</strong></td>
+<td>―</td>
+<td><strong>放っておかず、使える値に直します</strong></td>
+</tr>
+<tr>
+<td><code>invalid</code>（ファイルや置き場所が見つからない）</td>
+<td>残せる</td>
+<td><strong>出たまま残る</strong></td>
+<td><strong>名前や置き場所が変わっただけなら、理由を残さず、新しい名前や場所に直します。</strong> 書き間違いも直します。後から作る予定のファイルや、あなたに見る許可が無いだけの置き場所なら、理由を残して、そのままでかまいません。ファイルが消えていたら、「<a href="setting-returned.html#%E3%83%95%E3%82%A1%E3%82%A4%E3%83%AB%E3%81%8C%E6%B6%88%E3%81%88%E3%81%A6%E3%81%84%E3%81%9F%E3%81%A8%E3%81%8D">ファイルが消えていたとき</a>」で、どうするかを決めます</td>
+</tr>
+<tr>
+<td><code>old_key</code>・<code>gone_key</code>・<code>unknown_key</code></td>
+<td><strong>残せない</strong></td>
+<td>―</td>
+<td><strong>放っておかず、正しい名前に直すか、消します。</strong> 残しておくと、書いた値が使われなかったり、NDF が途中で止まったりすることがあります</td>
+</tr>
+<tr>
+<td><code>unrecorded_value</code>・<code>changed_premise</code></td>
+<td>残せる</td>
+<td>消える</td>
+<td>ありません。ただし、ファイルの名前や置き場所が変わって見つからなくなったのなら、理由を残さず、新しい名前や場所に直します</td>
+</tr>
+<tr>
+<td><code>unfinished</code>（一緒に考える設定の一部だけが決まっている）</td>
+<td>残せる</td>
+<td>消える</td>
+<td>ありません。急がなければ、決めないまま置いておいてもかまいません</td>
+</tr>
+<tr>
+<td><code>unfinished</code>（必ず要る項目が無い）</td>
+<td>残せないか、残しても解決しない</td>
+<td>出たまま残る</td>
+<td><strong>放っておかず、足りない項目を足して直します。</strong> 足すと消えます</td>
+</tr>
+<tr>
+<td><code>unfinished</code>（NDF を新しくした後にすることが残っている）</td>
+<td>残せるが、<strong>それだけでは終わらない</strong></td>
+<td>出たまま残る</td>
+<td>「直すと決めたとき」へ進み、残っていることを行うか、「行わないと決めた」と記録します。<strong>どちらかをすると消えます</strong></td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>直すか、今の値のままでよいと理由を残すか、置いておくかを、次の表で決めます。</p>
+<ul>
+<li>次に行う所が分かります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>決めること</th>
+<th>どんなときに選ぶか</th>
+<th>次にすること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>直す</td>
+<td>手順 8 の表で「直す」となっているとき。今の値ではよくないとき。<strong>ファイルの名前や置き場所が変わって見つからなくなったときは、今の値のまま理由を残さず、こちらを選び、新しい名前や場所に直します</strong></td>
+<td>「<a href="#%E7%9B%B4%E3%81%99%E3%81%A8%E6%B1%BA%E3%82%81%E3%81%9F%E3%81%A8%E3%81%8D">直すと決めたとき</a>」へ進みます</td>
+</tr>
+<tr>
+<td>今の値のままでよいと、理由を残す</td>
+<td>手順 8 の表で「残せる」となっていて、今の値のままでよい理由を言えるとき</td>
+<td>「<a href="#%E4%BB%8A%E3%81%AE%E5%80%A4%E3%81%AE%E3%81%BE%E3%81%BE%E3%81%A7%E3%82%88%E3%81%84%E3%81%A8%E6%B1%BA%E3%82%81%E3%81%9F%E3%81%A8%E3%81%8D">今の値のままでよいと決めたとき</a>」へ進みます</td>
+</tr>
+<tr>
+<td>置いておく</td>
+<td><code>unfinished</code> で、一緒に考える設定の一部だけが決まっていて、急がないとき</td>
+<td><strong>何もせずに、次の設定へ進みます。</strong> 直さず、理由も残しません。<code>findings</code> の列に表示が残ったままでかまいません。次の設定が無ければ、終わりです</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><code>unfinished</code> で、NDF を新しくした後にすることが残っているときは、行うときも、行わないと決めたときも、「<a href="#%E7%9B%B4%E3%81%99%E3%81%A8%E6%B1%BA%E3%82%81%E3%81%9F%E3%81%A8%E3%81%8D">直すと決めたとき</a>」へ進みます。</li>
+<li>迷ったら、AI の返事をプロジェクトのリーダーに見せて相談します。決まるまでは、何も変えません。</li>
+</ul>
+</li>
+</ol>
+<h2 id="直すと決めたとき">直すと決めたとき</h2>
+<ol>
+<li>
+<p>プロジェクトの設定なら、プロジェクトのリーダーに「この設定を、このように直してよいか」と聞きます。NDF を新しくした後にすることを行わないと決めたときは、「これは行わないと決めて、記録してよいか」と聞きます。自分だけの設定（<code>--scope pc</code> を付けて出した表にある設定）なら、手順 2 へ進みます。</p>
+<ul>
+<li>「よい」と返事が来たら、手順 2 へ進みます。<strong>返事が来るまで、直しません。</strong> 自分がリーダーなら、自分で決めて進みます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で、次のように頼みます。設定の名前と、どう直すかを、自分のものに置き換えます。</p>
+<pre><code class="language-text">NDF の設定 project.phase を「立ち上げ」に直して。
+プロジェクトの設定なら、PR を作って。まだ取り込まないで
+</code></pre>
+<p>値を直すのでないときは、1 行目だけを、次の表の文に変えて送ります。2 行目は、そのまま付けます。（ ）の中は、自分のものに置き換えます。足す項目や、残っていることの中身は、前の章で AI が教えてくれたものです。</p>
+<table>
+<thead>
+<tr>
+<th>すること</th>
+<th>1 行目に書く文</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>見つからなくなったファイルの、新しい名前や場所に直す</td>
+<td>NDF の設定（設定の名前）に書いてある（前の名前や場所）を、（新しい名前や場所）に直して</td>
+</tr>
+<tr>
+<td>使われていない設定を消す</td>
+<td>NDF の設定に残っている、使われていない（設定の名前）を消して</td>
+</tr>
+<tr>
+<td>名前の書き間違いを直す</td>
+<td>NDF の設定（間違った名前）を、正しい名前（正しい名前）に直して</td>
+</tr>
+<tr>
+<td>必ず要る項目を足す</td>
+<td>NDF の設定（設定の名前）に足りない（足りない項目の名前）を、（入れる値）で足して。入れる値が決められないなら、足す前に私に聞いて</td>
+</tr>
+<tr>
+<td>NDF を新しくした後に残っていることを行う</td>
+<td>NDF の設定（設定の名前）の unfinished に出ている、NDF を新しくした後に残っていることを行って。終わったら、済んだことも記録して</td>
+</tr>
+<tr>
+<td>NDF を新しくした後に残っていることを、行わないと決めた</td>
+<td>NDF の設定（設定の名前）の unfinished に出ている、NDF を新しくした後に残っていることは、行わないと決めた。理由は「（行わない理由）」。行わないと決めたことを、理由と一緒に記録して</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>直したという返事が来ます。プロジェクトの設定なら、PR のページの場所（<code>https://</code> で始まる文字）も返ってきます。</li>
+<li>「公開の設定から外したキーがある」という文が出て止まったら、<a href="gone-keys.html">「公開の設定から外したキーがある」と出たとき</a> を、終わりまで行います。<strong>プロジェクトの設定なら、PR を確かめて取り込み、手元を最新にすることも、そのマニュアルの手順 5 と 6 の中で行います。</strong> そこまで終わっていれば、下の手順 3 から 5 をもう一度行う必要はないので、手順 6 へ進みます。</li>
+<li>その文が出ずに、消したと返事が来たときは、プロジェクトの設定なら、ほかの直し方と同じように、下の手順 3 から 5 で PR を確かめて取り込み、手元を最新にします。</li>
+<li>途中で値を選ぶ質問が出たら、<a href="setting-choice.html">設定の値を選ぶ質問に答える</a> のとおりに答えます。</li>
+<li>自分だけの設定なら、PR は無いので、手順 6 へ進みます。</li>
+</ul>
+</li>
+<li>
+<p>PR のページをブラウザーで開き、「Files changed」（変わった所を見る画面）を押します。</p>
+<ul>
+<li>赤い色の行に前の内容が、緑色の行に新しい内容が見えます。行わないと決めたことを記録したときは、緑色の行に、その理由が見えます。頼んだ所だけが変わっていれば、手順 4 へ進みます。違っていれば、取り込まずに、違う所を AI に伝えて直してもらいます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で「この PR を取り込んで」と頼みます。「取り込む」は、PR の変更をプロジェクトに加えて、全員に届けることです。</p>
+<ul>
+<li>取り込みが終わったと返事が来ます。承認の質問が出たときは、「<a href="settings.html#%E8%A8%AD%E5%AE%9A%E3%82%92%E5%A4%89%E3%81%88%E3%82%8B-pr-%E3%81%AB%E6%89%BF%E8%AA%8D%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%8C%E5%87%BA%E3%81%9F%E3%81%A8%E3%81%8D">設定を変える PR に、承認の質問が出たとき</a>」を行います。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で「手元のプロジェクトを最新にして」と頼みます。「手元のプロジェクト」は、自分のパソコンにある、このプロジェクトのフォルダーのことです。</p>
+<ul>
+<li>最新にしたと返事が来ます。これをしないと、次の手順の表に、直す前の内容が出ます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、始めに打ったのと同じコマンドを、もう一度打ちます。自分だけの設定なら、最後に <code>--scope pc</code> を付けます。</p>
+<pre><code class="language-bash">ndf settings decisions
+</code></pre>
+<ul>
+<li><strong>直した設定の行の <code>findings</code> の列が <code>-</code> になるか、<code>findings</code> の列そのものが無くなっていれば、完了です。</strong> 使われていない設定を消したときは、その設定の行が表から無くなっていれば完了です。</li>
+<li><code>unfinished</code> だったときも同じです。<strong>その設定の行から <code>unfinished</code> が消えていれば、完了です。</strong> 足りない項目を足したとき、残っていることを行ったとき、行わないと決めて記録したときの、どれでも消えます。</li>
+<li>直した設定にまだ <code>-</code> 以外が出ていれば、<code>kind=</code> の後ろの言葉を見て、「<a href="#%E8%A6%8B%E3%81%A4%E3%81%91%E3%81%A6%E3%81%A9%E3%81%86%E3%81%99%E3%82%8B%E3%81%8B%E3%82%92%E6%B1%BA%E3%82%81%E3%82%8B">見つけて、どうするかを決める</a>」の手順 6 からもう一度行います。同じ <code>unfinished</code> が残っているときは、手順 7 の文で、まだ何が残っているのかを AI に聞きます。</li>
+<li>直していない設定に出ているのは、別の見つかったことです。直した設定が完了したかどうかには関係ありません。</li>
+</ul>
+</li>
+</ol>
+<h2 id="今の値のままでよいと決めたとき">今の値のままでよいと決めたとき</h2>
+<ol>
+<li>
+<p>見つかったことが <code>state_mismatch</code> のときだけ、AI との会話で、次のように頼みます。設定の名前と理由は、自分のものに置き換えます。ほかのときは、手順 2 へ進みます。</p>
+<pre><code class="language-text">NDF の設定 project.phase は、今の様子と合っていないと知ったうえで、今の値のままにする。
+理由は「公開はしたが、使うのはまだ作る人だけだから」。
+ndf settings decisions の state_mismatch に付いている facts を --facts に入れて、私が自分で打つ ndf settings decide のコマンドを 1 行で見せて。
+facts に何が書いてあるかも、専門の言葉を使わずに教えて。まだ記録しないで
+</code></pre>
+<ul>
+<li><code>ndf settings decide project.phase --reason &quot;…&quot; --facts '{&quot;release&quot;: &quot;some&quot;}'</code> のような 1 行のコマンドと、その意味が返ってきます。<code>--facts</code> の後ろが、NDF が見たことです。この例は「新しいバージョンを公開した記録が、GitHub にある」という意味です。</li>
+<li>意味を読んで、知らなかったことがあれば、今の値のままでよいかを考え直します。</li>
+</ul>
+</li>
+<li>
+<p>「<a href="setting-decisions.html#%E6%B1%BA%E3%82%81%E3%81%9F%E3%81%93%E3%81%A8%E3%82%92%E8%A8%98%E9%8C%B2%E3%81%99%E3%82%8B">決めたことを記録する</a>」を、終わりまで行います。リーダーの了解を取る所も、その中にあります。<strong><code>state_mismatch</code> のときは、その中の手順 5 で、そこに書いてあるコマンドの代わりに、手順 1 で AI が見せたコマンドを打ちます。</strong></p>
+<ul>
+<li><code>state</code> の列に <code>decided</code>（決めて、理由を残してある）と出れば、理由を残せています。自分だけの設定なら、手順 4 へ進みます。</li>
+<li><strong>プロジェクトの設定なら、まだ終わりではありません。</strong> PR を作る・中身を確かめる・取り込む操作も、リンク先のマニュアルに書いてあります。「決めたことを記録する」の最後の手順 7 から、すぐ後の章「<a href="setting-decisions.html#%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%81%AE%E8%A8%AD%E5%AE%9A%E3%81%AE%E8%A8%98%E9%8C%B2%E3%82%92%E5%85%A8%E5%93%A1%E3%81%AB%E5%B1%8A%E3%81%91%E3%82%8B">プロジェクトの設定の記録を、全員に届ける</a>」へ進み、その章の最後の手順 6 まで行います。取り込みが終わったと返事が来たら、ここに戻り、手順 3 へ進みます。</li>
+<li>「前提の事実が、実際と違う」か「調べていないか読めない」という文が出たときは、何も記録されていません。<strong>画面の「前提の事実」は、手順 1 のコマンドで <code>--facts</code> の後ろに書いた「NDF が見たこと」と同じものです。</strong>
+<ul>
+<li>「実際と違う」は、<code>--facts</code> の後ろに書いたことが、プロジェクトの今の様子と違うという意味です。</li>
+<li>「調べていないか読めない」は、<code>--facts</code> の後ろに書いたことを、NDF が今は確かめられないという意味です。GitHub の情報を読めていないことがあります。</li>
+<li>どちらのときも、<code>--facts</code> の後ろを自分で書き直さず、AI にコマンドを作り直してもらいます。「<a href="#%E8%A6%8B%E3%81%A4%E3%81%91%E3%81%A6%E3%81%A9%E3%81%86%E3%81%99%E3%82%8B%E3%81%8B%E3%82%92%E6%B1%BA%E3%82%81%E3%82%8B">見つけて、どうするかを決める</a>」の手順 1 で GitHub の情報を読めることを確かめてから、この章の手順 1 をもう一度行い、新しく見せてもらったコマンドを打ちます。</li>
+</ul>
+</li>
+</ul>
+</li>
+<li>
+<p>プロジェクトの設定なら、PR の取り込みが終わった後に、AI との会話で「手元のプロジェクトを最新にして」と頼みます。自分だけの設定なら、手順 4 へ進みます。</p>
+<ul>
+<li>最新にしたと返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、始めに打ったのと同じ <code>ndf settings decisions</code> を、もう一度打ちます。自分だけの設定なら、最後に <code>--scope pc</code> を付けます。</p>
+<ul>
+<li><code>state_mismatch</code>・<code>unrecorded_value</code>・<code>changed_premise</code> と、一緒に考える設定の一部だけが決まっている <code>unfinished</code> は、理由を残すと消えます。その設定の <code>findings</code> の列が <code>-</code> になるか、<code>findings</code> の列そのものが無くなっていれば完了です。</li>
+<li><code>state_mismatch</code> がまだ出ていれば、NDF が見たことが記録に入っていないか、新しいことが見つかっています。手順 1 からもう一度行います。</li>
+<li>ファイルや置き場所が見つからない <code>invalid</code> は、<code>findings</code> の列に出たまま残ります。<strong>同じ行の <code>state</code> の列が <code>decided</code> なら、完了です。</strong></li>
+<li>NDF を新しくした後にすることが残っている <code>unfinished</code> は、理由を残しただけでは消えず、完了ではありません。「<a href="#%E7%9B%B4%E3%81%99%E3%81%A8%E6%B1%BA%E3%82%81%E3%81%9F%E3%81%A8%E3%81%8D">直すと決めたとき</a>」で、残っていることを行うか、行わないと決めたことを記録します。<code>unfinished</code> が消えたら完了です。</li>
+</ul>
+</li>
+</ol>
+<p><strong><code>state_mismatch</code> が消えた後も、プロジェクトの様子が変わると、また出ることがあります。</strong> 例: 新しいバージョンを公開した記録だけを見て決めた後に、作る人以外の人が使い始めた。そのときは、今の値のままでよいかを決め直します。様子が変わらない間は、同じことは出ません。</p>
+<p>理由を残した後に、ほかの設定の行に、新しく <code>unfinished</code> が出ることがあります。一緒に考える設定のうち、まだ決めていないものを知らせているだけで、失敗ではありません。急いで決めなくてかまいません。</p>
+<div class="pager"><a href="setting-files.html">前: 設定が置いてある場所</a><a href="setting-reask.html">次: 設定の質問を出し直してもらう</a></div></main>
+</div>
+</body>
+</html>

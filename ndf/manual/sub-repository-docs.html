@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>サブリポジトリで、文書の巡回を使えるようにする - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>サブリポジトリで、文書の巡回を使えるようにする</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/sub-repository-docs.md">docs/ndf/manual/sub-repository-docs.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#用意が要るとき">用意が要るとき</a></li><li class="h2"><a href="#用意の手順">用意の手順</a></li></ul></nav>
+<main>
+<h1 id="サブリポジトリで文書の巡回を使えるようにする">サブリポジトリで、文書の巡回を使えるようにする</h1>
+<p>中心のプロジェクトを支える別のプロジェクト（サブリポジトリ）で、「文書の巡回」という自動の点検を使えるように用意するマニュアルです。文書の巡回は、使い方の説明などが古くなっていないかを調べる点検です。NDF（ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具）が行います。</p>
+<p><a href="sub-repository.html#%E8%A8%AD%E5%AE%9A%E3%81%AE%E6%89%8B%E9%A0%86">サブリポジトリの自動の点検を選ぶ</a> の「設定の手順」の手順 3 で読みます。言葉の意味は、<a href="sub-repository.html#%E3%81%93%E3%81%AE%E3%83%9E%E3%83%8B%E3%83%A5%E3%82%A2%E3%83%AB%E3%81%AB%E5%87%BA%E3%81%A6%E3%81%8F%E3%82%8B%E8%A8%80%E8%91%89">同じマニュアル</a> の「このマニュアルに出てくる言葉」にあります。</p>
+<h2 id="用意が要るとき">用意が要るとき</h2>
+<p>文書の巡回は、「どの文書を調べるか」をサブリポジトリに書いてあるときだけ動きます。文書の巡回を使わないなら、読まなくてかまいません。</p>
+<p>用意が要るのは、<code>docs</code> と書くとき、メインリポジトリでも文書の巡回を使っていて <code>&quot;same_as_main&quot;</code> と書くとき、サブリポジトリの名前を書かずに文書の巡回を使いたいときの 3 つです。</p>
+<p><strong>PR の取り込みを待つことがあるので、「設定の手順」の手順 8「独立したリポジトリを外す」を始めるより前に済ませます。</strong></p>
+<h2 id="用意の手順">用意の手順</h2>
+<p>サブリポジトリの AI に書いてもらい、中身を確かめて、プロジェクトに加えます。書くものは、次の 2 つです。</p>
+<ul>
+<li>調べる文書の一覧。<code>docs/catalog.json</code> というファイルに書きます</li>
+<li>その一覧がどこにあるかを NDF に教える設定。サブリポジトリの <code>.ndf/project.json</code> という設定のファイルに書きます</li>
+</ul>
+<ol>
+<li>
+<p>サブリポジトリの AI との会話で、次のように頼みます。<code>workflow.doc_patrol</code> と <code>catalog</code> は、一覧の場所を書く項目の名前です。意味が分からなくても、文をそのまま写して送れば、AI が正しい所に書きます。</p>
+<pre><code class="language-text">このリポジトリで、NDF の文書の巡回を使えるようにして。
+利用者向けの文書の目次のファイルを docs/catalog.json に作り、
+`.ndf/project.json` の `workflow.doc_patrol` の `catalog` に、その場所を書いて、PR を作って。まだ取り込まないで
+</code></pre>
+<ul>
+<li>AI が PR を作り、ページの場所を返します。</li>
+</ul>
+</li>
+<li>
+<p>PR のページを開き、「Files changed」を押します。</p>
+<ul>
+<li><code>.ndf/project.json</code> の緑色の行に、次の <code>doc_patrol</code> の部分が見えます。「調べる文書の一覧は <code>docs/catalog.json</code> にある」という意味です。<code>workflow</code> の行は、前からあれば緑色になりません。</li>
+</ul>
+<pre><code class="language-json">&quot;workflow&quot;: {
+  &quot;doc_patrol&quot;: {
+    &quot;catalog&quot;: &quot;docs/catalog.json&quot;
+  }
+}
+</code></pre>
+<ul>
+<li><code>docs/catalog.json</code> の緑色の行に、調べてほしい文書が、次の形で 1 つずつ並びます。<code>title</code> は文書の題、<code>summary</code> は 1 行の説明、<code>path</code> は文書の場所です。足りない文書があれば、AI に足すよう頼みます。</li>
+</ul>
+<pre><code class="language-json">{
+  &quot;title&quot;: &quot;申し込みの手引き&quot;,
+  &quot;summary&quot;: &quot;申し込みのしかたを説明します&quot;,
+  &quot;path&quot;: &quot;docs/manual/apply.md&quot;
+}
+</code></pre>
+</li>
+<li>
+<p>確認する人がいれば、<a href="sub-repository.html#pr-%E3%81%AE%E7%A2%BA%E8%AA%8D%E3%82%92%E6%B8%88%E3%81%BE%E3%81%9B%E3%82%8B">サブリポジトリの自動の点検を選ぶ</a> の「PR の確認を済ませる」を、サブリポジトリで行います。</p>
+<ul>
+<li>取り込んでよいという返事が来ます。いなければ、手順 4 へ進みます。</li>
+</ul>
+</li>
+<li>
+<p><a href="sub-repository.html#pr-%E3%82%92%E5%8F%96%E3%82%8A%E8%BE%BC%E3%82%80">サブリポジトリの自動の点検を選ぶ</a> の「PR を取り込む」を、サブリポジトリで行います。</p>
+<ul>
+<li>PR のページに「Merged」と出ます。</li>
+</ul>
+</li>
+<li>
+<p><a href="sub-repository.html#%E3%83%91%E3%82%BD%E3%82%B3%E3%83%B3%E3%81%AE%E3%83%95%E3%82%A9%E3%83%AB%E3%83%80%E3%83%BC%E3%82%92%E6%9C%80%E6%96%B0%E3%81%AB%E3%81%99%E3%82%8B">サブリポジトリの自動の点検を選ぶ</a> の「パソコンのフォルダーを最新にする」を、サブリポジトリで行います。</p>
+<ul>
+<li>これで、文書の巡回が動けるようになります。</li>
+</ul>
+</li>
+<li>
+<p><a href="sub-repository.html#%E8%A8%AD%E5%AE%9A%E3%81%AE%E6%89%8B%E9%A0%86">サブリポジトリの自動の点検を選ぶ</a> の「設定の手順」に戻り、手順 4 から続けます。</p>
+<ul>
+<li>「Vision への提案（<code>proposals</code>）を使うときだけ、」で始まる手順が見えます。</li>
+</ul>
+</li>
+</ol>
+<div class="pager"><a href="stopped-work.html">前: 止まった仕事を続ける・自分で止める</a><a href="sub-repository-migration.html">次: サブリポジトリの点検を、前の設定から移す</a></div></main>
+</div>
+</body>
+</html>

@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>古い NDF のパソコンを新しくする - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>古い NDF のパソコンを新しくする</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/old-ndf-computer.md">docs/ndf/manual/old-ndf-computer.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#出た文を読む">出た文を読む</a></li><li class="h2"><a href="#パソコンの-ndf-を新しくする">パソコンの NDF を新しくする</a></li></ul></nav>
+<main>
+<h1 id="古い-ndf-のパソコンを新しくする">古い NDF のパソコンを新しくする</h1>
+<p>進み具合の表か AI との会話に「（パソコンの名前）の NDF を更新する」と出たときに、名前の出たパソコンの NDF を新しくするためのマニュアルです。</p>
+<p>NDF は、ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。「Issue」（イシュー）は、してほしい仕事を 1 件ずつ書いて、GitHub（仕事の依頼や、作ったものを置いておく Web サイト）に登録したものです。<code>#120</code> のような番号が付きます。表の出し方と、AI との会話の画面の見分け方は、<a href="progress.html">進み具合を見る</a> にあります。</p>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>文を読み、どのパソコンの NDF が古いかを知ります。</li>
+<li>そのパソコンで、今の NDF の番号（バージョン）を書き留めてから、NDF を新しくします。書き留めた番号と見比べて、新しくなったことを確かめます。</li>
+<li>新しい NDF で仕事が進んでいるかを、AI に聞きます。</li>
+</ol>
+<h2 id="出た文を読む">出た文を読む</h2>
+<p>2 台以上のパソコンで同じプロジェクトを進めていて、古い NDF のままのパソコンがあると、次のような文が出ます。まとめて任せたときの表では、<code>human_work</code> の行の、理由の列（<code>reason</code>）に出ます。同じ文が、AI との会話に届くこともあります。</p>
+<pre><code class="language-text">pc-old の前のバージョンの計画が #120 を流している。pc-old の NDF を更新する
+</code></pre>
+<p>この文は、「<code>pc-old</code> という名前のパソコンで、古い NDF のまま動いている仕事のまとまりが、#120 を担当して進めている。<code>pc-old</code> の NDF を新しくしてほしい」という意味です。文の中の言葉は、次のように読みます。</p>
+<table>
+<thead>
+<tr>
+<th>文の中の言葉</th>
+<th>意味</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pc-old</code></td>
+<td>古い NDF のままのパソコンの名前です。実際の画面では、あなたのプロジェクトで使っているパソコンの名前が出ます</td>
+</tr>
+<tr>
+<td>前のバージョンの計画</td>
+<td>そのパソコンで、古い NDF のまま動いている仕事のまとまりです。予定表や書類のことではありません</td>
+</tr>
+<tr>
+<td>#120 を流している</td>
+<td>その Issue を担当して、作業を進めている、という意味です</td>
+</tr>
+<tr>
+<td>#120 を聞いている</td>
+<td>「流している」の代わりに出ることがあります。その Issue について、人に質問を出して答えを待っている、という意味です。することは同じです</td>
+</tr>
+</tbody>
+</table>
+<h2 id="パソコンの-ndf-を新しくする">パソコンの NDF を新しくする</h2>
+<p>新しくするまでは、同じ Issue の仕事が 2 台で重なって進んだり、同じ質問が 2 台に出たりすることがあります。<strong>待つだけでは直らないので、</strong> 次の順に、名前の出たパソコンの NDF を新しくします。</p>
+<ol>
+<li>
+<p>文に名前が出たパソコンに移ります。どのパソコンの名前か分からなければ、<a href="other-computer.html#%E3%83%91%E3%82%BD%E3%82%B3%E3%83%B3%E3%81%AE%E5%90%8D%E5%89%8D%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">パソコンの名前を確かめる</a> を行います。自分が使えないパソコンなら、ふだん使っている人に、下の手順 2 から 6 を頼みます。終わったら、新しくする前の番号、新しくした後の番号、AI の返事の 3 つを教えてもらいます。</p>
+<ul>
+<li>そのパソコンの画面を操作できます。人に頼んだときは、引き受けたという返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>そのパソコンで、仕事を頼んだ AI との会話の画面を探します。そのパソコンでの頼み方で、探す会話が違います。</p>
+<table>
+<thead>
+<tr>
+<th>そのパソコンでの頼み方</th>
+<th>探す会話</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>まとめて任せた</td>
+<td>「<code>ndf supervisor</code> で流し続けて」と頼んだ会話</td>
+</tr>
+<tr>
+<td>番号を選んで頼んだ</td>
+<td><code>/ndf:development-workflow #120</code> のように、Issue の番号を付けて頼んだ会話。いくつもあれば、表の文に出ている番号を頼んだ会話</td>
+</tr>
+<tr>
+<td>どちらか分からない、または会話が見つからない</td>
+<td>このプロジェクトのフォルダーで開いた、新しい会話。開き方は、<a href="session-transfer.html">進めている仕事を、別のパソコンに渡す</a> の「AI との会話の画面を開く」の手順 1 から 3 と同じです</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>次の手順で起動し直す、AI との会話の画面が決まります。</li>
+</ul>
+</li>
+<li>
+<p>同じパソコンで、新しくする前の NDF の番号を見て、紙やメモに書き留めます。<a href="install-and-update.html#%E4%BB%8A%E3%81%AE%E3%83%90%E3%83%BC%E3%82%B8%E3%83%A7%E3%83%B3%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">NDF を入れる・新しくする・前に戻す</a> の「今のバージョンを確かめる」にあるコマンド（文字で打つ命令）を、コマンドを入力する画面に打ちます。画面の開き方は、<a href="progress.html#%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%82%92%E5%85%A5%E5%8A%9B%E3%81%99%E3%82%8B%E7%94%BB%E9%9D%A2%E3%82%92%E9%96%8B%E3%81%8F">進み具合を見る</a> にあります。</p>
+<ul>
+<li><code>ndf@ai-plugins</code> の行か、そのすぐ下の「Version」に、<code>12.3.4</code> のように点で区切った番号が出ます。これが、後で見比べる「前の番号」です。</li>
+</ul>
+</li>
+<li>
+<p>同じパソコンで、<a href="install-and-update.html#%E6%96%B0%E3%81%97%E3%81%84%E3%83%90%E3%83%BC%E3%82%B8%E3%83%A7%E3%83%B3%E3%81%AB%E4%B8%8A%E3%81%92%E3%82%8B">NDF を入れる・新しくする・前に戻す</a> の「新しいバージョンに上げる」を行います。途中で会話ソフトを起動し直す所では、手順 2 で決めた会話の画面を起動し直します。「already at the latest version」（もう最新です）と出たときも、会話の画面は起動し直します。進めていた仕事は失われません。</p>
+<ul>
+<li>起動し直した後に、AI との会話の画面がもう一度出ます。</li>
+</ul>
+</li>
+<li>
+<p>手順 3 と同じコマンドを打ち、出た番号を、手順 3 で書き留めた番号と見比べます。番号は、左から順に、点で区切った数どうしを比べます。初めて違った所の数が大きいほうが、新しい番号です。</p>
+<ul>
+<li>次の表で、新しくなったかが分かります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>今出た番号</th>
+<th>分かること</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>書き留めた番号より新しい（例: 前が <code>12.3.4</code> で、今が <code>12.10.0</code>）</td>
+<td>NDF は新しくなりました</td>
+<td>手順 6 に進みます</td>
+</tr>
+<tr>
+<td>書き留めた番号と同じで、手順 4 でエラーの文が出ていない</td>
+<td>NDF は、はじめから最新でした。前に開いた会話だけが、古い NDF のまま動いていたことがあります</td>
+<td>会話の画面を起動し直したことを確かめて、手順 6 に進みます</td>
+</tr>
+<tr>
+<td>書き留めた番号と同じで、手順 4 でエラーの文が出た</td>
+<td>NDF は、まだ新しくなっていません</td>
+<td>NDF を設定した人（このプロジェクトで NDF を使えるように準備した人）に、番号とエラーの文を伝えて相談します</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>起動し直した AI との会話の画面で、頼み方に合わせて、次のどちらかを送ります。</p>
+<p>まとめて任せたとき。頼み方が分からないときも、こちらを送ります:</p>
+<pre><code class="language-text">まとめて任せた仕事は、新しい NDF で進んでいる？ 古いままなら、新しい NDF で続きを進めて
+</code></pre>
+<p>番号を選んで頼んだとき（<code>#120</code> は、表の文に出ている番号に置き換えます）:</p>
+<pre><code class="language-text">#120 は、新しい NDF で進んでいる？ 古いままなら、新しい NDF で続きを進めて
+</code></pre>
+<ul>
+<li>次のどちらかの意味の返事が来ます。言い回しは、そのときの AI によって少し違います。
+<ul>
+<li>「新しい NDF で進んでいる」。このパソコンで、新しい NDF を使って進んでいます。</li>
+<li>「（別のパソコンの名前）の計画が受け持っている」。その Issue は別のパソコンが担当していて、そちらで進みます。失敗ではありません。<strong>このパソコンでは、もう頼み直しません。</strong></li>
+</ul>
+</li>
+</ul>
+</li>
+</ol>
+<p><strong>手順 5 で番号が新しくなったか、はじめから最新だったと分かり、手順 6 で「新しい NDF で進んでいる」か「別のパソコンが担当している（受け持っている）」と返ってくれば、終わりです。</strong> 手順 6 で、どちらの返事も来なければ、NDF を設定した人に、手順 3 と 5 の番号と、AI の返事を伝えて相談します。</p>
+<p>前からの仕事が終わるまで、表に同じ文がしばらく残ることがあります。表から文が消えるのを待つ必要はありません。1 日たっても文が消えなければ、NDF を設定した人に、表に出ている文を伝えて相談します。</p>
+<div class="pager"><a href="old-design-question.html">前: 以前の設計の質問が残っているとき</a><a href="one-issue-check.html">次: 1 件だけ、取り込む前に確かめる</a></div></main>
+</div>
+</body>
+</html>

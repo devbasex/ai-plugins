@@ -1,0 +1,301 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ビギナーモードを使い始める・やめる - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>ビギナーモードを使い始める・やめる</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/beginner-mode.md">docs/ndf/manual/beginner-mode.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#何が変わるか">何が変わるか</a></li><li class="h2"><a href="#始める前に">始める前に</a></li><li class="h2"><a href="#使い始める">使い始める</a></li><li class="h2"><a href="#ai-との会話を終えて新しく始める">AI との会話を終えて、新しく始める</a></li><li class="h2"><a href="#やめる">やめる</a></li><li class="h3"><a href="#また使うとき">また使うとき</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="ビギナーモードを使い始めるやめる">ビギナーモードを使い始める・やめる</h1>
+<p>ビギナーモードは、<strong>13 歳以上で、ソフトウェア作りが初めての人</strong>に向けた設定です。使うと、AI の文と質問がやさしくなり、作りながら考える質問も出ます。できることは、使わないときと同じです。</p>
+<p>読み終えると、次のことができるようになります。</p>
+<ul>
+<li>ビギナーモードを使い始め、効いているかを確かめる</li>
+<li>何が変わるかを知る</li>
+<li>いらなくなったら、止める</li>
+</ul>
+<p><strong>使う前に、使う人の年齢を確かめます。</strong></p>
+<table>
+<thead>
+<tr>
+<th>使う人</th>
+<th>どうするか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>13 歳以上</td>
+<td>今から使えます。このマニュアルのとおりに始めます</td>
+</tr>
+<tr>
+<td>12 歳以下の子ども</td>
+<td><strong>まだ使えません。</strong> 子ども向けの設定（キッズモード）を使いますが、キッズモードは、NDF を設定した人から「使ってよい」と案内があるまで、使わない決まりです。案内があるまでは、ビギナーモードも代わりに使わず、子どもに NDF で AI と話させないでください</td>
+</tr>
+</tbody>
+</table>
+<p>キッズモードを待つ理由と、案内の前にしてよいことは、<a href="guardian-approval.html">子どもの代わりに、見守る人が承認に答える</a> の「始める前に」にあります。</p>
+<h2 id="何が変わるか">何が変わるか</h2>
+<table>
+<thead>
+<tr>
+<th>変わること</th>
+<th>使わないとき</th>
+<th>ビギナーモード</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>質問の出方</td>
+<td>答えを待つ質問が、まとめて一覧に出ます。文で答える質問もあります</td>
+<td>1 回に 1 つだけ出ます。2 つか 3 つの中から選ぶだけで答えられます</td>
+</tr>
+<tr>
+<td>学ぶ問い</td>
+<td>出ません</td>
+<td>「天気の通信がつながらないと、画面はどうなる？」のような、作りながら考える質問が残ることがあります。答えなくても作業は進みます。答え方は、<a href="learning-question.html">学ぶ問いに答える</a> にあります</td>
+</tr>
+<tr>
+<td>文の書き方</td>
+<td>専門の言葉がそのまま出ることがあります</td>
+<td>1 つの文が 60 字までの短い文になります。専門の言葉は、「変更の提案（プルリクエスト）」のように、やさしい言い方と並べて書かれます</td>
+</tr>
+</tbody>
+</table>
+<p>GitHub に残る依頼や変更の説明と、プログラムの文は、やさしい書き方にはなりません。取り返しのつかない操作の前に AI が聞くことも、使わないときと同じです。</p>
+<h2 id="始める前に">始める前に</h2>
+<p>NDF は、ソフトウェアを作る仕事を、Claude Code や Codex などの AI に順番どおり進めさせる道具です。次のものを用意します。</p>
+<ul>
+<li>NDF を入れた、自分のパソコン。まだなら <a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> を先に行います</li>
+<li>コマンド（文字で打つ命令）を入力する画面。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります</li>
+</ul>
+<p>コマンドは、プロジェクトのフォルダーに移動してから打ちます。移動のしかたは、<a href="settings.html">NDF の設定を変える</a> の「プロジェクトのフォルダーに移動する」にあります。</p>
+<p>この設定は自分だけに効きます。ほかの人の画面は変わりません。<code>nd-factory</code>（ブラウザーで AI に仕事を頼むサービス）を使っている人は、下のコマンドを打たずに、NDF を設定した人に「ビギナーモードを使いたい」と頼みます。</p>
+<h2 id="使い始める">使い始める</h2>
+<p>書く設定は <code>beginner.stage</code> の 1 つだけです。ビギナーモードを使うかのスイッチ <code>features.beginner_mode</code> は、初めから「使う」になっています。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のコマンドを打ち、Enter キーを押します。<code>starter</code> は、ビギナーモードの段階の名前です。<strong>ほかの名前は子ども向けなので、書きません。</strong></p>
+<pre><code class="language-bash">ndf settings set beginner.stage starter --scope pc
+</code></pre>
+<ul>
+<li>1 行目に「beginner.stage を pc に書いた」と出ます。<code>pc</code> は、このパソコンのどのプロジェクトにも効く、という意味です。</li>
+<li>「pc には書けない」と出たら、最後の <code>pc</code> を <code>local</code> に変えて、もう一度打ちます。<code>local</code> は、今いるプロジェクトだけに効きます。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings get beginner.stage
+</code></pre>
+<ul>
+<li>表の <code>value</code> の列に <code>starter</code> と出れば、書けています。</li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings get features.beginner_mode
+</code></pre>
+<ul>
+<li><code>value</code> の列が「はい」なら、使えます。「いいえ」なら、前に止めています。下の「また使うとき」の「スイッチを「いいえ」にして止めた人」を行います。</li>
+</ul>
+</li>
+<li>
+<p>下の「<a href="#ai-%E3%81%A8%E3%81%AE%E4%BC%9A%E8%A9%B1%E3%82%92%E7%B5%82%E3%81%88%E3%81%A6%E6%96%B0%E3%81%97%E3%81%8F%E5%A7%8B%E3%82%81%E3%82%8B">AI との会話を終えて、新しく始める</a>」を行います。</p>
+<ul>
+<li>新しい会話から、文と質問がやさしくなります。開いたままの会話では、変わりません。</li>
+</ul>
+</li>
+</ol>
+<h2 id="ai-との会話を終えて新しく始める">AI との会話を終えて、新しく始める</h2>
+<p>設定は、新しく始めた会話から効きます。AI が作業をしている途中なら、終わるのを待ってから行います。</p>
+<p><strong>コマンドを入力する画面の中で、Claude Code や Codex を使っているとき</strong>（<code>claude</code> か <code>codex</code> と打って始めている人です）:</p>
+<ol>
+<li>AI との会話の画面で <code>/exit</code> と打ち、Enter キーを押します。
+<ul>
+<li>会話が終わり、コマンドを入力する画面に戻ります。画面そのものは閉じません。</li>
+</ul>
+</li>
+<li>同じ画面で、Claude Code なら <code>claude</code>、Codex なら <code>codex</code> と打ち、Enter キーを押します。
+<ul>
+<li>前のやりとりが出ていない、新しい会話の画面が出ます。</li>
+</ul>
+</li>
+</ol>
+<p><strong>「Claude」や「Codex」のアプリ（マークを押して開くもの）を使っているとき:</strong></p>
+<ol>
+<li>アプリを終了します。Mac なら command キーを押したまま Q キー、Windows なら画面の右上の「×」を押します。
+<ul>
+<li>アプリの画面が消えます。</li>
+</ul>
+</li>
+<li>いつものマークを押して、アプリをもう一度開きます。
+<ul>
+<li>アプリの画面が出ます。</li>
+</ul>
+</li>
+<li>「New session」「New chat」「新しいチャット」のように、「New」か「新しい」と付いたボタンを押します。前の会話は選びません。
+<ul>
+<li>前のやりとりが出ていない、文を打つ欄だけの画面になれば、新しい会話です。プロジェクトのフォルダーを選ぶ欄が出たら、いつものフォルダーを選びます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="やめる">やめる</h2>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のコマンドを打ち、Enter キーを押します。</p>
+<pre><code class="language-bash">ndf settings set features.beginner_mode false --scope pc
+</code></pre>
+<ul>
+<li>1 行目に「features.beginner_mode を pc に書いた」と出ます。<code>beginner.stage</code> は <code>starter</code> のままで構いません。</li>
+<li>「pc には書けない」と出たら、代わりに <code>ndf settings unset beginner.stage --scope local</code> と打ち、Enter キーを押します。<code>unset</code> は、前に書いた値を消す命令です。段階を消すので、ビギナーモードが止まります。</li>
+<li>打った後、1 行目に「beginner.stage を local に書いた。次に効くのは default の値」と出れば、消えています。消したときも「書いた」と出ます。「default」は、何も設定していないときの、初めの状態のことです。「書き換えるものが無かった」と出たら、このプロジェクトには、消す値が初めからありません。</li>
+<li>消した後は、手順 2 の代わりに <code>ndf settings get beginner.stage</code> を打ち、<code>value</code> の列が <code>-</code> なら止まっています。<strong>また使うときの始め方が変わるので、「段階を消して止めた」と覚えておきます。</strong></li>
+</ul>
+</li>
+<li>
+<p>次のコマンドを打ちます。</p>
+<pre><code class="language-bash">ndf settings get features.beginner_mode
+</code></pre>
+<ul>
+<li><code>value</code> の列が「いいえ」なら、止まっています。</li>
+</ul>
+</li>
+<li>
+<p>上の「<a href="#ai-%E3%81%A8%E3%81%AE%E4%BC%9A%E8%A9%B1%E3%82%92%E7%B5%82%E3%81%88%E3%81%A6%E6%96%B0%E3%81%97%E3%81%8F%E5%A7%8B%E3%82%81%E3%82%8B">AI との会話を終えて、新しく始める</a>」を行います。</p>
+<ul>
+<li>文と質問が、使う前の書き方に戻ります。</li>
+</ul>
+</li>
+</ol>
+<p><code>features.beginner_mode</code> は、子ども向けのキッズモードのスイッチも兼ねています。同じパソコンをキッズモードでも使っているときは、止める前に、NDF を設定した人に聞きます。</p>
+<h3 id="また使うとき">また使うとき</h3>
+<p>どう止めたかで、始める手順が違います。どちらで止めたか覚えていなければ、<code>ndf settings get beginner.stage</code> と打って確かめます。</p>
+<table>
+<thead>
+<tr>
+<th><code>value</code> の列</th>
+<th>どう止めたか</th>
+<th>行うこと</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>starter</code></td>
+<td>スイッチを「いいえ」にして止めました</td>
+<td>すぐ下の「スイッチを「いいえ」にして止めた人」</td>
+</tr>
+<tr>
+<td><code>-</code></td>
+<td>段階を消して止めました（「pc には書けない」と出た人です）</td>
+<td>その下の「段階を消して止めた人」</td>
+</tr>
+</tbody>
+</table>
+<p><strong>スイッチを「いいえ」にして止めた人</strong></p>
+<ol>
+<li>
+<p>次のコマンドを打ちます。<code>unset</code> は、前に書いた値を消す命令です。消すと、スイッチは初めの「使う」に戻ります。</p>
+<pre><code class="language-bash">ndf settings unset features.beginner_mode --scope pc
+</code></pre>
+<ul>
+<li>1 行目に「features.beginner_mode を pc に書いた」と出ます。</li>
+</ul>
+</li>
+<li>
+<p>上の「使い始める」の手順 2 から後を行います。</p>
+<ul>
+<li><code>starter</code> と「はい」が見えれば、また使えます。</li>
+</ul>
+</li>
+</ol>
+<p><strong>段階を消して止めた人</strong></p>
+<p><strong>上の <code>unset features.beginner_mode</code> のコマンドは打ちません。</strong> スイッチは変えていないので、消した段階を書き直すだけです。</p>
+<ol>
+<li>
+<p>次のコマンドを打ちます。止めたときと同じく、最後は <code>local</code> です。</p>
+<pre><code class="language-bash">ndf settings set beginner.stage starter --scope local
+</code></pre>
+<ul>
+<li>1 行目に「beginner.stage を local に書いた」と出ます。</li>
+<li>「pc には書けない」とまた出たら、最後が <code>pc</code> のままになっています。設定は変わっていないので、上のコマンドをコピーして打ち直します。それでも同じ文が出たら、NDF を設定した人に、打ったコマンドと出た文を伝えます。</li>
+</ul>
+</li>
+<li>
+<p>上の「使い始める」の手順 2 から後を行います。</p>
+<ul>
+<li><code>starter</code> と「はい」が見えれば、また使えます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>困ったこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「pc には書けない」と出る</td>
+<td>このパソコンでは、すべてのプロジェクトに効く設定を、この画面から変えられません。故障ではありません。<code>beginner.stage</code> のコマンドなら、最後の <code>pc</code> を <code>local</code> に変えて打ち直します。<code>features.beginner_mode</code> のコマンドなら <code>local</code> には変えられないので、止めるときは「やめる」の手順 1、また使うときは「段階を消して止めた人」を行います</td>
+</tr>
+<tr>
+<td>「beginner.stage の値がスキーマに合わない」と出る</td>
+<td>「設定に書ける値の決まりに合わない」という意味です。<code>starter</code> の打ち間違いです。設定は変わっていません。コマンドをコピーして、もう一度打ちます</td>
+</tr>
+<tr>
+<td>「features.beginner_mode は local に置けない」と出る</td>
+<td>このスイッチは、プロジェクトごとには変えられません。<code>--scope pc</code> で打ちます</td>
+</tr>
+<tr>
+<td>設定したのに、文が変わらない</td>
+<td>上の「AI との会話を終えて、新しく始める」を行ったかを確かめます。行っても同じなら、「使い始める」の手順 2 と 3 をもう一度行います</td>
+</tr>
+<tr>
+<td><code>value</code> の列に、<code>starter</code> でなく <code>grade</code> で始まる文字が出る</td>
+<td>子ども向けの段階も書かれていて、そちらが先に効いています。NDF を設定した人に知らせます</td>
+</tr>
+<tr>
+<td>質問が 1 件しか出ない</td>
+<td>故障ではありません。答えると、次の質問が出ます</td>
+</tr>
+<tr>
+<td>解決しない</td>
+<td>NDF を設定した人に、打ったコマンドと出た文を伝えます。だれか分からないときは、<a href="settings.html">NDF の設定を変える</a> の「「NDF を設定した人」に頼むとき」を読みます</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="auto-stage.html">前: 段階が、自動で「初期開発」になったとき</a><a href="browser-test-report.html">次: ブラウザーのテストの設定と、結果の読み方</a></div></main>
+</div>
+</body>
+</html>

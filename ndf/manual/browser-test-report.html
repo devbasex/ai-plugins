@@ -1,0 +1,399 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ブラウザーのテストの設定と、結果の読み方 - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>ブラウザーのテストの設定と、結果の読み方</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/browser-test-report.md">docs/ndf/manual/browser-test-report.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#先に知っておくこと">先に知っておくこと</a></li><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#結果を読む">結果を読む</a></li><li class="h2"><a href="#未検査が出たとき">未検査が出たとき</a></li><li class="h2"><a href="#もう一度テストする">もう一度テストする</a></li><li class="h2"><a href="#設定を変える">設定を変える</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li><li class="h3"><a href="#大きさの設定が効かないとき">大きさの設定が効かないとき</a></li></ul></nav>
+<main>
+<h1 id="ブラウザーのテストの設定と結果の読み方">ブラウザーのテストの設定と、結果の読み方</h1>
+<p><code>playwright-kit</code>（プレイライトキット）で行った、ブラウザーのテストの結果を読むためのマニュアルです。<code>playwright-kit</code> は、Web の画面を自動で操作して、正しく動くかを確かめる道具です。テストを頼んだ人と、動画の大きさや待ち時間を変えたい人が読みます。</p>
+<h2 id="先に知っておくこと">先に知っておくこと</h2>
+<ul>
+<li><strong>「未検査」は、「問題が無かった」という意味ではありません。</strong> 自動の検査を、できなかったという意味です。</li>
+<li>未検査があっても、テストの合否は変わりません。「全PASS」と出ていても、未検査があれば、その検査の分は確かめられていません。</li>
+</ul>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>report.md</code></td>
+<td>テストの結果をまとめたファイルです。テストを行うたびに、<code>reports/</code> の下の、日時の名前のフォルダーに 1 つできます</td>
+</tr>
+<tr>
+<td>端末の要約</td>
+<td>テストの命令を打った画面の、終わりに出る短い結果です</td>
+</tr>
+<tr>
+<td>アクセシビリティ</td>
+<td>目や手が不自由な人も使えるかの検査です</td>
+</tr>
+<tr>
+<td>Chromium（クロミウム）</td>
+<td>ブラウザー（Web サイトを見るソフト）の 1 つです。Google Chrome のもとになっているソフトで、画面の出方は Chrome とほぼ同じです。何も指定しなければ、テストはこのブラウザーで行われます</td>
+</tr>
+<tr>
+<td>Web Vitals</td>
+<td>画面が出るまでの速さや、表示のずれを測る数字です</td>
+</tr>
+<tr>
+<td>overlay（オーバーレイ）</td>
+<td>動画に重ねて出す、赤丸のカーソルと字幕です</td>
+</tr>
+<tr>
+<td>trace（トレース）</td>
+<td>操作と画面の様子を、後から見直せる記録です。<code>trace.zip</code> というファイルです</td>
+</tr>
+<tr>
+<td><code>scenario.config.yaml</code></td>
+<td>テストの設定を書くファイルです</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>テストが終わったら、<code>report.md</code> の場所を調べます。</li>
+<li><code>report.md</code> を開き、合否と、未検査が無いかを見ます。</li>
+<li>未検査があれば、理由の文に合わせて直し、もう一度テストします。</li>
+<li>待ち時間や動画を変えたいときだけ、設定を変えて、もう一度テストします。</li>
+</ol>
+<p>もう一度テストするやり方は、下の「<a href="#%E3%82%82%E3%81%86%E4%B8%80%E5%BA%A6%E3%83%86%E3%82%B9%E3%83%88%E3%81%99%E3%82%8B">もう一度テストする</a>」にあります。</p>
+<h2 id="結果を読む">結果を読む</h2>
+<ol>
+<li>
+<p>テストの命令を打った画面の終わりを見ます。AI に頼んだときは、AI との会話で「テストの <code>report.md</code> の場所と、未検査があったかを教えて」と聞きます。</p>
+<ul>
+<li><code>report.md generated:</code> の後ろが、<code>report.md</code> の場所です。未検査があれば、その下に理由が 1 行ずつ出ます。</li>
+</ul>
+<pre><code class="language-text">---------------------------------- pwk report ----------------------------------
+report.md generated: /home/user/my-project/scenario-test/reports/20270102-184132/report.md
+tests/test_orders.py::test_close_dashboard[chromium] 未検査: Web Vitals — テストの終わりにページが既に閉じていた
+tests/test_orders.py::test_close_dashboard[chromium] 未検査: アクセシビリティ — テストの終わりにページが既に閉じていた
+2 passed in 9.95s
+</code></pre>
+</li>
+<li>
+<p>AI との会話で、次のように頼みます。<code>report.md</code> は、そのまま開くと <code>#</code> や <code>|</code> などの記号が混ざって読みにくいので、ブラウザーで見られる形にしてもらいます。</p>
+<pre><code class="language-text">一番新しい report.md を、見出しと表が見やすい形で、ブラウザーで開ける HTML ファイルにして。
+report.md は変えないで。できたファイルの場所と、開き方を教えて
+</code></pre>
+<ul>
+<li>できたファイルの場所が返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>返ってきたファイルを、ダブルクリックして開きます。</p>
+<ul>
+<li>ブラウザーに、次のような画面が見えます。これは、未検査があったときの例です。</li>
+<li>ファイルが見つからないか開けないときは、AI との会話で「<code>report.md</code> の中身を、表の形のまま、この会話に全部出して」と頼みます。会話の中で、同じ内容を読めます。</li>
+<li>VS Code（プログラムを書くアプリ）を使っている人は、AI に頼まずに、<code>report.md</code> を VS Code で開き、Ctrl + Shift + V（Mac は Command + Shift + V）を押しても、同じような見た目になります。</li>
+</ul>
+<p><img src="images/browser-test-report-unchecked.png" alt="report.md の例。「結果: 2/2 test PASS (全PASS)」の下に「未検査あり: 1 test」、サマリの表の下に「未検査の詳細」があり、Web Vitals とアクセシビリティを検査できなかった理由が並んでいる" /></p>
+</li>
+<li>
+<p>上から順に、次の表のとおりに読みます。</p>
+<table>
+<thead>
+<tr>
+<th>出ている所</th>
+<th>意味</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>結果</td>
+<td>通ったテストの数と、全部の数です。<code>FAIL</code>・<code>ERROR</code> は失敗、<code>SKIP</code> は行わなかったテストです</td>
+<td><code>FAIL</code> か <code>ERROR</code> があれば、下の「FAIL / ERROR の詳細」を見ます</td>
+</tr>
+<tr>
+<td>未検査あり</td>
+<td>検査できなかったことがあるテストの数です。無ければ、この行は出ません</td>
+<td>「未検査の詳細」を読みます</td>
+</tr>
+<tr>
+<td>サマリ</td>
+<td>テストごとの結果です。<code>status</code> が <code>OK</code> なら通っています。右の 3 列は、画面の中で起きたエラーの数です</td>
+<td>数が <code>0</code> でない列があれば、AI に意味を聞きます</td>
+</tr>
+<tr>
+<td>未検査の詳細</td>
+<td>何を検査できなかったかと、その理由です</td>
+<td>下の「未検査が出たとき」を行います</td>
+</tr>
+<tr>
+<td>合否に数えない失敗の詳細</td>
+<td>trace を残す、overlay を出すなど、検査ではない処理の失敗です。<strong>テストの合否には入りません。</strong> 端末の要約には出ません</td>
+<td>動画や記録が要るときだけ、AI に理由の文を見せて、直してもらいます</td>
+</tr>
+<tr>
+<td>FAIL / ERROR の詳細</td>
+<td>失敗したテストと、その理由です</td>
+<td>AI との会話で、直すように頼みます</td>
+</tr>
+<tr>
+<td>body_check 違反の詳細</td>
+<td>画面の中に、プログラムのエラーの文が出ていた所です</td>
+<td>AI との会話で、直すように頼みます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>「未検査の詳細」から下は、当てはまるものがあるときだけ出ます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="未検査が出たとき">未検査が出たとき</h2>
+<p>理由の文を見て、次の表から選びます。</p>
+<table>
+<thead>
+<tr>
+<th>理由の文</th>
+<th>どういう意味か</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「テストの終わりにページが既に閉じていた」</td>
+<td>検査はテストの最後に行います。その前に、テストが画面を閉じました</td>
+<td>検査が要るなら、AI との会話で「テストの最後まで画面を閉じないように直して、もう一度テストして」と頼みます</td>
+</tr>
+<tr>
+<td>「ブラウザーが対応していない指標: …」</td>
+<td>テストに使ったブラウザーでは、その数字を測れません。<strong>良い値だったという意味ではありません</strong></td>
+<td>測りたいときは、AI との会話で「Chromium を使って、もう一度テストして」と頼みます。Chromium が入っていなければ、AI が入れます。数字が要らなければ、そのままでかまいません</td>
+</tr>
+<tr>
+<td>「計測に失敗」など、ほかの文</td>
+<td>検査に使う部品が入っていないか、検査の途中でエラーになりました</td>
+<td>理由の文を AI に見せて、「原因を調べて、もう一度テストして」と頼みます</td>
+</tr>
+</tbody>
+</table>
+<p><strong>結果に <code>unknown</code> と出たとき:</strong> ふつうのテストをしただけの人には出ないので、読み飛ばしてかまいません。「このページの表示の速さだけを測って」のように、ページのアドレスを伝えて、Web Vitals だけを AI に測ってもらったときに出ることがあります。<code>unknown</code> は、その数字を測れなかったという意味です。良い値でも、悪い値でもありません。</p>
+<h2 id="もう一度テストする">もう一度テストする</h2>
+<ol>
+<li>
+<p>AI との会話で、次のように頼みます。</p>
+<pre><code class="language-text">さっきと同じブラウザーのテストを、もう一度行って。
+終わったら、report.md の場所と、合否と、未検査があったかを教えて
+</code></pre>
+<ul>
+<li>テストが終わると、新しい <code>report.md</code> の場所が返ってきます。前の <code>report.md</code> とは別のフォルダーにできます。</li>
+</ul>
+</li>
+<li>
+<p>上の「<a href="#%E7%B5%90%E6%9E%9C%E3%82%92%E8%AA%AD%E3%82%80">結果を読む</a>」の手順 2 から行います。</p>
+<ul>
+<li>新しい結果が見えます。</li>
+</ul>
+</li>
+</ol>
+<p>自分で命令を打つ人は、プロジェクトのフォルダーで <code>./scenario-test/run.sh</code> と打ち、Enter キーを押します。Windows では、<code>scenario-test</code> のフォルダーの中で <code>run.bat</code> と打ちます。</p>
+<h2 id="設定を変える">設定を変える</h2>
+<p><code>scenario.config.yaml</code> の <code>playwright:</code> の下に書きます。<strong>playwright-kit を新しくすると、次の 3 つは、設定を書いていなくても効きます。</strong> そのため、前よりテストに時間がかかることがあります。</p>
+<ul>
+<li>画面を移動するたびに、1.8 秒待ちます。動画を見やすくするためです。</li>
+<li>動画に、overlay が出ます。</li>
+<li>動画が、mp4 の形で残ります。</li>
+</ul>
+<p>効かせたくないときは、次のように書きます。要らない行だけを書いてかまいません。</p>
+<pre><code class="language-yaml">playwright:
+  step_delay_ms: 0        # 移動ごとに待たない
+  enable_overlay: false   # overlay を出さない
+  video_format: webm      # mp4 に変換しない
+</code></pre>
+<p>すべての項目の効き方は、次のとおりです。</p>
+<table>
+<thead>
+<tr>
+<th>項目</th>
+<th>何が変わるか</th>
+<th>書かないとき</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>viewport</code></td>
+<td>テストで開く画面の大きさ。<code>width</code>（幅）と <code>height</code>（高さ）を書きます</td>
+<td>1280 × 720</td>
+</tr>
+<tr>
+<td><code>video_size</code></td>
+<td>動画の大きさ。書き方は <code>viewport</code> と同じです。<strong>2 つは同じ大きさにします</strong></td>
+<td>1280 × 720</td>
+</tr>
+<tr>
+<td><code>step_delay_ms</code></td>
+<td>画面を移動するたびに待つ時間。1000 で 1 秒です。<code>0</code> なら待ちません</td>
+<td><code>1800</code></td>
+</tr>
+<tr>
+<td><code>enable_overlay</code></td>
+<td>動画に overlay を出すか。<code>false</code> でも、命令に <code>--pwk-overlay</code> を付ければ出ます</td>
+<td><code>true</code>（出す）</td>
+</tr>
+<tr>
+<td><code>enable_trace</code></td>
+<td><code>trace.zip</code> を残すか。<code>true</code> でも、命令に <code>--pwk-no-evidence</code> を付ければ残しません</td>
+<td><code>true</code>（残す）</td>
+</tr>
+<tr>
+<td><code>video_format</code></td>
+<td>動画のファイルの種類。<code>mp4</code> か <code>webm</code> です。違いは、この表のすぐ下にあります</td>
+<td><code>mp4</code></td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>mp4</code> と <code>webm</code> の選び方:</strong> どちらも動画のファイルの種類で、映っている内容は同じです。<strong>迷ったら <code>mp4</code> を選びます。</strong></p>
+<table>
+<thead>
+<tr>
+<th>種類</th>
+<th>よい所</th>
+<th>困る所</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mp4</code></td>
+<td>多くのパソコンやスマートフォンで、そのまま見られます。Google ドライブに置いて、人に見せるときにも向いています</td>
+<td>録画した後に作り直すので、テストが終わるまでの時間が少し延びます</td>
+</tr>
+<tr>
+<td><code>webm</code></td>
+<td>録画したままの形なので、作り直す時間がかかりません</td>
+<td>見られないアプリがあります。Chrome などのブラウザーでは見られます</td>
+</tr>
+</tbody>
+</table>
+<p><code>mp4</code> に作り直せなかった動画は、<code>webm</code> のまま残り、警告が出ます。</p>
+<p>項目を変える手順は、次のとおりです。</p>
+<ol>
+<li>AI との会話で、変えたい項目と値を伝えます。例: 「<code>scenario.config.yaml</code> の <code>step_delay_ms</code> を 0 にして」
+<ul>
+<li>変えたと返事が来ます。</li>
+</ul>
+</li>
+<li>上の「<a href="#%E3%82%82%E3%81%86%E4%B8%80%E5%BA%A6%E3%83%86%E3%82%B9%E3%83%88%E3%81%99%E3%82%8B">もう一度テストする</a>」を行います。
+<ul>
+<li>新しい <code>report.md</code> ができ、設定した動きになっています。</li>
+</ul>
+</li>
+</ol>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>様子</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>viewport</code> か <code>video_size</code> を変えても、大きさが変わらない</td>
+<td>下の「<a href="#%E5%A4%A7%E3%81%8D%E3%81%95%E3%81%AE%E8%A8%AD%E5%AE%9A%E3%81%8C%E5%8A%B9%E3%81%8B%E3%81%AA%E3%81%84%E3%81%A8%E3%81%8D">大きさの設定が効かないとき</a>」を行います</td>
+</tr>
+<tr>
+<td>動画が webm のまま残った</td>
+<td>変換できませんでした。警告の文を AI に見せて、原因を調べてもらいます。webm の動画も、ブラウザーで開けます</td>
+</tr>
+<tr>
+<td>前の結果が見つからない</td>
+<td><code>reports/</code> の下の結果は、7 日たつと、次のテストのときに消えます。残したいものは、別の場所に写しておきます</td>
+</tr>
+</tbody>
+</table>
+<h3 id="大きさの設定が効かないとき">大きさの設定が効かないとき</h3>
+<ol>
+<li>
+<p>AI との会話で、次のように聞きます。</p>
+<pre><code class="language-text">viewport か video_size を変えても、画面や動画の大きさが変わらない。次のどれに当てはまるか調べて。まだ直さないで。
+A: テストのプログラムの中で、大きさを決めている
+B: 新しいブラウザーを開かずに、もう開いている Chrome につないでテストしている（browser.mode が cdp-remote）
+C: A でも B でもなく、テストの準備のファイル（tests/conftest.py）が古い形のまま
+</code></pre>
+<ul>
+<li>A・B・C のどれかが返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>次の表から、返ってきた行の文を、AI との会話で送ります。</p>
+<table>
+<thead>
+<tr>
+<th>返事</th>
+<th>どういうことか</th>
+<th>送る文</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>A</td>
+<td>テストのプログラムで決めた大きさが、設定より優先されます</td>
+<td>「テストの中で決めている大きさを外して、設定の大きさを使うように直して」</td>
+</tr>
+<tr>
+<td>B</td>
+<td>開いている Chrome の画面を、そのままの大きさで使います</td>
+<td>「開いている Chrome につながずに、新しいブラウザーを開いてテストする設定に変えて」。ログインしたままの Chrome を使う必要があるなら、送らずに、今の大きさのまま使います</td>
+</tr>
+<tr>
+<td>C</td>
+<td>前に作った準備のファイルが、設定を読まない形です</td>
+<td>「<code>scenario-test/README.md</code> の「古い tests/conftest.py を直す」を行って」</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>直したと返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>上の「<a href="#%E3%82%82%E3%81%86%E4%B8%80%E5%BA%A6%E3%83%86%E3%82%B9%E3%83%88%E3%81%99%E3%82%8B">もう一度テストする</a>」を行います。</p>
+<ul>
+<li>画面と動画が、設定した大きさになります。</li>
+</ul>
+</li>
+</ol>
+<div class="pager"><a href="beginner-mode.html">前: ビギナーモードを使い始める・やめる</a><a href="change-order.html">次: 進む順番を変える・ほかの Issue を待たせる</a></div></main>
+</div>
+</body>
+</html>

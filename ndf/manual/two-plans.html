@@ -1,0 +1,171 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>2 つの所で同時に仕事を進めるときのルール - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>2 つの所で同時に仕事を進めるときのルール</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/two-plans.md">docs/ndf/manual/two-plans.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#いちばん大事なルール">いちばん大事なルール</a></li><li class="h2"><a href="#どちらの計画が進めるか">どちらの計画が進めるか</a></li><li class="h2"><a href="#質問と承認の依頼が届く所">質問と承認の依頼が届く所</a></li><li class="h2"><a href="#人が-issue-を移すとき">人が Issue を移すとき</a></li><li class="h2"><a href="#守ること">守ること</a></li></ul></nav>
+<main>
+<h1 id="2-つの所で同時に仕事を進めるときのルール">2 つの所で同時に仕事を進めるときのルール</h1>
+<p>同じプロジェクトの仕事を、2 台のパソコンや、1 台のパソコンの 2 つのフォルダーで、同時に NDF に任せるときのルールです。NDF は、ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。どちらがどの Issue を進めるかと、止まったときにどうなるかが分かります。</p>
+<p>このページの「計画」は、AI との会話で「<code>ndf supervisor</code> で流し続けて」と頼んで、NDF にまとめて任せた仕事のまとまりのことです。「Issue」は、してほしい仕事を 1 件ずつ書いて、GitHub（仕事の依頼や、作ったものを置いておく Web サイト）に登録したもので、「#120」のような番号が付きます。</p>
+<h2 id="いちばん大事なルール">いちばん大事なルール</h2>
+<p><strong>1 つの Issue は、始めてから閉じるまで、1 つの計画だけが受け持ちます。</strong> もう一方の計画は、その Issue を進めず、質問もしません。人が分担を決めておく必要はありません。</p>
+<p>例えば、パソコン A の計画が #120 を始めると、パソコン B の計画は #120 を飛ばして、まだだれも始めていない #121 を始めます。</p>
+<h2 id="どちらの計画が進めるか">どちらの計画が進めるか</h2>
+<table>
+<thead>
+<tr>
+<th>場面</th>
+<th>進める計画</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>まだだれも始めていない</td>
+<td>先に始めた計画です。順番待ちに並べただけでは決まりません</td>
+</tr>
+<tr>
+<td>進めている。または、承認・答え・確かめを待っている</td>
+<td>始めた計画です。どれだけ長く待っても変わりません</td>
+</tr>
+<tr>
+<td>受け持つ計画が止まった（パソコンの電源を切ったなど）</td>
+<td>30 分たつと、動いているほかの計画の 1 つが、自動で引き継ぎます</td>
+</tr>
+<tr>
+<td>受け持つ計画は動いているのに、失敗などで 2 時間進まない</td>
+<td>ほかの計画の 1 つが、自動で引き継ぎます</td>
+</tr>
+<tr>
+<td>人が別のパソコンへ渡した</td>
+<td>受け取った計画です。下の「人が Issue を移すとき」にあります</td>
+</tr>
+</tbody>
+</table>
+<p>引き継がれた後に、止まっていた計画が戻っても、その Issue は進めません。まだ答えていない質問は、引き継いだ計画がもう一度聞くことがあります。</p>
+<h2 id="質問と承認の依頼が届く所">質問と承認の依頼が届く所</h2>
+<p>質問と承認の依頼は、受け持つ計画の側にだけ届きます。もう一方の画面に出ないのは、故障ではありません。</p>
+<p>受け持つ計画がどこにあるかは、次の手順で表を出すと分かります。表は、AI との会話の画面ではなく、<strong>コマンド（文字で打つ命令）を入力する画面</strong>で出します。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面を開きます。「ターミナル」や「Ubuntu」という名前の画面です。開き方は、<a href="progress.html#%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%82%92%E5%85%A5%E5%8A%9B%E3%81%99%E3%82%8B%E7%94%BB%E9%9D%A2%E3%82%92%E9%96%8B%E3%81%8F">コマンドを入力する画面を開く</a> にあります。</p>
+<ul>
+<li>文字を打てる画面が見えます。</li>
+</ul>
+</li>
+<li>
+<p>その画面で、<a href="settings.html#%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%81%AE%E3%83%95%E3%82%A9%E3%83%AB%E3%83%80%E3%83%BC%E3%81%AB%E7%A7%BB%E5%8B%95%E3%81%99%E3%82%8B">プロジェクトのフォルダーに移動する</a> を行います。</p>
+<ul>
+<li><code>pwd</code> と打つと、プロジェクトのフォルダーの場所が出ます。</li>
+</ul>
+</li>
+<li>
+<p>同じ画面で、次のように打ち、Enter キーを押します。今の様子を見るだけなので、仕事には影響しません。</p>
+<pre><code class="language-bash">ndf supervisor --status
+</code></pre>
+<ul>
+<li>仕事の表が出ます。1 行が 1 つの仕事です。</li>
+</ul>
+</li>
+<li>
+<p>表の中で、知りたい Issue の番号の行を探します。</p>
+<ul>
+<li><code>result</code> の列（左から 4 列目）が <code>owned_elsewhere</code> か <code>locked</code> なら、ほかの所の計画が受け持っています。その右の <code>reason</code>（理由）の列に、「pc-a の計画が受け持っている」のように、パソコンの名前が出ます。文の読み方は、<a href="owned-elsewhere.html">ほかの所で始めた仕事が担当しているとき</a> にあります。</li>
+</ul>
+</li>
+</ol>
+<h2 id="人が-issue-を移すとき">人が Issue を移すとき</h2>
+<p>待たずに、選んだ Issue を別の計画へ移すときは、引き渡しを行います。手順は、<a href="session-transfer.html">進めている仕事を、別のパソコンに渡す</a> にあります。</p>
+<p>渡した Issue は、元のパソコン（渡した側）に戻すこともできます。渡すのをやめたくなったときや、渡した先でうまく進まないときに行います。手順は、同じマニュアルの <a href="session-transfer.html#%E5%85%83%E3%81%AE%E3%83%91%E3%82%BD%E3%82%B3%E3%83%B3%E3%81%AB%E6%88%BB%E3%81%99">元のパソコンに戻す</a> にあります。</p>
+<p>引き渡しのときのルールは、次のとおりです。</p>
+<table>
+<thead>
+<tr>
+<th>時点</th>
+<th>渡した Issue を進める計画</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>渡し始めてから、渡す先のパソコンで受け取るまで。または、受け取る前に元のパソコンに戻すまで</td>
+<td>どちらも進めません。ただし、渡した側の計画が 30 分止まると、ほかの計画が引き継げます</td>
+</tr>
+<tr>
+<td>受け取った後</td>
+<td>受け取った計画だけです。受け取った計画が止まっても、渡した側には自動で戻りません</td>
+</tr>
+<tr>
+<td>元のパソコンに戻した後</td>
+<td>渡した側の計画だけです</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>承認か答えを待っている Issue は渡せません。</strong> 渡した側が受け持ち続け、最後まで進めます。</li>
+<li><strong>渡さずに残した Issue も、渡した側が受け持ちます。</strong> 残した Issue について、受け取った側ですることはありません。渡した側の計画が 30 分止まるか、まだ始めていない Issue が 2 時間始まらなければ、受け取った側が自動で引き継ぐことがあります。</li>
+</ul>
+<h2 id="守ること">守ること</h2>
+<ul>
+<li>
+<p><strong>両方の NDF を、同じ新しいバージョンにします。</strong> 古い NDF は、どちらが受け持つかの記録を読まないので、同じ Issue を二重に進めることがあります。上げ方は、<a href="install-and-update.html">NDF を入れる・新しくする・前に戻す</a> にあります。</p>
+</li>
+<li>
+<p><strong>引き渡しは、名前の違うパソコンどうしで行います。</strong> 名前が同じだと受け取れません。1 台のパソコンの 2 つのフォルダーも、名前が同じなので、そのままでは引き渡せません。名前の見方は、<a href="other-computer.html#%E3%83%91%E3%82%BD%E3%82%B3%E3%83%B3%E3%81%AE%E5%90%8D%E5%89%8D%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">パソコンの名前を確かめる</a> にあります。</p>
+</li>
+<li>
+<p><strong>受け持ちを変えるために、NDF が GitHub の Issue のページに付けた、次の 2 つを手で消したり、書き換えたりしません。</strong> 消しても、受け持つ計画は変わりません。移すときは、引き渡しを行います。</p>
+<table>
+<thead>
+<tr>
+<th>消さないもの</th>
+<th>ページのどこに、どう出るか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>作業中を示すラベル（Issue に付ける、色の付いた小さな札）</td>
+<td>ページの右側の「Labels」という欄に、<code>ndf: running (pc-a)</code> のように出ます。かっこの中は、作業しているパソコンの名前です。作業していないときは、出ないことがあります</td>
+</tr>
+<tr>
+<td>引き渡しの記録</td>
+<td>Issue の本文の中に、「ndf supervisor の引き渡し」という見出しで出ます。見出しの下に、「状態」や「渡す Issue」などの行が並びます。引き渡しをした Issue にだけ出ます。受け取る前に消すと、渡す先で受け取れなくなります</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ul>
+<div class="pager"><a href="sub-repository.html">前: サブリポジトリの自動の点検を選ぶ</a><a href="undecided-question.html">次: 決まっていないことを聞く質問に答える</a></div></main>
+</div>
+</body>
+</html>

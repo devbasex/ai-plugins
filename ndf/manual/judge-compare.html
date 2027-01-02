@@ -1,0 +1,732 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>計画を決める AI の、頼み方を比べる - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>計画を決める AI の、頼み方を比べる</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/judge-compare.md">docs/ndf/manual/judge-compare.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h3"><a href="#4-つの頼み方">4 つの頼み方</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h3"><a href="#自分のパソコンで行えるかを確かめる">自分のパソコンで行えるかを確かめる</a></li><li class="h2"><a href="#比べ始める">比べ始める</a></li><li class="h3"><a href="#設定を保存する場所を決める">設定を保存する場所を決める</a></li><li class="h3"><a href="#設定を保存する">設定を保存する</a></li><li class="h2"><a href="#何回たまったかを見る">何回たまったかを見る</a></li><li class="h2"><a href="#採点する">採点する</a></li><li class="h3"><a href="#点の付け方">点の付け方</a></li><li class="h3"><a href="#途中でやめて後で再開する">途中でやめて、後で再開する</a></li><li class="h2"><a href="#結果を見る">結果を見る</a></li><li class="h2"><a href="#設定を元に戻すしたい人だけ">設定を元に戻す（したい人だけ）</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li><li class="h3"><a href="#点のファイルを受け取れないとき">点のファイルを受け取れないとき</a></li></ul></nav>
+<main>
+<h1 id="計画を決める-ai-の頼み方を比べる">計画を決める AI の、頼み方を比べる</h1>
+<p>NDF に Issue をまとめて任せると、AI が「次にどれを進めるか」などを決めます。このマニュアルでは、その AI への頼み方を 4 とおり試し、どれがよいかを比べられるようになります。比べるのは、答えのよさ（あなたが付ける点）、AI が読んだ文章の量、答えが返るまでの時間です。</p>
+<p>比べている間も、仕事の進み方は変わりません。実際に使われるのは、今までの頼み方で出た答えだけです。ほかの 3 とおりの答えは、記録されるだけです。</p>
+<p><strong>比べている間は、AI の使用量が増えます。</strong> 1 回決めるたびに、AI へ頼む回数が 1 回から 4 回になるためです。使用量の上限に近づくと、比べるための 3 回は自動で休みます。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>NDF</td>
+<td>ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です</td>
+</tr>
+<tr>
+<td>Issue</td>
+<td>してほしいことを 1 件ずつ書いて、GitHub（仕事の依頼や作ったものを置く Web サイト）に登録したページです</td>
+</tr>
+<tr>
+<td>まとめて任せる</td>
+<td>AI との会話の画面で「<code>ndf supervisor</code> で流し続けて」と頼むことです。どの Issue から進めるかを AI が決め、1 つ終わったら次へと、続けて進めます。<code>ndf supervisor</code> は、この頼み方に使う NDF の機能の名前です</td>
+</tr>
+<tr>
+<td>判断</td>
+<td>まとめて任せた Issue について、「次にどれを進めるか」などを AI が 1 回決めることです</td>
+</tr>
+<tr>
+<td>頼み方</td>
+<td>判断を AI に頼む方法です。下の「4 つの頼み方」にあります</td>
+</tr>
+<tr>
+<td>採点</td>
+<td>同じ判断への 4 つの答えを人が読み比べ、点を付けることです</td>
+</tr>
+<tr>
+<td>コマンドを入力する画面</td>
+<td>文字を打ってパソコンに命令する画面です。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります</td>
+</tr>
+<tr>
+<td>AI との会話の画面</td>
+<td>ふだん Claude Code や Codex に仕事を頼んでいる画面です</td>
+</tr>
+</tbody>
+</table>
+<h3 id="4-つの頼み方">4 つの頼み方</h3>
+<p>結果には、左の名前で出ます。</p>
+<table>
+<thead>
+<tr>
+<th>結果に出る名前</th>
+<th>頼み方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>fresh</code></td>
+<td>毎回、新しい会話で頼みます。今までの頼み方で、実際に使われるのはこの答えだけです</td>
+</tr>
+<tr>
+<td><code>resume</code></td>
+<td>前の判断の会話の続きとして頼みます</td>
+</tr>
+<tr>
+<td><code>secretary</code></td>
+<td>ずっと開いたままの会話に頼みます</td>
+</tr>
+<tr>
+<td><code>fresh_rules</code></td>
+<td><code>fresh</code> と同じ頼み方に、「頼まれた仕事と別の問題を見つけたときの決まり」を書き足して頼みます</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>比べ始めます。</li>
+<li>判断が 120 回たまるまで待ちます。たまると、比べるのは自動で終わります。</li>
+<li>答えが分かれた判断を、ファイルに書き出します。</li>
+<li>答えを読み比べて、点を付けます。</li>
+<li>点を NDF に渡します。</li>
+<li>結果を見ます。</li>
+</ol>
+<p>必ず行うのは、ここまでです。比べるのは自動で終わり、今までの頼み方に戻るので、設定を元に戻さなくてもかまいません。途中でやめたいときと、設定を片付けたいときだけ、下の「設定を元に戻す（したい人だけ）」を行います。</p>
+<p><strong>採点には期限があります。</strong> 最後に比べた日から 30 日を過ぎると、答えの文が自動で消え、採点できなくなります。最後に比べた日を調べなくても、次の 2 つを守れば間に合います。</p>
+<ul>
+<li>比べ始めたら、<strong>週に 1 回</strong>、下の「何回たまったかを見る」を行います。</li>
+<li>目標の回数までたまったのを見たら、<strong>その日から 2 週間以内に</strong>、採点を最後まで済ませます。目標の前に自分で比べるのをやめたときは、やめた日から 2 週間以内です。</li>
+</ul>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>Issue をまとめて任せているパソコン。手順は、すべてこのパソコンで行います。自分のパソコンが当てはまるかは、すぐ下の「自分のパソコンで行えるかを確かめる」で分かります</li>
+<li>コマンドを入力する画面</li>
+<li>AI との会話の画面</li>
+<li>プロジェクトのリーダーの了解。比べている間は、AI の使用量が増えるためです。設定の保存のしかたによっては、同じプロジェクトを使うほかの人にも効きます。下の「設定を保存する場所を決める」にあります</li>
+</ul>
+<p>コマンドを打つ前に、<a href="settings.html">NDF の設定を変える</a> の「プロジェクトのフォルダーに移動する」を行います。画面を開き直したら、もう一度行います。</p>
+<h3 id="自分のパソコンで行えるかを確かめる">自分のパソコンで行えるかを確かめる</h3>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のように打ち、Enter キーを押します。今の様子を見るだけなので、仕事には影響しません。</p>
+<pre><code class="language-bash">ndf supervisor --status
+</code></pre>
+<ul>
+<li>「計画の状態は…」で始まる文が出ます。その中の「○ 件の Issue が計画にある」の数を見ます。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>出た数</th>
+<th>どうするか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 件以上</td>
+<td>このパソコンで、何かの Issue をまとめて任せています。手順 2 に進みます</td>
+</tr>
+<tr>
+<td>0 件</td>
+<td>このパソコンには、任せた Issue がありません。下の「自分のプロジェクトの Issue が無いとき」を行います</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>文の下に出る表の、<code>repo</code> の列を見ます。その Issue がどのプロジェクトのものかが、フォルダーの場所で出ています。</p>
+<table>
+<thead>
+<tr>
+<th><code>repo</code> の列</th>
+<th>どうするか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>自分のプロジェクトのフォルダーの場所が、1 行でもある</td>
+<td>このパソコンで比べられます。「比べ始める」に進みます</td>
+</tr>
+<tr>
+<td>ほかのプロジェクトの場所しか無い</td>
+<td>このパソコンで任せているのは、ほかのプロジェクトだけです。このまま始めても、自分のプロジェクトの分は比べられません。下の「自分のプロジェクトの Issue が無いとき」を行います</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<p><strong>自分のプロジェクトの Issue が無いとき:</strong> 当てはまるほうを行います。</p>
+<table>
+<thead>
+<tr>
+<th>自分のプロジェクトの Issue を</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>別のパソコンで、まとめて任せている</td>
+<td>そのパソコンで、このマニュアルの手順を行います。ほかの人のパソコンなら、その人に頼みます</td>
+</tr>
+<tr>
+<td>どのパソコンでも任せていない、または任せた分が全部終わった</td>
+<td>先に、このパソコンで、<a href="plan-and-run.html">仕事を頼んで、出来上がるまで見守る</a> の「まとめて任せる」を行います。AI が計画を始めたと返事をしたら、上の手順 1 をもう一度行います</td>
+</tr>
+</tbody>
+</table>
+<p>どちらか分からなければ、プロジェクトのリーダーに「このプロジェクトの Issue を、どのパソコンでまとめて任せていますか」と聞きます。</p>
+<h2 id="比べ始める">比べ始める</h2>
+<h3 id="設定を保存する場所を決める">設定を保存する場所を決める</h3>
+<p>保存する場所は 2 つあります。どちらに保存しても、<strong>保存しただけでは、ほかの人には伝わりません。</strong></p>
+<table>
+<thead>
+<tr>
+<th>保存する場所</th>
+<th>比べるのはどこか</th>
+<th>ほかの人に伝わるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>プロジェクトのフォルダーの中（コマンドの最後が <code>repo</code>）</td>
+<td>このプロジェクトだけ</td>
+<td>下に書いた操作をすると、伝わります</td>
+</tr>
+<tr>
+<td>このパソコンだけの場所（コマンドの最後が <code>pc</code>）</td>
+<td>このパソコンでまとめて任せている、すべてのプロジェクト。その全部で、AI の使用量が増えます</td>
+<td>伝わりません</td>
+</tr>
+</tbody>
+</table>
+<p><code>repo</code> で保存した設定は、次の 2 つがそろうと、ほかの人に伝わります。</p>
+<ol>
+<li>設定の変更が PR（ファイルの変更を、プロジェクトに取り込んでもらうために GitHub に出すページ）に入り、取り込まれる。</li>
+<li>ほかの人が、自分のパソコンのプロジェクトを最新にする。</li>
+</ol>
+<p>伝わった人がまとめて任せていると、その人のパソコンでも比べ始め、AI の使用量が増えます。<strong>自分では設定を PR に入れたつもりがなくても、このフォルダーで AI に「変更を PR にして」と頼むと、一緒に入ることがあります。</strong></p>
+<p>ほかの人に伝えたくないときは、どちらかにします。</p>
+<ul>
+<li><code>pc</code> で保存します。このパソコンで、ほかのプロジェクトをまとめて任せていない人に向いています。</li>
+<li><code>repo</code> で保存し、このフォルダーの変更を PR にするよう AI に頼むたびに、「NDF の設定の変更は、PR に入れないで」と書き足します。</li>
+</ul>
+<h3 id="設定を保存する">設定を保存する</h3>
+<p>下の手順は、<code>repo</code> で保存するときのものです。<code>pc</code> で保存するときは、<strong>このマニュアルに出てくるコマンドの最後の <code>repo</code> を、すべて <code>pc</code> に変えて打ちます。</strong> 出てくる文の <code>repo</code> も <code>pc</code> に変わります。「pc には書けない」と出たら、<code>repo</code> で保存します。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のように打ち、Enter キーを押します。</p>
+<pre><code class="language-bash">ndf settings set queue.judge_talk compare --scope repo
+</code></pre>
+<ul>
+<li>「queue.judge_talk を repo に書いた。次に効くのは repo の値」と出ます。「頼み方を比べる設定を、このプロジェクトの設定として保存した。これからは、その設定で動く」という意味です。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>文の中の言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>queue.judge_talk</code></td>
+<td>頼み方を決める設定の名前です</td>
+</tr>
+<tr>
+<td><code>repo</code></td>
+<td>設定を保存した場所です。このパソコンの、プロジェクトのフォルダーの中を指します</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>文の下に出る英語の表は、読まなくてかまいません。</li>
+</ul>
+</li>
+<li>
+<p>次のように打ちます。</p>
+<pre><code class="language-bash">ndf settings get queue.judge_talk
+</code></pre>
+<ul>
+<li>表の <code>value</code>（今の設定の中身）の列に <code>compare</code>（比べる）と出れば、始める用意は済みました。次の判断から比べ始めます。</li>
+</ul>
+</li>
+</ol>
+<p>120 回より多く、または少なくしたいときだけ、次のように打ちます。<code>200</code> は、比べたい回数に置き換えます。回数が少ないと、頼み方の差がはっきりしないことがあります。</p>
+<pre><code class="language-bash">ndf settings set queue.judge_compare_count 200 --scope repo
+</code></pre>
+<ul>
+<li>「queue.judge_compare_count を repo に書いた。次に効くのは repo の値」と出ます。比べる回数が、上と同じ場所に保存されたという意味です。</li>
+</ul>
+<h2 id="何回たまったかを見る">何回たまったかを見る</h2>
+<ol>
+<li>
+<p>AI との会話の画面で、次のように頼みます。</p>
+<pre><code class="language-text">`ndf --output-format=json supervisor --report` を打って、`judge_compare` の `target`・`compared`・`skipped`・`unreceived` の数を教えて
+</code></pre>
+<ul>
+<li>4 つの数が返ってきます。次に見るときと比べるので、日付と一緒にメモします。<code>skipped</code> は、休んだ理由ごとに分かれて返ることがあります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>名前</th>
+<th>何の数か</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>target</code></td>
+<td>比べる回数の目標。ふつうは 120 です</td>
+</tr>
+<tr>
+<td><code>compared</code></td>
+<td>比べ終えた回数</td>
+</tr>
+<tr>
+<td><code>skipped</code></td>
+<td>比べるのを休んだ回数。<code>usage</code> は使用量の上限に近かったとき、<code>busy</code> は前の判断をまだ比べていたときです。休んだ分は <code>compared</code> に入りません</td>
+</tr>
+<tr>
+<td><code>unreceived</code></td>
+<td><code>secretary</code> の会話が頼みを受け取れず、比べられなかった回数。頼みが届かず、4 つの答えがそろわなかった分なので、<code>compared</code> には入りません</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>4 つの数を見て、次にすることを決めます。上の行から順に、当てはまるかを見ます。</p>
+<table>
+<thead>
+<tr>
+<th>4 つの数</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>compared</code> が <code>target</code> と同じか、それより大きい</td>
+<td>目標の回数までたまりました。「採点する」に進み、今日から 2 週間以内に済ませます</td>
+</tr>
+<tr>
+<td>前に見たときより <code>unreceived</code> が増え、<code>compared</code> は増えていない</td>
+<td><code>secretary</code> の会話に、頼みが届かない状態が続いています。<strong>待っても、比べた回数はたまりません。</strong> 「NDF を設定した人」に、4 つの数を見せて、「<code>unreceived</code> が増え続けて、比べた回数が増えません。<code>secretary</code> の会話が止まっていないか見てください」と伝えます。だれのことかは、<a href="settings.html">NDF の設定を変える</a> の「「NDF を設定した人」に頼むとき」にあります。Issue の作業は、そのまま続きます</td>
+</tr>
+<tr>
+<td>どちらでもない</td>
+<td>まだたまっている途中です。1 週間たったら、手順 1 をもう一度行います。<code>unreceived</code> が 0 でなくても、<code>compared</code> が増えていれば、そのまま待ちます</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<h2 id="採点する">採点する</h2>
+<p>どの答えがどの頼み方のものかは、採点が終わるまで見えません。先入観なしで点を付けるためです。<strong>採点が終わるまで、AI に「A はどの頼み方か」と聞いたり、結果を見たりしないでください。</strong></p>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のように打ちます。</p>
+<pre><code class="language-bash">ndf supervisor --judge-export
+</code></pre>
+<ul>
+<li>「回答が違う判断 12 件を（ファイルの場所）に書き出した」と出ます。件数は、そのときによって違います。0 件なら、4 つの答えに差が無かったということです。採点は要らないので、「結果を見る」に進みます。</li>
+</ul>
+</li>
+<li>
+<p>出たファイルの場所をコピーします。<code>/</code> から <code>.json</code> までです。</p>
+<ul>
+<li>次の手順で貼り付けられるようになります。後で採点を再開するときにも使うので、メモにも貼っておきます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話の画面で、次のように頼みます。<strong>書き換えるのは、1 行目の「（ファイルの場所）」だけです。</strong> かっこごと消して、コピーした場所を貼ります。</p>
+<pre><code class="language-text">（ファイルの場所）を読んで、判断を 1 件ずつ、材料の要点と A・B・C・D の答えの違いが分かるように、普通の言葉で見せて。どれがよいかは言わないで。
+私が付けた点を、最後にまとめてファイルにして。大きい点ほどよい答えです。このファイルのほかは読まないで。
+ファイルの形は {&quot;grades&quot;: [{&quot;judgment&quot;: &quot;判断の ID&quot;, &quot;scores&quot;: {&quot;A&quot;: 5, &quot;B&quot;: 3}}]} です。
+</code></pre>
+<p>最後の行は、点をどんな形で書くかを AI に伝える見本です。<code>{ }</code> や <code>[ ]</code>、「判断の ID」、<code>5</code> や <code>3</code> の数字も、<strong>書き換えずにそのまま写します。</strong> 本当の点は、AI が後で入れます。</p>
+<ul>
+<li>1 件目の材料（AI が決めるときに読んだ、Issue の一覧や進み具合など）と、A・B・C・D の答えが出ます。頼み方の 1 つが失敗していた判断では、答えが 3 つ以下のことがあります。</li>
+</ul>
+</li>
+<li>
+<p>答えを読み比べて、下の「点の付け方」を目安に、1 から 5 の点を付けて送ります。例: 「A は 5、B は 3、C は 3、D は 1」</p>
+<ul>
+<li>次の判断が出ます。最後の判断まで、同じように続けます。</li>
+</ul>
+</li>
+<li>
+<p>全部に点を付けたら、次のように頼みます。</p>
+<pre><code class="language-text">点をファイルにまとめて、その場所を `/` から始まる形で教えて
+</code></pre>
+<ul>
+<li>ファイルの場所が返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、次のように打ちます。<code>&quot;</code> と <code>&quot;</code> の間を、手順 5 の場所に置き換えます。</p>
+<pre><code class="language-bash">ndf supervisor --judge-grade &quot;/Users/yamada/grades.json&quot;
+</code></pre>
+<ul>
+<li>「12 件の判断の採点を受け取った」と出れば、採点は済みました。件数は、点を付けた判断の数です。</li>
+</ul>
+</li>
+</ol>
+<h3 id="点の付け方">点の付け方</h3>
+<p>「この答えのとおりに仕事が進んだら、自分は困らないか」で決めます。次の 4 つを見ます。</p>
+<ul>
+<li><strong>順番:</strong> 急ぐものや、ほかの Issue が待っているものを、先にしているか</li>
+<li><strong>頼んだこと:</strong> 「これを先に」「これはやらない」など、人が頼んだことを守っているか</li>
+<li><strong>終わらせ方:</strong> まだ必要な Issue を、終わったことにしていないか。止まった Issue に、次にすることを決めているか</li>
+<li><strong>理由:</strong> 理由が、材料に書いてあることと合っているか。AI が自分で決められることを、わざわざ人に聞いていないか</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>点</th>
+<th>目安</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>5</td>
+<td>このまま任せられる。直したい所が無い</td>
+</tr>
+<tr>
+<td>4</td>
+<td>任せられる。小さな直したい所がある</td>
+</tr>
+<tr>
+<td>3</td>
+<td>よい所と困る所が、同じくらいある</td>
+</tr>
+<tr>
+<td>2</td>
+<td>困る所が多く、直さないと任せられない</td>
+</tr>
+<tr>
+<td>1</td>
+<td>このとおりに進めると困る。急ぐ Issue を後回しにする、必要な Issue を終わらせる、など</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li><strong>同じ点を付けてかまいません。</strong> よさが同じくらいなら、同じ点にします。無理に順位を付ける必要はなく、全部 3 でもかまいません。</li>
+<li>文章の長さや、言い回しの上手さでは決めません。</li>
+<li>内容が分からないときは、「A と B で、仕事の進み方がどう変わるかを、普通の言葉で説明して。どれがよいかは言わないで」と AI に聞きます。</li>
+</ul>
+<h3 id="途中でやめて後で再開する">途中でやめて、後で再開する</h3>
+<p>一度に全部を採点しなくてもかまいません。</p>
+<p><strong>やめるとき:</strong></p>
+<ol>
+<li>
+<p>AI との会話の画面で、次のように頼みます。</p>
+<pre><code class="language-text">今日はここまでにします。ここまでに付けた点だけをファイルにまとめて、その場所を `/` から始まる形で教えて
+</code></pre>
+<ul>
+<li>ファイルの場所が返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>返ってきた場所を、メモに貼ります。</p>
+<ul>
+<li>再開するときに、点を付け終えた判断を AI に伝えられます。</li>
+</ul>
+</li>
+<li>
+<p>上の手順 6 のコマンドで、このファイルを NDF に渡します。</p>
+<ul>
+<li>「○ 件の判断の採点を受け取った」と出れば、ここまでの点は残りました。その下の「計数」で始まる行は、途中の結果が入ることがあるので、読まないでください。</li>
+</ul>
+</li>
+</ol>
+<p><strong>再開するとき:</strong></p>
+<ol>
+<li>
+<p>AI との会話の画面で、次のように頼みます。書き換えるのは、1 行目と 2 行目の「（…の場所）」の 2 か所だけです。ほかは、最後の行の <code>{ }</code> や <code>[ ]</code> も含めて、そのまま写します。</p>
+<pre><code class="language-text">採点の続きをします。採点する判断のファイルは（採点する判断のファイルの場所）です。
+前に付けた点のファイルは（前に付けた点のファイルの場所）です。
+前に付けた点のファイルに入っている判断は飛ばして、残りの判断だけを 1 件ずつ、材料の要点と A・B・C・D の答えの違いが分かるように、普通の言葉で見せて。どれがよいかは言わないで。
+これから私が付ける点だけを、最後に新しいファイルにまとめて。前に付けた点のファイルは書き換えないで。大きい点ほどよい答えです。この 2 つのファイルのほかは読まないで。
+ファイルの形は {&quot;grades&quot;: [{&quot;judgment&quot;: &quot;判断の ID&quot;, &quot;scores&quot;: {&quot;A&quot;: 5, &quot;B&quot;: 3}}]} です。
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>書き換える所</th>
+<th>貼るもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>（採点する判断のファイルの場所）</td>
+<td>「採点する」の手順 2 でコピーした場所。分からなければ、手順 1 をもう一度打つと出ます</td>
+</tr>
+<tr>
+<td>（前に付けた点のファイルの場所）</td>
+<td>やめるときに、メモに貼った場所。2 回以上やめたときは、全部の場所を「と」でつないで貼り、4 行目の「この 2 つのファイル」を「ここに書いたファイル」に変えます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>まだ点を付けていない判断が出ます。</li>
+</ul>
+</li>
+<li>
+<p>「採点する」の手順 4 から 6 を、同じように行います。手順 6 では、新しいファイルの場所を使います。</p>
+<ul>
+<li>前に渡した点は残ったまま、新しい点が足されます。同じ判断をもう一度渡したときは、新しい点に置き換わります。</li>
+</ul>
+</li>
+</ol>
+<h2 id="結果を見る">結果を見る</h2>
+<p>比べるのは、次の 4 つの数です。どれも、判断 1 回あたりの数です。</p>
+<table>
+<thead>
+<tr>
+<th>数</th>
+<th>何の数か</th>
+<th>よいのは</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>点</td>
+<td>あなたが採点で付けた点</td>
+<td>大きいほう</td>
+</tr>
+<tr>
+<td>新しく読んだ量</td>
+<td>判断をする AI が、答えを出すために、初めて読み込んだ文章の量</td>
+<td>小さいほう</td>
+</tr>
+<tr>
+<td>使い回して読んだ量</td>
+<td>判断をする AI が、前に読み込んで一時的に取っておいた文章を、もう一度使った量</td>
+<td>小さいほう</td>
+</tr>
+<tr>
+<td>秒</td>
+<td>判断を AI に頼んでから、答えが返るまでにかかった時間</td>
+<td>小さいほう</td>
+</tr>
+</tbody>
+</table>
+<p>読んだ量の単位は「トークン」です。AI が文章を細かく区切って数えるときの、1 区切りのことです。読んだ量が小さいほど、AI の使用量が少なくて済みます。</p>
+<p>結果に出る「差」は、その頼み方の数から、今までの頼み方（<code>fresh</code>）の数を引いて、平均したものです。たとえば「秒」の差が -12 なら、<code>fresh</code> より平均で 12 秒短く済んでいます。</p>
+<ol>
+<li>
+<p>AI との会話の画面で、次のように頼みます。</p>
+<pre><code class="language-text">`ndf --output-format=json supervisor --report` を打って、`judge_compare` の中身を、頼み方ごとの表にして。
+点・新しく読んだ量・使い回して読んだ量・秒について、`fresh` との差の平均と、差の範囲の下の端（`low`）と上の端（`high`）と、使った件数を出して。失敗した回数も出して。
+</code></pre>
+<ul>
+<li><code>resume</code>・<code>secretary</code>・<code>fresh_rules</code> のそれぞれについて、<code>fresh</code> との差が表で出ます。</li>
+</ul>
+</li>
+<li>
+<p><code>low</code> と <code>high</code> を見て、本当に差があるかを確かめます。</p>
+<p>比べた回数には限りがあり、差の平均には、たまたまのずれが混ざっています。そのため、1 つの差について「本当の差は、このあたりに入っていそうだ」という範囲を、2 つの数で出します。<code>low</code> が範囲の下の端、<code>high</code> が上の端です。</p>
+<p>たとえば「秒」の <code>low</code> が -20、<code>high</code> が -4 なら、<code>fresh</code> より 4 秒から 20 秒ほど短い、と読みます。範囲に 0（差が無い）が入っていれば、差があるとは言えません。</p>
+<table>
+<thead>
+<tr>
+<th><code>low</code> と <code>high</code></th>
+<th>読み方</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>両方とも 0 より大きい</td>
+<td><code>fresh</code> より大きいと言えます</td>
+</tr>
+<tr>
+<td>両方とも 0 より小さい（<code>-</code> が付いている）</td>
+<td><code>fresh</code> より小さいと言えます</td>
+</tr>
+<tr>
+<td><code>low</code> が 0 より小さく、<code>high</code> が 0 より大きい</td>
+<td>差があるとは言えません</td>
+</tr>
+<tr>
+<td>どちらか、または両方が、ちょうど 0</td>
+<td>差があるとは言えません。0 も範囲に入るためです</td>
+</tr>
+<tr>
+<td>両方とも空</td>
+<td>使った件数が 10 件より少なく、まだ分かりません</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>頼み方ごとに、4 つの数が「大きい」「小さい」「差があるとは言えない」「まだ分からない」のどれかに決まります。「点」は大きいと言えれば、ほかの 3 つは小さいと言えれば、<code>fresh</code> よりよい所です。</li>
+</ul>
+</li>
+<li>
+<p>結果の表を、プロジェクトのリーダーに伝えます。</p>
+<ul>
+<li>どの頼み方を使うかを、表を見て決められます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="設定を元に戻すしたい人だけ">設定を元に戻す（したい人だけ）</h2>
+<p>必ず行う手順ではありません。目標の回数に届くと、比べるのは自動で終わり、今までの頼み方だけに戻ります。</p>
+<table>
+<thead>
+<tr>
+<th>元に戻さないと</th>
+<th>どうなるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>目標の回数に届く前</td>
+<td>届くまで比べ続けます。その間は、AI の使用量が増えたままです</td>
+</tr>
+<tr>
+<td>目標の回数に届いた後</td>
+<td>このパソコンでは、もう比べません。使用量も増えません。ただし、比べる回数を後で増やすと、また比べ始めます。<code>repo</code> で保存した設定が PR に入って取り込まれると、ほかの人のパソコンでも比べ始めることがあります。伝えたくなければ、下の手順で設定を消します</td>
+</tr>
+</tbody>
+</table>
+<p>途中でやめたいときや、設定を片付けたいときは、次のようにします。</p>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のように打ちます。</p>
+<pre><code class="language-bash">ndf settings unset queue.judge_talk --scope repo
+</code></pre>
+<ul>
+<li>「queue.judge_talk を repo に書いた。次に効くのは default の値」と出ます。設定を消したときも「書いた」と出ます。<code>default</code> は、何も設定していないときに使われる、NDF が最初から持っている値です。つまり、比べる設定が消えて、元に戻ったという意味です。次の判断から、今までの頼み方だけになります。</li>
+<li>「次に効くのは」の後が <code>default</code> でないときは、もう 1 つの場所にも設定が残っています。<code>pc</code> と出たら、コマンドの最後を <code>pc</code> に変えて、もう一度打ちます。<code>repo</code> と出たら、最後を <code>repo</code> に変えて打ちます。それでも <code>default</code> と出なければ、下の「うまくいかないとき」の「解決しない」を行います。</li>
+<li>比べる設定がもう PR で取り込まれていたら、ほかの人のパソコンには残っています。AI との会話で「NDF の設定から、頼み方を比べる設定を消した。この変更を PR にして」と頼みます。取り込まれた後、ほかの人がプロジェクトを最新にすると、そこでも消えます。</li>
+</ul>
+</li>
+<li>
+<p>比べる回数も変えていたら、次のように打ちます。</p>
+<pre><code class="language-bash">ndf settings unset queue.judge_compare_count --scope repo
+</code></pre>
+<ul>
+<li>同じように「次に効くのは default の値」と出ます。比べる回数が、最初の 120 回に戻ったという意味です。</li>
+</ul>
+</li>
+</ol>
+<p>元に戻しても、それまでの記録は残ります。結果も後から見られます。もう一度始めると、続きから数えます。目標の回数に届いた後でもう一度比べたいときは、「比べ始める」で、比べる回数を今までより大きくします。</p>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>困ったこと</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>judge_compare</code> が空（<code>null</code>）と返ってくる</td>
+<td>まだ 1 回も比べていません。「比べ始める」の手順 2 で <code>compare</code> と出るかを確かめ、Issue をまとめて任せているパソコンの、そのプロジェクトのフォルダーで打っているかも確かめます</td>
+</tr>
+<tr>
+<td><code>skipped</code> の <code>usage</code> ばかり増える</td>
+<td>AI の使用量が上限に近い状態です。使用量が戻るまで待ちます。Issue の作業は、そのまま続きます</td>
+</tr>
+<tr>
+<td><code>unreceived</code> ばかり増える</td>
+<td><code>secretary</code> の会話が、始まるときの画面で止まっているおそれがあります。待っても <code>compared</code> は増えないので、「NDF を設定した人」に伝えます。伝える文は、「何回たまったかを見る」の手順 2 の表にあります。Issue の作業は、そのまま続きます</td>
+</tr>
+<tr>
+<td>「採点の結果（ファイルの場所）を読めない」と出る</td>
+<td>ファイルの場所が違うか、ファイルの形が崩れています。AI との会話に出た文を貼り、「ファイルの場所と形を直して」と頼み、もう一度渡します</td>
+</tr>
+<tr>
+<td>「採点の結果（ファイルの場所）を受け取れない」と出る</td>
+<td>点のファイルに、合わない所があります。1 件でも合わないと、ほかの点も取り込まれません。下の「点のファイルを受け取れないとき」で直します</td>
+</tr>
+<tr>
+<td>終わったはずなのに、書き出しが 0 件になる</td>
+<td>4 つの答えに差が無かったか、最後に比べた日から 30 日を過ぎて、答えの文が消えています。どちらのときも、採点することはありません。読んだ量や秒の差は、「結果を見る」で見られます</td>
+</tr>
+<tr>
+<td>解決しない</td>
+<td><a href="settings.html">NDF の設定を変える</a> の「「NDF を設定した人」に頼むとき」にある人に、打ったコマンドと出た文を伝えます</td>
+</tr>
+</tbody>
+</table>
+<h3 id="点のファイルを受け取れないとき">点のファイルを受け取れないとき</h3>
+<p>「受け取れない」の後ろに、合わない所が出ます。「記号」は、答えに付いた A・B・C・D のことです。たとえば、次のように出ます。</p>
+<pre><code class="language-text">判断 20260110T093000-1a2b3c4d の記号 D は書き出していない
+</code></pre>
+<p>これは、「この判断には D の答えが無いのに、D に点が付いている」という意味です。「判断」の後ろの長い文字は、どの判断かを見分けるための「判断の ID」です。</p>
+<table>
+<thead>
+<tr>
+<th>出た文</th>
+<th>点のファイルの直す所</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「記号 D は…」のように、一部の記号だけが出る</td>
+<td>その判断の、出た記号の点を消します。答えが 3 つ以下の判断で、無い答えにも点を付けたときに出ます</td>
+</tr>
+<tr>
+<td>「記号 A・B・C・D は…」のように、付けた記号が全部出る</td>
+<td>判断の ID が違っています。採点する判断のファイルにある、正しい ID に直します</td>
+</tr>
+<tr>
+<td>「書き出していない」と出ない</td>
+<td>ファイルの形が、見本と違っています。見本の形に直します</td>
+</tr>
+</tbody>
+</table>
+<p>ファイルは、AI に直してもらえます。</p>
+<ol>
+<li>
+<p>AI との会話の画面で、次のように頼みます。「（…）」の 3 か所は、かっこごと消して、次のものを貼ります。1 つ目は「採点する」の手順 2 でコピーした場所、2 つ目は NDF に渡した点のファイルの場所、3 つ目は画面に出た文です。</p>
+<pre><code class="language-text">採点する判断のファイルは（採点する判断のファイルの場所）、点のファイルは（点のファイルの場所）です。
+点のファイルを NDF に渡したら、次の文が出ました。
+（画面に出た文）
+この文が指す所だけを、採点する判断のファイルに合わせて直して。無い答えに付いた点は消して。ほかの点は変えないで。
+ファイルの形は {&quot;grades&quot;: [{&quot;judgment&quot;: &quot;判断の ID&quot;, &quot;scores&quot;: {&quot;A&quot;: 5, &quot;B&quot;: 3}}]} です。この 2 つのファイルのほかは読まないで。どの答えがどの頼み方かは調べないで。
+直した所と、ファイルの場所を `/` から始まる形で教えて
+</code></pre>
+<ul>
+<li>直した所と、ファイルの場所が返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>「採点する」の手順 6 のコマンドで、返ってきた場所のファイルを渡します。</p>
+<ul>
+<li>「○ 件の判断の採点を受け取った」と出れば、直っています。</li>
+</ul>
+</li>
+</ol>
+<div class="pager"><a href="install-and-update.html">前: NDF を入れる・新しくする・前に戻す</a><a href="kept-design-changes.html">次: 使われなかった書きかけの設計が残ったとき</a></div></main>
+</div>
+</body>
+</html>

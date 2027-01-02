@@ -1,0 +1,343 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>段階と承認の関係を知る - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>段階と承認の関係を知る</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/stage-and-approval.md">docs/ndf/manual/stage-and-approval.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#段階ごとの違いを知る">段階ごとの違いを知る</a></li><li class="h2"><a href="#変更の出し方と段階の関係">変更の出し方と、段階の関係</a></li><li class="h2"><a href="#承認の質問がいつ出るか">承認の質問が、いつ出るか</a></li><li class="h2"><a href="#承認を会話で答えるかgithub-で答えるか">承認を、会話で答えるか、GitHub で答えるか</a></li></ul></nav>
+<main>
+<h1 id="段階と承認の関係を知る">段階と承認の関係を知る</h1>
+<p>NDF（ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具）の「段階」と、承認の質問の関係を知るためのマニュアルです。段階は、プロジェクトがどのくらい使われているかの区分です。段階や承認の取り方をどれにするか迷ったときや、自分のプロジェクトで承認の質問がいつ出るかを知りたいときに読みます。</p>
+<p>知りたいことに合わせて、次の章を読みます。</p>
+<table>
+<thead>
+<tr>
+<th>知りたいこと</th>
+<th>読む章</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>どの段階を選ぶか。段階で何が変わるか</td>
+<td><a href="#%E6%AE%B5%E9%9A%8E%E3%81%94%E3%81%A8%E3%81%AE%E9%81%95%E3%81%84%E3%82%92%E7%9F%A5%E3%82%8B">段階ごとの違いを知る</a></td>
+</tr>
+<tr>
+<td>自分のプロジェクトの変更が、いつ利用者へ出るか</td>
+<td><a href="#%E5%A4%89%E6%9B%B4%E3%81%AE%E5%87%BA%E3%81%97%E6%96%B9%E3%81%A8%E6%AE%B5%E9%9A%8E%E3%81%AE%E9%96%A2%E4%BF%82">変更の出し方と、段階の関係</a></td>
+</tr>
+<tr>
+<td>自分のプロジェクトで、承認の質問がいつ出るか</td>
+<td><a href="#%E6%89%BF%E8%AA%8D%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%8C%E3%81%84%E3%81%A4%E5%87%BA%E3%82%8B%E3%81%8B">承認の質問が、いつ出るか</a></td>
+</tr>
+<tr>
+<td>承認に、どこで答えるか</td>
+<td><a href="#%E6%89%BF%E8%AA%8D%E3%82%92%E4%BC%9A%E8%A9%B1%E3%81%A7%E7%AD%94%E3%81%88%E3%82%8B%E3%81%8Bgithub-%E3%81%A7%E7%AD%94%E3%81%88%E3%82%8B%E3%81%8B">承認を、会話で答えるか、GitHub で答えるか</a></td>
+</tr>
+</tbody>
+</table>
+<p>「本体へ加える」は、利用者に出すソフトウェアのもとになる、プロジェクトの正式な中身に、変更を入れることです。「利用者へ出す」とは別のことです。くわしくは、<a href="setting-choice.html#%E6%9C%AC%E4%BD%93%E3%81%B8%E5%8A%A0%E3%81%88%E3%82%8B%E3%81%A8%E5%88%A9%E7%94%A8%E8%80%85%E3%81%B8%E5%87%BA%E3%81%99%E3%81%AE%E9%81%95%E3%81%84">「本体へ加える」と「利用者へ出す」の違い</a> にあります。</p>
+<p>「本番」は、利用者が実際に使っているソフトウェアのことです。「本体」は、その本番のもとになる中身で、本番とは別のものです。ほかの資料に出てくる「本番へ入れる」は、この資料の「本体へ加える」と同じ意味です。本体へ加えた変更が、いつ本番に届くかは、プロジェクトによって違います。</p>
+<p>「PR」（Pull Request）は、「この変更を取り込んでよいか」を確かめるための、GitHub（変更を置く Web サイト）のページです。</p>
+<p>段階や承認の取り方を選ぶ質問への答え方は、<a href="setting-choice.html">設定の値を選ぶ質問に答える</a> にあります。</p>
+<h2 id="段階ごとの違いを知る">段階ごとの違いを知る</h2>
+<p>段階は、ソフトウェアを使っている人の広さで選びます。段階によって、次の 2 つの承認が要るかどうかが変わります。</p>
+<ul>
+<li><strong>作り始める前の承認:</strong> AI が作り始める前に、「この内容で作ってよいか」を決めることです。「要求を承認するか」か「設計を承認するか」という質問が出ます。</li>
+<li><strong>本体へ加える前の承認:</strong> 出来上がった変更を、本体へ加えてよいかを決めることです。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>段階</th>
+<th>どんな状態か</th>
+<th>作り始める前の承認（※）</th>
+<th>本体へ加える前の承認（段階で決まる形のとき）</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>初期開発</td>
+<td>使うのが、作っている人だけ</td>
+<td><strong>ふつうは要りません。</strong> 先に設計を見てもらうほうがよいと AI が決めた仕事だけ、質問が出ます</td>
+<td><strong>ふつうは要りません。</strong> 質問が出ないまま、変更が本体へ加わります。例外は 2 つだけで、表の下の、太い字の「承認が要らなくても、質問が出る 2 つの場合」に書いてあります</td>
+</tr>
+<tr>
+<td>立ち上げ</td>
+<td>作っている人のほかにも、使う人が出てきた。まだ、多くの人の仕事を支えるほどではない</td>
+<td><strong>新しい機能や使い勝手の変更では、要ります。</strong> 承認するまで、作り始めません</td>
+<td><strong>要ります。</strong> 質問が出て、あなたが承認するまで、本体へ加わりません</td>
+</tr>
+<tr>
+<td>運用中</td>
+<td>多くの人が仕事で使っている</td>
+<td>「立ち上げ」と同じです</td>
+<td><strong>要ります。</strong>「立ち上げ」と同じです</td>
+</tr>
+<tr>
+<td>段階を決めていない</td>
+<td>－</td>
+<td>「立ち上げ」と同じです</td>
+<td><strong>要ります。</strong>「運用中」と同じに扱われます</td>
+</tr>
+</tbody>
+</table>
+<p>※ 不具合の直しや、文字の直しだけのような小さな仕事では、どの段階でも、ふつうは出ません。「設計を先に見て決める設定」をやめているプロジェクトでは、「初期開発」でも、新しい機能や使い勝手の変更で要ります。くわしくは、<a href="design-first-setting.html">設計を先に見て決める設定を変える</a> の表にあります。</p>
+<p><strong>承認が要らなくても、質問が出る 2 つの場合:</strong> 次のどちらかのときは、質問が出て、答えるまで変更が本体へ加わりません。</p>
+<ul>
+<li>取り込む前に確かめると、先に決めておいたファイルが変わるとき</li>
+<li>AI が、取り込む前に人に決めてほしいことを残したとき</li>
+</ul>
+<p>段階や、すぐ下の表の決め方によらず出ます。くわしくは、下の「<a href="#%E6%89%BF%E8%AA%8D%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%8C%E3%81%84%E3%81%A4%E5%87%BA%E3%82%8B%E3%81%8B">承認の質問が、いつ出るか</a>」にあります。</p>
+<p><strong>本体へ加える前の承認</strong>が要るかどうかは、段階とは別に、自分で決めておくこともできます。決めておくと、段階よりそちらが優先されます。作り始める前の承認は、これでは変わりません。</p>
+<table>
+<thead>
+<tr>
+<th>承認の決め方</th>
+<th>初期開発</th>
+<th>立ち上げ</th>
+<th>運用中・段階を決めていない</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>段階で決まる形（別に決めていない）</td>
+<td>要らない</td>
+<td>要る</td>
+<td>要る</td>
+</tr>
+<tr>
+<td>「いつも承認を取る」と決める</td>
+<td>要る</td>
+<td>要る</td>
+<td>要る</td>
+</tr>
+<tr>
+<td>「承認を取らない」と決める</td>
+<td>要らない</td>
+<td>要らない</td>
+<td>要らない</td>
+</tr>
+</tbody>
+</table>
+<p><strong>「段階で決まる形に戻す」を選ぶと、</strong> 「いつも承認を取る」や「承認を取らない」という決まりが無くなり、表の「段階で決まる形」の行のとおりになります。段階そのものは変わりません。例えば、段階が「初期開発」で「いつも承認を取る」をやめると、承認は要らなくなります。</p>
+<p>次のプロジェクトでは、質問の出方が表と少し違います。</p>
+<ul>
+<li>変更をためておき、後でまとめて利用者へ出すプロジェクトでは、どの段階でも、どの決め方でも、新しいバージョンを出す前に承認の質問が出ます。</li>
+<li>承認をまとめて取るプロジェクトでは、「要る」のとき、質問は変更 1 件ごとでなく、新しいバージョンを出す前に出ます。変更を 1 件ごとに本体へ加えるプロジェクトなら、質問が出たときには、変更はもう本体へ加わっています。承認で止められるのは、新しいバージョンを利用者へ出すことです。</li>
+</ul>
+<p>承認をまとめて取るプロジェクトで、変更 1 件ずつを本体へ加える前に確かめたいときは、「いつも承認を取る」を選ぶだけでは足りません。<a href="approval-setting.html#%E6%89%BF%E8%AA%8D%E3%82%92%E3%81%BE%E3%81%A8%E3%82%81%E3%81%A6%E5%8F%96%E3%82%8B%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%81%A7%E6%9C%AC%E7%95%AA%E3%81%B8%E5%85%A5%E3%82%8B%E5%89%8D%E3%81%AB%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">承認をまとめて取るプロジェクトで、本番へ入る前に確かめる</a> を行います。自分のプロジェクトがどれに当たるかと、質問がいつ出るかは、下の「<a href="#%E6%89%BF%E8%AA%8D%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%8C%E3%81%84%E3%81%A4%E5%87%BA%E3%82%8B%E3%81%8B">承認の質問が、いつ出るか</a>」で分かります。</p>
+<h2 id="変更の出し方と段階の関係">変更の出し方と、段階の関係</h2>
+<p>出来上がった変更を本体へ加え、利用者へ出す方法は、プロジェクトによって 2 つあります。違うのは、本体へ 1 件ずつ加えるか、まとめて加えるかです。</p>
+<table>
+<thead>
+<tr>
+<th>変更の出し方</th>
+<th>本体へ加わるとき</th>
+<th>利用者へ出るとき</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 件ごとに本体へ加える</td>
+<td>変更が出来上がるたびに、1 件ずつ加わります</td>
+<td>本体へ加えてすぐ出るプロジェクトと、新しいバージョンを出したときに出るプロジェクトがあります</td>
+</tr>
+<tr>
+<td>ためてから、まとめて出す</td>
+<td>新しいバージョンを出すときに、まとめて加わります。それまでは、GitHub の中の「出す前の置き場」にためておきます</td>
+<td>新しいバージョンを出したとき。置き場は本体とは別の場所なので、ためただけでは、本体も、利用者の使うものは変わりません</td>
+</tr>
+</tbody>
+</table>
+<p>自分のプロジェクトがどちらかと、承認の質問が出るかを知るには、AI との会話で次のように聞きます。</p>
+<pre><code class="language-text">このプロジェクトは、変更を 1 件ごとに本体へ加える設定？ それとも、置き場にためてから、まとめて出す設定？
+承認は、1 件ごとに取る設定？ それとも、新しいバージョンを出すときに、まとめて取る設定？
+段階は、初期開発、立ち上げ、運用中のどれ？ それとも、決めていない？
+段階とは別に、変更を本体へ加える前の承認を「いつも取る」か「取らない」と決めてある？
+</code></pre>
+<p>4 つの答えが返ってきます。答えを見ながら、次の章の表を読みます。</p>
+<h2 id="承認の質問がいつ出るか">承認の質問が、いつ出るか</h2>
+<p>自分のプロジェクトで、変更を本体へ加える前や、新しいバージョンを利用者へ出す前に質問が出るかは、ここの 2 つの表で分かります。</p>
+<p><strong>ただし、次の 2 つの場合は、表のどの行でも、1 件を取り込む前に質問が出ます。</strong> 答えるまで、その変更は取り込まれず、仕事は止まったまま待ちます。「取り込む」は、変更を本体へ加えることです。ためてから出すプロジェクトでは、置き場に入れることを指します。表の「ふつうは出ません」は、この 2 つに当たらないときのことです。</p>
+<ul>
+<li><strong>決めておいたファイルが変わるとき。</strong> 「このファイルが変わるときは、取り込む前に確かめる」と、先に決めておいたファイルです。決め方は、<a href="file-approval.html">決まったファイルが変わるときだけ、取り込む前に確かめる</a> にあります</li>
+<li><strong>AI が、取り込む前に人に決めてほしいことを残したとき。</strong> 何を決めてほしいかは、質問の中に出ます</li>
+</ul>
+<p><strong>先に、AI との会話で次の文を送り、4 つの答えをもらっておきます。</strong> 上の「<a href="#%E5%A4%89%E6%9B%B4%E3%81%AE%E5%87%BA%E3%81%97%E6%96%B9%E3%81%A8%E6%AE%B5%E9%9A%8E%E3%81%AE%E9%96%A2%E4%BF%82">変更の出し方と、段階の関係</a>」で、同じ文をもう送ってあれば、送り直さず、そのときの答えを使います。</p>
+<pre><code class="language-text">このプロジェクトは、変更を 1 件ごとに本体へ加える設定？ それとも、置き場にためてから、まとめて出す設定？
+承認は、1 件ごとに取る設定？ それとも、新しいバージョンを出すときに、まとめて取る設定？
+段階は、初期開発、立ち上げ、運用中のどれ？ それとも、決めていない？
+段階とは別に、変更を本体へ加える前の承認を「いつも取る」か「取らない」と決めてある？
+</code></pre>
+<p>表に出てくる「ラベル」とは、GitHub の Issue（頼みたい仕事を 1 件ずつ書いておくページ）に付ける目印です。ここでは、<code>ndf: approve-before-merge</code> という名前のラベルだけを指します。「この 1 件は、取り込む前に私が確かめたい」と伝えるために、人が付けます。</p>
+<ul>
+<li>付けていない仕事は、表の「ラベルなし」の列を見ます。<strong>自分で付けた覚えが無ければ、ふつうはこちらです。</strong> Issue のページの「Labels」の下に <code>ndf: approve-before-merge</code> が見えなければ、付いていません。</li>
+<li>付けた仕事は、「ラベルあり」の列を見ます。承認を 1 件ごとに取るプロジェクトでは、承認が「要らない」ときでも、その 1 件を取り込む前に質問が出ます。承認をまとめて取るプロジェクトでは、付けても、付けなかったときと同じです。</li>
+</ul>
+<p>付け方は、<a href="one-issue-check.html">1 件だけ、取り込む前に確かめる</a> にあります。</p>
+<ol>
+<li>
+<p>段階と、段階とは別の決まりの答えから、承認が「要る」か「要らない」かを、次の表で見ます。</p>
+<ul>
+<li>自分のプロジェクトが、どちらかが分かります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>段階とは別の決まり</th>
+<th>段階</th>
+<th>承認が要るか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「いつも取る」と決めてある</td>
+<td>どの段階でも</td>
+<td>要る</td>
+</tr>
+<tr>
+<td>「取らない」と決めてある</td>
+<td>どの段階でも</td>
+<td>要らない</td>
+</tr>
+<tr>
+<td>決めていない</td>
+<td>初期開発</td>
+<td>要らない</td>
+</tr>
+<tr>
+<td>決めていない</td>
+<td>立ち上げ・運用中・段階も決めていない</td>
+<td>要る</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>変更の出し方、承認の取り方、手順 1 の結果の 3 つに合う行を、次の表で読みます。「変更の出し方」と「承認の取り方」は、別の設定です。変更は 1 件ごとに本体へ加え、承認だけをまとめて取るプロジェクトもあります。</p>
+<ul>
+<li>右の 3 列で、質問が出るか出ないかが分かります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>変更の出し方</th>
+<th>承認の取り方</th>
+<th>承認が要るか</th>
+<th>1 件を取り込む前（ラベルなし）</th>
+<th>1 件を取り込む前（ラベルあり）</th>
+<th>新しいバージョンを出す前</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1 件ごとに本体へ加える</td>
+<td>1 件ごとに取る</td>
+<td>要る</td>
+<td><strong>出ます</strong></td>
+<td><strong>出ます</strong></td>
+<td>出ません（NDF は、新しいバージョンを出しません）</td>
+</tr>
+<tr>
+<td>1 件ごとに本体へ加える</td>
+<td>1 件ごとに取る</td>
+<td>要らない</td>
+<td>ふつうは出ません</td>
+<td><strong>出ます</strong></td>
+<td>出ません（NDF は、新しいバージョンを出しません）</td>
+</tr>
+<tr>
+<td>1 件ごとに本体へ加える</td>
+<td>まとめて取る</td>
+<td>要る</td>
+<td>ふつうは出ません</td>
+<td>ふつうは出ません</td>
+<td><strong>出ます</strong></td>
+</tr>
+<tr>
+<td>1 件ごとに本体へ加える</td>
+<td>まとめて取る</td>
+<td>要らない</td>
+<td>ふつうは出ません</td>
+<td>ふつうは出ません</td>
+<td>ふつうは出ません（※）</td>
+</tr>
+<tr>
+<td>ためてから、まとめて出す</td>
+<td>いつも、まとめて取る</td>
+<td>どちらでも同じ</td>
+<td>ふつうは出ません</td>
+<td>ふつうは出ません</td>
+<td><strong>出ます</strong></td>
+</tr>
+</tbody>
+</table>
+<p>※ ふつうは出ませんが、次の 3 つの<strong>すべて</strong>に当たるときは、質問が出ます。1 つでも当たらなければ、出ません。</p>
+<ul>
+<li>AI に仕事（Issue）を何件もまとめて任せている</li>
+<li>ほかのソフトウェアに組み込んで使う部品を作っている。または、バージョンの番号の付け方を、プロジェクトの文書に決めてある</li>
+<li>真ん中か先頭の番号が上がる。1.4.0 の次が、1.5.0 か 2.0.0 になるときです。いちばん右だけが上がる 1.4.1 なら、当てはまりません</li>
+</ul>
+<p>ただし、その番号で出すように、あなたが先に頼んでいたときは出ません。くわしくは、<a href="settings.html#%E5%88%9D%E6%9C%9F%E9%96%8B%E7%99%BA%E3%81%A7%E3%82%82%E6%96%B0%E3%81%97%E3%81%84%E3%83%90%E3%83%BC%E3%82%B8%E3%83%A7%E3%83%B3%E3%82%92%E5%87%BA%E3%81%99%E5%89%8D%E3%81%AB%E8%B3%AA%E5%95%8F%E3%81%8C%E5%87%BA%E3%82%8B%E5%A0%B4%E5%90%88">NDF の設定を変える</a> の「「初期開発」でも、新しいバージョンを出す前に質問が出る場合」にあります。</p>
+<p>「1 件ごとに取る」の行で、新しいバージョンを出して利用者へ届けたいときは、このプロジェクトで NDF を使えるように準備した人に、出し方を聞きます。</p>
+</li>
+</ol>
+<h2 id="承認を会話で答えるかgithub-で答えるか">承認を、会話で答えるか、GitHub で答えるか</h2>
+<p>承認にどこで答えるかも、設定で決まります。GitHub で答える形には、「レビュー」と「マージ」の 2 つがあります。<strong>レビューは、変更の内容を PR のページで見て、「承認する」か「直してほしい」かを送る、GitHub の操作です。</strong></p>
+<table>
+<thead>
+<tr>
+<th>承認の答え方</th>
+<th>だれが、どこで、何をすると承認になるか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>会話で取る</td>
+<td>あなたが、AI との会話の画面に出た質問に「承認する」と答えます</td>
+</tr>
+<tr>
+<td>GitHub のレビューで取る</td>
+<td>承認する人が、GitHub の PR のページで「Files changed」（変わった所を見る画面）を開き、次の順に押します。①右上の「Submit review」か「Review changes」（答えを選ぶ欄が開くだけで、まだ送られません）→ ②「Approve」（承認する）を選ぶ → ③<strong>開いた欄の下のほうの「Submit review」。これを押すと、承認が送られます。</strong> ①と③は同じ名前のことがありますが、別のボタンです。会話で「承認する」と答えても、承認になりません</td>
+</tr>
+<tr>
+<td>人が GitHub で取り込む（マージする）</td>
+<td>取り込む人が、GitHub の PR のページで「Merge」で始まるボタンを押します。押すと変更が取り込まれ、それが承認にもなります</td>
+</tr>
+</tbody>
+</table>
+<p><strong>レビューで承認できるのは、PR を作った人とは別の人だけです。</strong> その人には、GitHub でこのプロジェクトの中身を変えられる権限も要ります。AI があなたの GitHub の名前で PR を作っているなら、あなたは承認できません。ほかに承認する人がいなければ、レビューで取る形を選ばないでください。詳しい操作は、<a href="github-approval.html">GitHub で承認に答える</a> にあります。</p>
+<div class="pager"><a href="stable-version.html">前: 安定版を出す・急ぎの直しだけを先に出す</a><a href="stopped-work.html">次: 止まった仕事を続ける・自分で止める</a></div></main>
+</div>
+</body>
+</html>

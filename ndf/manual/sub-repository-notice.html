@@ -1,0 +1,620 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>サブリポジトリの更新を、すぐに NDF へ知らせる - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>サブリポジトリの更新を、すぐに NDF へ知らせる</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/sub-repository-notice.md">docs/ndf/manual/sub-repository-notice.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#置く必要があるかを見分ける">置く必要があるかを見分ける</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#名前を登録する">名前を登録する</a></li><li class="h3"><a href="#この資料の-pr-を取り込む">この資料の PR を取り込む</a></li><li class="h2"><a href="#知らせを受けるワークフローを置く">知らせを受けるワークフローを置く</a></li><li class="h2"><a href="#トークンを作ってサブリポジトリに入れる">トークンを作って、サブリポジトリに入れる</a></li><li class="h3"><a href="#トークンに承認が要るかを確かめる">トークンに承認が要るかを確かめる</a></li><li class="h3"><a href="#期限の後も続けるために値を入れ替える">期限の後も続けるために、値を入れ替える</a></li><li class="h2"><a href="#知らせを送るワークフローを置く">知らせを送るワークフローを置く</a></li><li class="h2"><a href="#届いたかを確かめる">届いたかを確かめる</a></li><li class="h2"><a href="#トークンが漏れたとき">トークンが漏れたとき</a></li><li class="h3"><a href="#漏れたときの害を先に減らしておく">漏れたときの害を、先に減らしておく</a></li><li class="h2"><a href="#知らせをやめる">知らせをやめる</a></li><li class="h2"><a href="#うまくいかないとき">うまくいかないとき</a></li></ul></nav>
+<main>
+<h1 id="サブリポジトリの更新をすぐに-ndf-へ知らせる">サブリポジトリの更新を、すぐに NDF へ知らせる</h1>
+<p>中心のプロジェクト（メインリポジトリ）が部品として使っている別のプロジェクト（サブリポジトリ）の更新に、NDF をすぐ気づかせるためのマニュアルです。NDF は、ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。NDF を設定した人で、両方のリポジトリの GitHub（プログラムを置く Web サイト）の設定を変えられる人が読みます。</p>
+<p><strong>この知らせは、NDF に「まとめて任せている」ときだけ使われます。</strong> 「まとめて任せる」は、AI との会話で「<code>ndf supervisor</code> で流し続けて」と頼み、NDF に仕事を次々と自動で進めさせることです。「#120 を進めて」のように 1 件ずつ頼むのは、当てはまりません。今そうなっているかは、メインリポジトリの AI との会話で、次のように聞きます。</p>
+<pre><code class="language-text">このプロジェクトで、`ndf supervisor` は今、動いている？ 調べるだけで、始めたり止めたりはしないで
+</code></pre>
+<ul>
+<li>「動いている」なら、まとめて任せています。</li>
+<li>「動いていない」なら、まとめて任せていないので、知らせを置いても使われません。任せ方は、<a href="plan-and-run.html#%E3%81%BE%E3%81%A8%E3%82%81%E3%81%A6%E4%BB%BB%E3%81%9B%E3%82%8B">仕事を頼んで、出来上がるまで見守る</a> の「まとめて任せる」にあります。</li>
+</ul>
+<p><strong>まとめて任せていても、この知らせは、置かなくてかまいません。</strong> まとめて任せていて、下の「名前を登録する」が済んでいれば、知らせが無くても、サブリポジトリの更新を 6 時間ごとに確かめます。知らせを置くと、その 6 時間を待たなくなります。</p>
+<p>このマニュアルでは、次の言葉を使います。</p>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>リポジトリ</td>
+<td>1 つのプロジェクトのファイルと、その変更の記録をまとめた、GitHub の中の置き場です。<code>acme/shop</code> のような名前が付いています</td>
+</tr>
+<tr>
+<td>Issue（イシュー）</td>
+<td>してほしいことを 1 件ずつ書いて、GitHub に登録したページです。<code>#15</code> のような番号で見分けます</td>
+</tr>
+<tr>
+<td>PR</td>
+<td>「この変更をリポジトリに加えてよいか」を確かめるための、GitHub のページです</td>
+</tr>
+<tr>
+<td>取り込む</td>
+<td>PR の変更を、リポジトリの中身に加えることです。取り込むと、ほかの人にも変更が届きます</td>
+</tr>
+<tr>
+<td>ブランチ</td>
+<td>変更を分けて置いておく場所です。1 つのリポジトリに、いくつも作れます</td>
+</tr>
+<tr>
+<td>デフォルトブランチ</td>
+<td>そのリポジトリの正式な中身として、GitHub が扱うブランチです。名前は、ふつうは <code>main</code> です。GitHub でリポジトリのページ（<code>github.com/acme/shop</code> のようなアドレス）を開いた時に、ファイルの一覧の左上のボタンに出ている名前が、それです</td>
+</tr>
+<tr>
+<td>共有の設定</td>
+<td>そのリポジトリを使う全員に効く、NDF の設定です。リポジトリの中の <code>.ndf/settings.json</code> というファイルに書きます</td>
+</tr>
+<tr>
+<td>自動の点検</td>
+<td>NDF が決まった間隔で自動で行う調べものです。直したほうがよい所を探す、たまった Issue を見直す、などがあります</td>
+</tr>
+</tbody>
+</table>
+<p>ほかの言葉の意味は、<a href="sub-repository.html#%E3%81%93%E3%81%AE%E3%83%9E%E3%83%8B%E3%83%A5%E3%82%A2%E3%83%AB%E3%81%AB%E5%87%BA%E3%81%A6%E3%81%8F%E3%82%8B%E8%A8%80%E8%91%89">サブリポジトリの自動の点検を選ぶ</a> の「このマニュアルに出てくる言葉」にあります。</p>
+<h2 id="置く必要があるかを見分ける">置く必要があるかを見分ける</h2>
+<p>次の表を上から順に見て、最初に当てはまった行を行います。</p>
+<table>
+<thead>
+<tr>
+<th>今の様子</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>メインリポジトリで、NDF にまとめて任せていない（上の聞き方で「動いていない」と返ってきた）</td>
+<td><strong>置きません。</strong> 置いても、知らせは読まれません。まとめて任せるようになったら、この表をもう一度見ます</td>
+</tr>
+<tr>
+<td>サブリポジトリが、メインリポジトリと同じ計画（NDF がまとめて任されて、一緒に進めている仕事）に入っている</td>
+<td><strong>置きません。</strong> 知らせが無くても、すぐに気づきます。入っているかは、<a href="sub-repository.html#%E5%90%8C%E3%81%98%E8%A8%88%E7%94%BB%E3%81%AB%E5%85%A5%E3%81%A3%E3%81%A6%E3%81%84%E3%82%8B%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">サブリポジトリの自動の点検を選ぶ</a> の「同じ計画に入っているかを確かめる」で分かります</td>
+</tr>
+<tr>
+<td>メインリポジトリが、そのサブリポジトリを部品として使っていない</td>
+<td>置きません。置いても、知らせは使われません</td>
+</tr>
+<tr>
+<td>更新に気づくのが、6 時間ほど遅れても困らない</td>
+<td>置きません。下の「名前を登録する」だけを行います。作って管理する秘密の文字列（トークン）を、増やさずに済みます</td>
+</tr>
+<tr>
+<td>サブリポジトリに、信頼して任せられない人も書き込める</td>
+<td>置きません。書き込める人は、トークンを読み取れるためです。できてしまうことは、下の「トークンが漏れたとき」にあります</td>
+</tr>
+<tr>
+<td>更新に、すぐに気づかせたい</td>
+<td>下の手順を行います</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>メインリポジトリの設定に、サブリポジトリの名前を書きます。</li>
+<li>メインリポジトリに、知らせを受けるワークフローを置きます。ワークフローは、GitHub で自動で動く決まった作業のことです。</li>
+<li>知らせを送るためのトークンを作り、サブリポジトリに入れます。</li>
+<li>サブリポジトリに、知らせを送るワークフローを置きます。</li>
+<li>知らせが届いたかを確かめます。</li>
+</ol>
+<p>このマニュアルでは、サブリポジトリ <code>acme/ui-parts</code> の更新を、メインリポジトリ <code>acme/shop</code> へ知らせる例で説明します。名前は、自分のものに置き換えます。</p>
+<h2 id="名前を登録する">名前を登録する</h2>
+<p>NDF は、メインリポジトリの設定に名前があるサブリポジトリの知らせだけを使います。名前が無ければ、知らせが届いても使わず、6 時間ごとの確認もしません。</p>
+<p>名前を書く設定は、<code>queue.sub_patrols</code> といいます。<strong>「どのサブリポジトリで、どの自動の点検を動かすか」を決める設定</strong>です。サブリポジトリの名前と、動かす点検を、組にして書きます。このマニュアルでは、点検の所に <code>{}</code> と書きます。<code>{}</code> は「何も選んでいない」という印です。</p>
+<table>
+<thead>
+<tr>
+<th><code>&quot;acme/ui-parts&quot;: {}</code> と書くと</th>
+<th>動くか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>メインリポジトリが、<code>acme/ui-parts</code> の更新を 6 時間ごとに確かめること</td>
+<td><strong>動きます</strong></td>
+</tr>
+<tr>
+<td>更新の知らせを、メインリポジトリの NDF が使うこと</td>
+<td><strong>使います</strong></td>
+</tr>
+<tr>
+<td>サブリポジトリ <code>acme/ui-parts</code> 自身の、自動の点検（直したほうがよい所を探すなど）</td>
+<td>動きません。後で同じ計画に入れて点検もさせたくなったら、<a href="sub-repository.html">サブリポジトリの自動の点検を選ぶ</a> の手順で、動かす点検を書き足します</td>
+</tr>
+</tbody>
+</table>
+<p><strong><code>queue.sub_patrols</code> を初めて書くときは、先に、計画に入っているほかのリポジトリを確かめます。</strong> ほかのリポジトリの扱いも変わるためです。メインリポジトリの AI との会話で、次のように聞きます。</p>
+<pre><code class="language-text">共有の設定に、queue.sub_patrols はもうある？
+今の計画に入っているリポジトリは、このリポジトリのほかに何がある？ 調べるだけで、何も変えないで
+</code></pre>
+<ul>
+<li>
+<p>「設定はもうある」か、「ほかのリポジトリは無い」なら、下の手順 1 へ進みます。</p>
+</li>
+<li>
+<p>設定がまだ無く、ほかのリポジトリもあるなら、そのリポジトリは、この後、次のように変わります。</p>
+<table>
+<thead>
+<tr>
+<th>変わること</th>
+<th>今までどおりにしたいとき</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>自動の点検は、たまった Issue の見直しと、文書の点検だけになります</td>
+<td>メインリポジトリを支えるリポジトリなら、<a href="sub-repository.html#%E7%82%B9%E6%A4%9C%E3%82%92%E8%A8%AD%E5%AE%9A%E3%81%99%E3%82%8B">サブリポジトリの自動の点検を選ぶ</a> の「点検を設定する」で、動かす点検を書きます</td>
+</tr>
+<tr>
+<td>Issue の本文に「必要な理由」の行が無いと、自動では始まらなくなります。番号を挙げて「#15 を進めて」と頼んだものは始まります</td>
+<td>自動で始めたい Issue の本文の最後に、<code>必要な理由: 要望</code> という 1 行を書きます。人が頼んだ Issue、という意味です。書く手順は、<a href="sub-repository.html#%E3%82%B5%E3%83%96%E3%83%AA%E3%83%9D%E3%82%B8%E3%83%88%E3%83%AA%E3%81%AE-issue-%E3%81%8C%E8%87%AA%E5%8B%95%E3%81%A7%E5%A7%8B%E3%81%BE%E3%82%8B%E6%9D%A1%E4%BB%B6">サブリポジトリの自動の点検を選ぶ</a> の「サブリポジトリの Issue が自動で始まる条件」にあります</td>
+</tr>
+</tbody>
+</table>
+<p>メインリポジトリとは関係の無い、別の仕事のリポジトリなら、どちらも行わず、サブリポジトリとして扱われないように設定します。これを「独立したリポジトリとして外す」と言います。手順は、<a href="sub-repository.html#%E7%8B%AC%E7%AB%8B%E3%81%97%E3%81%9F%E3%83%AA%E3%83%9D%E3%82%B8%E3%83%88%E3%83%AA%E3%82%92%E5%A4%96%E3%81%99">サブリポジトリの自動の点検を選ぶ</a> の「独立したリポジトリを外す」にあります。計画からは抜けません。</p>
+</li>
+</ul>
+<p>用意ができたら、名前を足します。</p>
+<ol>
+<li>
+<p>メインリポジトリの AI との会話で、次のように頼みます。</p>
+<pre><code class="language-text">この共有の設定の queue.sub_patrols に、acme/ui-parts があるか調べて。
+あれば何も変えないで。無ければ、値を {} にして足し、PR を作って。ほかの値は変えないで
+</code></pre>
+<ul>
+<li>「もうある」と返ってきたら、書いてある値のままで使えます。次の「知らせを受けるワークフローを置く」へ進みます。</li>
+<li>足したときは、PR（変更を取り込んでよいかを確かめるページ）の場所が返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>PR のページを開き、「Files changed」（変わった所を見る画面）を押します。</p>
+<ul>
+<li>緑色の行（足した所）に、次の形で名前が出ていれば、合っています。</li>
+</ul>
+<pre><code class="language-json">&quot;sub_patrols&quot;: {
+  &quot;acme/ui-parts&quot;: {}
+}
+</code></pre>
+<ul>
+<li>ほかの名前の行が消えていたら、取り込まずに、AI に「足す所だけにして」と頼みます。</li>
+</ul>
+</li>
+<li>
+<p>すぐ下の「<a href="#%E3%81%93%E3%81%AE%E8%B3%87%E6%96%99%E3%81%AE-pr-%E3%82%92%E5%8F%96%E3%82%8A%E8%BE%BC%E3%82%80">この資料の PR を取り込む</a>」を行います。</p>
+<ul>
+<li>PR のページの題の下に「Merged」と出ます。</li>
+</ul>
+</li>
+</ol>
+<h3 id="この資料の-pr-を取り込む">この資料の PR を取り込む</h3>
+<p>この資料で作る PR は、どれも同じ手順で取り込みます。</p>
+<ol>
+<li>その PR を作った AI との会話で、「この PR を取り込んで、手元のプロジェクトも最新にして」と頼みます。
+<ul>
+<li>取り込みが終わったと返事が来ます。承認の質問が出たら、「<a href="settings.html#%E8%A8%AD%E5%AE%9A%E3%82%92%E5%A4%89%E3%81%88%E3%82%8B-pr-%E3%81%AB%E6%89%BF%E8%AA%8D%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%8C%E5%87%BA%E3%81%9F%E3%81%A8%E3%81%8D">設定を変える PR に、承認の質問が出たとき</a>」のとおりに答えます。</li>
+<li>「人が取り込む設定」と返ってきたら、PR のページの「Conversation」を押し、下のほうの「Merge」で始まるボタンを押して、続けて出る確認のボタンを押します。その後、AI との会話で「GitHub で取り込んだ。手元のプロジェクトを最新にして」と頼みます。</li>
+</ul>
+</li>
+<li>PR のページを開き直します。
+<ul>
+<li>題の下の表示が「Merged」（取り込み済み）に変わっていれば、終わりです。「Open」のままなら、まだ取り込まれていません。AI との会話で「まだ取り込まれていない理由を教えて」と聞きます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="知らせを受けるワークフローを置く">知らせを受けるワークフローを置く</h2>
+<ol>
+<li>
+<p>メインリポジトリの AI との会話で、次のように頼みます。</p>
+<pre><code class="language-text">NDF の Skill development-workflow にあるテンプレート ndf-dependency-notice.yml を、
+.github/workflows/ndf-dependency-notice.yml に、名前も中身も変えずに写して、PR を作って
+</code></pre>
+<ul>
+<li>PR のページの場所が返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>PR のページの題の下の文で、取り込む先を確かめます。「wants to merge 1 commit into <code>main</code> from …」のように、「into」のすぐ後ろに出る名前が、取り込む先です。</p>
+<ul>
+<li>メインリポジトリのデフォルトブランチの名前と同じなら、手順 3 へ進みます。デフォルトブランチの名前の見方は、上の言葉の表にあります。</li>
+<li>違っていたら、AI との会話で「取り込む先を、このリポジトリのデフォルトブランチに変えて」と頼みます。</li>
+</ul>
+</li>
+<li>
+<p>上の「<a href="#%E3%81%93%E3%81%AE%E8%B3%87%E6%96%99%E3%81%AE-pr-%E3%82%92%E5%8F%96%E3%82%8A%E8%BE%BC%E3%82%80">この資料の PR を取り込む</a>」を行います。</p>
+<ul>
+<li>GitHub のメインリポジトリで「Actions」を押すと、左の一覧に「ndf dependency notice」が出ます。出なければ、別のブランチに取り込んでいないかを確かめます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="トークンを作ってサブリポジトリに入れる">トークンを作って、サブリポジトリに入れる</h2>
+<p>トークンは、メインリポジトリに知らせを送ってよいことを示す、秘密の文字列です。<strong>AI との会話・Issue・PR には貼りません。</strong> サブリポジトリごとに 1 つ作ります。</p>
+<ol>
+<li>
+<p>GitHub の右上の自分の顔写真かマークを押し、「Settings」→「Developer settings」→「Personal access tokens」→「Fine-grained tokens」の順に開きます。</p>
+</li>
+<li>
+<p>「Generate new token」を押し、次のとおりに選びます。</p>
+<table>
+<thead>
+<tr>
+<th>項目</th>
+<th>選ぶもの</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Token name（名前）</td>
+<td>後で見分けられる名前を、自分で決めて入れます。例: <code>ndf-notice-ui-parts</code></td>
+</tr>
+<tr>
+<td>Resource owner</td>
+<td>メインリポジトリの持ち主（例では <code>acme</code>）</td>
+</tr>
+<tr>
+<td>Expiration（期限）</td>
+<td><strong>必ず付けます。</strong> 90 日以内を勧めます</td>
+</tr>
+<tr>
+<td>Repository access</td>
+<td>「Only select repositories」で、メインリポジトリ 1 つだけ</td>
+</tr>
+<tr>
+<td>Repository permissions</td>
+<td>「Actions」を「Read and write」にします。「Metadata」は自動で付きます。<strong>「Contents」など、ほかの権限は付けません</strong></td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>表に無い項目（「Description」など）は、<strong>何も入れず、初めのままでかまいません。</strong> ただし、理由を書く欄が出て、書かないと進めないときは、「サブリポジトリの更新をメインリポジトリに知らせるため」と書きます。</li>
+</ul>
+</li>
+<li>
+<p>画面の一番下の「Generate token」を押し、確かめる画面が出たら、もう一度「Generate token」を押します。承認が要る持ち主のときは、ボタンの名前が「Generate token and request approval」などに変わります。出てきた文字列をコピーします。</p>
+<ul>
+<li>この画面を閉じると、もう見られません。次の手順 4 が済むまで閉じません。</li>
+<li>会社などの決まりで、トークンに承認が要ることがあります。要るかどうかは、手順 4 の後の「<a href="#%E3%83%88%E3%83%BC%E3%82%AF%E3%83%B3%E3%81%AB%E6%89%BF%E8%AA%8D%E3%81%8C%E8%A6%81%E3%82%8B%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">トークンに承認が要るかを確かめる</a>」で見ます。承認を待つ間も、手順 4 と 5 は進めてかまいません。</li>
+</ul>
+</li>
+<li>
+<p>サブリポジトリのページで「Settings」→「Secrets and variables」→「Actions」を開き、「New repository secret」を押します。名前に <code>NDF_DEPENDENCY_TOKEN</code>、値にコピーした文字列を入れて保存します。</p>
+<ul>
+<li>一覧に <code>NDF_DEPENDENCY_TOKEN</code> が出ます。値は出ません。</li>
+</ul>
+</li>
+<li>
+<p>期限の日を、予定表などに控えます。</p>
+<ul>
+<li><strong>期限が切れると、サブリポジトリの知らせのワークフローが失敗します。</strong> メインリポジトリは止まらず、6 時間ごとの確認に戻ります。続けるときは、下の「<a href="#%E6%9C%9F%E9%99%90%E3%81%AE%E5%BE%8C%E3%82%82%E7%B6%9A%E3%81%91%E3%82%8B%E3%81%9F%E3%82%81%E3%81%AB%E5%80%A4%E3%82%92%E5%85%A5%E3%82%8C%E6%9B%BF%E3%81%88%E3%82%8B">期限の後も続けるために、値を入れ替える</a>」を行います。</li>
+</ul>
+</li>
+</ol>
+<h3 id="トークンに承認が要るかを確かめる">トークンに承認が要るかを確かめる</h3>
+<ol>
+<li>
+<p>手順 1 の「Fine-grained tokens」の画面をもう一度開き、作ったトークンの名前の所を見ます。</p>
+<ul>
+<li>「pending」（承認を待っている）という印があれば、承認が要ります。手順 2 へ進みます。</li>
+<li>印が無ければ、承認は要りません。この章は終わりです。「知らせを送るワークフローを置く」へ進みます。</li>
+</ul>
+</li>
+<li>
+<p>メインリポジトリの持ち主（例では <code>acme</code>）を GitHub で管理している人に、次のように頼みます。だれか分からなければ、プロジェクトのリーダーに聞きます。</p>
+<pre><code class="language-text">GitHub のトークン「ndf-notice-ui-parts」の承認をお願いします。
+サブリポジトリの更新を、acme/shop に知らせるために使います。付けた権限は「Actions」の「Read and write」だけです。
+acme の「Settings」→「Personal access tokens」→「Pending requests」に出ています。
+</code></pre>
+<ul>
+<li>承認したと返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>手順 1 の画面を開き直します。</p>
+<ul>
+<li>「pending」の印が消えていれば、承認は済んでいます。</li>
+</ul>
+</li>
+</ol>
+<p><strong>承認を待つ間にしてよいこと:</strong> 「知らせを送るワークフローを置く」の手順 1（PR を作る所）まで進めてかまいません。<strong>手順 2 から先の、PR を取り込む所は、承認が済んでから行います。</strong> 先に取り込むと、知らせを送れずに、赤色の印（失敗）が出ます。</p>
+<h3 id="期限の後も続けるために値を入れ替える">期限の後も続けるために、値を入れ替える</h3>
+<ol>
+<li>上の「<a href="#%E3%83%88%E3%83%BC%E3%82%AF%E3%83%B3%E3%82%92%E4%BD%9C%E3%81%A3%E3%81%A6%E3%82%B5%E3%83%96%E3%83%AA%E3%83%9D%E3%82%B8%E3%83%88%E3%83%AA%E3%81%AB%E5%85%A5%E3%82%8C%E3%82%8B">トークンを作って、サブリポジトリに入れる</a>」の手順 1 から 3 を行い、新しいトークンを作ります。
+<ul>
+<li>新しい文字列をコピーできています。</li>
+</ul>
+</li>
+<li>サブリポジトリのページで「Settings」→「Secrets and variables」→「Actions」を開きます。
+<ul>
+<li>「Repository secrets」の一覧に、<code>NDF_DEPENDENCY_TOKEN</code> が見えます。</li>
+</ul>
+</li>
+<li><code>NDF_DEPENDENCY_TOKEN</code> の行の右にある、鉛筆のマークを押します。「New repository secret」は押しません。
+<ul>
+<li>新しい値を入れる欄が出ます。前の値は見えません。</li>
+</ul>
+</li>
+<li>新しい文字列を貼り、「Update secret」を押します。
+<ul>
+<li>一覧の <code>NDF_DEPENDENCY_TOKEN</code> の行の、更新した時期が新しくなります。</li>
+</ul>
+</li>
+<li>新しい期限の日を、予定表などに控えます。
+<ul>
+<li>次に入れ替える日が分かります。</li>
+</ul>
+</li>
+</ol>
+<p>承認が要る持ち主なら、「<a href="#%E3%83%88%E3%83%BC%E3%82%AF%E3%83%B3%E3%81%AB%E6%89%BF%E8%AA%8D%E3%81%8C%E8%A6%81%E3%82%8B%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">トークンに承認が要るかを確かめる</a>」も、もう一度行います。</p>
+<h2 id="知らせを送るワークフローを置く">知らせを送るワークフローを置く</h2>
+<ol>
+<li>
+<p>サブリポジトリの AI との会話で、次のように頼みます。<code>main</code> は、サブリポジトリで変更を取り込むブランチの名前にします。</p>
+<pre><code class="language-text">NDF の Skill development-workflow にあるテンプレート ndf-dependency-notify.yml を、
+.github/workflows/ndf-dependency-notify.yml に写して、PR を作って。
+書き換えるのは 2 か所だけ。on.push.branches は main、OWNER/MAIN_REPOSITORY は acme/shop にして
+</code></pre>
+<ul>
+<li>PR のページの場所が返ってきます。</li>
+<li><code>on.push.branches</code> は、「どのブランチに変更が入ったら知らせるか」を書く所です。<code>OWNER/MAIN_REPOSITORY</code> は、知らせる先のリポジトリを書く所です。</li>
+</ul>
+</li>
+<li>
+<p>PR の「Files changed」を押し、緑色の行の中から、次の 2 つの行を探します。</p>
+<ul>
+<li>次の見本と同じ形で、<code>main</code> の所がサブリポジトリのブランチの名前、<code>acme/shop</code> の所がメインリポジトリの名前になっていれば、合っています。</li>
+</ul>
+<pre><code class="language-text">on:
+  push:
+    branches: [main]
+</code></pre>
+<pre><code class="language-text">          MAIN_REPOSITORY: acme/shop
+</code></pre>
+<ul>
+<li><code>#</code> で始まる行は説明なので、<code>OWNER/MAIN_REPOSITORY</code> と残っていてもかまいません。<code>MAIN_REPOSITORY:</code> の後ろが <code>OWNER/MAIN_REPOSITORY</code> のままなら、取り込まずに、AI に「MAIN_REPOSITORY を acme/shop に直して」と頼みます。</li>
+</ul>
+</li>
+<li>
+<p>上の「<a href="#%E3%81%93%E3%81%AE%E8%B3%87%E6%96%99%E3%81%AE-pr-%E3%82%92%E5%8F%96%E3%82%8A%E8%BE%BC%E3%82%80">この資料の PR を取り込む</a>」を行います。</p>
+<ul>
+<li>取り込んだことが更新に当たるので、1 回目の知らせが送られます。</li>
+</ul>
+</li>
+</ol>
+<p>この後は、サブリポジトリのそのブランチに変更が入るたびと、リリースを公開するたびに知らせます。「リリース」は、GitHub のリポジトリの「Releases」のページに、新しいバージョンを公開することです。</p>
+<p><strong>知らせが送られないことがある場合:</strong> リリースを、人ではなく、サブリポジトリのワークフローが自動で公開しているときです。GitHub には、自動の作業が別の自動の作業を始め続けないようにする決まりがあるためです。故障ではありません。次のとおりにします。</p>
+<table>
+<thead>
+<tr>
+<th>急ぐか</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>急がない</td>
+<td><strong>待ちます。</strong> 6 時間ごとの確認で、NDF が新しいバージョンに気づきます</td>
+</tr>
+<tr>
+<td>すぐに気づかせたい</td>
+<td>メインリポジトリの「Actions」を開き、左の一覧の「ndf dependency notice」を押します。右の「Run workflow」を押し、出てきた欄に <code>acme/ui-parts</code> と入れて、緑色の「Run workflow」を押します。<code>ndf-dependency: acme/ui-parts</code> という名前の実行が出れば、知らせたのと同じになります</td>
+</tr>
+</tbody>
+</table>
+<h2 id="届いたかを確かめる">届いたかを確かめる</h2>
+<ol>
+<li>GitHub でサブリポジトリの「Actions」を開き、「ndf dependency notify」の一番上の実行を見ます。
+<ul>
+<li>緑色の印なら、送れています。赤色の印なら、下の「うまくいかないとき」を見ます。</li>
+</ul>
+</li>
+<li>メインリポジトリの「Actions」を開き、左の一覧の「ndf dependency notice」を押します。
+<ul>
+<li><strong><code>ndf-dependency: acme/ui-parts</code> という名前の実行が出ていれば、届いています。</strong></li>
+</ul>
+</li>
+<li>メインリポジトリの設定に名前があるかを、もう一度確かめます。メインリポジトリの AI との会話で「<code>ndf settings get queue.sub_patrols</code> を打って、acme/ui-parts があるか教えて」と聞きます。
+<ul>
+<li>「あります。<code>acme/ui-parts</code> の値は <code>{}</code> です」のように、<strong>名前があると返ってくれば、正しくできています。</strong> 前から別の点検を選んでいれば、<code>{}</code> の代わりに、その中身が返ってきます。それでもかまいません。</li>
+<li><strong>「無い」と返ってきたら、</strong> 同じ会話で「手元のプロジェクトを最新にして、もう一度確かめて」と頼みます。それでも無ければ、名前を足した PR がまだ取り込まれていません。上の「<a href="#%E5%90%8D%E5%89%8D%E3%82%92%E7%99%BB%E9%8C%B2%E3%81%99%E3%82%8B">名前を登録する</a>」を、手順 1 から行います。</li>
+<li><strong>名前が無くても、手順 2 の実行は出ます。</strong> 両方がそろって、初めて使われます。</li>
+</ul>
+</li>
+</ol>
+<p>知らせが伝えるのは、「見る時期が来た」ことだけです。NDF は、まとめて任せている間にこの実行を見つけ、新しいバージョンと変更の中身を自分で調べます。</p>
+<h2 id="トークンが漏れたとき">トークンが漏れたとき</h2>
+<p>漏れたトークンを持つ人は、期限が切れるまで、メインリポジトリで次のことができます。プログラムの書き換えはできません。</p>
+<ul>
+<li>手で始められるワークフローを動かす。新しいバージョンを出すものや、本番へ入れるものも含みます</li>
+<li>ワークフローの実行を取り消す・やり直す・消す・止める。ほかの人が送った PR の実行を許す</li>
+<li>実行の記録と、できたファイルを読む</li>
+</ul>
+<p>漏れたか、その疑いがあるときは、<strong>すぐに、次の順に行います。</strong></p>
+<ol>
+<li>
+<p>トークンを作った人が、「トークンを作って、サブリポジトリに入れる」の手順 1 の画面を開き、そのトークンを消します。</p>
+<ul>
+<li>消した後は、だれもそのトークンを使えません。</li>
+</ul>
+</li>
+<li>
+<p>メインリポジトリの「Actions」で、身に覚えの無い実行（特に、新しいバージョンを出すものと本番へ入れるもの）と、止められたワークフローが無いかを見ます。</p>
+<ul>
+<li>あれば、プロジェクトのリーダーにすぐ伝えます。</li>
+</ul>
+</li>
+<li>
+<p>実行の記録か、できたファイルに、パスワードなどの秘密の値が入っていたら、その値も作り直します。</p>
+</li>
+<li>
+<p>漏れた所を、AI に探してもらいます。サブリポジトリの AI との会話で、次のように頼みます。</p>
+<pre><code class="language-text">NDF_DEPENDENCY_TOKEN の値が、外に漏れた疑いがある。次の所を調べて、漏れた所と、直し方を教えて。まだ直さないで。
+・.github/workflows の中で、この値を画面に出したり、別の所へ送ったりしている行。最近、だれが変えたか
+・「Actions」の実行の記録に、値が出ている所
+・Issue・PR・ファイルに、値が貼られている所
+見つけた値そのものは、返事に書かないで
+</code></pre>
+<ul>
+<li>漏れた所と、直し方が返ってきます。「見つからない」と返ってきたら、トークンを作った人が、メモやメールなどに貼っていないかを思い出します。それでも分からなければ、プロジェクトのリーダーに伝えます。</li>
+</ul>
+</li>
+<li>
+<p>同じ会話で、「見つかった所を直す PR を作って。実行の記録に値が出ているなら、その記録を消す方法も教えて」と頼みます。</p>
+<ul>
+<li>PR のページの場所が返ってきます。上の「<a href="#%E3%81%93%E3%81%AE%E8%B3%87%E6%96%99%E3%81%AE-pr-%E3%82%92%E5%8F%96%E3%82%8A%E8%BE%BC%E3%82%80">この資料の PR を取り込む</a>」で取り込みます。身に覚えの無い人がワークフローを変えていたら、その人が書き込めないようにするよう、リーダーに頼みます。</li>
+</ul>
+</li>
+<li>
+<p>上の「<a href="#%E6%9C%9F%E9%99%90%E3%81%AE%E5%BE%8C%E3%82%82%E7%B6%9A%E3%81%91%E3%82%8B%E3%81%9F%E3%82%81%E3%81%AB%E5%80%A4%E3%82%92%E5%85%A5%E3%82%8C%E6%9B%BF%E3%81%88%E3%82%8B">期限の後も続けるために、値を入れ替える</a>」を行います。</p>
+<ul>
+<li>新しいトークンに入れ替わります。<strong>漏れた所を直し終わるまでは、入れ替えません。</strong> 新しい値も漏れるためです。</li>
+</ul>
+</li>
+</ol>
+<h3 id="漏れたときの害を先に減らしておく">漏れたときの害を、先に減らしておく</h3>
+<p>行わなくてもかまいません。新しいバージョンを出すワークフローと、本番へ入れるワークフローを、人が承認するまで動かない形にしておくと、勝手に始められても、承認の前で止まります。GitHub の「Environment」という仕組みを使います。<strong>この形にすると、ふだん新しいバージョンを出すときにも、毎回、人の承認が要ります。</strong></p>
+<ol>
+<li>
+<p>メインリポジトリの AI との会話で、次のように頼みます。</p>
+<pre><code class="language-text">新しいバージョンを出すワークフローと、本番へ入れるワークフローが、人の承認を待つ GitHub の Environment を通る形になっているか調べて。
+なっていなければ、その形にする PR を作って。GitHub の画面で私が行う設定があれば、押す所を順番に教えて。
+このリポジトリでは使えない仕組みなら、そう教えて。まだ取り込まないで
+</code></pre>
+<ul>
+<li>もうなっているか、PR のページの場所と、画面で行う設定が返ってきます。</li>
+<li>「使えない」と返ってきたら、行わずに終わります。GitHub の契約によっては、使えないことがあります。</li>
+</ul>
+</li>
+<li>
+<p>教わった設定を、GitHub の画面で行います。承認する人には、本番へ入れてよいかを決められる人を選びます。</p>
+<ul>
+<li>設定の画面に、承認する人の名前が出ます。</li>
+</ul>
+</li>
+<li>
+<p>上の「<a href="#%E3%81%93%E3%81%AE%E8%B3%87%E6%96%99%E3%81%AE-pr-%E3%82%92%E5%8F%96%E3%82%8A%E8%BE%BC%E3%82%80">この資料の PR を取り込む</a>」を行います。</p>
+<ul>
+<li>次に新しいバージョンを出すときから、動く前に承認を待つようになります。</li>
+</ul>
+</li>
+</ol>
+<h2 id="知らせをやめる">知らせをやめる</h2>
+<ol>
+<li>
+<p>サブリポジトリの AI との会話で、次のように頼みます。</p>
+<pre><code class="language-text">.github/workflows/ndf-dependency-notify.yml を消す PR を作って。ほかのファイルは変えないで
+</code></pre>
+<ul>
+<li>PR のページの場所が返ってきます。「Files changed」に、このファイルの行が赤色（消える所）で出ています。</li>
+</ul>
+</li>
+<li>
+<p>上の「<a href="#%E3%81%93%E3%81%AE%E8%B3%87%E6%96%99%E3%81%AE-pr-%E3%82%92%E5%8F%96%E3%82%8A%E8%BE%BC%E3%82%80">この資料の PR を取り込む</a>」を行います。</p>
+<ul>
+<li>これで、知らせは送られなくなります。</li>
+</ul>
+</li>
+<li>
+<p>トークンを作った人が、「トークンを作って、サブリポジトリに入れる」の手順 1 の画面を開き、知らせに使っていたトークンの「Delete」を押します。</p>
+<ul>
+<li>一覧から、そのトークンが消えます。</li>
+</ul>
+</li>
+</ol>
+<table>
+<thead>
+<tr>
+<th>もの</th>
+<th>消すか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>サブリポジトリの <code>ndf-dependency-notify.yml</code></td>
+<td><strong>消します</strong>（手順 1 と 2）</td>
+</tr>
+<tr>
+<td>作ったトークン</td>
+<td><strong>消します</strong>（手順 3）。残すと、漏れたときに使われます</td>
+</tr>
+<tr>
+<td>サブリポジトリに入れた値 <code>NDF_DEPENDENCY_TOKEN</code></td>
+<td>残してかまいません。トークンを消した後は、使えない文字列です</td>
+</tr>
+<tr>
+<td>メインリポジトリの、受けるワークフロー</td>
+<td>残してかまいません。知らせが来なければ、動きません。ほかのサブリポジトリの知らせにも使っているなら、消しません</td>
+</tr>
+<tr>
+<td>メインリポジトリの設定に書いた名前</td>
+<td><strong>残します。</strong> 消すと、6 時間ごとの確認も止まります</td>
+</tr>
+</tbody>
+</table>
+<p>この後は、6 時間ごとの確認に戻ります。</p>
+<h2 id="うまくいかないとき">うまくいかないとき</h2>
+<table>
+<thead>
+<tr>
+<th>様子</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>サブリポジトリの「ndf dependency notify」が赤色</td>
+<td>トークンの期限が切れていないか、承認を待っていないか（「<a href="#%E3%83%88%E3%83%BC%E3%82%AF%E3%83%B3%E3%81%AB%E6%89%BF%E8%AA%8D%E3%81%8C%E8%A6%81%E3%82%8B%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">トークンに承認が要るかを確かめる</a>」）、権限が「Actions」の「Read and write」か、選んだリポジトリがメインリポジトリかを確かめます。メインリポジトリに、受けるワークフローが取り込まれているかも見ます</td>
+</tr>
+<tr>
+<td>「ndf dependency notify」の実行が無い</td>
+<td>変更を取り込んだブランチの名前と、送るワークフローの <code>branches:</code> の後ろの名前が同じかを確かめます。サブリポジトリの AI との会話で「ndf-dependency-notify.yml が知らせるブランチと、変更を取り込んだブランチは同じ？」と聞けば分かります。リリースだけをしたときは、上の「知らせが送られないことがある場合」を見ます</td>
+</tr>
+<tr>
+<td>メインリポジトリに実行は出るが、NDF が更新を見に行かない</td>
+<td><code>queue.sub_patrols</code> に名前があるか、名前の文字が同じかを確かめます。まとめて任せているかも、この資料の始めにある聞き方で確かめます。任せていなければ、知らせは読まれません</td>
+</tr>
+<tr>
+<td>知らせをやめたい</td>
+<td>上の「<a href="#%E7%9F%A5%E3%82%89%E3%81%9B%E3%82%92%E3%82%84%E3%82%81%E3%82%8B">知らせをやめる</a>」を行います</td>
+</tr>
+</tbody>
+</table>
+<div class="pager"><a href="sub-repository-migration.html">前: サブリポジトリの点検を、前の設定から移す</a><a href="sub-repository-proposals.html">次: サブリポジトリで、Vision への提案を使えるようにする</a></div></main>
+</div>
+</body>
+</html>

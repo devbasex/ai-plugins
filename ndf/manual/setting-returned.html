@@ -1,0 +1,433 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>決めた設定が「まだ決めていない」に戻ったとき - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>決めた設定が「まだ決めていない」に戻ったとき</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/setting-returned.md">docs/ndf/manual/setting-returned.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h2"><a href="#決めた設定がまだ決めていないに戻ったときの手順">決めた設定が「まだ決めていない」に戻ったときの手順</a></li><li class="h3"><a href="#場合-1-今の値のまま記録し直す">場合 1: 今の値のまま、記録し直す</a></li><li class="h3"><a href="#場合-2-state_mismatch-が出ていて今の値のままにする">場合 2: state_mismatch が出ていて、今の値のままにする</a></li><li class="h3"><a href="#場合-3-値を直す">場合 3: 値を直す</a></li><li class="h3"><a href="#終わったかを確かめる">終わったかを確かめる</a></li><li class="h3"><a href="#ファイルが消えていたとき">ファイルが消えていたとき</a></li></ul></nav>
+<main>
+<h1 id="決めた設定がまだ決めていないに戻ったとき">決めた設定が「まだ決めていない」に戻ったとき</h1>
+<p>NDF は、ソフトウェアを作る仕事を AI に順番どおり進めさせる道具です。NDF の動き方は「設定」で決まります。</p>
+<p>NDF には、設定を「だれが・なぜ決めたか」を残せます。残した後に、設定の値などが変わると、その設定は「まだ決めていない」に戻ります。このマニュアルでは、何が変わったかを確かめ、決め直して、戻った設定が無くなるまでを行います。</p>
+<p>初めて決めたことを残すときや、だれが・なぜ決めたかを見るだけのときは、別のマニュアル <a href="setting-decisions.html">設定を「だれが・なぜ決めたか」を残す・確かめる</a> を読みます。</p>
+<h2 id="このマニュアルに出てくる言葉">このマニュアルに出てくる言葉</h2>
+<table>
+<thead>
+<tr>
+<th>言葉</th>
+<th>何のことか</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>設定の名前</td>
+<td>設定を 1 つずつ区別する英字の名前です。画面では「キー」と出ます。例: <code>backlog.auto_threshold</code></td>
+</tr>
+<tr>
+<td>まだ決めていない</td>
+<td>記録が無い設定です。決めた後に値などが変わり、見直しが必要になった設定も入ります。画面では <code>undecided</code> と出ます</td>
+</tr>
+<tr>
+<td>プロジェクトの設定</td>
+<td>プロジェクトの全員に効く設定です</td>
+</tr>
+<tr>
+<td>自分だけの設定</td>
+<td>自分や、自分のパソコンにだけ効く設定です。決めた記録もそのパソコンにだけ残り、ほかの人には見えません</td>
+</tr>
+<tr>
+<td>リーダーの了解</td>
+<td>設定を決めて記録する前に、<strong>あなたが、プロジェクトのリーダーに直接聞いて、「よい」と言ってもらうこと</strong>です。NDF が仕事の途中で「進めてよいか」と聞く「承認」とは別のものです</td>
+</tr>
+<tr>
+<td>PR</td>
+<td>「この変更をプロジェクトに加えてよいか」を確かめるための、GitHub（プロジェクトのファイルを置く Web サイト）のページです</td>
+</tr>
+</tbody>
+</table>
+<h2 id="全体の流れ">全体の流れ</h2>
+<ol>
+<li>まだ決めていない設定の表を出し、戻った設定の <code>review</code>（見直す理由）の列で、何が変わったかを確かめます。</li>
+<li>今の値のままでよいか、値を直すかを決めます。</li>
+<li>決めたことに合う手順を 1 つだけ選んで行います。</li>
+<li>まだ決めていない設定の表を、もう一度出します。</li>
+</ol>
+<p><strong>終わりの目印:</strong> 戻った設定が、まだ決めていない設定の表から消えていれば、終わりです。手順は、下の「<a href="#%E6%B1%BA%E3%82%81%E3%81%9F%E8%A8%AD%E5%AE%9A%E3%81%8C%E3%81%BE%E3%81%A0%E6%B1%BA%E3%82%81%E3%81%A6%E3%81%84%E3%81%AA%E3%81%84%E3%81%AB%E6%88%BB%E3%81%A3%E3%81%9F%E3%81%A8%E3%81%8D%E3%81%AE%E6%89%8B%E9%A0%86">決めた設定が「まだ決めていない」に戻ったときの手順</a>」にあります。</p>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>NDF を入れたパソコン</li>
+<li>AI との会話の画面</li>
+<li>コマンド（文字で打つ命令）を入力する画面。AI との会話の画面とは別に開きます。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります</li>
+<li>プロジェクトの設定のときは、PR のページを見るためのブラウザー（Chrome や Edge など）と、GitHub のログイン</li>
+</ul>
+<p>コマンドを打つ前に、<a href="settings.html#%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%81%AE%E3%83%95%E3%82%A9%E3%83%AB%E3%83%80%E3%83%BC%E3%81%AB%E7%A7%BB%E5%8B%95%E3%81%99%E3%82%8B">プロジェクトのフォルダーに移動する</a> を行います。</p>
+<h2 id="決めた設定がまだ決めていないに戻ったときの手順">決めた設定が「まだ決めていない」に戻ったときの手順</h2>
+<p>決めた後に、設定の値や、判断のもとにしたことが変わると、その設定は「まだ決めていない」に戻ります。<strong>知らないうちに、値が変わっていることがあります。</strong> 前の記録は消えていません。何が変わったのかを確かめてから、今の値でよいかを決め直します。<strong>戻った設定が、まだ決めていない設定の表から消えれば、終わりです。</strong></p>
+<ol>
+<li>
+<p>コマンドを入力する画面で、次のように打ち、Enter キーを押します。自分だけの設定なら、最後に <code>--scope pc</code> を付けます。</p>
+<pre><code class="language-bash">ndf settings decisions --state undecided
+</code></pre>
+<ul>
+<li>まだ決めていない設定の表が出ます。</li>
+</ul>
+</li>
+<li>
+<p><code>key</code> の列で、戻った設定の行を探し、同じ行の <code>review</code>（見直す理由）の列を見ます。<code>review</code> の列は、表の右のほうにあります。列が無ければ、戻った設定はありません。</p>
+<ul>
+<li>次の表で、何が変わったのかが分かります。2 つ以上出ることもあります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th><code>review</code> の列</th>
+<th>変わったこと</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>value</code></td>
+<td><strong>設定の値が、記録したときと変わっています。</strong> 今の値は、同じ行の <code>value</code> の列に出ています</td>
+</tr>
+<tr>
+<td><code>premise:setting:</code> で始まる</td>
+<td>判断のもとにした、ほかの設定の値が変わっています。<code>setting:</code> の後ろが、その設定の名前です</td>
+</tr>
+<tr>
+<td><code>premise:files:</code> で始まる</td>
+<td><strong>設定に書いてあるファイルが、見つからなくなっています。</strong> 決めたときにはありました。ファイルの名前や置き場所が変わったか、ファイルが消えています。<code>files:</code> の後ろが、設定に書いてあるファイルの名前や場所です。どちらなのかは手順 3 で AI に聞き、することは手順 4 で決めます</td>
+</tr>
+<tr>
+<td><code>premise:</code> の後ろが、<code>release</code> や <code>tests</code> など、<code>setting:</code> でも <code>files:</code> でもない言葉</td>
+<td>決めたときに見た、プロジェクトの様子が変わっています。<br><code>release</code> は、新しいバージョンを公開した記録が GitHub にあるかどうかです。例: 決めたときは 1 度も公開していなかったが、その後に初めて公開して、記録ができた。<br><code>tests</code> は、動きを確かめるファイルの種類です。例: 種類が増えた。<br>何が変わったかは、手順 3 で AI に聞きます</td>
+</tr>
+<tr>
+<td><code>definition</code></td>
+<td>NDF が新しくなり、はじめの値など、その設定の決まりが変わっています</td>
+</tr>
+<tr>
+<td><code>invalid</code></td>
+<td>今の値が、その設定では使えない値になっています</td>
+</tr>
+<tr>
+<td><code>-</code></td>
+<td>前に決めた記録がありません。初めてのときと同じように、「<a href="setting-decisions.html#%E6%B1%BA%E3%82%81%E3%81%9F%E3%81%93%E3%81%A8%E3%82%92%E8%A8%98%E9%8C%B2%E3%81%99%E3%82%8B">決めたことを記録する</a>」を行います</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>AI との会話で、次のように聞きます。設定の名前は、自分のものに置き換えます。</p>
+<pre><code class="language-text">NDF の設定 backlog.auto_threshold が、「まだ決めていない」に戻った。
+決めたときと今とで、何がどう変わった？ 値が変わったなら、前の値と今の値、分かればだれがいつ変えたかも教えて。まだ何も変えないで
+</code></pre>
+<ul>
+<li>変わったことと、前の値、今の値が返ってきます。</li>
+<li><strong><code>review</code> の列に <code>premise:files:</code> で始まるものがあったときは、</strong> 続けて次のように聞きます。ファイルの名前は、<code>files:</code> の後ろに出ていたものに置き換えます。</li>
+</ul>
+<pre><code class="language-text">この設定に書いてある docs/rules.md が見つからない。名前や置き場所が変わった？ それとも消えた？
+変わったなら、新しい名前と場所を教えて。消えたなら、だれが、いつ、なぜ消したかと、代わりのファイルがあるかを教えて。まだ何も変えないで
+</code></pre>
+<ul>
+<li>名前や置き場所が変わったのか、消えたのかが返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>分かったことに合う行を、次の表で見ます。2 つ以上当てはまり、その中に「値を直す」があれば、値を直します。</p>
+<ul>
+<li>今の値のままにするのか、値を直すのかが決まります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>分かったこと</th>
+<th>決めること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>設定の値や、ほかの設定の値、プロジェクトの様子、その設定の決まりが変わったが、今の値でよい</td>
+<td><strong>今の値のままにする</strong></td>
+</tr>
+<tr>
+<td>今の値ではよくない。または、前の値に戻したい</td>
+<td><strong>値を直す</strong></td>
+</tr>
+<tr>
+<td><code>review</code> の列に <code>invalid</code> があった</td>
+<td>使える値に<strong>値を直す</strong>。直すまで、記録はできません</td>
+</tr>
+<tr>
+<td>ファイルの名前や置き場所が変わっていた</td>
+<td>設定に書いてある名前を、新しい名前や場所に変えて、<strong>値を直す</strong>。今の値のままにはしません</td>
+</tr>
+<tr>
+<td>ファイルが消えていた</td>
+<td>消した理由で変わります。<strong>手順 5 へは進まず、</strong> 下の「<a href="#%E3%83%95%E3%82%A1%E3%82%A4%E3%83%AB%E3%81%8C%E6%B6%88%E3%81%88%E3%81%A6%E3%81%84%E3%81%9F%E3%81%A8%E3%81%8D">ファイルが消えていたとき</a>」を行います。次に行う手順も、そこで決まります</td>
+</tr>
+</tbody>
+</table>
+</li>
+<li>
+<p>次の表で、当てはまる行を 1 つ選び、その行の手順へ進みます。<code>findings</code> の列は、手順 1 で出した表の、戻った設定の行で見ます。列が無ければ、<code>state_mismatch</code> は出ていません。</p>
+<ul>
+<li>行う手順が 1 つに決まります。<strong>ほかの 2 つは行いません。</strong></li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>決めたこと</th>
+<th><code>findings</code> の列</th>
+<th>次に行う手順</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>今の値のままにする</td>
+<td><code>state_mismatch</code> が無い</td>
+<td><a href="#%E5%A0%B4%E5%90%88-1-%E4%BB%8A%E3%81%AE%E5%80%A4%E3%81%AE%E3%81%BE%E3%81%BE%E8%A8%98%E9%8C%B2%E3%81%97%E7%9B%B4%E3%81%99">場合 1: 今の値のまま、記録し直す</a></td>
+</tr>
+<tr>
+<td>今の値のままにする</td>
+<td><code>state_mismatch</code> がある。設定の値が、プロジェクトの今の様子と合っていないようだという意味です</td>
+<td><a href="#%E5%A0%B4%E5%90%88-2-state_mismatch-%E3%81%8C%E5%87%BA%E3%81%A6%E3%81%84%E3%81%A6%E4%BB%8A%E3%81%AE%E5%80%A4%E3%81%AE%E3%81%BE%E3%81%BE%E3%81%AB%E3%81%99%E3%82%8B">場合 2: <code>state_mismatch</code> が出ていて、今の値のままにする</a></td>
+</tr>
+<tr>
+<td>値を直す</td>
+<td>どちらでも</td>
+<td><a href="#%E5%A0%B4%E5%90%88-3-%E5%80%A4%E3%82%92%E7%9B%B4%E3%81%99">場合 3: 値を直す</a></td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<h3 id="場合-1-今の値のまま記録し直す">場合 1: 今の値のまま、記録し直す</h3>
+<ol>
+<li>
+<p>プロジェクトの設定なら、プロジェクトのリーダーに、設定の名前・変わったこと・今の値のままでよいと考えた理由を伝えて、「このとおりに決めて、記録してよいか」と聞きます。自分だけの設定か、自分がリーダーなら、聞かずに手順 2 へ進みます。</p>
+<ul>
+<li>「よい」と返事が来たら、手順 2 へ進みます。<strong>返事が来るまで、記録しません。</strong> 「よくない」と言われたら、記録せず、上の「<a href="#%E6%B1%BA%E3%82%81%E3%81%9F%E8%A8%AD%E5%AE%9A%E3%81%8C%E3%81%BE%E3%81%A0%E6%B1%BA%E3%82%81%E3%81%A6%E3%81%84%E3%81%AA%E3%81%84%E3%81%AB%E6%88%BB%E3%81%A3%E3%81%9F%E3%81%A8%E3%81%8D%E3%81%AE%E6%89%8B%E9%A0%86">戻ったときの手順</a>」の手順 4 に戻って決め直します。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、次のように打ち、Enter キーを押します。設定の名前と、<code>&quot;</code> と <code>&quot;</code> の間の理由を、自分のものに置き換えます。自分だけの設定でも、<code>--scope pc</code> は付けません。</p>
+<pre><code class="language-bash">ndf settings decide backlog.auto_threshold --reason &quot;変わったことを確かめ、今の値のままでよいと決めた&quot;
+</code></pre>
+<ul>
+<li>「設定の決定を 1 個のキーで記録した」と出ます。ほかの文が出たら、別のマニュアルの「<a href="setting-decisions.html#%E3%82%B3%E3%83%9E%E3%83%B3%E3%83%89%E3%82%92%E6%89%93%E3%81%A3%E3%81%A6%E8%A8%98%E9%8C%B2%E3%81%A7%E3%81%8D%E3%81%AA%E3%81%8B%E3%81%A3%E3%81%9F%E3%81%A8%E3%81%8D">コマンドを打って、記録できなかったとき</a>」を見ます。</li>
+</ul>
+</li>
+<li>
+<p>その下に出た表の、<code>state</code> の列を見ます。</p>
+<ul>
+<li><code>decided</code> と出ていれば、自分のパソコンに記録できています。自分だけの設定なら、「<a href="#%E7%B5%82%E3%82%8F%E3%81%A3%E3%81%9F%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">終わったかを確かめる</a>」の手順 2 へ進みます。</li>
+</ul>
+</li>
+<li>
+<p>プロジェクトの設定なら、別のマニュアルの「<a href="setting-decisions.html#%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%81%AE%E8%A8%AD%E5%AE%9A%E3%81%AE%E8%A8%98%E9%8C%B2%E3%82%92%E5%85%A8%E5%93%A1%E3%81%AB%E5%B1%8A%E3%81%91%E3%82%8B">プロジェクトの設定の記録を、全員に届ける</a>」を、手順 1 から最後まで行います。</p>
+<ul>
+<li>取り込みが終わったと返事が来ます。</li>
+</ul>
+</li>
+</ol>
+<p><strong>次に進む所:</strong> 「<a href="#%E7%B5%82%E3%82%8F%E3%81%A3%E3%81%9F%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">終わったかを確かめる</a>」の手順 1 へ進みます。</p>
+<h3 id="場合-2-state_mismatch-が出ていて今の値のままにする">場合 2: <code>state_mismatch</code> が出ていて、今の値のままにする</h3>
+<ol>
+<li>別のマニュアルの「<a href="setting-findings.html#%E4%BB%8A%E3%81%AE%E5%80%A4%E3%81%AE%E3%81%BE%E3%81%BE%E3%81%A7%E3%82%88%E3%81%84%E3%81%A8%E6%B1%BA%E3%82%81%E3%81%9F%E3%81%A8%E3%81%8D">今の値のままでよいと決めたとき</a>」を開き、終わりまで行います。
+<ul>
+<li>その設定の行に、<code>state_mismatch</code> が出なくなります。</li>
+<li>リーダーの了解を取る・記録する・PR を取り込んで全員に届ける・手元のプロジェクトを最新にすることは、全部その中にあります。<strong>場合 1 の手順は行いません。</strong></li>
+</ul>
+</li>
+</ol>
+<p><strong>次に進む所:</strong> この資料に戻り、「<a href="#%E7%B5%82%E3%82%8F%E3%81%A3%E3%81%9F%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">終わったかを確かめる</a>」の<strong>手順 2</strong> へ進みます。手順 1 は、もう済んでいます。</p>
+<h3 id="場合-3-値を直す">場合 3: 値を直す</h3>
+<ol>
+<li>プロジェクトの設定なら、プロジェクトのリーダーに、設定の名前・今の値・新しい値・直したい理由を伝えて、「このとおりに値を変えてよいか」と聞きます。自分だけの設定か、自分がリーダーなら、聞かずに手順 2 へ進みます。
+<ul>
+<li>「よい」と返事が来たら、手順 2 へ進みます。<strong>返事が来るまで、値を変えません。</strong></li>
+</ul>
+</li>
+<li>別のマニュアル <a href="settings.html">NDF の設定を変える</a> を開き、値を変える手順を終わりまで行います。プロジェクトの設定なら、PR を取り込む所まで行います。
+<ul>
+<li>値が、新しいものに変わります。</li>
+</ul>
+</li>
+<li>変えた設定の名前が <code>project.branch_strategy</code> のときだけ、別のマニュアルの「<a href="setting-decisions.html#%E6%89%BF%E8%AA%8D%E3%81%AE%E5%8F%96%E3%82%8A%E6%96%B9%E3%81%AA%E3%81%A9%E3%82%92%E5%A4%89%E3%81%88%E3%81%9F%E3%81%A8%E3%81%8D">承認の取り方などを変えたとき</a>」を行います。ほかの設定なら、何もしません。
+<ul>
+<li>値を決めた記録が、全員に届きます。</li>
+</ul>
+</li>
+</ol>
+<p><strong>次に進む所:</strong> 「<a href="#%E7%B5%82%E3%82%8F%E3%81%A3%E3%81%9F%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">終わったかを確かめる</a>」の手順 1 へ進みます。自分だけの設定なら、手順 2 へ進みます。</p>
+<h3 id="終わったかを確かめる">終わったかを確かめる</h3>
+<ol>
+<li>
+<p>プロジェクトの設定なら、AI との会話で「手元のプロジェクトを最新にして」と頼みます。「手元のプロジェクト」は、自分のパソコンにある、このプロジェクトのフォルダーのことです。</p>
+<ul>
+<li>最新にしたと返事が来ます。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、次のように打ち、Enter キーを押します。自分だけの設定なら、最後に <code>--scope pc</code> を付けます。</p>
+<pre><code class="language-bash">ndf settings decisions --state undecided
+</code></pre>
+<ul>
+<li>まだ決めていない設定の表が出ます。</li>
+</ul>
+</li>
+<li>
+<p><code>key</code> の列で、戻った設定の名前を探します。</p>
+<ul>
+<li>次の表で、終わったかどうかが分かります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>戻った設定の名前</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>表に無い</td>
+<td><strong>終わりです。</strong> ほかの設定の名前が残っていても、かまいません</td>
+</tr>
+<tr>
+<td>まだある。場合 3（値を直す）を行った後</td>
+<td>直した値を決めた記録がありません。同じ行の <code>findings</code> の列に <code>state_mismatch</code> が無ければ場合 1、あれば場合 2 を行います</td>
+</tr>
+<tr>
+<td>まだある。場合 1 か場合 2 を行った後</td>
+<td>ほかにも変わったことがあります。上の「<a href="#%E6%B1%BA%E3%82%81%E3%81%9F%E8%A8%AD%E5%AE%9A%E3%81%8C%E3%81%BE%E3%81%A0%E6%B1%BA%E3%82%81%E3%81%A6%E3%81%84%E3%81%AA%E3%81%84%E3%81%AB%E6%88%BB%E3%81%A3%E3%81%9F%E3%81%A8%E3%81%8D%E3%81%AE%E6%89%8B%E9%A0%86">戻ったときの手順</a>」の手順 2 から、もう一度行います</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<h3 id="ファイルが消えていたとき">ファイルが消えていたとき</h3>
+<ol>
+<li>
+<p>ファイルを消した理由が AI の返事で分からないときは、プロジェクトのリーダーに次のことを聞きます。自分がリーダーなら、ファイルを消した人に聞きます。</p>
+<ul>
+<li>「（ファイルの名前）が無くなっています。わざと消しましたか。同じ名前で、同じ場所に、また作る予定はありますか。代わりのファイルはありますか」</li>
+<li>ファイルをどうするつもりなのかが分かります。<strong>返事が来るまで、値を変えず、記録もしません。</strong> 設定は「まだ決めていない」のままでかまいません。</li>
+</ul>
+</li>
+<li>
+<p>返事に合う行を、次の表で見ます。</p>
+<ul>
+<li>次にすることが分かります。</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>ファイルを消した理由</th>
+<th>次にすること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>間違って消した</td>
+<td><strong>設定は変えず、記録もし直しません。</strong> すぐ下の「<a href="#%E9%96%93%E9%81%95%E3%81%A3%E3%81%A6%E6%B6%88%E3%81%97%E3%81%9F%E3%83%95%E3%82%A1%E3%82%A4%E3%83%AB%E3%82%92%E5%85%83%E3%81%AB%E6%88%BB%E3%81%99">間違って消したファイルを元に戻す</a>」を行います</td>
+</tr>
+<tr>
+<td>わざと消した。代わりのファイルがある</td>
+<td>上の「<a href="#%E5%A0%B4%E5%90%88-3-%E5%80%A4%E3%82%92%E7%9B%B4%E3%81%99">場合 3: 値を直す</a>」で、設定に書いてある名前を、代わりのファイルの名前に変えます</td>
+</tr>
+<tr>
+<td>わざと消した。もう使わない</td>
+<td>上の「<a href="#%E5%A0%B4%E5%90%88-3-%E5%80%A4%E3%82%92%E7%9B%B4%E3%81%99">場合 3: 値を直す</a>」で、消えたファイルの名前を設定から外します</td>
+</tr>
+<tr>
+<td>同じ名前で、同じ場所に、また作る予定がある</td>
+<td>今の値のままでかまいません。上の「<a href="#%E6%B1%BA%E3%82%81%E3%81%9F%E8%A8%AD%E5%AE%9A%E3%81%8C%E3%81%BE%E3%81%A0%E6%B1%BA%E3%82%81%E3%81%A6%E3%81%84%E3%81%AA%E3%81%84%E3%81%AB%E6%88%BB%E3%81%A3%E3%81%9F%E3%81%A8%E3%81%8D%E3%81%AE%E6%89%8B%E9%A0%86">戻ったときの手順</a>」の手順 5 で、「今の値のままにする」の行を選んで進みます。理由には「また作る予定なので、このまま残す」のように書きます。ファイルを作るまで、設定の一覧の <code>findings</code> の列には、ファイルが見つからないという知らせが残りますが、そのままでかまいません</td>
+</tr>
+</tbody>
+</table>
+</li>
+</ol>
+<h4 id="間違って消したファイルを元に戻す">間違って消したファイルを元に戻す</h4>
+<ol>
+<li>
+<p>AI との会話で、次のように頼みます。ファイルの名前は、自分のものに置き換えます。</p>
+<pre><code class="language-text">間違って消した docs/rules.md を、消す前と同じ内容で元に戻して、PR にして。
+ほかのファイルは変えないで。まだ取り込まないで
+</code></pre>
+<ul>
+<li>PR のページの場所（<code>https://</code> で始まる文字）が返ってきます。</li>
+</ul>
+</li>
+<li>
+<p>PR のページをブラウザーで開きます。</p>
+<ul>
+<li>PR の題と説明が見えます。ページが見えないときは、別のマニュアルの「<a href="setting-decisions.html#%E3%83%97%E3%83%AD%E3%82%B8%E3%82%A7%E3%82%AF%E3%83%88%E3%81%AE%E8%A8%AD%E5%AE%9A%E3%81%AE%E8%A8%98%E9%8C%B2%E3%82%92%E5%85%A8%E5%93%A1%E3%81%AB%E5%B1%8A%E3%81%91%E3%82%8B">プロジェクトの設定の記録を、全員に届ける</a>」の手順 2 にある、見えないときの説明のとおりにします。</li>
+</ul>
+</li>
+<li>
+<p>ページの上のほうに並んだ名前の中の「Files changed」（変わった所を見る画面）を押します。</p>
+<ul>
+<li><strong>出ているファイルの名前が、消したファイルの名前だけなら、正しく戻せています。</strong> ファイルの中身は、緑色の行で見えます。緑色は、この PR で加わる行です。</li>
+<li>ほかのファイルの名前や、赤い色の行（この PR で消える行）も出ていれば、取り込みません。AI に違う所を伝えて直してもらい、このページを開き直して、もう一度見ます。</li>
+</ul>
+</li>
+<li>
+<p>プロジェクトのリーダーに PR のページの場所を伝えて、「間違って消したファイルを元に戻す PR です。取り込んでよいですか」と聞きます。ファイルは全員の所に戻るので、<strong>リーダーの了解が要ります。</strong></p>
+<ul>
+<li>「よい」と返事が来たら、手順 5 へ進みます。<strong>返事が来るまで、取り込みません。</strong> 自分がリーダーなら、自分で決めて進みます。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で「この PR を取り込んで」と頼みます。「取り込む」は、PR の変更をプロジェクトに加えて、全員に届けることです。</p>
+<ul>
+<li>取り込みが終わったと返事が来ます。承認の質問が出たときは、「<a href="settings.html#%E8%A8%AD%E5%AE%9A%E3%82%92%E5%A4%89%E3%81%88%E3%82%8B-pr-%E3%81%AB%E6%89%BF%E8%AA%8D%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%8C%E5%87%BA%E3%81%9F%E3%81%A8%E3%81%8D">設定を変える PR に、承認の質問が出たとき</a>」を行います。</li>
+</ul>
+</li>
+<li>
+<p>AI との会話で「手元のプロジェクトを最新にして」と頼みます。自分だけの設定のときも行います。</p>
+<ul>
+<li>最新にしたと返事が来ます。元に戻ったファイルが、自分のパソコンにも入ります。</li>
+</ul>
+</li>
+<li>
+<p>「<a href="#%E6%B1%BA%E3%82%81%E3%81%9F%E8%A8%AD%E5%AE%9A%E3%81%8C%E3%81%BE%E3%81%A0%E6%B1%BA%E3%82%81%E3%81%A6%E3%81%84%E3%81%AA%E3%81%84%E3%81%AB%E6%88%BB%E3%81%A3%E3%81%9F%E3%81%A8%E3%81%8D%E3%81%AE%E6%89%8B%E9%A0%86">決めた設定が「まだ決めていない」に戻ったときの手順</a>」の手順 1 のコマンドを、もう一度打ちます。</p>
+<ul>
+<li>まだ決めていない設定の表に、戻った設定の名前が無ければ、終わりです。ファイルが戻ったので、設定も「決めた」に戻っています。記録し直す必要はありません。</li>
+<li>まだ表にあれば、ほかにも変わったことがあります。同じ章の手順 2 から行います。</li>
+</ul>
+</li>
+</ol>
+<div class="pager"><a href="setting-reask.html">前: 設定の質問を出し直してもらう</a><a href="setting-summary.html">次: 設定の質問に答える必要があるかを見る</a></div></main>
+</div>
+</body>
+</html>

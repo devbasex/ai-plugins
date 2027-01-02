@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>質問の一覧に出ない承認に答える - ai-plugins の文書</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:-apple-system,"Segoe UI","Hiragino Sans","Noto Sans JP",sans-serif;line-height:1.7;color:#1f2328}
+header.band{background:#0b3d63;color:#fff;padding:14px 24px}
+header.band h1{margin:0;font-size:1.5em}
+header.band .meta{font-size:.85em;opacity:.9}
+header.band a{color:#cde6ff}
+.kind{display:inline-block;background:#fff;color:#0b3d63;border-radius:4px;padding:0 8px;margin-right:8px;font-weight:bold}
+.layout{display:flex;align-items:flex-start}
+nav.toc{position:sticky;top:0;flex:0 0 260px;max-height:100vh;overflow-y:auto;padding:16px;border-right:1px solid #d0d7de;
+font-size:.9em;background:#f6f8fa}
+nav.toc ul{list-style:none;padding-left:0;margin:0}
+nav.toc li.h3{padding-left:1em}
+nav.toc a{color:#0969da;text-decoration:none}
+main{flex:1;min-width:0;padding:16px 32px;max-width:1100px}
+table{border-collapse:collapse;margin:1em 0;display:block;overflow-x:auto}
+th,td{border:1px solid #d0d7de;padding:6px 12px;vertical-align:top}
+th{background:#0b3d63;color:#fff}
+tr:nth-child(even) td{background:#f6f8fa}
+pre{background:#f6f8fa;padding:12px;overflow-x:auto}
+code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:.9em}
+figure.diagram{margin:1em 0;overflow-x:auto}
+figure.diagram svg{max-width:100%;height:auto}
+.pager{display:flex;justify-content:space-between;gap:16px;border-top:1px solid #d0d7de;margin-top:32px;padding-top:12px}
+@media (max-width:800px){.layout{display:block}nav.toc{position:static;max-height:none;border-right:0}}
+</style>
+</head>
+<body>
+<header class="band"><div class="meta"><a href="../../index.html">ai-plugins の文書</a></div><h1><span class="kind">ndf/manual</span>質問の一覧に出ない承認に答える</h1><div class="meta">SSOT: <a href="https://github.com/devbasex/ai-plugins/blob/fd60c2297fdc70f6f9b12d68d0cec0e545940f7a/docs/ndf/manual/approval-not-listed.md">docs/ndf/manual/approval-not-listed.md</a> ・バージョン: fd60c2297fdc</div></header>
+<div class="layout">
+<nav class="toc"><p><a href="../../index.html">全体の目次</a></p><ul><li class="h2"><a href="#質問の種類を見分ける">質問の種類を見分ける</a></li><li class="h2"><a href="#全体の流れ">全体の流れ</a></li><li class="h2"><a href="#始める前に用意するもの">始める前に用意するもの</a></li><li class="h2"><a href="#この手順が要るかを見分ける">この手順が要るかを見分ける</a></li><li class="h2"><a href="#答えを送って届いたかを確かめる">答えを送って、届いたかを確かめる</a></li><li class="h2"><a href="#承認のほかの質問に答える">承認のほかの質問に答える</a></li><li class="h2"><a href="#解決しないとき">解決しないとき</a></li></ul></nav>
+<main>
+<h1 id="質問の一覧に出ない承認に答える">質問の一覧に出ない承認に答える</h1>
+<p>NDF は、ソフトウェアを作る仕事を、AI に順番どおり進めさせる道具です。NDF が「この内容で進めてよいか」とたずねる承認の質問は、ふつう、<code>ndf ask list</code> というコマンド（文字で打つ命令）で出る表に並びます。このマニュアルは、質問が AI との会話にだけ届いて、その表に出ないときに答えるためのものです。読み終えると、答えを送り、届いたかを自分で確かめられるようになります。</p>
+<p>会話に届く質問には、承認の質問と、承認のほかの質問があります。答え方が違うので、先に <a href="#%E8%B3%AA%E5%95%8F%E3%81%AE%E7%A8%AE%E9%A1%9E%E3%82%92%E8%A6%8B%E5%88%86%E3%81%91%E3%82%8B">質問の種類を見分ける</a> を読みます。</p>
+<p>表に出ている質問の答え方は、<a href="requirement-approval.html">作り始める前の承認に答える</a> にあります。Issue（仕事の依頼を 1 件ずつ書いたページ）など、ここに出てくる言葉の意味も、そちらの「このマニュアルに出てくる言葉」にあります。</p>
+<h2 id="質問の種類を見分ける">質問の種類を見分ける</h2>
+<p>AI との会話に質問が届いているときは、質問の終わりにある（ ）の中の文を見ます。文の初めは、どちらの質問も同じです。<strong><code>--ask</code> のすぐ後に、「承認する」「変更要求」「作らない」の 3 つの答え方が並んでいるか</strong>で見分けます。下の <code>#123</code> の所には、質問ごとの番号が入ります。</p>
+<p><strong>承認の質問</strong>の終わりの文です。<code>--ask</code> の後に、3 つの答え方が並んでいます。<code>&lt;直す所&gt;</code> は、直してほしい所を自分で書く場所です。</p>
+<pre><code class="language-text">（ndf supervisor --source person --ask に「#123 を承認する」「#123 変更要求: &lt;直す所&gt;」「#123 は作らない」のどれかで回答する）
+</code></pre>
+<p>→ <a href="#%E7%AD%94%E3%81%88%E3%82%92%E9%80%81%E3%81%A3%E3%81%A6%E5%B1%8A%E3%81%84%E3%81%9F%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">答えを送って、届いたかを確かめる</a> へ進みます。</p>
+<p><strong>承認のほかの質問</strong>の終わりの文です。<code>--ask</code> の後は、すぐに「で回答する」で終わり、答え方は並んでいません。</p>
+<pre><code class="language-text">（ndf supervisor --source person --ask で回答する）
+</code></pre>
+<p>→ <a href="#%E6%89%BF%E8%AA%8D%E3%81%AE%E3%81%BB%E3%81%8B%E3%81%AE%E8%B3%AA%E5%95%8F%E3%81%AB%E7%AD%94%E3%81%88%E3%82%8B">承認のほかの質問に答える</a> へ進みます。ほかの章の手順は行いません。</p>
+<p>終わりの文が見えないか、どちらとも違うときは、まだ答えを送りません。AI との会話で「#123 の質問を、終わりの（ ）の中まで省略せずに見せて。承認の質問？ どう答えればいい？」と聞きます。</p>
+<p>質問がまだ会話に届いていないときは、<a href="#%E3%81%93%E3%81%AE%E6%89%8B%E9%A0%86%E3%81%8C%E8%A6%81%E3%82%8B%E3%81%8B%E3%82%92%E8%A6%8B%E5%88%86%E3%81%91%E3%82%8B">この手順が要るかを見分ける</a> へ進みます。</p>
+<h2 id="全体の流れ">全体の流れ</h2>
+<p>承認の質問に答えるときの流れです。</p>
+<ol>
+<li>この手順が要る仕事かを、頼み方で見分けます。</li>
+<li>AI との会話で、質問の全文と資料を見せてもらい、答えを 1 つ決めます。</li>
+<li>コマンドを入力する画面で、答えを送ります。</li>
+<li>10 分ほど待ってから、答えが届いたかを確かめます。</li>
+</ol>
+<h2 id="始める前に用意するもの">始める前に用意するもの</h2>
+<ul>
+<li>NDF を使っているパソコン</li>
+<li>AI との会話の画面（Claude Code など、ふだん AI に仕事を頼んでいる画面）</li>
+<li>メモ帳など、文字を書けるアプリ（承認のほかの質問に答えるときだけ使います）</li>
+<li>コマンドを入力する画面。開き方は、<a href="progress.html">進み具合を見る</a> の「コマンドを入力する画面を開く」にあります</li>
+<li>答えたい Issue の番号（「#123」のような番号）。分からなければ、AI との会話で「私の答えを待っている承認の質問がある Issue の番号を教えて」と聞きます</li>
+</ul>
+<h2 id="この手順が要るかを見分ける">この手順が要るかを見分ける</h2>
+<p>承認の質問が一覧に出ないのは、まとめて任せた仕事だけです。自分の仕事がどちらかは、AI への頼み方で見分けます。</p>
+<table>
+<thead>
+<tr>
+<th>頼み方</th>
+<th>AI との会話での頼み方の例</th>
+<th>この手順</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>まとめて任せた</td>
+<td>「<code>ndf supervisor</code> で流し続けて」と頼み、どの Issue から進めるかも NDF に任せた。「流し続けて」は、「Issue の作業を、次々に進め続けて」という意味です。その後で「#123 を先に進めて」のように 1 件を挙げて頼んだときも、こちらです</td>
+<td>要ることがあります。下の 2 つの印を確かめます</td>
+</tr>
+<tr>
+<td>番号を選んで頼んだ</td>
+<td><code>/ndf:development-workflow #123</code> や「#123 の仕事を進めて」のように、進める Issue の番号を自分で決めて頼んだ</td>
+<td>要りません。<a href="requirement-approval.html">作り始める前の承認に答える</a> の「質問を読む」と「質問に答える」の手順で答えます</td>
+</tr>
+</tbody>
+</table>
+<p>どちらで頼んだか分からないときは、AI との会話で、次のように聞きます。<code>#123</code> は、自分の Issue の番号に置き換えます。</p>
+<pre><code class="language-text">#123 は、ndf supervisor にまとめて任せた仕事？ それとも、番号を選んで頼んだ仕事？
+私の答えを待っている承認の質問はある？ あれば、ndf ask list の表に出ている？
+</code></pre>
+<ul>
+<li>「まとめて任せた仕事で、答えを待っている質問があり、表には出ていない」という返事なら、この手順で答えます。</li>
+<li>「表に出ている」という返事なら、<a href="requirement-approval.html">作り始める前の承認に答える</a> の「質問を読む」と「質問に答える」の手順で答えます。</li>
+<li>「答えを待っている質問は無い」という返事なら、することはありません。</li>
+</ul>
+<p>まとめて任せた仕事で、次の印のどちらかを見たときも、この手順で答えます。</p>
+<ul>
+<li>AI から届いた質問の終わりの文に、「承認する」「変更要求」「作らない」の 3 つの答え方が並んでいる（文の全体は <a href="#%E8%B3%AA%E5%95%8F%E3%81%AE%E7%A8%AE%E9%A1%9E%E3%82%92%E8%A6%8B%E5%88%86%E3%81%91%E3%82%8B">質問の種類を見分ける</a> にあります）</li>
+<li><a href="progress.html">進み具合を見る</a> の表の理由の列に、「先に出した承認の質問への回答を待つ」と出ている</li>
+</ul>
+<h2 id="答えを送って届いたかを確かめる">答えを送って、届いたかを確かめる</h2>
+<p>ここでは、#123 の承認に答える例で説明します。番号は、自分のものに置き換えます。</p>
+<ol>
+<li>
+<p>AI との会話で、「#123 の承認の質問の全文と、読む資料の場所を見せて」と頼みます。</p>
+<ul>
+<li>何を承認するかの質問と、資料の場所が見えます。</li>
+</ul>
+</li>
+<li>
+<p>資料を読み、次の表から答えを 1 つ決めます。</p>
+<table>
+<thead>
+<tr>
+<th>答え</th>
+<th>選ぶとき</th>
+<th>答えた後に起きること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>承認する</td>
+<td>この内容で進めてよい</td>
+<td>仕事が先に進みます</td>
+</tr>
+<tr>
+<td>変更要求</td>
+<td>直してほしい所がある</td>
+<td>AI が、書いた所を直します</td>
+</tr>
+<tr>
+<td>作らない</td>
+<td>この仕事をやめる</td>
+<td>Issue がクローズ（終了の扱い）されます</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>答えが 1 つに決まります。</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、<a href="requirement-approval.html">作り始める前の承認に答える</a> の「プロジェクトのフォルダーに移動する」を行います。</p>
+<ul>
+<li>エラーの文が出なければ、移動できています。</li>
+</ul>
+</li>
+<li>
+<p>決めた答えのコマンドを 1 つだけ打ち、Enter キーを押します。</p>
+<p>承認するとき:</p>
+<pre><code class="language-bash">ndf supervisor --source person --ask &quot;#123 を承認する&quot;
+</code></pre>
+<p>直してほしいとき。<code>:</code> の後ろを、直してほしい所に書き換えます:</p>
+<pre><code class="language-bash">ndf supervisor --source person --ask &quot;#123 変更要求: 一覧の並びを新しい順にする&quot;
+</code></pre>
+<p>作らないとき:</p>
+<pre><code class="language-bash">ndf supervisor --source person --ask &quot;#123 は作らない&quot;
+</code></pre>
+<ul>
+<li>「要望を … へ送った」と出れば、送れています。</li>
+<li><strong>「承認する」と「作らない」には、ほかの文を付け足しません。</strong> 「表を直したら承認する」のように書くと、承認とは扱われません。</li>
+</ul>
+</li>
+<li>
+<p>10 分ほど待ってから、<code>ndf ask list</code> を打ち、Enter キーを押します。</p>
+<ul>
+<li>答えを待っている質問の表が出ます。「回答を待つ質問 0 件」なら、質問はありません。</li>
+<li>1 行目に「一番古い 1 件だけを出し、残りは回答の後に出す」とあれば、#123 の質問がまだ隠れていることがあります。先に、出ている質問に答えてから、もう一度打ちます。</li>
+</ul>
+</li>
+<li>
+<p>表に #123 の承認の質問があるかを見ます。</p>
+<ul>
+<li><strong>あるとき:</strong> 送った答えは、承認の答えとして受け取られていません。表に出たその質問に、もう一度答えれば大丈夫です。<a href="requirement-approval.html">作り始める前の承認に答える</a> の「質問を読む」と「質問に答える」の手順で答えます。手順 7 と 8 は行いません。</li>
+<li><strong>無いとき:</strong> 手順 7 に進みます。</li>
+</ul>
+</li>
+<li>
+<p><a href="progress.html">進み具合を見る</a> の「進み具合の表を出す」の手順で、<code>ndf supervisor --status</code> を打ちます。</p>
+<ul>
+<li>表が出ます。#123 の行の <code>reason</code> の列に、理由の文が見えます。</li>
+</ul>
+</li>
+<li>
+<p>#123 の行の理由を次の表で見て、することを決めます。</p>
+<table>
+<thead>
+<tr>
+<th>#123 の行の理由</th>
+<th>どうなっているか</th>
+<th>すること</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>「先に出した承認の質問への回答を待つ」が消えているか、「作らない」と答えて #123 の行が無くなっている</td>
+<td>答えは届いています</td>
+<td>ありません。続きは自動で進みます</td>
+</tr>
+<tr>
+<td>「先に出した承認の質問への回答を待つ」がまだ出ている（1 回目）</td>
+<td>送った答えが、まだ反映されていないことがあります</td>
+<td>もう 10 分ほど待ち、手順 5 からもう一度行います</td>
+</tr>
+<tr>
+<td>「先に出した承認の質問への回答を待つ」がまだ出ている（2 回目）</td>
+<td>待つだけでは進まないことがあります</td>
+<td>AI との会話で「#123 の承認の答えを送ったのに、まだ回答を待つと出ている。答えは届いている？ 私がすることはある？」と聞き、返ってきたとおりにします。それでも変わらなければ、NDF を設定した人に、#123 の番号と AI の返事を伝えて相談します</td>
+</tr>
+</tbody>
+</table>
+<ul>
+<li>終わりか、もう少し待つか、AI に聞くかが決まります。</li>
+</ul>
+</li>
+</ol>
+<h2 id="承認のほかの質問に答える">承認のほかの質問に答える</h2>
+<p>まとめて任せた仕事では、「今月中に必要か」のように、承認ではない質問が届くこともあります。質問の終わりの文に、「承認する」などの答え方が並んでいないものです。並んでいたら承認の質問なので、<a href="#%E7%AD%94%E3%81%88%E3%82%92%E9%80%81%E3%81%A3%E3%81%A6%E5%B1%8A%E3%81%84%E3%81%9F%E3%81%8B%E3%82%92%E7%A2%BA%E3%81%8B%E3%82%81%E3%82%8B">答えを送って、届いたかを確かめる</a> の手順で答えます。質問は、答えるまで残ります。</p>
+<p>先にメモ帳などで自分の答えの文を作り、できた文をコマンドを入力する画面に貼り付けて送ります。<strong>手順 2 の例の文は、そのまま送りません。</strong> 番号と答えを置き換えないと、別の Issue に違う答えが届くことがあります。</p>
+<ol>
+<li>
+<p>質問を読み、答えを 1 つ決めます。</p>
+<ul>
+<li>答えを短い文で言える状態になります。</li>
+</ul>
+</li>
+<li>
+<p>次の例の文をコピーし、メモ帳などに貼り付けます。まだ送りません。</p>
+<pre><code class="language-bash">ndf supervisor --source person --ask &quot;#123 は今月中に必要&quot;
+</code></pre>
+<ul>
+<li>メモ帳などに、例の文が見えます。</li>
+</ul>
+</li>
+<li>
+<p>メモ帳などで、<code>#123</code> を、質問に書かれている Issue の番号に書き換えます。</p>
+<ul>
+<li>質問と同じ番号になっています。</li>
+<li><strong>番号は必ず入れます。</strong> 番号が無いと、どの質問への答えかが伝わらず、質問が残ります。</li>
+</ul>
+</li>
+<li>
+<p>メモ帳などで、番号の後ろの「は今月中に必要」を、自分の答えに書き換えます。前後の <code>&quot;</code> は消しません。</p>
+<ul>
+<li>
+<p>たとえば、#456 の質問に「来月でよい」と答えるなら、次の文になっています。</p>
+<pre><code class="language-text">ndf supervisor --source person --ask &quot;#456 は来月でよい&quot;
+</code></pre>
+</li>
+</ul>
+</li>
+<li>
+<p>コマンドを入力する画面で、<a href="requirement-approval.html">作り始める前の承認に答える</a> の「プロジェクトのフォルダーに移動する」を行います。</p>
+<ul>
+<li>エラーの文が出なければ、移動できています。</li>
+</ul>
+</li>
+<li>
+<p>メモ帳などで作った自分の文をコピーし、コマンドを入力する画面に貼り付けます。</p>
+<ul>
+<li>自分の番号と自分の答えの入った文が見えます。例の番号や答えが残っていたら、送る前に直します。</li>
+</ul>
+</li>
+<li>
+<p>Enter キーを押します。</p>
+<ul>
+<li>「要望を … へ送った」と出れば、送れています（… には、送り先が入ります）。</li>
+</ul>
+</li>
+<li>
+<p>10 分ほど待ってから、<a href="progress.html">進み具合を見る</a> の「進み具合の表を出す」の手順で、<code>ndf supervisor --status</code> を打ちます。</p>
+<ul>
+<li>答えた番号の行から <code>asking</code>（あなたの答えを待っている）が消えていれば、答えは届いています。続きは自動で進みます。</li>
+<li><code>asking</code> がまだ出ていれば、もう 10 分ほど待って、もう一度打ちます。それでも変わらなければ、AI との会話で「#123 の質問に答えたのに、まだ答えを待っていると出ている。私がすることはある？」と聞きます。<code>#123</code> は、答えた番号に置き換えます。</li>
+</ul>
+</li>
+</ol>
+<h2 id="解決しないとき">解決しないとき</h2>
+<p>NDF を設定した人に、Issue の番号と、表示された文を添えて相談してください。</p>
+<div class="pager"><a href="answer-in-chat.html">前: 会話の画面で質問に答える</a><a href="approval-setting.html">次: 本番へ入れる前の承認を変える</a></div></main>
+</div>
+</body>
+</html>
