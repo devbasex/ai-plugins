@@ -81,6 +81,12 @@ def _given(command: str, tmp_path: Path, cpus: int = 2, environ: dict[str, str] 
         ("docker compose exec app php artisan test --parallel", "docker compose exec app php artisan test --parallel --processes=2"),
         ("docker compose exec app vendor/bin/pest --parallel", "docker compose exec app vendor/bin/pest --parallel --processes=2"),
         ("docker compose run vitest yarn test", "docker compose run vitest yarn test"),  # サービスの名前
+        # 現状固定: 引数を足さないときも、書いた数は割り当てに収める
+        ("jest -i --maxWorkers=8", "jest -i --maxWorkers=2"),
+        ("playwright show-report --workers=8", "playwright show-report --workers=2"),
+        ("playwright", "playwright"),
+        ("docker compose exec app npx eslint --concurrency=auto .", "docker compose exec app npx eslint --concurrency=2 ."),
+        ("docker compose exec app npx vitest --no-file-parallelism", "docker compose exec app npx vitest --no-file-parallelism"),
         # 語を見分けられないものは変えない
         ("pytest -n 8 - <<E\nx\nE", "pytest -n 8 - <<E\nx\nE"),
         ("pytest -n 8 'x", "pytest -n 8 'x"),
