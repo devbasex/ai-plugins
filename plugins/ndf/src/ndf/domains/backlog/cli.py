@@ -200,6 +200,13 @@ def visible_issues(src: Source, everyone: bool = False) -> charge.View:
     return charge.view_of(src.issues, src.target, sub_scope.covered(_stocktake_scope(src), src.issues.open_issues(src.target)), everyone)
 
 
+def _split_seen(want: Gathering, by_num: dict[int, dict[str, Any]], found: dict[int, set[str]]) -> tuple[dict[int, set[str]], list[int]]:
+    """`want.skip` を除いた `found`（番号と経路）を、候補に入れるものと、前の棚卸しが見たままなので外す番号に分ける。"""
+    left = {n: r for n, r in found.items() if n not in want.skip}
+    seen = [n for n, r in left.items() if want.is_seen(by_num[n], r)]
+    return {n: r for n, r in left.items() if n not in seen}, seen
+
+
 def gather_candidates(src: Source, sd: Path, want: Gathering) -> Gathered:
     """候補を集めて記録へ書く（手順 1）。`ndf supervisor` の棚卸しも同じ処理を使う（#8166）。"""
     repo = src.repo
@@ -213,8 +220,7 @@ def gather_candidates(src: Source, sd: Path, want: Gathering) -> Gathered:
     since = collect.ref_time(Git(Path.cwd()), want.since_ref) if want.since_ref else None
     closed = tuple(src.issues.closed_since(src.target, since)) if since else ()
     found = collect.collect(issues, Path.cwd(), collect.Ask(want.since_ref, want.add, carried, want.depth, closed, since), stored)
-    seen = [n for n, r in found.routes.items() if n not in want.skip and want.is_seen(by_num[n], r)]
-    routes = {n: r for n, r in found.routes.items() if n not in want.skip and n not in seen}
+    routes, seen = _split_seen(want, by_num, found.routes)
     picked = sel.select(routes, want.limit, want.depth, {n: i["updated_at"] for n, i in by_num.items()}, weak_carry)
     items = [_candidate_item(by_num[n], routes[n]) for n in picked.keep]
     counts = sel.by_route(routes, picked.keep)
