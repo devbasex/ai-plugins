@@ -6,7 +6,8 @@
 Issue の下書き（`issues/<番号>/`・`issues/<番号1>-<番号2>/`）があれば AI へ材料として渡し、決まったことを一式へ写させてから、
 同じ PR で消す。用語集の確定前の出所（`pending_source`）が消す下書きを指す語は、出所を写し先の文書へ付け替える。
 
-工程が `keep_unchanged` を持てば、コード（テストを除く）が前に文書を書いたときから変わっていない限り、戻ってきても AI を呼ばない（実装からやり直すか
+工程が `keep_unchanged` を持てば、コード（テストを除く）が前に文書を書いたときから変わっていない限り、戻ってきても AI を呼ばない
+（マージの衝突を解いて差分の行が変わっても、自分の変更の中身が同じなら呼ばない。`same_change`。#8129。実装からやり直すか
 モードを切り替えた後は、変わっていなくても書き直す。`flow.restart_docs`）。
 直す工程（`fix_docs`）として呼ばれたら、直す理由（文書の検査の失敗・簡易レビューの指摘・CI の失敗）を渡す（#7032）。
 文書は Issue の受け入れ条件と合わせて書かせる。コードが受け入れ条件と違う所は、文書を合わせずに返させ、記録の `MISMATCHES` に残して
@@ -37,13 +38,14 @@ from ndf.domains.records import spec_decide as sd
 from ndf.domains.run import design_docs, guides, skill_files, terms
 from ndf.domains.run.flow import DESIGN_NOTE, DOCS_REDO, RERUN_REASON, Job, definition_file
 from ndf.domains.run.outside import Answer, Failed
+from ndf.domains.run.same_change import Point, same_change
 from ndf.testing.related import is_test_file
 
 ROOT = doc_parts.ROOT
 # 変えても動作が変わらない文書の拡張子（`requirements.txt` のように動作を決めるものがある `.txt` などは数えない）
 DOC_SUFFIX = ".md"
 # 文書の工程の結果を残す記録の項目: `files`（書いたファイル）・`unchecked`（そのうち文書の検査をまだ通していないもの）・
-# `code`（書いたときのコードの差分の `changes_hash`）
+# `code`（書いたときのコードの差分の `changes_hash`）・`base` と `tree`（書いたときの分岐元のコミットと index の tree。`same_change` が比べる）
 STATE = "docs_state"
 # 文書の AI を呼ぶ前の index の tree を持つ記録の項目。AI が途中で落ちて書き残した文書も、次の回で書いたものに数える
 STARTED = "docs_from"
@@ -135,26 +137,48 @@ def written_docs(data: Mapping[str, Any]) -> set[str]:
     return set(doc_files(data[STATE]["files"])) if STATE in data else set()
 
 
-def _code_hash(job: Job, written: Iterable[str]) -> str:
-    """文書の一式・文書の工程が書いた文書 `written`・テストを除いた、この Issue の差分のハッシュ値。テストは文書に書かず、AI にも読ませない。"""
+def _code_files(changed: Iterable[str], written: Iterable[str]) -> list[str]:
+    """`changed` から、文書の一式・文書の工程が書いた文書 `written`・テストを除いたもの。テストは文書に書かず、AI にも読ませない。"""
     skipped = set(doc_files(written))
-    changed = changed_files(Git(job.tree), job.changed_since())
-    code = [f for f in changed if not (f.startswith(f"{ROOT}/") or f in skipped or is_test_file(f))]
+    return [f for f in changed if not (f.startswith(f"{ROOT}/") or f in skipped or is_test_file(f))]
+
+
+def _code_hash(job: Job, written: Iterable[str]) -> str:
+    """この Issue のコード（`_code_files`）の差分のハッシュ値。"""
+    code = _code_files(changed_files(Git(job.tree), job.changed_since()), written)
     return changes_hash(job.worktree_diff(only=code) if code else "")
+
+
+def _tree_changes(git: Git, before: str, after: str) -> list[str]:
+    """`before` から tree `after` までに変えたファイル。"""
+    return [f for f in git.run("diff", "--name-only", "--no-renames", "-z", before, after).split("\0") if f]
 
 
 def _code_unchanged(job: Job) -> bool:
     """コードが、前に文書を書いたときから変わっていないか。まだ書いていなければ偽。"""
     state = job.data.get(STATE)
-    return state is not None and state["code"] == _code_hash(job, state["files"])
+    return state is not None and (state["code"] == _code_hash(job, state["files"]) or _only_base_moved(job, state))
+
+
+def _only_base_moved(job: Job, state: Mapping[str, Any]) -> bool:
+    """差分の行は変わったが、マージ先が進んだためで、自分の変更の中身は文書を書いたときと同じか。比べるものが残っていなければ偽。"""
+    git = Git(job.tree)
+    if "tree" not in state or git.missing_objects([state["base"], state["tree"]]):
+        return False
+    old, new = Point(state["base"], state["tree"]), Point(job.changed_since(), git.run("write-tree").strip())
+    changed = {*_tree_changes(git, *old), *_tree_changes(git, *new)}
+    return same_change(git, old, new, _code_files(sorted(changed), state["files"]))
 
 
 def note_written(job: Job, git: Git, before: str) -> None:
     """文書の工程が、始める前の index の tree `before` から変えたファイルと、書いたときのコードを記録に残す。"""
-    now = [f for f in git.run("diff", "--name-only", "--no-renames", "-z", before, git.run("write-tree").strip()).split("\0") if f]
+    tree = git.run("write-tree").strip()
+    now = _tree_changes(git, before, tree)
     past = job.data[STATE] if STATE in job.data else {"files": [], "unchecked": []}
     files = sorted({*past["files"], *now})
-    job.save(**{STATE: {"files": files, "unchecked": sorted({*past["unchecked"], *now}), "code": _code_hash(job, files)}, STARTED: None})
+    unchecked = sorted({*past["unchecked"], *now})
+    state = {"files": files, "unchecked": unchecked, "code": _code_hash(job, files), "base": job.changed_since(), "tree": tree}
+    job.save(**{STATE: state, STARTED: None})
 
 
 def _owners(git: Git, tree: Path, chapters: Sequence[Path], since: str, changed: Sequence[str]) -> dict[str, list[str]]:
