@@ -64,7 +64,7 @@ def keep_pass(cwd: Path, started: Sequence[Started]) -> None:
 
 
 def suites_of(command: str, cwd: Path) -> list[Suite]:
-    """`command` が設定のコマンドのままの suite。手元でテストを流す設定でなければ空。"""
+    """`command` が設定のコマンドのままの suite。手元で流さない suite（CI に任せるテスト）は含まない。"""
     try:
         found = declared.read_ndf_settings(cwd)
     except declared.NdfSettingsError:  # 設定を読めなければ、記録を残さずに流す

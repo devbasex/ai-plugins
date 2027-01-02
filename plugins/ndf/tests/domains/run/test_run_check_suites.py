@@ -241,19 +241,84 @@ def test_マージ先をマージしたら_マージした変更も変えたフ�
     assert outside.rerun(job) == ["app-test", "whole-test"]
 
 
-@pytest.mark.parametrize(
+LINT = {"name": "lint", "kind": "lint", "command": "lint", "paths": ["src"]}
+TYPES = {"name": "types", "kind": "lint", "command": "types"}
+IN_CI = pytest.mark.parametrize(
     "extra", [{"ci": {"required_checks": ["test"]}}, {"test": {"ci": {"only": True}}}], ids=["required_checks", "ci.only"]
 )
-def test_テストを_CI_に任せる設定では_静的解析を今までどおりすべて流す(repo, outside, extra) -> None:
-    lint = {"name": "lint", "kind": "lint", "command": "lint", "paths": ["src"]}
-    project = {"test": {"suites": [lint, APP], **extra.get("test", {})}, **{k: v for k, v in extra.items() if k != "test"}}
-    _write(repo, ".ndf/project.json", json.dumps(project))
-    _push(repo)
+
+
+def _declare(root: Path, extra: dict[str, Any], *suites: dict[str, Any]) -> None:
+    """`suites` を、テストを CI に任せる設定 `extra` と重ねて書く。"""
+    _write(root, ".ndf/project.json", json.dumps({**extra, "test": {"suites": list(suites), **extra.get("test", {})}}))
+    _push(root)
+
+
+@IN_CI
+def test_テストを_CI_に任せる設定では_関係し同じ中身で通っていない静的解析だけを流す(repo, outside, extra) -> None:
+    _declare(repo, extra, LINT, TYPES, APP)
     job = _job(repo, outside)
     _write(job.tree, "README.md", "1\n")
-    assert outside.rerun(job) == ["lint"]
-    assert outside.rerun(job) == ["lint"]
-    assert check_suites.SKIPPED not in job.data
+    assert outside.rerun(job) == ["types"]
+    assert job.data[check_suites.SKIPPED] == [{"name": "lint", "reason": NOT_COVERED}]
+    _write(job.tree, "src/app.py", "1\n")
+    assert outside.rerun(job) == ["lint", "types"]
+    assert outside.rerun(job) == []
+    _write(job.tree, "README.md", "2\n")
+    assert outside.rerun(job) == ["types"]
+
+
+def test_手元でテストを流す設定では_テストも型検査も静的解析も_同じ中身なら流し直さない(repo, outside) -> None:
+    _settings(repo, LINT, TYPES, APP)
+    _push(repo)
+    job = _job(repo, outside)
+    _write(job.tree, "src/app.py", "1\n")
+    assert outside.rerun(job) == ["lint", "types", "app-test"]
+    assert outside.rerun(job) == []
+    _write(job.tree, "src/app.py", "2\n")
+    assert outside.rerun(job) == ["lint", "types", "app-test"]
+
+
+def test_手元の静的解析を飛ばしても_マージの前に必須のチェックを待つ(repo, outside, monkeypatch) -> None:
+    _declare(repo, {"ci": {"required_checks": ["全体"]}}, LINT, APP)
+    waited: list[object] = []
+    merge = outside.merge
+
+    def merged(pr: int, head: str, checks: object, *args: Any, **kwargs: Any) -> None:
+        waited.append(checks)
+        merge(pr, head, checks, *args, **kwargs)
+
+    monkeypatch.setattr(outside, "merge", merged)
+    data = drive(repo, outside)  # Fake の AI は a.txt だけを変える
+    assert data["status"] == "done", data["reason"]
+    assert (outside.ran, waited) == ([], [("全体",)])
+
+
+# --- 実装と直しの AI へ渡す検査のコマンド ---
+
+
+@IN_CI
+@pytest.mark.parametrize(
+    ("while_working", "head"),
+    [(None, check_suites.AT_END_HEAD), ("touched", check_suites.AT_END_HEAD), ("whole", check_suites.ANY_TIME_HEAD)],
+    ids=["書かない", "touched", "whole"],
+)
+def test_実装と直しの指示は_途中で流すものと_全体の静的解析を流す時点を分けて伝える(repo, outside, extra, while_working, head) -> None:
+    _declare(repo, extra, {**LINT, "scope_command": "lint {paths}"}, TYPES, {**APP, "scope_command": "app-test {paths}"})
+    if while_working is not None:
+        _write(repo, ".ndf/resources.json", json.dumps({"checks": {"while_working": while_working}}))
+    outside.results["types"] = ["型の誤り"]
+    data = drive(repo, outside)
+    assert data["status"] == "done", data["reason"]
+    build, fix = outside.prompts
+    touched = f"{check_suites.TOUCHED_HEAD}\n- lint {{paths}}（{{paths}} は変えたファイル）\n- app-test {{paths}}（{{paths}} は触った所のテスト）\n\n"
+    for prompt in (build, fix):
+        assert f"{touched}{head}\n- lint\n- types\n\n" in prompt
+
+
+def test_範囲のコマンドの無いテストは_手元で流す設定でも_途中に絞って流すと伝える(job) -> None:
+    told = check_suites.commands_guide(job.tree)
+    assert told.startswith(check_suites.TOUCHED_HEAD) and "- app-test（" in told and check_suites.AT_END_HEAD not in told
 
 
 # --- 作業の AI が設定のコマンドのまま流したテスト（`ndf test-slot run`） ---

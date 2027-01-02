@@ -53,10 +53,10 @@ def _go_until_check(main: Path, outside: Outer, monkeypatch: pytest.MonkeyPatch)
     def limited(*args: object) -> list[str]:
         raise RuntimeError("GitHub の上限")
 
-    kept = steps.doc_checks.failure_logs
-    monkeypatch.setattr(steps.doc_checks, "failure_logs", limited)
+    kept = steps.check_suites.suite_failures
+    monkeypatch.setattr(steps.check_suites, "suite_failures", limited)
     data = _go(main, outside, monkeypatch)
-    monkeypatch.setattr(steps.doc_checks, "failure_logs", kept)
+    monkeypatch.setattr(steps.check_suites, "suite_failures", kept)
     assert (data["status"], data["step"], "pr" in data) == ("stopped", "check", False), data["reason"]
     return data
 

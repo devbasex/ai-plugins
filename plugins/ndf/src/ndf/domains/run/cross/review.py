@@ -111,7 +111,7 @@ def run(main: Path, number: int, reviewers: Sequence[str], max_rounds: int) -> d
                 break
             before = git.run("rev-parse", "HEAD").strip()
             answer, spent = work.fix(tree, "PR のレビューの指摘", "\n".join(f"- {_finding_line(f)}" for f in findings))
-            used += spent + work.checked(tree)
+            used += spent + work.checked(tree, before)
             now = _handled(findings, answer)
             handled += now
             fixed = sum(1 for f in now if f["action"] == "fixed")

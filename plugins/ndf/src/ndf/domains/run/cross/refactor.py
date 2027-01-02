@@ -25,9 +25,8 @@ from ndf import cli, contracts
 from ndf.adapters.git import Git, nul_paths
 from ndf.contracts import limits, result
 from ndf.domains.release import ndf_settings
-from ndf.domains.run import debt, destination, refactoring
+from ndf.domains.run import check_suites, debt, refactoring
 from ndf.domains.run.ai import Launch, call_ai
-from ndf.domains.run.check_suites import check_commands
 from ndf.domains.run.codemetrics import Snapshot
 from ndf.domains.run.cross import seats, work
 from ndf.domains.run.spend import Spend
@@ -116,7 +115,7 @@ def run(main: Path, base: Optional[str], scope: Sequence[str], reviewers: Sequen
         answer, spent, _ = call_ai(
             contracts.load_text(IMPLEMENT).format(
                 worktree=tree,
-                checks="・".join(check_commands(destination.config_in(tree))) or "設定に無い",
+                checks=check_suites.commands_guide(tree),
                 proposals=json.dumps(proposals, ensure_ascii=False, indent=2),
                 **paths,
             ),
@@ -125,7 +124,7 @@ def run(main: Path, base: Optional[str], scope: Sequence[str], reviewers: Sequen
             IMPLEMENT_SCHEMA,
             Launch(None, work.WRITE_TOOLS),
         )
-        used += spent + work.checked(tree)
+        used += spent + work.checked(tree, start)
         if not work.commit_all(tree, "Refactor: 検査を通す直し", start):
             metrics = {"proposals": len(proposals), **used.fields()}
             return result.result(TOOL, result.OK, "適用した提案が無かった", answer["items"], metrics, warnings=warnings)

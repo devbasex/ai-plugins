@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import logging
 import shutil
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -17,15 +18,18 @@ from ndf.adapters import github, github_create, publish
 from ndf.adapters.git import Git
 from ndf.adapters.git_parse import GitError
 from ndf.contracts import limits, result
-from ndf.core import places, pull_setting
+from ndf.core import places, pull_setting, settings
 from ndf.core.converge import participants
-from ndf.domains.run import destination
+from ndf.domains.run import check_suites, destination
 from ndf.domains.run.ai import Failed, Launch, call_ai
-from ndf.domains.run.check_suites import check_commands
+from ndf.domains.run.docs import changed_files
 from ndf.domains.run.flow import definition_file
 from ndf.domains.run.outside import Outside
 from ndf.domains.run.spend import Spend
 from ndf.domains.worktree import deps
+from ndf.testing import means
+
+log = logging.getLogger(__name__)
 
 # 手元の検査 1 本の上限
 CHECK_LIMIT = "test-run.test"
@@ -96,39 +100,36 @@ def logs(main: Path, name: str) -> Path:
     return folder
 
 
-def checks(tree: Path) -> Optional[str]:
-    """手元の検査（`ndf run` の検査の工程と同じコマンド）を流す。通れば None、落ちれば落ちたコマンドと出力の末尾。
+def checks(tree: Path, since: str) -> Optional[str]:
+    """コミット `since` から直した所に関係する手元の検査を、`ndf run` の検査の工程と同じ選び方で流す。通れば None、落ちれば落ちたコマンドと出力の末尾。
 
     push の前に手元で通し、CI の失敗で止まる回数を減らす（v11 で 38 回止まった）。"""
     git = Git(tree)
     git.run("add", "-A")  # 新しいファイルも検査の対象にする
     runner = Outside(tree, "", WRITE_TOOLS)
-    logs = [
-        f"## {c}\n{out}"
-        for c in check_commands(destination.config_in(tree))
-        if (out := runner.command(c, tree, limits.seconds(CHECK_LIMIT)))
-    ]
-    return "\n\n".join(logs) if logs else None
+    seconds = limits.seconds(CHECK_LIMIT)
+    suites = means.local_checks(destination.config_in(tree))
+    ran = check_suites.run_suites(tree, suites, changed_files(git, since), lambda c: runner.command(c, tree, seconds), log.info)
+    return "\n\n".join(ran.logs) if ran.logs else None
 
 
 def fix(tree: Path, why: str, items: str) -> tuple[dict[str, Any], Spend]:
     """Claude Code に作業場所を直させ、回答と使用量を返す。`why` は直す理由、`items` は直すものの一覧の文。"""
-    commands = "・".join(check_commands(destination.config_in(tree))) or "設定に無い"
-    prompt = contracts.load_text(FIX_PROMPT).format(worktree=tree, why=why, checks=commands, items=items)
+    prompt = contracts.load_text(FIX_PROMPT).format(worktree=tree, why=why, checks=check_suites.commands_guide(tree), items=items)
     answer, spent, _ = call_ai(prompt, tree, limits.seconds(FIX_LIMIT), FIX_SCHEMA, Launch(None, WRITE_TOOLS))
     return answer, spent
 
 
-def checked(tree: Path) -> Spend:
-    """手元の検査を通す。落ちれば決まった回数まで Claude Code に直させ、直し切れなければ `Stop`（test_failed）。直しの使用量を返す。"""
+def checked(tree: Path, since: str) -> Spend:
+    """コミット `since` から直した所に関係する手元の検査を通す。落ちれば決まった回数まで Claude Code に直させ、直し切れなければ `Stop`（test_failed）。直しの使用量を返す。"""
     spent = Spend()
     for attempt in range(int(limits.value(FIX_ATTEMPTS, "count")) + 1):
-        log = checks(tree)
-        if log is None:
+        fallen = checks(tree, since)
+        if fallen is None:
             return spent
         if attempt == int(limits.value(FIX_ATTEMPTS, "count")):
-            raise Stop("test_failed", f"手元の検査が直らない:\n{log[-LOG_TAIL // 4 :]}")
-        _, used = fix(tree, "手元の検査が落ちた。push の前に通す", f"## 検査の出力\n\n```\n{log[-LOG_TAIL:]}\n```")
+            raise Stop("test_failed", f"手元の検査が直らない:\n{fallen[-LOG_TAIL // 4 :]}")
+        _, used = fix(tree, "手元の検査が落ちた。push の前に通す", f"## 検査の出力\n\n```\n{fallen[-LOG_TAIL:]}\n```")
         spent += used
     return spent
 
@@ -180,7 +181,7 @@ def emit(tool: str, body: Callable[[], dict[str, Any]]) -> int:
     except Failed as exc:
         kind = "usage_limit" if exc.note else "transient" if exc.transient else "unknown"
         return result.emit(result.stopped(tool, kind, exc.reason))
-    except participants.UnknownParticipant as exc:
+    except (participants.UnknownParticipant, settings.SettingsError) as exc:
         return result.emit(result.stopped(tool, "invalid", str(exc)))
     except participants.FixerNotAllowed as exc:
         return result.emit(result.stopped(tool, "precondition", str(exc)))

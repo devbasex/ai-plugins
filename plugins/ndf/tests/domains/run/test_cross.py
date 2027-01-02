@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from ndf.domains.run import check_suites
 from ndf.domains.run.ai import Failed
 from ndf.domains.run.cross import refactor, review, seats, work
 from ndf.domains.run.spend import Spend
@@ -185,6 +186,36 @@ def test_手元の検査が直らなければ_push_せずに_test_failed_で止�
         review.run(repo, 5, [], 3)
     assert stop.value.kind == "test_failed" and "never-made" in stop.value.detail
     assert _origin(repo, "feat") == "1\n"
+
+
+def test_直しの後は_直した所に関係する静的解析だけを流し_通ったものは流し直さない(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    log = repo.parent / "ran.log"
+
+    def suite(name: str, *paths: str, check: str = "true", kind: str = "lint") -> dict[str, Any]:
+        return {"name": name, "kind": kind, "command": f"echo {name} >> {log} && {check}", "paths": list(paths)}
+
+    suites = [suite("a", "a.txt"), suite("b", "b.txt", check="grep -q 3 b.txt"), suite("docs", "docs"), suite("unit", "b.txt", kind="test")]
+    (repo / ".ndf/project.json").write_text(json.dumps({"ci": {"required_checks": ["test"]}, "test": {"suites": suites}}))
+    git(repo, "commit", "-qam", "検査")
+    git(repo, "push", "-q")
+    (repo / ".ndf/runtimes.json").write_text(json.dumps({"allowed": ["claude"]}))
+    _pull(repo)
+
+    def reply(schema: str, tree: Path, prompt: str) -> dict[str, Any]:
+        if schema == review.SCHEMA:
+            return {"findings": [FINDING] if "1 回目" in prompt else []}
+        assert check_suites.AT_END_HEAD in prompt
+        if "検査の出力" in prompt:
+            (tree / "b.txt").write_text("3\n")
+        else:
+            (tree / "a.txt").write_text("2\n")
+            (tree / "b.txt").write_text("2\n")
+        return {"results": [{"id": "r1-1", "action": "fixed", "reason": "直した"}], "summary": "直した"}
+
+    _fake(monkeypatch, reply)
+    got = review.run(repo, 5, [], 3)
+    assert got["status"] == "ok", got
+    assert log.read_text().split() == ["a", "b", "b"]
 
 
 PROPOSAL = {

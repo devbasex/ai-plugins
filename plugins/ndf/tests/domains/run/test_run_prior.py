@@ -153,7 +153,8 @@ def test_マージの工程で_PR_に足されたコミットは_検査を通し
     data = drive(repo, outside)
     assert data["status"] == "done", data.get("reason")
     assert outside.files["b.txt"] == "別のマシンの作業\n" and outside.sections == []
-    assert outside.calls == ["ask", "check", "pr", "merge", "check", "check", "merge", "close"]
+    # マージ先の空のコミットでは中身が変わらないので流し直さず、PR に足されたコミットをマージした後に流す
+    assert outside.calls == ["ask", "check", "pr", "merge", "check", "merge", "close"]
 
 
 def test_リモートのコミットによらない_push_の失敗は_そのまま止まる(repo: Path) -> None:

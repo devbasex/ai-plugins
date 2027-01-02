@@ -66,7 +66,7 @@ class Writes(Fake):
         return super().decide(prompt, cwd, step, schema)
 
 
-CHECKED = [CODE_CHECK, DOCS_CHECK, WHOLE_CHECK]
+CHECKED = [CODE_CHECK, WHOLE_CHECK]  # 実装は a.txt だけを変えるので、文書だけの検査は流れない
 DOCS_CHECKED = [DOCS_CHECK, WHOLE_CHECK]
 FINISH = ["pr", "merge", "close"]
 
@@ -314,7 +314,8 @@ def test_前の並びで文書まで進んだ記録は_検査とレビューを�
     outside.picks = ["review"]
     data = drive(docs_repo, outside)
     assert data["status"] == "done", data["reason"]
-    assert outside.calls == [*CHECKED, "review", "docs", *DOCS_CHECKED, "review_docs", *FINISH]
+    # 全体を見る検査は、止まる前に同じ中身で通っている
+    assert outside.calls == [CODE_CHECK, "review", "docs", *DOCS_CHECKED, "review_docs", *FINISH]
 
 
 def test_文書の工程で止まった今の並びの記録は_検査に戻らず文書から続ける(docs_repo: Path) -> None:
@@ -344,8 +345,12 @@ def test_文書に関わる検査は_対象の書き方で選ぶ() -> None:
     unit = {"name": "unit", "command": "unit", "paths": ["."]}
     dotted = {"name": "dotted", "kind": "lint", "command": "dotted", "paths": ["./docs/"]}
     project = {"test": {"suites": [*SUITES, glob, dotted, test, unit]}}
-    assert doc_checks.docs_commands(project, [DOC]) == [DOCS_CHECK, WHOLE_CHECK, "lines", "dotted", "doc-test"]
-    assert doc_checks.docs_commands(project, ["README.md"]) == [WHOLE_CHECK, "lines"]
+
+    def commands(path: str) -> list[str]:
+        return [str(suite["command"]) for suite in doc_checks.docs_suites(project, [path])]
+
+    assert commands(DOC) == [DOCS_CHECK, WHOLE_CHECK, "lines", "dotted", "doc-test"]
+    assert commands("README.md") == [WHOLE_CHECK, "lines"]
 
 
 # NOTE: 現状固定（#7039 のリファクタリングの前に、文書だけを変えた Issue で文書の工程を省くことを固定する）。
