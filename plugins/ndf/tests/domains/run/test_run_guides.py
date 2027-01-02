@@ -326,6 +326,18 @@ def test_全体で_1_つのハッシュ値の旧い記録は_1_回だけ全部�
     assert rerun.run() == []
 
 
+def test_読ませた回数は_少ない回数で読み直しても_前の多いほうを残す(rerun: Rerun) -> None:
+    rerun.outside.gaps = [[GAP]]
+    rerun.run()
+    assert rerun.found["read"]["rounds"] == 2
+    rerun.job.data["repairs"] += 1
+    assert (rerun.run(), rerun.found["read"]["rounds"], rerun.found["read"]["repaired"]) == ([], 2, 1)
+    (rerun.repo / MANUAL).write_text("直しの後に変わった\n")
+    assert rerun.run() == [MANUAL]
+    assert (rerun.found["read"]["rounds"], rerun.found["read"]["repaired"]) == (2, 1)
+    assert rerun.found["read"]["gaps"] == []
+
+
 def test_直した後に止まっても_読み終えた文書は読み直さない(rerun: Rerun, monkeypatch: pytest.MonkeyPatch) -> None:
     rerun.outside.gaps = [[GAP]]
     real, calls = rerun.outside.decide, []
