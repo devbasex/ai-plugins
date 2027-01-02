@@ -236,12 +236,13 @@ def classify(
     `command` は文字列（シェルのコマンド）か語の並び（そのまま 1 つの単純コマンドとして読む）。
     `suites` は設定のうちテストの suite（`kind` が `lint` でないもの）を渡す。
     フォルダーか、`LIGHT_FILES` を超える数のファイルを挙げたテストは `scope` にする（#7784）。
-    `scoped` が真なら、残りの軽い範囲のテスト（`runner` がコマンドの位置にあるもの）も `scope` にする（#6374）。
+    設定の `command` の後ろに引数を足したコマンドは、足した語を `runner` の後ろの語と同じに読む（#8106）。
+    `scoped` が真なら、残りの軽い範囲のテストも `scope` にする（#6374）。
     `scripts` を渡すと、`composer <名前>` を `scripts` の中身のコマンドで判定する（#7736）。
     `folders` を渡すと、パスに見えない語（`tests` など）もフォルダーかを確かめる。
     """
     suite_list = [s for s in suites if is_test_suite(s)]
-    if isinstance(command, str) and any(_matches_declared(command, s) for s in suite_list):
+    if isinstance(command, str) and any(_equals_declared(command, s) for s in suite_list):
         return WHOLE
     for directory, in_container, words in _expanded_commands(command, scripts):
         check = _folders_from(directory, folders)
@@ -337,7 +338,7 @@ def is_lint(command: str | Sequence[str], suites: Iterable[Mapping[str, object]]
     `scripts` は `classify` と同じ。
     """
     suite_list = list(suites)
-    if isinstance(command, str) and any(_matches_declared(command, s) for s in suite_list):
+    if isinstance(command, str) and any(_equals_declared(command, s) for s in suite_list):
         return True
     return any(_runs_lint(words, s) for _, _, words in _expanded_commands(command, scripts) for s in suite_list)
 
@@ -358,12 +359,13 @@ def _runs_lint(words: Sequence[str], suite: Mapping[str, object]) -> bool:
 
 
 def _classify_words(words: list[str], suites: list[Mapping[str, object]], scoped: bool, folders: FolderCheck) -> str | None:
-    if any(_matches_declared(words, s) for s in suites):
+    if any(_declared_args(words, s) == [] for s in suites):
         return WHOLE
     for suite in suites:
-        kind = _classify_runner(words, suite, scoped, folders)
-        if kind:
-            return kind
+        for args in (_declared_args(words, suite), _runner_args(words, suite)):
+            kind = None if args is None else _classify_args(args, suite.get("runner"), scoped, folders)
+            if kind:
+                return kind
     return None
 
 
@@ -373,13 +375,17 @@ def _declared_command(suite: Mapping[str, object]) -> str:
     return str(command) if command else ""
 
 
-def _matches_declared(target: str | list[str], suite: Mapping[str, object]) -> bool:
-    """設定の `command` と一致するか。文字列は前後の空白を除いた全体を、語の並びは設定の最後の単純コマンドと比べる。"""
+def _equals_declared(command: str, suite: Mapping[str, object]) -> bool:
+    """コマンドの文字列の全体が、前後の空白を除いて設定の `command` と一致するか。"""
     declared = _declared_command(suite)
-    if isinstance(target, str):
-        return bool(declared) and target.strip() == declared.strip()
-    commands = split_commands(declared)
-    return bool(commands) and target == commands[-1]
+    return bool(declared) and command.strip() == declared.strip()
+
+
+def _declared_args(words: list[str], suite: Mapping[str, object]) -> list[str] | None:
+    """設定の `command` の最後の単純コマンドで始まれば、その後ろに足した語（一致すれば空）。始まらなければ None（#8106）。"""
+    commands = split_commands(_declared_command(suite))
+    declared = commands[-1] if commands else []
+    return words[len(declared) :] if declared and words[: len(declared)] == declared else None
 
 
 def _runner_args(words: Sequence[str], suite: Mapping[str, object]) -> list[str] | None:
@@ -426,14 +432,10 @@ def _is_folder(path: str, folders: FolderCheck) -> bool:
     return _looks_like_path(path) and not _is_file_name(path)
 
 
-def _classify_runner(words: list[str], suite: Mapping[str, object], scoped: bool, folders: FolderCheck) -> str | None:
-    """`runner` がコマンドの位置にあれば、並列の指定で SCOPE、対象が全体なら WHOLE、対象が多ければ SCOPE。ほかは `scoped` なら SCOPE、偽なら None。"""
-    args = _runner_args(words, suite)
-    if args is None:
-        return None
+def _classify_args(args: Sequence[str], runner: object, scoped: bool, folders: FolderCheck) -> str | None:
+    """テストのコマンドの後ろの語の重さ。並列の指定で SCOPE、対象が全体なら WHOLE、対象が多ければ SCOPE。ほかは `scoped` なら SCOPE、偽なら None。"""
     if _has_parallel(args):
         return SCOPE
-    runner = suite.get("runner")
     if all(target == "." for target in _runner_targets(args, runner)):
         return WHOLE
     return SCOPE if scoped or _names_many(args, runner, folders) else None

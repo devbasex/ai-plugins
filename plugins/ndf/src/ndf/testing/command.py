@@ -1,6 +1,6 @@
 """サブコマンド `test-slot`（#2711 のコントラクト「`test-slot.py run`」「`test-slot.py report`」）。
 
-- `run [--wait-limit <秒>] -- <シェルのコマンド 1 つ>`: 重い処理ならスロットの下で走らせる。出力と終了コードはそのまま返す（I7）。
+- `run [--wait-limit <秒>] -- <シェルのコマンド 1 つ>`: 軽いテストのほかはスロットの下で走らせる。出力と終了コードはそのまま返す（I7）。
   待ちを諦めた・メモリで止めた・引数か設定が誤っているときは、子を走らせずに（止めて）`stopped` の結果 JSON を
   標準出力へ 1 行出し、停止理由の表の種類の終了コードで終える
 - `report [--since <7d のような期間>]`: スロットの記録を読み、結果 JSON を標準出力へ 1 行出す
@@ -100,14 +100,27 @@ def _stopped_from(exc: slots.Stopped, again: dict | None = None) -> int:
     )
 
 
+def _slot_kind(command: str, cwd: Path, scoped: bool) -> str | None:
+    """スロットの記録の種類。None（待たせない）は、`scoped` が偽のときの軽いテストだけ（#8106）。
+
+    設定に無いコマンドは重さが分からないが、明示して流したものなので AI の直接の実行（direct）として待たせる。
+    静的解析は、設定の `lint_slots` があればそのスロットを取る（#6714）。
+    """
+    suites, scripts, folders = declared.load_suites(cwd), declared.composer_scripts(cwd), declared.folder_check(cwd)
+
+    def is_test(scoped: bool) -> bool:
+        return weight.classify(command, suites, scoped=scoped, scripts=scripts, folders=folders) is not None
+
+    if is_test(scoped):
+        return slots.DIRECT
+    return limits_mod.lint_kind(command, cwd) or (None if is_test(True) else slots.DIRECT)
+
+
 def _run(command: str, wait_limit: int | None) -> int:
     cwd = Path.cwd()
     try:
         limits, scoped = _load_limits(cwd, wait_limit)
-        # スロットの記録の種類は AI の直接の実行（direct）。静的解析は設定の `lint_slots` があるときだけスロットを取る（#6714）
-        scripts, folders = declared.composer_scripts(cwd), declared.folder_check(cwd)
-        heavy = weight.classify(command, declared.load_suites(cwd), scoped=scoped, scripts=scripts, folders=folders)
-        kind = slots.DIRECT if heavy is not None else limits_mod.lint_kind(command, cwd)
+        kind = _slot_kind(command, cwd, scoped)
     except limits_mod.SlotConfigError as exc:
         return _stopped("invalid", str(exc), items=[{"detail": item} for item in exc.items])
     started: list[subprocess.Popen] = []

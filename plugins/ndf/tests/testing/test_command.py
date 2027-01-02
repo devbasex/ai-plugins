@@ -78,3 +78,28 @@ def test_interrupted_run_exits_with_the_signal_code(monkeypatch, tmp_path):
     monkeypatch.setattr(slots, "gate", interrupted_gate)
 
     assert command._run("true", None) == 128 + signal.SIGINT
+
+
+# --- 明示して流したコマンドは、軽いテストのほかはスロットを待つ（#8106） ---
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("fakerun . --durations=30", slots.DIRECT),
+        ("true ./wrapper.sh", slots.DIRECT),  # 設定に無いコマンド
+        ("true tests/test_a.py", slots.DIRECT),  # 設定に無いコマンドは、ファイルを挙げても軽いテストと見分けられない
+        ("fakerun tests/test_a.py", records.LIGHT),
+        ("fakerun a.py b.py c.py d.py | tail", records.LIGHT),
+        ("fakerun a.py b.py c.py d.py e.py", slots.DIRECT),
+    ],
+)
+def test_explicit_run_takes_a_slot_unless_it_is_a_light_test(project, monkeypatch, tmp_path, text, kind):
+    monkeypatch.chdir(project)
+    for name in (slots.HELD_ENV, slots.CI_ENV):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv(slots.SLOTS_DIR_ENV, str(tmp_path / "slots"))
+
+    command.main(["run", "--", text])  # `fakerun` は無いコマンドなので、待ち方の記録だけを見る
+
+    assert [row["kind"] for row in records.read_events(tmp_path / "slots")] == [kind]

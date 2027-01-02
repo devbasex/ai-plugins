@@ -368,3 +368,28 @@ def test_bare_folder_name_is_heavy_only_in_a_container(command, kind):
 
 def test_npm_script_named_like_a_folder_is_not_a_folder_target():
     assert weight.classify("npm run dev", [{"runner": "npm"}], folders=lambda path: True) is None
+
+
+# --- 設定の `command` の後ろに引数を足したコマンド（#8106） ---
+
+SCRIPTED = {"name": "script", "command": "cd app && ./check.sh all"}
+
+
+@pytest.mark.parametrize(
+    ("command", "kind", "scoped_kind"),
+    [
+        ("cd app && ./check.sh all --durations=30", "whole", "whole"),
+        ("./check.sh all --durations 30 2>&1 | tail", "whole", "whole"),
+        (["./check.sh", "all", "-x"], "whole", "whole"),
+        ("./check.sh all -n 4", "scope", "scope"),
+        ("./check.sh all tests/unit/", "scope", "scope"),  # フォルダー
+        ("./check.sh all tests/a.py", None, "scope"),  # 4 つまでのファイルに絞れば軽い
+        ("./check.sh all a.py b.py c.py d.py e.py", "scope", "scope"),
+        ("./check.sh", None, None),  # 設定のコマンドより短い
+        ("./check.sh fast --durations=30", None, None),
+        ("echo ./check.sh all --durations=30", None, None),
+    ],
+)
+def test_arguments_added_to_the_declared_command(command, kind, scoped_kind):
+    assert weight.classify(command, [SCRIPTED]) == kind
+    assert weight.classify(command, [SCRIPTED], scoped=True) == scoped_kind
