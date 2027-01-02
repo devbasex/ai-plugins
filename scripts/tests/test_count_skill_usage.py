@@ -37,7 +37,7 @@ def _record(home: Path, name: str, *rows: dict[str, Any]) -> None:
 
 
 def _count(tmp_path: Path) -> subprocess.CompletedProcess[str]:
-    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(tmp_path / "claude"), "NDF_USAGE_DAYS": "30"}
+    env = {**os.environ, "CLAUDE_CONFIG_DIR": str(tmp_path / "claude"), "NDF_STATE_HOME": str(tmp_path / "state"), "NDF_USAGE_DAYS": "30"}
     return subprocess.run([sys.executable, str(SCRIPT)], cwd=tmp_path, env=env, capture_output=True, text=True, check=False)
 
 
@@ -54,14 +54,14 @@ def test_自動と明示の起動を_子のエージェントの記録も含め�
     command = "<command-message>ndf:pr</command-message>\n<command-name>/ndf:pr</command-name>"
     _record(home, "p/a.jsonl", _auto("1", "ndf:pr"), _said("2", command), _auto("3", "other:pr"))
     _record(home, "p/a/subagents/b.jsonl", _auto("4", "ndf:pr"))
-    assert "| pr | 3 | 2 | 1 |" in _count(tmp_path).stdout
+    assert "| pr | 3 | 2 | 1 | 0 |" in _count(tmp_path).stdout
 
 
 def test_期間の外と_写された同じ起動と_引用した印は数えない(tmp_path: Path, home: Path) -> None:
     quoted = _said("3", "次の印を説明して: <command-name>/ndf:pr</command-name>")
     _record(home, "p/a.jsonl", _auto("1", "ndf:pr"), _auto("2", "ndf:pr", days_ago=31), quoted)
     _record(home, "p/resumed.jsonl", _auto("1", "ndf:pr"))
-    assert "| pr | 1 | 1 | 0 |" in _count(tmp_path).stdout
+    assert "| pr | 1 | 1 | 0 | 0 |" in _count(tmp_path).stdout
 
 
 def test_続けて流すと_使われない機能の数を毎回数え直す(tmp_path: Path, home: Path) -> None:
@@ -73,6 +73,18 @@ def test_続けて流すと_使われない機能の数を毎回数え直す(tmp
     second = _unused(tmp_path)
     assert first["unused"] == first["total"] - 1 == second["unused"] + 1
     assert "release" in first["names"] and "release" not in second["names"]
+
+
+def test_起動が_0_回でも_ndf_run_の_AI_が期間の内に直接読んだ_Skill_は_使われない機能に入らない(tmp_path: Path, home: Path) -> None:
+    _record(home, "p/a.jsonl", _auto("1", "ndf:pr"), _said("2", "design/SKILL.md と release/SKILL.md を読む"))
+    kept = tmp_path / "state/ndf/skill-reads.jsonl"
+    kept.parent.mkdir(parents=True)
+    rows = [{"at": _at(1).replace("Z", "+00:00"), "skills": ["design"]}, {"at": _at(31).replace("Z", "+00:00"), "skills": ["release"]}]
+    kept.write_text("".join(json.dumps(row) + "\n" for row in rows) + '{"at": "書きかけ', encoding="utf-8")
+    shown, found = _count(tmp_path).stdout, _unused(tmp_path)
+    assert "| design | 1 | 0 | 0 | 1 |" in shown and "含まない" not in shown
+    assert found["unused"] == found["total"] - 2 == len(found["names"])
+    assert "design" not in found["names"] and "release" in found["names"]
 
 
 def test_会話の本文とファイルのパスを出さない(tmp_path: Path, home: Path) -> None:

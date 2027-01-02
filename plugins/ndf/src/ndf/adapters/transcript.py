@@ -136,8 +136,13 @@ def _reply_text(rec: Mapping[str, Any]) -> str:
     return "".join(e["text"] for e in _elements(rec) if e.get("type") == "text" and isinstance(e.get("text"), str))
 
 
+def tool_uses(rec: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """行 `rec` にある Tool の呼び出し（`tool_use`）。"""
+    return [e for e in _elements(rec) if e.get("type") == "tool_use"]
+
+
 def _tool_ids(rec: Mapping[str, Any]) -> set:
-    return {e["id"] for e in _elements(rec) if e.get("type") == "tool_use" and isinstance(e.get("id"), str)}
+    return {e["id"] for e in tool_uses(rec) if isinstance(e.get("id"), str)}
 
 
 def _squeeze(text: str) -> str:
