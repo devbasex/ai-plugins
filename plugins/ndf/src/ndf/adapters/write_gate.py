@@ -46,16 +46,21 @@ from collections.abc import AsyncGenerator, Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager, AbstractContextManager, asynccontextmanager, closing, contextmanager
 from pathlib import Path
-from typing import Any, NamedTuple, Optional, TypeVar
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional, TypeVar
 
 import httpx
 from filelock import FileLock, Timeout
-from githubkit.throttling import BaseThrottler
 
 from ndf import slot_pool
 from ndf.adapters import outward
 from ndf.adapters.run_log import diag
 from ndf.contracts import limits
+
+# githubkit は throttler の型を実行時に調べず `acquire` と `async_acquire` を呼ぶだけなので、継承は型の検査にだけ見せ、import しない（#8206）
+if TYPE_CHECKING:
+    from githubkit.throttling import BaseThrottler as BaseThrottler
+else:
+    BaseThrottler = object
 
 T = TypeVar("T")
 # 書き込みの種類: どの書き込みも空ける・内容を作る書き込み（REST の POST と create・add で始まる mutation）

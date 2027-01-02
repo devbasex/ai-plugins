@@ -14,8 +14,6 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any, NamedTuple, Optional
 
-from githubkit import TokenAuthStrategy
-
 from ndf import slot_pool
 from ndf.adapters.run_log import diag
 from ndf.adapters.write_gate import WriteGate
@@ -60,6 +58,8 @@ def kept_at(gate: Optional[WriteGate], kind: str, *key: object) -> Optional[Kept
 
 def viewer_at(gate: Optional[WriteGate], auth: object) -> Optional[Kept]:
     """認証 `auth` の token の利用者の保存先。token を読めなければ、利用者が同じかを確かめられないので None。"""
+    from githubkit import TokenAuthStrategy
+
     if not isinstance(auth, TokenAuthStrategy) or not auth.token:
         return None
     return kept_at(gate, "viewer", auth.token)

@@ -209,7 +209,7 @@ def last_cycle(folder: Path) -> Optional[Cycle]:
 def _last_cycle(folder: Path) -> Optional[Cycle]:
     if not durable.schema_of(folder / record.FILE):
         return None
-    with durable.records_reader(record.database_url(folder)) as client:
+    with durable.status_reader(record.database_url(folder)) as client:
         rows = client.list_workflows(workflow_id_prefix=[PREFIX], load_input=False, load_output=False)
         cycles = sorted(((int(got[1]), row) for row in rows if (got := _ID.match(row.workflow_id))), key=lambda cycle: cycle[0])
         if not cycles:

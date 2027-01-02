@@ -203,7 +203,7 @@ def _latest_runs(folder: Path, numbers: Optional[Iterable[int]] = None) -> dict[
     prefixes = [PREFIX] if numbers is None else [f"{PREFIX}{n}-" for n in numbers]
     if not prefixes or not _has_store(folder):
         return {}
-    with run_reader(folder) as client:
+    with _guarded(folder), durable.status_reader(database_url(folder)) as client:
         latest: dict[int, tuple[int, Any]] = {}
         for row in client.list_workflows(workflow_id_prefix=prefixes, load_input=False, load_output=False):
             got = _issue_and_turn(row.workflow_id)
