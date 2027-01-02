@@ -11,6 +11,7 @@
 - 認証は環境変数 `GH_TOKEN`・`GITHUB_TOKEN` か、送信先の github.com を指定した `gh auth token` の値を渡す（値はログにも結果にも出さない）
 
 Issue・コメント・PR の本文を書く操作は、公開範囲を読むエントリポイント（`ndf.adapters.publish.Publisher`）を通す（#3391）。
+githubkit は使う関数の中で import する（GitHub に接続しない呼び出しの起動で読まない。#8206）。
 テストは githubkit のクライアントへ `httpx.MockTransport` を渡して、ネットワークへ出ずに確かめる。
 `X as X` で読み込む名前（失敗の型・github_merge と github_pulls と github_trust の名前）は、呼び手が github から読む再公開の名前である。
 """
@@ -24,12 +25,10 @@ import time
 from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple, Optional, TypeVar
+from typing import TYPE_CHECKING, Any, NamedTuple, Optional, TypeVar
 from urllib.parse import quote
 
 import httpx
-from githubkit import GitHub as Client
-from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded, RateLimitExceeded, RequestError, RequestFailed
 
 from ndf.adapters import (
     cli_floor,
@@ -67,6 +66,10 @@ from ndf.adapters.github_trust import WRITE_PERMISSIONS as WRITE_PERMISSIONS
 from ndf.adapters.github_trust import PermissionUnknown as PermissionUnknown
 from ndf.adapters.github_trust import unreadable as unreadable
 from ndf.contracts import limits
+
+if TYPE_CHECKING:
+    from githubkit import GitHub as Client
+    from githubkit.exception import GraphQLFailed, RequestError, RequestFailed
 
 T = TypeVar("T")
 NUMBERED_NODES = ("pullRequest", "issue", "issueOrPullRequest")  # GraphQL のエイリアスで引ける番号つきの節点
@@ -109,6 +112,8 @@ def client(
     （一次上限なら最大 1 時間）眠るため、そのままではスロットの読み替え（`GitHub.pulls`・`GitHub.pull`。不足 g）の前に止まる。
     書き込みは `gate`（省けば `machine_gate()`。`transport` を渡すテストでは取らない）の順番を `remaining` の中で取り（決定 10）、
     待ちの終わりは応答のフックで記録する。"""
+    from githubkit import GitHub as Client
+
     if gate is None and transport is None:
         gate = write_gate.machine_gate()
     retry = RetryWithin(remaining if remaining is not None else github_limits.no_wait, gate)
@@ -206,6 +211,8 @@ class _Counted(NamedTuple):
 @contextmanager
 def _translating(label: str, detail_body: bool = False, gate: Optional[write_gate.WriteGate] = None) -> Iterator[None]:
     """失敗（順番の待ちの `write_gate.Busy` も）を `_as_github_error` で `GitHubError` へ写して投げ直す。二次レート制限は `tell` で知らせる。"""
+    from githubkit.exception import RateLimitExceeded, RequestError, RequestFailed
+
     try:
         yield
     except (RateLimitExceeded, RequestFailed, RequestError, write_gate.Busy) as exc:
@@ -267,6 +274,8 @@ class GitHub:
             return self._graphql(github_points.with_cost(query), variables, every_error, meter)
 
     def _graphql(self, query: str, variables: dict[str, Any], every_error: bool, meter: github_points.Meter) -> dict[str, Any]:
+        from githubkit.exception import GraphQLFailed, PrimaryRateLimitExceeded
+
         with _translating(GRAPHQL, gate=self.gate):
             resp = self.api.graphql._request(query, variables)  # 誤りの写しへ応答のヘッダー（`Retry-After`）を渡す
             try:
@@ -597,7 +606,7 @@ class GitHub:
         if timeout is None:
             return self
         config = dataclasses.replace(self.api.config, timeout=type(self.api.config.timeout)(timeout))
-        return GitHub(self.repo, Client(self.api.auth, config=config), gate=self.gate)
+        return GitHub(self.repo, type(self.api)(self.api.auth, config=config), gate=self.gate)
 
     def commit_parents(self, sha: str) -> list[str]:
         """コミット `sha` の親の SHA（第 1 親から順）。"""
