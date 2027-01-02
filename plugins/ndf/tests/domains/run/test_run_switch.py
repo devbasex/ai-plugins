@@ -48,7 +48,8 @@ def test_light_はデプロイの前に危険に触れると分かれば_strict_
     outside.switches = ["up"]
     data = run_with_mode(repo, outside)
     assert (data["status"], data["mode"], data["step"]) == ("waiting", "strict", "approve_merge")
-    assert outside.calls == ["mode", "ask", "check", "review", "check", "review", "ask", "pr"]  # 切り替えの後は検査から
+    # 切り替えの後の検査は、同じ中身で通っているので流さない
+    assert outside.calls == ["mode", "ask", "check", "review", "review", "ask", "pr"]
     assert "無し（1 回目のレビュー）" in outside.prompts[-2]  # strict で新しく読む
     assert len(outside.decided) == 1
     assert data["mode_switches"][0]["after"] == "switch_deploy"

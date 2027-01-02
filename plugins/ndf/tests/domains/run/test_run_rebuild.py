@@ -45,7 +45,8 @@ def test_check_か_pr_で止めた_Issue_を_理由を渡して実装の工程�
     again = _outside(repo)
     data = run(again, (False, "前提が変わった"))
     assert data["status"] == "done"
-    assert again.calls == ["ask", "check", "pr", "merge", "close"]  # 止まった工程でなく、実装から流れる
+    checked = ["check"] if stop == "check" else []  # pr で止まったときは、同じ中身で検査を通っている
+    assert again.calls == ["ask", *checked, "pr", "merge", "close"]  # 止まった工程でなく、実装から流れる
     assert "利用者がやり直しを求めた: 前提が変わった" in again.prompts[0] and "直すか捨てるかを決める" in again.prompts[0]
     assert data["feedback"] is None
 

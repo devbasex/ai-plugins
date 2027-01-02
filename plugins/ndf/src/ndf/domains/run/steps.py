@@ -73,7 +73,6 @@ from ndf.domains.run import (
 )
 from ndf.domains.run import switch as mode_switch
 from ndf.domains.run import claims
-from ndf.domains.run.check_suites import SUITES, check_commands
 from ndf.domains.run.claims import call_or_say
 from ndf.domains.run.docs import changed_files, docs
 from ndf.domains.run.flow import RERUN_REASON, Action, Edited, Job, Settled, definition_file, drop_kept
@@ -85,7 +84,6 @@ from ndf.domains.records import assembled
 from ndf.domains.records import doc_parts_decide as dpd
 from ndf.domains.worktree import deps
 from ndf.testing import means
-from ndf.testing.scoped import SCOPE_KEY
 
 # commit の hook に要る道具の設定の位置
 COMMIT_TOOLS = "/workflow/commit_tools"
@@ -198,15 +196,12 @@ def _compose_env(job: Job) -> dict[str, str]:
 def _ask(job: Job, step: Mapping[str, Any], failure: Optional[str], **extra: str) -> Answer:
     """工程の指示を AI に渡して回答を得て、費用を足す。`extra` は工程の指示だけが使う値。"""
     tree = job.tree
-    project = destination.project_or_head(tree)
-    scoped = [s[SCOPE_KEY] for s in json_pointer.value_of(project, SUITES, []) if s.get("kind") != "lint" and SCOPE_KEY in s]
-    commands = [*check_commands(project), *(f"{c}（{{paths}} は触った所のテスト）" for c in scoped)]
     step, paths = refactoring.step_for(step, job.outside.issue(job.number)["title"], tree)
     found = step_settings.opened(job.main)
     prompt = job.prompt(
         step,
         worktree=tree,
-        checks="\n".join(f"- {c}" for c in commands) or "- 決められたものは無い",
+        checks=check_suites.commands_guide(tree),
         failure=failure,
         commits=step["commits"] if "commits" in step else NO_COMMITS,
         rules=kids_game.build_rules(job, step.get("rules")),  # テストと実装の工程だけが持ち、直す工程の指示は使わない

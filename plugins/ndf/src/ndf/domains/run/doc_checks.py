@@ -5,6 +5,7 @@
 
 - 静的解析: `paths` が無ければリポジトリの全体を見るので流す。あれば、変えたファイルを含むものだけを流す
 - テスト: 手元で流す設定（`means.decide`）で、`paths` が文書だけのものを流す
+- どちらも、同じ中身で通ったものは流し直さない（`check_suites.run_suites`）
 - CI の失敗: 落ちたチェックがどれも、`paths` が文書だけの suite の `ci_jobs`（`<ワークフロー>#<ジョブ>`）のジョブなら、文書を直せば済むとみなす。
   ほかの suite と同じジョブは除く
 """
@@ -16,7 +17,7 @@ from typing import Any, Optional
 
 from ndf.adapters.git import Git
 from ndf.core import json_pointer
-from ndf.domains.run import compose, design_docs, destination
+from ndf.domains.run import check_suites, design_docs, destination
 from ndf.domains.run.docs import DOC_SUFFIX, ROOT, STATE, changed_files
 from ndf.domains.run.flow import DocsFailed, Job
 from ndf.domains.run.outside import Failed, fallen_names
@@ -36,22 +37,9 @@ def _declared_suites(project: Mapping[str, Any]) -> list[Suite]:
     return list(json_pointer.value_of(project, "/test/suites", []))
 
 
-def docs_commands(project: Mapping[str, Any], files: Sequence[str]) -> list[str]:
-    """文書の工程が変えたファイル `files` に関わる検査のコマンド。"""
-    lint = [s for s in _declared_suites(project) if s.get("kind") == "lint"]
-    tests = [s for s in means.decide(project).declarations if _only_docs(s)]
-    return [str(s["command"]) for s in (*lint, *tests) if covers_any(s, files)]
-
-
-def failure_logs(job: Job, commands: Sequence[str], seconds: float) -> list[str]:
-    """作業場所で検査のコマンドを順に流し、落ちたものごとの見出しと出力を返す。"""
-    logs = []
-    env = compose.env(job.tree, job.outside.repo, job.number)
-    for command in commands:
-        out = job.outside.command(command, job.tree, seconds, env=env)
-        if out is not None:
-            logs.append(f"## {command}\n{out}")
-    return logs
+def docs_suites(project: Mapping[str, Any], files: Sequence[str]) -> list[Suite]:
+    """文書の工程が変えたファイル `files` に関わる検査の suite。"""
+    return [s for s in means.local_checks(project) if (means.is_lint_suite(s) or _only_docs(s)) and covers_any(s, files)]
 
 
 def check_docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> None:
@@ -64,7 +52,9 @@ def check_docs(job: Job, step: Mapping[str, Any], failure: Optional[str]) -> Non
         job.skip()
         return
     Git(job.tree).run("add", "-A")  # 新しいファイルも検査の対象にする
-    logs = failure_logs(job, docs_commands(destination.config_in(job.tree), state["unchecked"]), step["seconds"])
+    files = state["unchecked"]
+    suites = docs_suites(destination.config_in(job.tree), files)
+    logs = check_suites.run_suites(job.tree, suites, files, check_suites.job_runner(job, step["seconds"]), job.say).logs
     if logs:
         raise DocsFailed(f"文書の検査が {len(logs)} 件落ちた", "\n\n".join(logs))
     job.save(**{STATE: {**state, "unchecked": []}})

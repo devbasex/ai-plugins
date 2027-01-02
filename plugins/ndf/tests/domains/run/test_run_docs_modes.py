@@ -11,7 +11,18 @@ from ndf.domains.run.outside import Answer, Failed, Mode
 from ndf.domains.run.spend import Spend
 
 from .test_run import _with_phase, approved_at, run_with_mode
-from .test_run_docs_after_review import CHECKED, CODE_CHECK, DOC, DOCS_CHECK, DOCS_CHECKED, Writes, _answer, _finding, docs_repo  # noqa: F401
+from .test_run_docs_after_review import (  # noqa: F401
+    CHECKED,
+    CODE_CHECK,
+    DOC,
+    DOCS_CHECK,
+    DOCS_CHECKED,
+    WHOLE_CHECK,
+    Writes,
+    _answer,
+    _finding,
+    docs_repo,
+)
 
 CRITERIA = {"title": "機能を足す", "body": "## 受け入れ条件\n\n- [ ] 一覧を 10 件ずつ出す"}
 BUILDS = {
@@ -209,8 +220,8 @@ def test_承認の材料の設計の要約と説明は_レビューの指摘を�
         ("standard", "up", "strict", ["write_tests", "build", *CHECKED, "review", *DOCS, "pr"]),
         ("standard", "down", "light", ["write_tests", "build", *CHECKED, "review", *DOCS, "pr"]),
         ("strict", "down", "standard", ["write_tests", "build", *CHECKED, "review", *DOCS, "pr"]),
-        ("light", "up", "strict", ["build", *CHECKED, "review", *CHECKED, "review", *DOCS, "pr"]),
-        ("hotfix", "up", "strict", ["build", *CHECKED, *CHECKED, "review", *DOCS, "pr"]),
+        ("light", "up", "strict", ["build", *CHECKED, "review", "review", *DOCS, "pr"]),
+        ("hotfix", "up", "strict", ["build", *CHECKED, "review", *DOCS, "pr"]),
     ],
 )
 def test_モードを切り替えた_Issue_は_先のモードの検査とレビューを通ってから_PR_を出す(
@@ -244,7 +255,8 @@ def test_前の並びで文書まで進んだ記録は_検査とレビューを�
     outside = Modes(docs_repo, mode)
     data = run_with_mode(docs_repo, outside)
     assert data["status"] == "waiting", data["reason"]
-    assert outside.calls == [*[c for c in BUILDS[mode] if c not in ("write_tests", "build")], *DOCS, "pr"]
+    passed = WHOLE_CHECK  # 全体を見る検査は、止まる前に同じ中身で通っている
+    assert outside.calls == [*[c for c in BUILDS[mode] if c not in ("write_tests", "build", passed)], *DOCS, "pr"]
 
 
 def test_前の並びでモードを上げて文書まで進んだ記録は_上げる前の検査を数えず_先のモードの検査とレビューを通る(docs_repo: Path) -> None:  # noqa: F811
@@ -255,7 +267,7 @@ def test_前の並びでモードを上げて文書まで進んだ記録は_上�
     _as_before(docs_repo, _start(docs_repo, "strict"), "write_design", ran, mode_switches=switched)
     outside = Modes(docs_repo, "strict")
     assert run_with_mode(docs_repo, outside)["status"] == "waiting"
-    assert outside.calls == [*CHECKED, "review", *DOCS, "pr"]
+    assert outside.calls == [CODE_CHECK, "review", *DOCS, "pr"]
 
 
 @pytest.mark.parametrize(("changes", "written"), [(True, 1), (False, 0)])
@@ -286,7 +298,7 @@ def test_却下で作り直したら_コードが同じでも文書を書き直�
 
     again.ask = same_code  # type: ignore[method-assign]
     assert run_with_mode(docs_repo, again)["status"] == "waiting"
-    assert again.calls == ["build", *CHECKED, "review", *DOCS]
+    assert again.calls == ["build", "review", *DOCS]  # 検査は、却下の前に同じコードで通っている
 
 
 def test_CI_の文書の失敗が一時的なら_再実行を求めた回答で設計の要約を置き換えない(

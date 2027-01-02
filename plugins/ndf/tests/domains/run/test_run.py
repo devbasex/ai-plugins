@@ -415,7 +415,8 @@ def test_却下すると理由を渡して実装からやり直し_設計とレ�
     flow.answer(flow.Job.open(7, repo / ".ndf/run", repo, outside), False, "危険が書かれていない")
     data = run_with_mode(repo, outside)
     assert (data["status"], data["step"]) == ("waiting", "approve_merge")
-    assert outside.calls == ["ask", "check", "review", "ask", "check", "review", "ask"]  # 実装 → レビュー → 直し → 設計。PR は同じ
+    # 実装 → レビュー → 直し → 設計。PR は同じ。直した中身は却下の前に検査を通った中身（偽物の AI が書く 3）と同じなので、検査を流し直さない
+    assert outside.calls == ["ask", "check", "review", "ask", "review", "ask"]
     assert "却下された" in outside.prompts[0] and "危険が書かれていない" in outside.prompts[0]
     assert "無し（1 回目のレビュー）" in outside.prompts[1] and "1 回目の指摘" not in outside.prompts[1]
     assert (data["approvals"][0]["reason"], data["feedback"], data["unmet"]) == ("危険が書かれていない", None, [])

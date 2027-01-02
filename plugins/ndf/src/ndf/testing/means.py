@@ -81,12 +81,15 @@ def suites_digest(suites: list[Mapping[str, Any]]) -> str:
 
 
 def local_checks(project: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    """手元でテストを流す設定（`LOCAL_TEST`）で流す suite。静的解析・テストの順に並べる。ほかの設定では空。"""
-    found = decide(project)
-    if found.kind is not Kind.LOCAL_TEST:
-        return []
-    lint = [s for s in project["test"]["suites"] if isinstance(s, Mapping) and s.get("kind") == "lint" and s.get("command")]
-    return [*lint, *found.declarations]
+    """手元で流す suite。静的解析・テストの順に並べる。テストは、手元でテストを流す設定（`LOCAL_TEST`）だけで流す。"""
+    raw = _obj(project.get("test")).get("suites")
+    lint = [s for s in raw if is_lint_suite(s) and s.get("command")] if isinstance(raw, list) else []
+    return [*lint, *decide(project).declarations]
+
+
+def is_lint_suite(suite: Any) -> bool:
+    """静的解析（型検査と lint）の suite か。"""
+    return isinstance(suite, Mapping) and suite.get("kind") == "lint"
 
 
 def decide(project: Mapping[str, Any]) -> Means:
