@@ -175,7 +175,8 @@ def _candidate_item(issue: dict[str, Any], routes: set[str]) -> dict[str, Any]:
 
 
 class Gathering(NamedTuple):
-    """候補の収集の求め。`add` は必ず候補に入れる番号、`everyone` は担当者の制約を外す指示、`skip` は候補に入れない番号。"""
+    """候補の収集の求め。`add` は必ず候補に入れる番号、`everyone` は担当者の制約を外す指示、`skip` は候補に入れない番号、
+    `is_seen` は Issue と経路から、前の棚卸しが見たままで候補に入れないかを決める口（#8167）。"""
 
     since_ref: Optional[str]
     add: list[int]
@@ -183,13 +184,15 @@ class Gathering(NamedTuple):
     limit: int = int(limits.value(CANDIDATES, "count"))
     everyone: bool = False
     skip: frozenset[int] = frozenset()
+    is_seen: Callable[[dict[str, Any], set[str]], bool] = lambda _issue, _routes: False
 
 
 class Gathered(NamedTuple):
-    """候補の収集の結果 JSON と、棚卸しが見てよい Issue。"""
+    """候補の収集の結果 JSON と、棚卸しが見てよい Issue と、前の棚卸しが見たままなので外した番号。"""
 
     result: dict[str, Any]
     view: charge.View
+    seen: list[int]
 
 
 def visible_issues(src: Source, everyone: bool = False) -> charge.View:
@@ -210,7 +213,8 @@ def gather_candidates(src: Source, sd: Path, want: Gathering) -> Gathered:
     since = collect.ref_time(Git(Path.cwd()), want.since_ref) if want.since_ref else None
     closed = tuple(src.issues.closed_since(src.target, since)) if since else ()
     found = collect.collect(issues, Path.cwd(), collect.Ask(want.since_ref, want.add, carried, want.depth, closed, since), stored)
-    routes = {n: r for n, r in found.routes.items() if n not in want.skip}
+    seen = [n for n, r in found.routes.items() if n not in want.skip and want.is_seen(by_num[n], r)]
+    routes = {n: r for n, r in found.routes.items() if n not in want.skip and n not in seen}
     picked = sel.select(routes, want.limit, want.depth, {n: i["updated_at"] for n, i in by_num.items()}, weak_carry)
     items = [_candidate_item(by_num[n], routes[n]) for n in picked.keep]
     counts = sel.by_route(routes, picked.keep)
@@ -227,7 +231,7 @@ def gather_candidates(src: Source, sd: Path, want: Gathering) -> Gathered:
     summary = f"候補 {len(picked.keep)} 件（open {len(issues)} 件中）: " + "・".join(f"{r} {c}" for r, c in counts.items() if c)
     if picked.deferred:
         summary += f"。上限 {want.limit} 件を超えた {len(picked.deferred)} 件は次の回が持ち越しとして拾う"
-    return Gathered(result.result(TOOL, result.OK, summary, items, metrics, warnings=view.notes), view)
+    return Gathered(result.result(TOOL, result.OK, summary, items, metrics, warnings=view.notes), view, seen)
 
 
 def cmd_candidates(a: argparse.Namespace) -> dict[str, Any]:

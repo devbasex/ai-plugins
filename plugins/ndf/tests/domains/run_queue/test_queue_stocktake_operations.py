@@ -104,7 +104,7 @@ def _prompt(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> str:
 
     def call_ai(prompt: str, *_args: object) -> tuple[dict[str, object], spend.Spend, None]:
         seen.append(prompt)
-        return {}, spend.Spend(), None
+        return {"pending": [], "summary": "済んだ"}, spend.Spend(), None
 
     monkeypatch.setattr(stocktake_run, "call_ai", call_ai)
     hand(monkeypatch, 1)

@@ -36,6 +36,7 @@
     {"id": "backlog-candidates", "location": "backlog-state", "path": "<repo>/candidates.json", "kind": "record", "tracked": false, "writer": "棚卸し（M6）", "ends": "replaced"},
     {"id": "backlog-rank", "location": "backlog-state", "path": "<repo>/rank.json", "kind": "record", "tracked": false, "writer": "棚卸し（M6）", "ends": "replaced"},
     {"id": "backlog-rejected", "location": "backlog-state", "path": "<repo>/rejected.json", "kind": "record", "tracked": false, "writer": "棚卸し（M6）", "ends": "kept"},
+    {"id": "backlog-seen", "location": "backlog-state", "path": "<repo>/seen.json", "kind": "record", "tracked": false, "writer": "棚卸し（M6）", "ends": "replaced"},
     {"id": "backlog-estimates", "location": "backlog-state", "path": "<repo>/estimates.json", "kind": "record", "tracked": false, "writer": "棚卸し（M6）", "ends": "kept"},
     {"id": "backlog-before", "location": "backlog-state", "path": "<repo>/before-<id>.json", "kind": "record", "tracked": false, "writer": "棚卸し（M6）", "ends": "kept"},
     {"id": "backlog-depths", "location": "backlog-state", "path": "<repo>/depths.jsonl", "kind": "record", "tracked": false, "writer": "棚卸し（M6）", "ends": "kept"},

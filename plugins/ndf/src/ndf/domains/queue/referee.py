@@ -40,7 +40,7 @@ from ndf.domains.queue.shape import (
     issue_name,
     repeated_issues,
 )
-from ndf.domains.queue.stocktake_asks import EARLIER, LATER, OTHER, WONT_DO
+from ndf.domains.queue.stocktake_asks import EARLIER, LATER, OTHER, PENDING, WONT_DO
 from ndf.domains.run.start_conditions import DECIDE, HUMAN
 
 if TYPE_CHECKING:
@@ -354,7 +354,7 @@ def hand_stocktake(entry: dict[str, Any], row: Mapping[str, Any]) -> None:
 def _stocktake_line(row: Mapping[str, Any], choice: str, reason: str) -> str:
     """レフェリーが棚卸しの判断待ちに決めたことと理由の 1 行。"""
     decided = SKIP if choice == SKIP else f"{choice}を反映する"
-    return decided_line(f"棚卸しの判断待ち（{row['action']}: {row['reason']}）", decided, reason)
+    return decided_line(f"{PENDING}（{row['action']}: {row['reason']}）", decided, reason)
 
 
 def settle_stocktake(world: World, main: str, entry: dict[str, Any], answer: Mapping[str, Any], errors: list[str]) -> None:
