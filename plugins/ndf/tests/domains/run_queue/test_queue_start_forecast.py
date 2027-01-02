@@ -178,3 +178,19 @@ def test_確かめの_Issue_はマージ待ちの上限が空くのを待つ実�
     state["repos"][MAIN] = {**_verify_entry([11, 12, 201], [201]), "priority": 1, **full}
     got = start_forecast.start_positions(state, False)
     assert sorted(got, key=lambda key: got[key]) == [(MAIN, 201), (MAIN, 11), (MAIN, 12)]
+
+
+def test_流しているもの_確かめ_運用_同じファイルの待ちが複数のリポジトリに混ざっても_始まる見込みの順は変わらない() -> None:
+    state = _state(3, {}, {"queue": [11, 12, 13, 14], "running": [60], "blocked": [12], "open_pulls": _pulls(1, limit=2)})
+    state["repos"][MAIN] = {
+        **_verify_entry([1, 7, 2, 201, 3, 202, 8, 4], [201, 202]),
+        **{"name": "o/main", "priority": 1, "running": [50, 51], "ci_waiting": [51], "urgent": [4]},
+        shape.OPERATIONS: [operations.brief(n, "題", None) for n in (7, 8)],
+        shape.THEMES: [{"left": [1, 2, 50]}, {"left": [3]}],
+        shape.THEME_FILES: [{"issue": n, "files": ["src/plan.py"]} for n in (1, 2, 3, 50)],
+        shape.THEME_CLASHES: [],
+    }
+    got = start_forecast.start_positions(state, False)
+    # 2 は同じファイルを変える 50 と 1 が終わるまで待ち、202 は 201 の環境が、8 は先に渡した 7 が終わるまで待つ。blocked の 12 は番号を持たない
+    order = [(MAIN, n) for n in (201, 7, 1, 3, 202, 8, 2, 4)] + [(OTHER, n) for n in (11, 13, 14)]
+    assert sorted(got, key=lambda key: got[key]) == order

@@ -146,6 +146,8 @@ def clash_holders(entry: Mapping[str, Any], number: int, starting: Collection[in
         return []
     mates = {n for left in _lefts(entry) if number in left for n in left}
     others = {*moving_issues(entry), *starting} if number in debt_issues(entry) else set()
+    if not (mates | others) - {number}:  # 相手になりうる Issue が無い
+        return []
     return [n for n in sorted((mates & {*begun_issues(entry), *starting} | others) - {number}) if same_files(entry, number, n)]
 
 
