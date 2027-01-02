@@ -23,7 +23,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
-from ndf import cli, contracts, identity, slot_pool
+from ndf import cli, contracts, identity
 from ndf.checks import (
     budget,
     child_deps,
@@ -51,8 +51,6 @@ from ndf.checks import (
 )
 from ndf.checks.model import SCRIPT_PREFIXES, CheckError, Finding, Scope, Source, contained, load_rules, walk
 from ndf.contracts import ContractError, causes, result
-from ndf.testing import limits as test_limits
-from ndf.testing import slots, wait_marks
 
 # 結果 JSON の tool の名前はサブコマンドの名前（SSOT は `cli.COMMANDS`）
 TOOL = cli.tool_of(__name__)
@@ -402,24 +400,27 @@ def _cpu_seconds() -> float:
 
 def main(argv: list[str]) -> int:
     """CPU の割り当てを取って検査する。順番を待ちきれなければ、検査せずに停止理由を返す。設定が誤っていれば、割り当てを取らずに流す。"""
+    # スロットのモジュールは filelock に依存する。規則の表だけを読む根のテスト（NDF の依存を持たない環境）が import できるよう、ここで読む
+    from ndf import slot_pool
+    from ndf.testing import limits as test_limits
+    from ndf.testing import slots, wait_marks
+
     args = _parser().parse_args(argv)
     words = [identity.FINAL_NAME, TOOL]
     try:
-        with wait_marks.marking() as mark, slots.gate([*words, *argv], Path.cwd(), options=_gate_options(" ".join(words), mark)) as held:
-            mark.done(held.waited_seconds)
-            before = _cpu_seconds()
-            code = _run(args)
-            held.cpu_seconds = round(_cpu_seconds() - before, 1)
-            return code
+        with wait_marks.marking() as mark:
+            # 静的解析として、設定の suite に無ければコマンドの名前で数える
+            options = slots.GateOptions(kind=slot_pool.LINT_KIND, name=" ".join(words), on_wait=mark.because)
+            with slots.gate([*words, *argv], Path.cwd(), options=options) as held:
+                mark.done(held.waited_seconds)
+                before = _cpu_seconds()
+                code = _run(args)
+                held.cpu_seconds = round(_cpu_seconds() - before, 1)
+                return code
     except test_limits.SlotConfigError:
         return _run(args)
     except slots.Stopped as exc:
         return result.emit(result.stopped(TOOL, exc.cause, exc.summary(), instance=exc.reason, next=result.command(TOOL, *argv)))
-
-
-def _gate_options(name: str, mark: wait_marks.Mark) -> slots.GateOptions:
-    """静的解析として、設定の suite に無ければ `name` の名前で数える。"""
-    return slots.GateOptions(kind=slot_pool.LINT_KIND, name=name, on_wait=mark.because)
 
 
 def _parser() -> argparse.ArgumentParser:
