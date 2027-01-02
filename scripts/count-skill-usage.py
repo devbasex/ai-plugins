@@ -5,6 +5,8 @@
 
 `.ndf/project.json` の `materials.needs.usage` から、`ndf discover --aspect vision` が材料を集めるたびに呼ぶ。数える日数は環境変数
 `NDF_USAGE_DAYS`（無ければ 90）。自動起動（Tool `Skill`）と明示起動（`/ndf:<名前>`）を、子のエージェントの記録も含めて数える。
+`ndf run` の AI が Skill の文書を直接読んだ呼び出しは、`ndf run` が残した記録（`ndf.domains.run.skill_reads`）から数える（#8193）。
+起動も直接読んだ記録も無い Skill を、使われない機能とする。
 
 **読むだけで送信先を持たない。** 出すのは Claude Code へ配る NDF の Skill の名前と数だけで、会話の本文・ファイルのパスは出さない。
 """
@@ -23,6 +25,8 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(Path(__file__).resolve().parent / "lib"))
+sys.path.insert(0, str(ROOT / "plugins/ndf/src"))
+from ndf import identity  # noqa: E402
 from skill_manifests import runtime_skills  # noqa: E402
 
 UNUSED_FILE = Path(".ndf/tmp/unused-features.json")
@@ -65,6 +69,21 @@ def count_calls(files: list[Path], since: datetime) -> Counter[tuple[str, str]]:
     return Counter(calls.values())
 
 
+def count_reads(since: datetime) -> Counter[str]:
+    """`since` より後に、`ndf run` の AI が Skill の文書を直接読んだ呼び出しの回数（Skill の名前ごと）。記録がまだ無ければ空。"""
+    table = json.loads((ROOT / "plugins/ndf/contracts/domains/ndf-files.json").read_text(encoding="utf-8"))
+    path = identity.load().state_dir / next(row["path"] for row in table["rows"] if row["id"] == "skill-reads")
+    reads: Counter[str] = Counter()
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines() if path.is_file() else ():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:  # 書きかけの行
+            continue
+        if datetime.fromisoformat(row["at"]) >= since:
+            reads.update(row["skills"])
+    return reads
+
+
 def main() -> int:
     days = int(os.environ.get("NDF_USAGE_DAYS") or DEFAULT_DAYS)
     # 数えられなかった回に、前の回の数が材料に載らないようにする
@@ -75,17 +94,18 @@ def main() -> int:
         print("会話の記録が無いので数えない", file=sys.stderr)
         return 1
     now = datetime.now(timezone.utc)
-    counts = count_calls(files, now - timedelta(days=days))
+    since = now - timedelta(days=days)
+    counts, reads = count_calls(files, since), count_reads(since)
     skills = runtime_skills(ROOT / "plugins/ndf", ["claude"])["claude"]
-    total = {name: counts[AUTO, name] + counts[EXPLICIT, name] for name in skills}
+    total = {name: counts[AUTO, name] + counts[EXPLICIT, name] + reads[name] for name in skills}
     unused = [name for name in skills if not total[name]]
     found = {"counted_at": now.isoformat(timespec="seconds"), "unused": len(unused), "total": len(skills), "days": days, "names": unused}
     UNUSED_FILE.parent.mkdir(parents=True, exist_ok=True)
     UNUSED_FILE.write_text(json.dumps(found, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"直近 {days} 日に Skill を起動した回数。ndf run が Skill の文書を直接読んだ分は含まない")
-    print("| Skill | 計 | 自動 | 明示 |\n| --- | ---: | ---: | ---: |")
+    print(f"直近 {days} 日に Skill が使われた回数。文書は、ndf run の AI が Skill の文書を直接読んだ呼び出しの数")
+    print("| Skill | 計 | 自動 | 明示 | 文書 |\n| --- | ---: | ---: | ---: | ---: |")
     for name in sorted(skills, key=lambda n: -total[n]):
-        print(f"| {name} | {total[name]} | {counts[AUTO, name]} | {counts[EXPLICIT, name]} |")
+        print(f"| {name} | {total[name]} | {counts[AUTO, name]} | {counts[EXPLICIT, name]} | {reads[name]} |")
     return 0
 
 

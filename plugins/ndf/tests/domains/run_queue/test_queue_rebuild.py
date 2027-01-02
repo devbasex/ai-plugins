@@ -29,11 +29,11 @@ ENTRY_READ_AGAIN = set(
     "person_holds sub_patrols setting_patrol discover_run discover_last doc_patrol_run doc_patrol ab_stops comparisons "
     # GitHub・Redmine・git・マシンから読み直す
     "name version in_scope outside_why foreign facts facts_at blocked locked parents waits acceptance admission unapproved owned_elsewhere "
-    "owners_unread old_plans open_pulls operations themes base_red main_behind disk auth ci_waiting slot_wanted release_held proposals "
+    "owners_unread old_plans open_pulls operations themes base_red main_behind disk checks_busy auth ci_waiting slot_wanted release_held proposals "
     "dependencies "
     # 1 周目からの判断と ndf run が選び直す
     "queue running again continues verifying unblock stuck approvals asks planned_pulls release release_ask release_run release_told "
-    "pair_side pair_waits pair_releases pair_checked unjudged stocktake_run stocktake_pending verify_cycle rebuilt resumed_first".split()
+    "pair_side pair_waits pair_releases pair_checked unjudged stocktake_run stocktake_held stocktake_pending verify_cycle rebuilt resumed_first".split()
 )
 ENTRY_LOSABLE = set(
     # 流す順が変わる

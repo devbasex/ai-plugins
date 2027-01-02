@@ -28,8 +28,8 @@ python3 scripts/check-skill-repo-assumptions.py --report  # 走査の規模と�
 判定が本質的に近似になる項目（`description` 先頭のトリガ語、`when_to_use` の追加トリガ、
 既知の外部 Skill 名との衝突）は警告にとどまり、`--strict` を付けたときだけ失敗する。
 
-**維持・統合・削除は、重複と起動数（`python3 scripts/count-skill-usage.py` で数える）で決める。** 重複は起動数に
-かかわらず統合する。起動があれば維持し、0 ならトリガ語を直すか削除する。`ndf run` が文書を直接読む Skill は、起動が 0 でも使われている。
+**維持・統合・削除は、重複と使われた回数（`python3 scripts/count-skill-usage.py` が、起動と `ndf run` の AI が文書を直接読んだ分を数える）で決める。** 重複は回数にかかわらず統合する。使われていれば維持し、0 ならトリガ語を直すか削除する。
+直接読んだ記録は 2027 年 1 月に残り始めた。数える日数（90 日）の分がそろうまでは、0 でも消さず、`ndf run` の指示（`plugins/ndf/contracts/workflow/`）がその Skill の文書を読ませていないかを確かめる。
 
 ## `description` を単一の真実とする
 

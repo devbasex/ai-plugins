@@ -11,7 +11,7 @@
 
 3. 深さが止まらずに終われば、担当者のいない実行できる Issue を本人に付ける（`take_ready`。#7118）。AI には付けさせない
 
-4. 対応する Issue の無い開いている PR があれば、AI に扱いを決めさせて反映する（`stocktake_pulls`。#7121）。進める PR はマージせず、
+4. 対応する Issue の無い開いている PR があれば、依存の更新の PR は規則で（`stocktake_updates`。#8175）、残りは AI に扱いを決めさせて反映する（`stocktake_pulls`。#7121）。進める PR はマージせず、
    結果に載せて計画へ渡す。前の棚卸しで人に聞くと決めてから変わっていない PR は、聞き直さずに前の行を引き継ぐ
 
 5. トグル `operation.HANDS_OVER` がオンなら、3 の前に、AI が操作だけと回答した Issue に運用の Issue のラベルを付ける（`stocktake_operations`。#7176）
@@ -25,7 +25,7 @@
 
 8. 差分の棚卸しは、AI を呼ぶ前に候補と本文を集めて指示に載せる（`stocktake_material`。#8166）。差分も承認した番号も無ければ、順位待ちの番号に
    見積の段階だけを付けさせる短い呼び出しに替え、渡す Issue が無ければ AI を呼ばない。マイルストーンが無ければ順位の手順を指示から外し、
-   AI が返した見積の段階をスクリプトが記録する
+   AI が返した見積の段階をスクリプトが記録する。マイルストーンがあれば順位も先に算出し、前倒し・後ろ倒しの候補だけを渡す（#8175）
 
 9. 前の棚卸しが見てから変わっていない Issue・判断待ち・操作だけかの判定・`human:` の行は、AI に渡さないか渡し直さない。見たものは、7 までと
    PR の扱いが済んだ後に記録する（`stocktake_seen`。#8167）
@@ -70,6 +70,7 @@ from ndf.domains.queue import (
     stocktake_pulls,
     stocktake_seen,
     stocktake_unneeded,
+    stocktake_updates,
     stocktake_wanted,
     take_ready,
     verify_plan,
@@ -89,6 +90,8 @@ SCHEMA = "workflow/queue/stocktake.schema.json"
 OPERATION_RULES = "workflow/queue/stocktake_operation.md"
 # 候補を渡すとき・順位を付けるとき・マイルストーンが無いときだけ足す決まり
 GATHERED_RULES = "workflow/queue/stocktake_gathered.md"
+# 順位の算出を済ませてあるときの決まりと、前倒し・後ろ倒しの候補があるときだけ足す行（#8175）
+RANKED_RULES, MOVES_RULES = "workflow/queue/stocktake_ranked.md", "workflow/queue/stocktake_moves.md"
 RANKING_RULES, NO_RANKING_RULES = "workflow/queue/stocktake_ranking.md", "workflow/queue/stocktake_no_ranking.md"
 # 見積だけの呼び出し（Tool を渡さない）
 ESTIMATE_PROMPT, ESTIMATE_SCHEMA = "workflow/queue/stocktake-estimate.md", "workflow/queue/stocktake-estimate.schema.json"
@@ -96,6 +99,8 @@ ESTIMATE_SYSTEM = "あなたは、起票されたばかりの Issue に見積の
 # 間隔の設定のキーと、書いていないときの上限の設定
 SETTING = "queue.stocktake_interval_seconds"
 INTERVAL = "queue.stocktake-interval"
+# 続いた版上げの差分の棚卸しを 1 回にまとめる間隔の上限の設定（#8175）
+RELEASES_LIMIT = "queue.stocktake-releases"
 # 順位待ちの番号だけを理由に棚卸しを待たせる件数と時間の設定のキーと、書いていないときの値を持つ上限の設定（#8165）
 RANK_COUNT, RANK_SECONDS = "queue.stocktake_rank_count", "queue.stocktake_rank_seconds"
 RANK_LIMIT = "queue.stocktake-ranks"
@@ -176,6 +181,11 @@ def interval() -> float:
     """リリースを持たないリポジトリで差分の棚卸しを流す間隔の秒。設定に書いていなければ上限の設定の値。"""
     got = settings.Settings(None, None, os.environ).resolve(SETTING)
     return limits.seconds(INTERVAL) if got.scope == settings.DEFAULT else float(got.value)
+
+
+def releases_interval() -> float:
+    """続いた版上げの棚卸しを 1 回にまとめる間隔の秒。まとめ始めた版上げから数える。"""
+    return limits.seconds(RELEASES_LIMIT)
 
 
 def ranks_due(count: int, since: datetime, now: datetime) -> bool:
@@ -517,7 +527,11 @@ def _estimate_prompt(desk: stocktake_material.Desk, material: stocktake_material
 def _prompt(shown: _Shown, material: stocktake_material.Material, inputs: Path) -> str:
     """深さ 1 つの棚卸しの指示。"""
     is_diff = shown.depth == DIFF
-    rules = RANKING_RULES if material.has_milestones else NO_RANKING_RULES
+    rules = NO_RANKING_RULES if not material.has_milestones else RANKING_RULES if material.moves is None else RANKED_RULES
+    ranking = contracts.load_text(rules).rstrip("\n").format(targets=_numbers_or_none(material.digests))
+    if material.moves:
+        ranking += "\n" + contracts.load_text(MOVES_RULES).rstrip("\n").format(moves=_json_or_none(material.moves))
+    moves = (stocktake_asks.EARLIER, stocktake_asks.LATER) if material.has_milestones and material.moves != [] else ()
     marked = operation.prompt_rules(OPERATION_RULES)
     if marked and material.judged:
         marked += f"\n- 次の Issue は見分けが済んでいるので、操作だけかを見分けない: {_numbers_or_none(sorted(material.judged))}"
@@ -532,8 +546,8 @@ def _prompt(shown: _Shown, material: stocktake_material.Material, inputs: Path) 
         humans=_json_or_none(shown.left.humans),
         candidates="手順 1 で集める" if material.issues is None else _json_or_none(material.issues),
         gathered="" if material.issues is None else contracts.load_text(GATHERED_RULES),
-        ranking=contracts.load_text(rules).rstrip("\n").format(targets=_numbers_or_none(material.digests)),
-        approvals="・".join((stocktake_asks.WONT_DO, *((stocktake_asks.EARLIER, stocktake_asks.LATER) if material.has_milestones else ()))),
+        ranking=ranking,
+        approvals="・".join((stocktake_asks.WONT_DO, *moves)),
         operation=marked,
         inputs=inputs,
     )
@@ -640,7 +654,7 @@ def admit_of(main: Path, scope: Optional[str]) -> Admit:
 
 
 def pulls_of(main: Path, account: Optional[str], entry: Optional[Mapping[str, Any]]) -> Pulls:
-    """対応する Issue の無い PR の扱いを AI に決めさせて反映する口。`entry` は計画のリポジトリの項目（計画に無ければ None）。
+    """対応する Issue の無い PR の扱いを、規則で決まらないものだけ AI に決めさせて反映する口。`entry` は計画のリポジトリの項目（計画に無ければ None）。
     できなくても棚卸しの結果を失わず、理由を結果に残す。"""
     last = None if entry is None else entry[STOCKTAKE_LAST]
     asked = {r["pr"]: r for r in (last[PULLS] if last and PULLS in last else []) if r["action"] == stocktake_pulls.ASK}
@@ -657,17 +671,35 @@ def pulls_of(main: Path, account: Optional[str], entry: Optional[Mapping[str, An
             board = board._replace(pulls={n: p for n, p in board.pulls.items() if n not in desk.skip})
             if not board.pulls:
                 return stocktake_pulls.Settled(kept, board.note)
-            material = json.dumps(stocktake_pulls.material(board, hub.repo), ensure_ascii=False, indent=1)
-            prompt = contracts.load_text(stocktake_pulls.PROMPT).format(material=material)
-            launch = Launch(account, PULL_TOOLS, (main,))
-            answer, spent, _account = call_ai(prompt, main, limits.seconds(LIMIT), stocktake_pulls.SCHEMA, launch)
-            settled = stocktake_pulls.settle(desk, answer)
-            return settled._replace(rows=[*kept, *settled.rows], spent=spent)
+            decided = _decide_pulls(main, account, hub, board)
+            spent = decided.spent
+            settled = stocktake_pulls.settle_rows(desk, decided.rows)
+            notes = [n for n in (settled.note, decided.note) if n]
+            return stocktake_pulls.Settled([*kept, *settled.rows], "。".join(notes) if notes else None, spent)
         except Exception as exc:  # noqa: BLE001 ネットワーク: GitHub と AI のどの失敗でも、済んだ棚卸しの結果を失わずに知らせる
             spent = exc.spent if isinstance(exc, Failed) else spent
             return stocktake_pulls.Settled([], f"対応する Issue の無い PR の扱いを決められない: {type(exc).__name__}: {exc}", spent)
 
     return run
+
+
+def _decide_pulls(main: Path, account: Optional[str], hub: github.GitHub, board: stocktake_pulls.Board) -> stocktake_pulls.Settled:
+    """`board` の PR の扱いを、規則で決まらないものだけ AI に決めさせた行（`stocktake_pulls.SCHEMA` の形。反映の前）。
+    規則で決まったものがあれば、AI の失敗は知らせる文に残し、決まった扱いを失わない。"""
+    ruled = stocktake_updates.decide_by_rule(hub, board)
+    rest = {n: p for n, p in board.pulls.items() if n not in {d["pr"] for d in ruled}}
+    if not rest:
+        return stocktake_pulls.Settled(ruled)
+    material = json.dumps(stocktake_pulls.material(board._replace(pulls=rest), hub.repo), ensure_ascii=False, indent=1)
+    prompt = contracts.load_text(stocktake_pulls.PROMPT).format(material=material)
+    launch = Launch(account, PULL_TOOLS, (main,))
+    try:
+        answer, spent, _account = call_ai(prompt, main, limits.seconds(LIMIT), stocktake_pulls.SCHEMA, launch)
+    except Failed as exc:
+        if not ruled:
+            raise
+        return stocktake_pulls.Settled(ruled, f"規則で決まらない PR の扱いを決められない: {exc.reason}", exc.spent)
+    return stocktake_pulls.Settled([*ruled, *(d for d in stocktake_pulls.answered_rows(answer) if d["pr"] in rest)], spent=spent)
 
 
 def hub_of(main: Path) -> github.GitHub:

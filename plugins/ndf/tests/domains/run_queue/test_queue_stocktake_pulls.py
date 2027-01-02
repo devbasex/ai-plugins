@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import threading
 from pathlib import Path
@@ -28,7 +29,7 @@ def pull(number: int, *held: int, login: str = "writer", role: str = "MEMBER", f
     base = issue(number, *held, login=login, role=role, html_url=f"https://github.com/o/r/pull/{number}")
     head = {"ref": f"topic-{number}", "repo": {"full_name": "x/r" if fork else "o/r"}}
     user = {"login": login, "id": 5, "type": "Bot" if bot else "User"}
-    return {**base, "user": user, "draft": False, "head": head, "base": {"ref": "main"}, **more}
+    return {**base, "user": user, "draft": False, "head": head, "base": {"ref": "main"}, "changes": [], **more}
 
 
 class PullHub(Assigning):
@@ -38,8 +39,11 @@ class PullHub(Assigning):
         super().__init__([*issues, *pulls])
         self.opened, self.closing = pulls, closing
         self.written: list[tuple[str, str, Any]] = []
+        self.texts: dict[str, str] = {}  # 今の main のファイル
 
     def pages(self, path: str, query: Any = None) -> list[dict[str, Any]]:
+        if path.endswith("/files"):
+            return list(next(p for p in self.opened if p["number"] == int(path.split("/")[-2]))["changes"])
         return [p for p in self.opened if p.get("state") != "closed"] if path.endswith("/pulls") else self.rows
 
     def nodes(self, numbers: Any, node: str, fields: str, batch: str = "") -> dict[int, dict]:
@@ -47,6 +51,9 @@ class PullHub(Assigning):
         return {n: {**facts, "closingIssuesReferences": {"totalCount": int(n in self.closing)}} for n in numbers}
 
     def rest(self, method: str, path: str, payload: Any = None, params: Any = None, headers: Any = None) -> Any:
+        if "/contents/" in path:
+            text = self.texts[path.partition("/contents/")[2]]
+            return {"encoding": "base64", "content": base64.b64encode(text.encode()).decode()}
         if method == "GET" or path.endswith("/assignees"):
             return super().rest(method, path, payload, params, headers)
         self.written.append((method, path.removeprefix("/repos/o/r/"), payload))

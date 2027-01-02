@@ -40,6 +40,7 @@ from ndf.domains.queue.shape import (
     DISCOVER_RUN,
     RETRYING,
     RUNNING,
+    STOCKTAKE_HELD,
     STOCKTAKE_RUN,
     discovering,
     issue_name,
@@ -232,7 +233,7 @@ def _notify_ended(world: World, main: str, got: Mapping[str, Any]) -> None:
 
 
 def _rank_filed(world: World, main: str, entry: dict[str, Any]) -> None:
-    """順位待ちの番号が設定の件数に達したか、最も古い番号が設定の時間を過ぎ、待たせている・流している棚卸しが無ければ、
+    """順位待ちの番号が設定の件数に達したか、最も古い番号が設定の時間を過ぎ、待たせている・流している・まとめている版上げの棚卸しが無ければ、
     今の先頭を起点に差分の棚卸しを待たせる。番号が入った時刻が無ければ（初めて見た番号と、前の形の計画）、今を時刻に残す（#8165）。
     メインリポジトリの設定が棚卸しを選んでいないサブリポジトリでは待たせない（#7271）。"""
     ranks = entry.get(DISCOVER_RANKS)
@@ -242,7 +243,7 @@ def _rank_filed(world: World, main: str, entry: dict[str, Any]) -> None:
     at = entry.get(DISCOVER_RANKS_AT)
     if at is None:
         at = entry[DISCOVER_RANKS_AT] = now.isoformat(timespec="seconds")
-    if entry.get(STOCKTAKE_RUN) is not None or entry["leaving"] or not stocktake.patrols(entry):
+    if entry.get(STOCKTAKE_RUN) is not None or entry.get(STOCKTAKE_HELD) is not None or entry["leaving"] or not stocktake.patrols(entry):
         return
     try:
         if not ranks_due(len(ranks), datetime.fromisoformat(at), now):

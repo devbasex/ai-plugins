@@ -31,8 +31,8 @@ def _step(step: int, **more: Any) -> dict[str, Any]:
     return {"step": step, "why": "根拠", **more}
 
 
-def _estimate(number: int, ubv: int = 5) -> dict[str, Any]:
-    return {"number": number, "ubv": _step(ubv, impact="機能"), "tc": _step(1), "rr_oe": _step(1), "size": _step(2)}
+def _estimate(number: int, ubv: int = 5, impact: str = "機能") -> dict[str, Any]:
+    return {"number": number, "ubv": _step(ubv, impact=impact), "tc": _step(1), "rr_oe": _step(1), "size": _step(2)}
 
 
 class Board:
@@ -108,7 +108,7 @@ def board(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Board:
     monkeypatch.setattr(
         made.tracker, "open_rows", lambda: [{**r, "labels": [{"name": x} for x in made.labels.get(r["number"], [])]} for r in open_rows]
     )
-    monkeypatch.setattr(backlog_cli, "source_of", lambda: backlog_cli.Source(source, None, "example/app"))  # type: ignore[arg-type]
+    monkeypatch.setattr(backlog_cli, "source_of", lambda *_args: backlog_cli.Source(source, None, "example/app"))  # type: ignore[arg-type]
     monkeypatch.setattr(backlog_cli, "_stocktake_scope", lambda _src: None)
     monkeypatch.setattr(base_span, "refresh_base", lambda git: base_span.Base(git, "main", made.head))
     monkeypatch.setattr(trackers, "open_tracker", lambda *_args: made.tracker)
@@ -221,11 +221,50 @@ def test_マイルストーンが無ければ順位の手順を渡さず_返っ�
     assert "見積を 1 件記録した" in row["summary"] and "#4 #8" in row["summary"] and "帯" in row["summary"]
 
 
-def test_マイルストーンがあれば_今と同じく順位の手順を渡す(board: Board) -> None:
-    board.add(MINE, milestone="01")
-    board.run("HEAD~1", [MINE])
-    assert "やらない・前倒し・後ろ倒し" in board.stocktakes[0] and "`--approved` に渡す" in board.stocktakes[0]
-    assert board.recorded() == {}
+def _ranked(board: Board, ubv: int) -> None:
+    """直近のマイルストーン 01 の #2 と、後ろの 02 の #1 を、#1 の利用者への価値 `ubv` の見積つきで置く。"""
+    (board.main / ".ndf").mkdir(exist_ok=True)
+    (board.main / ".ndf/backlog.json").write_text(json.dumps({"capacity": 3}), encoding="utf-8")
+    board.add(2, TOUCHED, milestone="01")
+    board.add(MINE, TOUCHED, milestone="02")
+    board.tracker.writers = {**Issues.writers, 2: [ME]}
+    steps = ((2, 2), (MINE, ubv))
+    rows = {str(n): {**_estimate(n, v, "機能" if v >= 5 else "表示"), "digest": model.snapshot_digest(board.rows[n])} for n, v in steps}
+    state.write(state.state_dir(board.main, "example/app"), "backlog-estimates", rows)
+
+
+def test_マイルストーンがあれば順位をスクリプトが算出し_移す候補が無ければ順位の表を渡さず_見積だけを求める(board: Board) -> None:
+    _ranked(board, ubv=2)
+    board.add(4, TOUCHED, milestone="01")
+    board.tracker.writers = {**board.tracker.writers, 4: [ME]}
+    board.answer = {"estimates": [_estimate(4)]}
+    board.run("HEAD~1", [])
+    (prompt,) = board.stocktakes
+    assert "前倒し" not in prompt and '"before"' not in prompt and "`ndf issues rank` を実行せず" in prompt
+    assert state.read(state.state_dir(board.main, "example/app"), "backlog-rank", None)["milestones"]
+    assert "4" in board.recorded()
+
+
+def test_移す候補があれば_番号と差と前の順位の表での位置を渡す(board: Board) -> None:
+    _ranked(board, ubv=2)
+    board.run("HEAD~1", [])
+    _ranked(board, ubv=8)
+    board.stocktakes.clear()
+    board.run("HEAD~1", [])
+    (prompt,) = board.stocktakes
+    (line,) = [row for row in prompt.splitlines() if "後ろ倒しの候補（JSON" in row]
+    moves = json.JSONDecoder().raw_decode(line[line.index("[{") :])[0]
+    (earlier,) = [m for m in moves if m["move"] == "前倒し"]
+    assert (earlier["number"], earlier["to"], earlier["before"]) == (MINE, "01", {"milestone": "02", "rank": 1})
+    assert earlier["diff"] == earlier["cod"] - earlier["boundary_cod"] > 0
+    assert "やらない・前倒し・後ろ倒し" in prompt and "`--approved` に渡す" not in prompt
+
+
+def test_承認の済んだ移動があれば_反映に要る順位の算出を_AI_に任せる(board: Board) -> None:
+    _ranked(board, ubv=8)
+    row = board.run("HEAD~1", [], [MINE])
+    assert row["error"] is None
+    assert "`--approved` に渡す" in board.stocktakes[0]
 
 
 def test_見直しでは候補を_AI_が集め_マイルストーンが無ければ見積の要る番号を渡す(board: Board) -> None:
@@ -238,7 +277,7 @@ def test_見直しでは候補を_AI_が集め_マイルストーンが無けれ
 
 
 def test_候補を集められなければ_理由を残して止まる(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
-    def broken() -> Any:
+    def broken(*_args: Any) -> Any:
         raise RuntimeError("GitHub に届かない")
 
     monkeypatch.setattr(backlog_cli, "source_of", broken)

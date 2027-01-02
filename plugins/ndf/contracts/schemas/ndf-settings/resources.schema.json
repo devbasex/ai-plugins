@@ -125,7 +125,7 @@
           "type": "integer",
           "minimum": 1,
           "default": 600,
-          "description": "検査の待ちがこの長さを超えて続く間、計画は新しい Issue を始めない。この値を読む処理はまだ無く、書いても動きは変わらない（#8212 で使う）",
+          "description": "検査の待ちがこの長さを超えて続く間、計画は新しい Issue と課題発見を始めない。流れている仕事の続きと、人が打った `ndf run` は止めない",
           "x-ndf": {
             "scopes": [
               "pc",
@@ -135,7 +135,7 @@
             "applies": "now",
             "unit": "秒",
             "since": "14.0.3",
-            "description_en": "While a check has waited longer than this, the plan starts no new issue",
+            "description_en": "While a check has waited longer than this, the plan starts no new issue or discovery",
             "public": "environment",
             "trouble": "検査の待ちが延び続けるか、新しい Issue がなかなか始まらない"
           }

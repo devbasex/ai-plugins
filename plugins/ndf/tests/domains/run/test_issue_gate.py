@@ -650,7 +650,7 @@ def _begun_before(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
 
     world.outside.hooks["ci"] = lost
     data = world.run()
-    assert (data["status"], data["step"]) == ("stopped", "merge") and issue_gate.MARK not in data
+    assert (data["status"], data["step"]) == ("stopped", "merge") and record.ISSUE_APPROVAL not in data
     monkeypatch.delenv("NDF_FEATURE_ISSUE_APPROVAL")
 
 
@@ -658,7 +658,7 @@ def test_守りの前から開発中の他人の_Issue_は_書き換えが無け
     world.board.write(OTHER, BODY)
     _begun_before(world, monkeypatch)
     data = world.run()
-    assert data["status"] == "done" and data[issue_gate.MARK][issue_gate.SINCE] is not None
+    assert data["status"] == "done" and data[record.ISSUE_APPROVAL][record.SINCE] is not None
     assert (world.checked, world.asked()) == ([], 1)
 
 
@@ -675,7 +675,7 @@ def test_守りの前から開発中でも_その後に他人が頼みを変え�
 
 def test_守りを入れた後に始めた実行には_始めから守るマーカーが付く(world: World) -> None:
     world.board.write(ME, BODY)
-    assert world.run()[issue_gate.MARK] == {issue_gate.SINCE: None}
+    assert world.run()[record.ISSUE_APPROVAL] == {record.SINCE: None}
 
 
 # --- 口を置く条件と、機械が読む行 ---
@@ -686,7 +686,7 @@ def test_守りが_Off_なら_確かめずに今の題と本文を使う(world: 
     world.board.write(OTHER, ADDED)
     data = world.run()
     assert data["status"] == "done" and MARKER in world.outside.prompts[0]
-    assert (world.checked, world.outside.gates, issue_gate.MARK in data) == ([], {}, False)
+    assert (world.checked, world.outside.gates, record.ISSUE_APPROVAL in data) == ([], {}, False)
 
 
 def test_機械が読む行は_今の本文でなく基準の本文から読む(world: World) -> None:

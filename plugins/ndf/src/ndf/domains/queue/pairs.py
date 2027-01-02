@@ -293,8 +293,7 @@ def _wanted_providers(state: Mapping[str, Any]) -> list[tuple[int, Place, Place]
     """使う側が待つ、まだ始まっていない口を作る側: 使う側がキューで占める位置・口を作る側・使う側（位置の順）。"""
     out = []
     for row, provider, _consumer, made, used in roles(state):
-        at = _planned_at(used)
-        if at is not None and _wait_kind(row, provider) == FOR_PROVIDER:
+        if _wait_kind(row, provider) == FOR_PROVIDER and (at := _planned_at(used)) is not None:
             out.append((at, made, used))
     return sorted(out, key=lambda w: w[0])
 

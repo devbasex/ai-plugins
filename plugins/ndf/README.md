@@ -171,7 +171,7 @@ ndf run 120 --reject "端数の扱いを切り捨てに"   # 却下: 理由を�
 | `checks.test_cpus` | 重いテスト 1 本に割り当てる CPU の数 | `4` |
 | `checks.free_cpu_percent` | 検査を始めるのに必要な、空いている CPU。割り当てに対する割合（%）。`0` ならほかの作業の負荷を見ない | `100` |
 | `checks.outside_wait_seconds` | ほかの作業の負荷だけを理由に待つ上限（秒） | `600` |
-| `checks.hold_starts_seconds` | 検査の待ちがこの長さ（秒）を超える間、計画は新しい Issue を始めない。まだ効かない（#8212） | `600` |
+| `checks.hold_starts_seconds` | 検査の待ちがこの長さ（秒）を超えて続く間、計画は新しい Issue と課題発見を始めない。流れている仕事の続きと、人が打った `ndf run` は止めない | `600` |
 | `checks.while_working` | 実装と直しの途中で流す範囲。`whole` なら、全体の型検査を何度でも流せる。まだ効かない（#8211） | `touched` |
 | `test_slots.max_runs` | 同時に流す重いテストの本数。AI を同時に起動できる数も、この値から決まる | CPU とメモリから決める |
 | `test_slots.memory_floor_mib` | 使えるメモリの下限（MiB）。割ったら、どの検査も待つか止める | 全体の 10%（最小 2048） |
@@ -372,14 +372,14 @@ Codex へ配る Skill のうち frontmatter が `disable-model-invocation: true`
 ```text
 $CODEX_HOME/plugins/cache/<marketplace>/<plugin>/<version>/skills/<skill>/SKILL.md
 # 既定 ($CODEX_HOME=~/.codex) の例:
-# ~/.codex/plugins/cache/ai-plugins/ndf/14.0.2/skills/issue-discovery/SKILL.md
+# ~/.codex/plugins/cache/ai-plugins/ndf/14.0.3/skills/issue-discovery/SKILL.md
 ```
 
 実体のパスは `codex plugin list` で確かめます。
 
 ```bash
 codex plugin list | grep 'ndf@ai-plugins'
-# => ndf@ai-plugins  installed, enabled  14.0.2  <path>
+# => ndf@ai-plugins  installed, enabled  14.0.3  <path>
 ```
 
 Claude Code では `disable-model-invocation: true` とスラッシュコマンドで同じ役割を果たします。

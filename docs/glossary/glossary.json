@@ -1083,7 +1083,7 @@
     {
       "term": "修正担当",
       "context": "ndf-cross-review",
-      "meaning": "指摘を直してコミットするサブエージェント（/ndf:fix を実行する）",
+      "meaning": "指摘を直してコミットするサブエージェント（/ndf:pr-review --fix を実行する）",
       "source": "docs/ndf/detail/settings.md",
       "deprecated": [
         "修正の担当"
@@ -2431,7 +2431,7 @@
     {
       "term": "最終スイープ",
       "context": "ndf-cross-review",
-      "meaning": "収束ループを抜けた後に /ndf:fix を通し、open thread を 0 にする工程",
+      "meaning": "収束ループを抜けた後に /ndf:pr-review --fix を通し、open thread を 0 にする工程",
       "source": "https://github.com/devbasex/ai-plugins/blob/2640862b6d16aacac0842b6c6448c7bbe96835be/docs/specifications/cross-review-evidence-based.md"
     },
     {
