@@ -49,6 +49,7 @@ from ndf.contracts import limits
 from ndf.core import durable, durable_calls, durable_rebuild, tracker
 from ndf.domains.hooks import out_of_scope
 from ndf.domains.queue import (
+    starts,
     acceptance,
     account_usage,
     answers,
@@ -439,7 +440,7 @@ def queue_cycle(n: int, state: dict[str, Any]) -> dict[str, Any]:
             list(entry[DISCOVER_RANKS]) if kind == stocktake.KIND and DISCOVER_RANKS in entry else []
         )  # 課題発見が起票した Issue に順位を付けさせる（#6576）
         resumed = number in dict(verify_cycle.waiting_verifies(entry))  # 起動の結果を写す前に読む（#7042）
-        failed = queue_start_run(main, number, kind, told, ranks)
+        failed = queue_start_run(main, number, kind, told, ranks, starts.answered_by(entry, number, kind))
         state = _settle_launch(state, main, number, kind, failed, resumed)
         _publish(state)
     return _carry_over(state)
@@ -939,22 +940,24 @@ def queue_take_operation(main: str, number: int) -> dict[str, Any]:
 
 
 @durable.step
-def queue_start_run(main: str, number: int, kind: str, told: Optional[str] = None, ranks: Sequence[int] = ()) -> Optional[str]:
+def queue_start_run(
+    main: str, number: int, kind: str, told: Optional[str] = None, ranks: Sequence[int] = (), by: Optional[str] = None
+) -> Optional[str]:
     """`ndf run` を 1 件起動する（`kind` がバージョンの幅なら `ndf run --release`、承認の回答なら `--approve`・`--reject <理由>`、
     スロットを求めた `ndf run` ならスロットを渡すだけ。#6641。棚卸しなら棚卸しの子プロセス。#6439。確かめの Issue なら `ndf verify`。#6386。課題発見なら `ndf discover --plan`。#6576）。`told` は却下の理由か、
-    承認した版上げの幅か、棚卸しの差分の起点か、課題発見がほかの計画と共有する記録のコミットか、計画で流す PR であること（`open_pulls.PLANNED`。#7119）。`ranks` は棚卸しで順位を付けさせる、課題発見が起票した番号。起動できなければ理由。
+    承認した版上げの幅か、棚卸しの差分の起点か、課題発見がほかの計画と共有する記録のコミットか、計画で流す PR であること（`open_pulls.PLANNED`。#7119）。`ranks` は棚卸しで順位を付けさせる、課題発見が起票した番号。`by` は承認・却下に回答した人の名前。起動できなければ理由。
     起動できたかは計画の履歴に残す（`history`。#6642）。"""
-    return _launch(main, number, kind, told, ranks)
+    return _launch(main, number, kind, told, ranks, by)
 
 
-def _launch(main: str, number: int, kind: str, told: Optional[str], ranks: Sequence[int]) -> Optional[str]:
+def _launch(main: str, number: int, kind: str, told: Optional[str], ranks: Sequence[int], by: Optional[str] = None) -> Optional[str]:
     """`queue_start_run` の中身（判断の間にスロットを渡す口も使う。#7000）。人が保留した Issue は、起動の直前に読んで起動しない（#6986）。"""
     clock = time.monotonic()
     if number and kind != GIVE_SLOT:  # スロットの渡しは、動いている ndf run が続くだけで、新しく始めない
         with person_holds.start_guard(_ctx["folder"], main, number) as free:
-            failed = _start(main, number, kind, told, ranks) if free else person_holds.NOT_STARTED
+            failed = _start(main, number, kind, told, ranks, by) if free else person_holds.NOT_STARTED
     else:
-        failed = _start(main, number, kind, told, ranks)
+        failed = _start(main, number, kind, told, ranks, by)
     if failed == person_holds.NOT_STARTED:
         return failed
     run = history.RUN if kind in (START, AGAIN, APPROVE, REJECT, GIVE_SLOT) else history.RELEASE
@@ -964,7 +967,7 @@ def _launch(main: str, number: int, kind: str, told: Optional[str], ranks: Seque
     return failed
 
 
-def _start(main: str, number: int, kind: str, told: Optional[str], ranks: Sequence[int]) -> Optional[str]:
+def _start(main: str, number: int, kind: str, told: Optional[str], ranks: Sequence[int], by: Optional[str]) -> Optional[str]:
     """種類 `kind` の子を 1 件起動する。起動できなければ理由。"""
     world: World = _ctx["world"]
     # 計画が起動する子プロセス（棚卸し・確かめ）と、スロットの渡し
@@ -983,9 +986,9 @@ def _start(main: str, number: int, kind: str, told: Optional[str], ranks: Sequen
         elif kind in (START, AGAIN):
             (world.launch_pull if told == open_pulls.PLANNED else world.launch)(main, number)
         elif kind in (APPROVE, REJECT):
-            world.answer(main, number, kind == APPROVE, told)
+            world.answer(main, number, kind == APPROVE, told, by)
         elif kind == APPROVE_RELEASE:
-            world.release(main, str(told), approve=True)
+            world.release(main, str(told), approve=True, by=by)
         else:
             world.release(main, kind)
     except Exception as exc:  # noqa: BLE001 外部コマンド: 起動の失敗はその Issue の止まりとして判断へ渡す

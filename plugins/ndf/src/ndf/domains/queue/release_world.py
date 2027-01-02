@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Optional
 
 from ndf.domains.queue import release_run
-from ndf.domains.queue.shape import APPROVE_OPTION
+from ndf.domains.queue.shape import APPROVE_OPTION, by_option
 from ndf.domains.run import lock, release, release_approval, release_held, release_hold, release_sync
 
 # バージョンを出す `ndf run --release` を起動したときの、このプロセスの起動の表のキー
@@ -16,13 +16,13 @@ RELEASE = 0
 class ReleaseOps:
     """版上げの起動と、結果・残り・ロックの読み取り。"""
 
-    def release(self: Any, main: str, level: str, approve: bool = False) -> None:
-        """版上げを起動する。`approve` なら、人が承認した版上げの PR の続きを進める。動いていれば 2 本目を起動しない。"""
+    def release(self: Any, main: str, level: str, approve: bool = False, by: Optional[str] = None) -> None:
+        """版上げを起動する。`approve` なら、人（名前は `by`）が承認した版上げの PR の続きを進める。動いていれば 2 本目を起動しない。"""
         if self.releasing(main):
             return
         folder = self._run_folder(main)
         with release_run.outputs(folder) as (out, err):
-            self._start(main, RELEASE, "--release", level, *([APPROVE_OPTION] if approve else []), out=out, err=err)
+            self._start(main, RELEASE, "--release", level, *([APPROVE_OPTION] if approve else []), *by_option(by), out=out, err=err)
 
     def releasing(self: Any, main: str) -> bool:
         return self._alive(main, RELEASE)

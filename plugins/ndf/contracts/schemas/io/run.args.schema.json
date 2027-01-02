@@ -52,6 +52,10 @@
           "type": "string",
           "description": "承認を待つ Issue を却下し、理由を渡して実装からやり直す（hotfix・light は止まる）。止まった Issue なら承認を待っていなくても実装からやり直す"
         },
+        "--by": {
+          "type": "string",
+          "description": "--approve・--reject に回答した人の名前。実行の記録と結果に出す"
+        },
         "--report": {
           "type": "boolean",
           "description": "何も進めず、記録から Issue ごとの時間と費用を集計して出す。Issue を省けば全件"

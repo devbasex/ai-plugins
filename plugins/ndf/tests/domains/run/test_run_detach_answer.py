@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 import pytest
 from ndf.contracts import exit_codes
-from ndf.domains.run import advance, detach, flow
+from ndf.domains.run import advance, answered, detach, flow
 from ndf.domains.run import cli as run_cli
 
 from .test_run import Fake, Hub, _with_phase
@@ -157,3 +157,14 @@ def test_回答を記録する前に落ちたら_起動し直しは承認待ち�
     assert (item["result"], item["step"]) == ("waiting", "approve_merge")
     [data] = run_cli.report.issue_records(cli_repo / ".ndf/run", [7])
     assert data["approvals"] == []
+
+
+def test_8248_回答を外した起動し直しは残った名前を断らず_人が_by_だけを打てば断る() -> None:
+    rest, first = detach.split_answer(["7", "--approve", "--by", "山田"])
+    parser = run_cli._parser()
+    again = parser.parse_args([*rest, "--detached", "mark.json"])
+    assert run_cli._answer_of(parser, again) is None
+    told = run_cli._answer_of(parser, parser.parse_args([*rest, "--detached", "mark.json", first]))
+    assert told == answered.Reply(True, None, "山田")
+    with pytest.raises(SystemExit):
+        run_cli._answer_of(parser, parser.parse_args(rest))

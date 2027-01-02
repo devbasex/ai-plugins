@@ -14,6 +14,7 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import git_merge, github
 from ndf.adapters.git import GitError
+from ndf.domains.run.answered import ANSWERED_BY
 from ndf.domains.run.release_base import Run
 
 # 承認を待つ記録の項目: 取り下げた版上げの記録・人の承認が届いたか（版上げが承認を記録する前に止まっても、承認されていたと分かるようにする）
@@ -53,6 +54,12 @@ def note_answered(path: Path, held: Mapping[str, Any]) -> None:
         _mark(path, held, ANSWERED)
 
 
+def note_answerer(path: Path, held: Mapping[str, Any], by: Optional[str]) -> None:
+    """承認を待つ記録 `held` に、承認した人の名前 `by` を残す。PR と GitHub Release には書かない（#8248）。"""
+    if "approval" in held:
+        _write_keeping_time(path, {**held, ANSWERED_BY: by})
+
+
 def note_conflicted(path: Path, held: Mapping[str, Any], number: int) -> None:
     """承認を待つ記録 `held` が版上げの PR `number` のものなら、マージ先と衝突したので閉じたことを残す。"""
     if held.get("pr") == number:
@@ -60,11 +67,15 @@ def note_conflicted(path: Path, held: Mapping[str, Any], number: int) -> None:
 
 
 def _mark(path: Path, held: Mapping[str, Any], key: str) -> None:
-    """記録 `held` に `key` のフラグを足す。書いた時刻は変えない（`ndf supervisor` は時刻で、手で打った版上げの記録かを見分ける）。"""
-    if held.get(key):
-        return
+    """記録 `held` に `key` のフラグを足す。"""
+    if not held.get(key):
+        _write_keeping_time(path, {**held, key: True})
+
+
+def _write_keeping_time(path: Path, held: Mapping[str, Any]) -> None:
+    """記録を `held` に書き換える。書いた時刻は変えない（`ndf supervisor` は時刻で、手で打った版上げの記録かを見分ける）。"""
     at = path.stat()
-    path.write_text(json.dumps({**held, key: True}, ensure_ascii=False) + "\n", encoding="utf-8")
+    path.write_text(json.dumps(held, ensure_ascii=False) + "\n", encoding="utf-8")
     os.utime(path, ns=(at.st_atime_ns, at.st_mtime_ns))
 
 

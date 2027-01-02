@@ -18,7 +18,22 @@ from typing import Any, Optional
 from ndf.adapters import git
 from ndf.core import places, settings
 from ndf.domains.ask import approval_proof
-from ndf.domains.run import children, claims, flow, halt, issue_gate, outcome, prior, queued, quickfix, report, restart, steps, stops
+from ndf.domains.run import (
+    answered,
+    children,
+    claims,
+    flow,
+    halt,
+    issue_gate,
+    outcome,
+    prior,
+    queued,
+    quickfix,
+    report,
+    restart,
+    steps,
+    stops,
+)
 from ndf.domains.run.outside import Outside
 
 
@@ -36,11 +51,11 @@ def run_all(
     numbers: list[int],
     concurrency: Optional[int],
     main: Path,
-    answer: Optional[tuple[bool, Optional[str]]] = None,
+    answer: Optional[answered.Reply] = None,
     account: Optional[str] = None,
     from_start: bool = False,
 ) -> list[flow.Job]:
-    """Issue を進める。`answer`（承認か・却下の理由）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`）。
+    """Issue を進める。`answer`（承認か・却下の理由・回答した人の名前）を渡せば、先にどの Issue にも回答を記録する（待っていなければ `flow.NotWaiting`）。
 
     `account` は AI を起動するアカウントの明示の名前（`--account`）。`from_start`（`--restart`）なら、作業場所・ブランチ・開いた PR を
     片付けて最初の工程から流す。断る Issue（動いている・PR がマージ済み）は流さずに止まりで返す（`restart`。#6481）。"""
@@ -79,7 +94,7 @@ def _opened(number: int, folder: Path, main: Path, outside: Outside) -> flow.Job
     return job
 
 
-def _answer_all(jobs: Sequence[flow.Job], approved: bool, reason: Optional[str]) -> None:
+def _answer_all(jobs: Sequence[flow.Job], approved: bool, reason: Optional[str], by: Optional[str] = None) -> None:
     """どの Issue にも承認の回答を記録する。却下（`--reject`）なら、承認を待っていない止まった Issue は理由を持って実装の工程へ戻す（#6252）。
     回答も戻しもできない Issue が 1 つでもあれば、どれにも書かずに `flow.NotWaiting`、証拠の無い承認が 1 つでもあれば `Unproven`（#7162）。"""
     rebuilt = [j for j in jobs if not approved and not flow.takes_answer(j) and flow.build_step(j) is not None]
@@ -91,10 +106,12 @@ def _answer_all(jobs: Sequence[flow.Job], approved: bool, reason: Optional[str])
         if refused is not None:
             raise Unproven(refused)
     for job in jobs:
+        said = "承認した" if approved else "やり直しを求めた" if job in rebuilt else "却下した"
+        job.save(**{answered.LAST_ANSWER: answered.with_answerer(said, by)})  # 結果に出す。残すのは次の answer・redo_build
         if job in rebuilt:
             flow.redo_build(job, f"利用者がやり直しを求めた: {reason}")
         else:
-            flow.answer(job, approved, reason)
+            flow.answer(job, approved, reason, by)
 
 
 def _skip_this_time(job: flow.Job, reason: str) -> None:

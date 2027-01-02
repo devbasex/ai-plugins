@@ -83,6 +83,7 @@ from ndf.domains.queue.shape import (
     verify_filed,
     waiting_issues,
 )
+from ndf.domains.run.answered import ANSWERED_BY
 
 if TYPE_CHECKING:
     from ndf.domains.queue.world import World
@@ -487,6 +488,13 @@ def answer_reason(entry: Mapping[str, Any], number: int) -> Optional[str]:
     """却下の回答の理由。理由の無い却下にも、却下したことが分かる理由を渡す。"""
     found = next(a for a in entry[ANSWERS] if a["issue"] == number)
     return found["reason"] or "人が却下した（理由の記載なし）"
+
+
+def answered_by(entry: Mapping[str, Any], number: int, kind: str) -> Optional[str]:
+    """起動 `kind` が渡す承認・却下に、回答した人の名前。回答を渡さない起動と、名前の無い回答は None（#8248）。"""
+    if kind in (APPROVE, REJECT):
+        return next(a for a in entry[ANSWERS] if a["issue"] == number).get(ANSWERED_BY)
+    return entry[RELEASE_RUN].get(ANSWERED_BY) if kind == APPROVE_RELEASE else None
 
 
 def settle_start(state: dict[str, Any], main: str, number: int, kind: str, failed: Optional[str]) -> dict[str, Any]:

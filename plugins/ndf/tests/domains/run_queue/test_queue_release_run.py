@@ -60,8 +60,8 @@ class Releasing(Fake):
     def release_pending(self, main: str) -> bool:
         return self.pending
 
-    def release(self, main: str, level: str, approve: bool = False) -> None:
-        super().release(main, level, approve)
+    def release(self, main: str, level: str, approve: bool = False, by: Optional[str] = None) -> None:
+        super().release(main, level, approve, by)
         self.active = True
 
     def materials(self, main: str, entry: Any, looked: Any, wishes: Any) -> dict[str, Any]:
@@ -103,7 +103,13 @@ def test_版上げの_PR_の承認待ちを人に質問し_PR_を挙げた承認
     assert wait.wait_result("queue", wait.Seen(state, [], 0, 0, wait.EVENT))["metrics"]["asking"] == 1
     state = _turn_with_wish(tmp_path, world, "#19 を承認する")
     assert world.released() == [("release", "patch"), ("release", "patch", "approve")]
-    assert state["repos"][MAIN]["release_run"] == {"level": "patch", "state": "running", "reason": None, "approved_head": "abc"}
+    assert state["repos"][MAIN]["release_run"] == {
+        "level": "patch",
+        "state": "running",
+        "reason": None,
+        "approved_head": "abc",
+        "answered_by": None,
+    }
 
 
 def test_7133_PR_を作らないリリースの承認待ちは_止まりにせず_バージョンとコミットを挙げて問う(

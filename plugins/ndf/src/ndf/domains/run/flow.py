@@ -439,11 +439,11 @@ def takes_answer(job: Job) -> bool:
     return job.data.get("status") == WAITING and on_github.awaited_elsewhere(job.data["approval"]) is None
 
 
-def answer(job: Job, approved: bool, reason: Optional[str] = None) -> None:
+def answer(job: Job, approved: bool, reason: Optional[str] = None, by: Optional[str] = None) -> None:
     """承認を待つ Issue へ回答を渡し、記録の `approvals` に残す。次の実行で承認の工程が読む（`answer`）。"""
     if not takes_answer(job):
         raise NotWaiting(f"{job.name} は回答で進む承認を待っていない（状態: {job.data.get('status') or '未着手'}）")
-    given = {"step": job.data["step"], "approved": approved, "reason": reason, "at": now()}
+    given = {"step": job.data["step"], "approved": approved, "reason": reason, "by": by, "at": now()}
     job.save(answer=given, approvals=[*job.data["approvals"], given])
     keep(job)
     job.say(f"{job.data['approval']['what']}を{'承認した' if approved else '却下した'}")

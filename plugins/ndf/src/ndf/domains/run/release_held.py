@@ -65,6 +65,12 @@ def keep_arrived_approval(run: Run) -> None:
         release_reask.note_answered(path, held)
 
 
+def keep_answerer(main: Path, by: Optional[str]) -> None:
+    """承認を待つ記録に、承認した人の名前 `by` を残す。承認を受けるかは、後の版上げが決める（#8248）。"""
+    path = places.resolve("ndf-run", main) / APPROVAL_FILE
+    release_reask.note_answerer(path, held_record(path), by)
+
+
 def keep_guardian_approval(main: Path, head: str) -> bool:
     """承認を待つ記録に、見守る人が先頭 `head`（前方一致）を承認したことを残す。記録が別の先頭のものなら、残さずに偽。
     先頭が変われば記録ごと作り直すので、この承認は新しい先頭には効かない。"""

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Optional
 
 import pytest
 from ndf.domains.queue import answers, observe, plan, shape, starts
@@ -70,9 +70,9 @@ def test_承認を受けた時から止め_版上げが動く間は触らず_終
     held: list[bool] = []
     release = world.release
 
-    def started(main: str, level: str, approve: bool = False) -> None:
+    def started(main: str, level: str, approve: bool = False, by: Optional[str] = None) -> None:
         held.append(world.holding_release)
-        release(main, level, approve)
+        release(main, level, approve, by)
 
     world.release = started  # type: ignore[method-assign]
     plan.turn(tmp_path, world, [MAIN])

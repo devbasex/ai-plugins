@@ -347,7 +347,7 @@ def test_コマンドが断った人の回答は計画へ渡し_AI_が打った�
     sent: list[dict[str, Any]] = []
     monkeypatch.setattr(queue_cli, "_planned_entry", lambda _folder, _main: _asking(main)["repos"][str(main)])
     monkeypatch.setattr(queue_cli.plan, "send_message", lambda _folder, message, tries: sent.append(message))
-    args = SimpleNamespace(approve=None, reject=1, head="9999999", reason="直す", guardian=False)
+    args = SimpleNamespace(approve=None, reject=1, head="9999999", reason="直す", guardian=False, by=None)
     for ai in (False, True):
         monkeypatch.setattr(queue_cli.window_kind, "ai_session", lambda _env, ai=ai: ai)
         assert queue_cli._send_answer(main, main, args) != 0  # type: ignore[arg-type]

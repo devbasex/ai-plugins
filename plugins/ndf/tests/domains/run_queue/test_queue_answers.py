@@ -19,6 +19,7 @@ from ndf.domains.queue import cli as queue_cli
 from ndf.domains.queue import world as world_mod
 from ndf.domains.queue.notices import notify_people
 from ndf.domains.run import record
+from ndf.domains.run.answered import ANSWERED_BY
 
 from .test_queue_plan import MAIN, MATERIAL, WAITING, Fake, answer
 
@@ -67,14 +68,16 @@ def _resting_on_approval(repo: Path, world: Fake, capsys: pytest.CaptureFixture[
 
 
 @pytest.mark.parametrize(
-    ("argv", "launched"),
+    ("argv", "launched", "by"),
     [
-        (["--approve", "#1", "--head", HEAD[:7]], ("answer", 1, True, None)),
-        (["--reject", "1", "--head", HEAD, "--reason", "文言を直す"], ("answer", 1, False, "文言を直す")),
+        (["--approve", "#1", "--head", HEAD[:7]], ("answer", 1, True, None), None),
+        (["--approve", "#1", "--head", HEAD[:7], "--by", "山田"], ("answer", 1, True, None), "山田"),
+        (["--reject", "1", "--head", HEAD, "--reason", "文言を直す"], ("answer", 1, False, "文言を直す"), None),
+        (["--reject", "1", "--head", HEAD, "--reason", "文言を直す", "--by", "山田"], ("answer", 1, False, "文言を直す"), "山田"),
     ],
 )
 def test_先頭の違う回答は承認にせず理由を返し_合う回答は判断を通さずにすぐ_ndf_run_へ渡す(
-    repo: Path, capsys: pytest.CaptureFixture[str], argv: list[str], launched: tuple[Any, ...]
+    repo: Path, capsys: pytest.CaptureFixture[str], argv: list[str], launched: tuple[Any, ...], by: Optional[str]
 ) -> None:
     world = Ready([answer(queue=[1])], concurrency=1)
     resting, done = _resting_on_approval(repo, world, capsys)
@@ -85,9 +88,14 @@ def test_先頭の違う回答は承認にせず理由を返し_合う回答は�
     assert f"回答した先頭 fedcba9876 は今の先頭 {HEAD[:12]} と違う" in refused["cause"]["detail"]
     assert world.calls == []  # 送らないので、承認にも判断にもならない
     assert queue_cli.main(argv) == 0
-    assert _last(capsys)["status"] == "ok"
+    sent = _last(capsys)
+    shown = f"回答した人: {by or '名前なし'}"
+    assert sent["status"] == "ok" and shown in sent["summary"]
     resting.join(60)
     assert world.calls == [launched]  # 判断の AI を呼ばずに、休みを終えてすぐに起動する
+    assert world.answerers == [by]  # 名前を ndf run へ渡す（#8248）
+    (told,) = [e["reason"] for e in done[0]["events"] if "reply" in e and e["reply"]["refused"] is None]
+    assert shown in told  # 窓口の会話への報告
     entry = done[0]["repos"][str(repo)]
     assert (entry["approvals"], entry["answers"], entry["running"]) == ([], [], [1])
 
@@ -200,7 +208,7 @@ def test_版上げの_PR_の承認は同じ幅の続きを起動させ_却下は
     ]
     entry = _release_waiting()
     assert answers.record_answer(entry, {**message, "head": HEAD, "approved": False, "reason": "まだ早い"}) is None
-    assert (entry[shape.RELEASE_RUN], entry[shape.RELEASE_STOP]) == (None, {"until": None, "evidence": "まだ早い"})
+    assert (entry[shape.RELEASE_RUN], entry[shape.RELEASE_STOP]) == (None, {"until": None, "evidence": "まだ早い", ANSWERED_BY: None})
     held = _release_waiting("PR がマージ先と衝突している")
     assert "まだ承認を問うていない" in str(answers.record_answer(held, {**message, "head": HEAD}))
 
@@ -256,3 +264,23 @@ def test_進んだ先頭を返すのは_開いた_PR_の先頭が材料と違う
     assert world.moved_head(MAIN, material) is None
     hub.state, hub.head = "open", HEAD
     assert world.moved_head(MAIN, material) is None
+
+
+@pytest.mark.parametrize("approved", [True, False])
+def test_8248_版上げへの回答も名前を計画に残し_判断の_AI_の材料には名前を入れない(approved: bool) -> None:
+    entry = {**shape.new_entry(), "release_run": shape.release_row("minor", shape.WAITING, approval={"head": HEAD})}
+    message = {"target": answers.RELEASE, "head": HEAD, "approved": approved, "reason": None if approved else "まだ出さない", "by": "山田"}
+    assert answers.record_answer(entry, message) is None
+    row = entry["release_run" if approved else "release_stop"]
+    assert row[ANSWERED_BY] == "山田"
+    if approved:  # 一時的な失敗で流し直しても、承認と一緒に名前を引き継ぐ
+        answers.release_again(entry, {**row, "state": shape.RUNNING})
+        assert starts.answered_by(entry, 0, starts.APPROVE_RELEASE) == "山田"
+    entry["answers"] = [{"issue": 1, "approved": True, "reason": None, ANSWERED_BY: "山田"}]
+    assert "山田" not in json.dumps(shape.without_names(entry), ensure_ascii=False)
+    assert "山田" in json.dumps(entry, ensure_ascii=False)  # 計画の側は変えない
+
+
+def test_8248_by_だけを渡した_ndf_supervisor_は断る(repo: Path) -> None:
+    with pytest.raises(SystemExit):
+        queue_cli.main(["--by", "山田"])

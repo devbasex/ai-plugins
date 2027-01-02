@@ -61,6 +61,7 @@ class Fake:
     def __init__(self, answers: list[dict[str, Any]], concurrency: int = 2, lines: int = 0):
         self.answers, self.concurrency, self.lines = list(answers), concurrency, lines
         self.calls: list[tuple[Any, ...]] = []
+        self.answerers: list[Optional[str]] = []  # 承認・却下に添えた、回答した人の名前（#8248）
         self.notices: list[tuple[str, str]] = []  # 人へ知らせた（種類・本文）。`configured` が偽なら知らせの口が無い
         self.configured = True
         self.states: dict[int, tuple[Optional[str], Optional[str], Optional[str]]] = {}
@@ -293,11 +294,14 @@ class Fake:
     def moved_head(self, main: str, material: Any) -> Optional[str]:
         return self.moved
 
-    def answer(self, main: str, number: int, approved: bool, reason: Optional[str]) -> None:
+    def answer(self, main: str, number: int, approved: bool, reason: Optional[str], by: Optional[str] = None) -> None:
         self.calls.append(("answer", number, approved, reason))
+        self.answerers.append(by)
 
-    def release(self, main: str, level: str, approve: bool = False) -> None:
+    def release(self, main: str, level: str, approve: bool = False, by: Optional[str] = None) -> None:
         self.calls.append(("release", level, "approve") if approve else ("release", level))
+        if approve:
+            self.answerers.append(by)
 
     def release_result(self, main: str) -> dict[str, Any]:
         return {"state": "done"}

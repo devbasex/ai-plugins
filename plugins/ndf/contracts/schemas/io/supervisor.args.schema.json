@@ -90,6 +90,10 @@
           "type": "string",
           "description": "--approve・--reject の、回答する承認の材料の先頭のコミット（approval.head。7 文字以上の前方一致）"
         },
+        "--by": {
+          "type": "string",
+          "description": "--approve・--reject に回答した人の名前。計画と実行の記録と報告に出す"
+        },
         "--guardian": {
           "type": "boolean",
           "description": "--approve を見守る人の承認として渡す。子どものセッションのリリースは、これが無い承認を受けない（#7510）"
