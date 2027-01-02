@@ -25,7 +25,7 @@ RELEASE = "release-merge"
 
 def teller(folder: Path, name: Union[int, str]) -> Callable[[Optional[str]], None]:
     """待ちの理由を書く関数。理由を渡せば書き（待ち始めた時刻は最初の 1 回のまま）、None を渡せば消す。"""
-    path = path_by_number(folder, FOLDER, name)
+    path = path_by_number(folder / FOLDER, name)
 
     def tell(reason: Optional[str]) -> None:
         if reason is None:
@@ -41,7 +41,7 @@ def teller(folder: Path, name: Union[int, str]) -> Callable[[Optional[str]], Non
 
 def checks_waiting(folder: Path, name: Union[int, str]) -> Optional[dict[str, Any]]:
     """`name` が今まさに必須のチェックを待っていれば、待ち（種類・待ち始めた時刻・理由）。待っていない・書いたプロセスが終わっていれば None。"""
-    found = read_json(path_by_number(folder, FOLDER, name))
+    found = read_json(path_by_number(folder / FOLDER, name))
     if found is None or process_start.still_running(found["pid"], found["start"]) is False:
         return None
     return {"kind": KIND, "issues": [], "since": found["since"], "reason": found["reason"]}

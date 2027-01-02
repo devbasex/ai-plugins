@@ -131,20 +131,20 @@ def wait_connected(reached: Callable[[], bool], pause: Callable[[float], None]) 
 @contextmanager
 def noted(folder: Path, number: int, place: str) -> Iterator[None]:
     """この間、Issue `number` が `place` に接続できずに待っているマーカーを置く。"""
-    path, pid = path_by_number(folder, FOLDER, number), os.getpid()
+    path, pid = path_by_number(folder / FOLDER, number), os.getpid()
     owner = {"pid": pid, "start": process_start.recorded_start(pid), "host": socket.gethostname()}
     write_json(path, {**owner, "place": place, "since": datetime.now(timezone.utc).isoformat(timespec="seconds")})
     try:
         yield
     finally:
-        delete_by_number(folder, FOLDER, [number])
+        delete_by_number(folder / FOLDER, [number])
 
 
 def waiting_marks(folder: Path) -> dict[int, dict[str, Any]]:
     """今まさに接続が戻るのを待っている Issue → 進めているプロセスと待ち（記録の項目 `pid`・`pid_start`・`host`・`waiting` の形）。
     マーカーを書いたプロセスが動いていなければ入れない。"""
     out = {}
-    for number, found in read_by_number(folder, FOLDER).items():
+    for number, found in read_by_number(folder / FOLDER).items():
         if found["host"] != socket.gethostname() or process_start.still_running(found["pid"], found["start"]) is False:
             continue
         held = {"kind": KIND, "issues": [], "since": found["since"], "place": found["place"], "reason": lost_text(found["place"])}

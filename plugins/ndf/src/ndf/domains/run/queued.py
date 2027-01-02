@@ -26,17 +26,17 @@ def write(folder: Path, numbers: Sequence[int]) -> None:
     me = dict(pid=os.getpid(), pid_start=process_start.recorded_start(os.getpid()), host=socket.gethostname())  # Issue の記録と同じ項目
     at = record.now()
     for order, number in enumerate(dict.fromkeys(numbers)):
-        write_json(path_by_number(folder, FOLDER, number), {"issue": number, "order": order, **me, "at": at})
+        write_json(path_by_number(folder / FOLDER, number), {"issue": number, "order": order, **me, "at": at})
 
 
 def dequeue(folder: Path, numbers: Sequence[int]) -> None:
     """Issue `numbers` の待機の記録を消す（流し始めた・`ndf run` が終わった）。"""
-    delete_by_number(folder, FOLDER, numbers)
+    delete_by_number(folder / FOLDER, numbers)
 
 
 def read(folder: Path, numbers: Sequence[int] = ()) -> dict[int, dict[str, Any]]:
     """待機の記録を Issue の番号ごとに読む。`numbers` を渡せばその Issue だけ。書きかけ・壊れたものは読まない。"""
-    return {number: note for number, note in read_by_number(folder, FOLDER, numbers).items() if isinstance(note.get("order"), int)}
+    return {number: note for number, note in read_by_number(folder / FOLDER, numbers).items() if isinstance(note.get("order"), int)}
 
 
 def positions(notes: dict[int, dict[str, Any]]) -> dict[int, int]:

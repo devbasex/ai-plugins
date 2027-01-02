@@ -83,7 +83,7 @@ def request(folder: Path, number: int, reason: str = REASON, **extra: Any) -> No
     at = time.time()
     since = requested_since(folder, number)
     write_json(
-        path_by_number(folder, FOLDER, number),
+        path_by_number(folder / FOLDER, number),
         {"issue": number, "at": at, "since": at if since is None else since, "reason": reason, "by": writer(), **extra},
     )
 
@@ -91,7 +91,7 @@ def request(folder: Path, number: int, reason: str = REASON, **extra: Any) -> No
 def requested_since(folder: Path, number: int) -> Optional[float]:
     """Issue `number` を最初に止めると求めた時刻（`time.time`）。求めが無い・読めなければ None。"""
     try:
-        return float(json.loads(path_by_number(folder, FOLDER, number).read_text(encoding="utf-8"))["since"])
+        return float(json.loads(path_by_number(folder / FOLDER, number).read_text(encoding="utf-8"))["since"])
     except (OSError, ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 消えた・壊れた求めは、書いた時刻が分からない
         return None
 
@@ -105,7 +105,7 @@ def request_pause(folder: Path, number: int, reason: str = PAUSE_REASON) -> None
 def read(folder: Path, number: int) -> Optional[dict[str, Any]]:
     """Issue `number` を止める求めの理由（`reason`）と書いた側（`by`）と緊急停止か（`now`）。消えた・読めない・理由か書いた側が無い求めは None。"""
     try:
-        got = json.loads(path_by_number(folder, FOLDER, number).read_text(encoding="utf-8"))
+        got = json.loads(path_by_number(folder / FOLDER, number).read_text(encoding="utf-8"))
         reason, by = got["reason"], got["by"]
     except (OSError, ValueError, KeyError, TypeError):  # noqa: NDF401 ファイル: 消えた・壊れた求めは、呼び手が書いた側の分からない止まりとして記録する
         return None
@@ -114,12 +114,12 @@ def read(folder: Path, number: int) -> Optional[dict[str, Any]]:
 
 def requested(folder: Path, number: int) -> bool:
     """Issue `number` を止める求めがあるか。"""
-    return path_by_number(folder, FOLDER, number).is_file()
+    return path_by_number(folder / FOLDER, number).is_file()
 
 
 def withdraw_request(folder: Path, number: int) -> None:
     """Issue `number` を止める求めを消す（止まりを記録した・もう一度実行した）。"""
-    delete_by_number(folder, FOLDER, [number])
+    delete_by_number(folder / FOLDER, [number])
 
 
 def wait_until(check: Any, deadline: float) -> bool:

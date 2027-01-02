@@ -16,9 +16,9 @@ FOLDER = "issue-checks"
 
 def read_checks(folder: Path, number: int) -> dict[str, Any]:
     """Issue `number` の覚え。まだ無ければ空。`folder` は `ndf run` の記録の保存先。"""
-    kept = read_json(path_by_number(folder, FOLDER, number))
+    kept = read_json(path_by_number(folder / FOLDER, number))
     return {} if kept is None else kept
 
 
 def write_checks(folder: Path, number: int, kept: dict[str, Any]) -> None:
-    write_json(path_by_number(folder, FOLDER, number), kept)
+    write_json(path_by_number(folder / FOLDER, number), kept)

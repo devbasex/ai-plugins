@@ -119,17 +119,21 @@ def raised_at(exc: BaseException) -> Optional[str]:
     return found
 
 
+def _path(folder: Path, number: int) -> Path:
+    return path_by_number(folder / FOLDER, number)
+
+
 def write(folder: Path, numbers: Sequence[int], note: dict[str, Any], detail: str) -> None:
     """Issue `numbers` の止まりの記録を、種類と値 `note` と理由の文 `detail` で書く。"""
     for number in dict.fromkeys(numbers):
-        write_json(path_by_number(folder, FOLDER, number), {"issue": number, **note, "detail": detail, "at": record.now()})
+        write_json(_path(folder, number), {"issue": number, **note, "detail": detail, "at": record.now()})
 
 
 def unset(folder: Path, numbers: Sequence[int]) -> None:
     """Issue `numbers` の止まりの記録を消す（同じ番号で始め直した）。"""
-    delete_by_number(folder, FOLDER, numbers)
+    delete_by_number(folder / FOLDER, numbers)
 
 
 def read(folder: Path, numbers: Sequence[int] = ()) -> dict[int, dict[str, Any]]:
     """止まりの記録を Issue の番号ごとに読む。`numbers` を渡せばその Issue だけ。書きかけ・壊れたものは読まない。"""
-    return {number: note for number, note in read_by_number(folder, FOLDER, numbers).items() if note.get("kind") in KINDS}
+    return {number: note for number, note in read_by_number(folder / FOLDER, numbers).items() if note.get("kind") in KINDS}

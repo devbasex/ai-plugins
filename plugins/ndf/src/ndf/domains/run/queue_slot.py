@@ -40,12 +40,12 @@ WITHOUT = frozenset({"approve_merge", "play", "deploy", "wrap_up", "tidy"})
 
 
 def _write_slot(folder: Path, number: int, state: str) -> None:
-    write_json(path_by_number(folder, FOLDER, number), {"state": state, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
+    write_json(path_by_number(folder / FOLDER, number), {"state": state, "at": datetime.now(timezone.utc).isoformat(timespec="seconds")})
 
 
 def slot_state(folder: Path, number: int) -> Optional[str]:
     """Issue `number` のスロットの状態。書いていなければ None（スロットを使っているとみなす）。"""
-    found = read_json(path_by_number(folder, FOLDER, number))
+    found = read_json(path_by_number(folder / FOLDER, number))
     return None if found is None else str(found["state"])
 
 
@@ -62,7 +62,7 @@ def hold_slot(folder: Path, number: int) -> None:
 def forget_stale(folder: Path, number: int) -> None:
     """`ndf supervisor` の外で起動した `ndf run` なら、前の実行が残した状態を消す。"""
     if ENV not in os.environ:
-        delete_by_number(folder, FOLDER, [number])
+        delete_by_number(folder / FOLDER, [number])
 
 
 def give_back(folder: Path, number: int) -> None:
@@ -87,14 +87,14 @@ def wait_slot(folder: Path, number: int) -> None:
 def note_room(folder: Path, number: int, room: bool) -> None:
     """取り直すのを待つ Issue `number` に、空きスロットがあるか（`room`）を書き足す（`ndf supervisor` が書く。#7000）。
     待っていないか、同じ値なら書かない。"""
-    found = read_json(path_by_number(folder, FOLDER, number))
+    found = read_json(path_by_number(folder / FOLDER, number))
     if found is not None and found["state"] == WANTED and found.get(ROOM) != room:
-        write_json(path_by_number(folder, FOLDER, number), {**found, ROOM: room})
+        write_json(path_by_number(folder / FOLDER, number), {**found, ROOM: room})
 
 
 def slot_waiting(folder: Path, number: int) -> Optional[dict[str, Any]]:
     """Issue `number` がスロットを取り直すのを待っていれば、待ち（種類・待ち始めた時刻）。待っていなければ None。"""
-    found = read_json(path_by_number(folder, FOLDER, number))
+    found = read_json(path_by_number(folder / FOLDER, number))
     if found is None or found["state"] != WANTED:
         return None
     return {"kind": KIND, "issues": [], "since": found["at"], **({ROOM: found[ROOM]} if ROOM in found else {})}
