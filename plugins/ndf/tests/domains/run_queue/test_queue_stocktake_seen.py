@@ -8,6 +8,7 @@ from typing import Any
 import git_sandbox
 import pytest
 from ndf.domains.ask import store
+from ndf.domains.backlog import state
 from ndf.domains.queue import referee, shape, stocktake_asks, stocktake_run, stocktake_seen, take_ready
 from ndf.domains.run import operation, start_conditions, trackers
 
@@ -20,8 +21,12 @@ EARLIER = {"issue": MINE, "action": stocktake_asks.EARLIER, "reason": "利用先
 
 @pytest.fixture(autouse=True)
 def _mine(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: F811
-    """本人の Issue 1 件を置く。ラベルを付ける口は、付けるよう求められた番号を `labeled` に残す。"""
+    """本人の Issue 1 件を置く。ラベルを付ける口は、付けるよう求められた番号を `labeled` に残す。
+
+    見積の記録が 1 件も無いと、見積の無い Issue を候補に集めない。場面に無い Issue の見積を置き、差分に当たらない Issue も、
+    起点の後に作られて見積が無いことで候補に入るようにする。"""
     board.add(MINE)
+    state.write(state.state_dir(board.main, "example/app"), "backlog-estimates", {"99": {"number": 99}})
     board.labeled = []  # type: ignore[attr-defined]
 
     def label(numbers: Collection[int]) -> Any:

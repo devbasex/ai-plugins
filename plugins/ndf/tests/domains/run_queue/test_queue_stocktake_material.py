@@ -23,6 +23,8 @@ from .test_queue_stocktake_wanted import ANSWER, FROM_GUEST, ME, MINE, REWRITTEN
 
 OLD, NEW = "2000-01-01T00:00:00Z", "2999-01-01T00:00:00Z"
 HUMAN = "human: 一覧を見る"
+# 場面の 2 つ目のコミットが変えたファイルを指す本文（差分のパスで候補に入る）
+TOUCHED = "README を直す"
 
 
 def _step(step: int, **more: Any) -> dict[str, Any]:
@@ -188,20 +190,20 @@ def test_確かめ待ちの本文と_ほかの人の未承認の書き換えは_
 
 
 def test_残りが確かめる行だけの_Issue_は候補から外し_承認した番号は残す(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
-    board.add(MINE)
-    board.add(2)
+    board.add(MINE, TOUCHED)
+    board.add(2, TOUCHED)
     monkeypatch.setattr(verify_plan, "awaiting_checks", lambda _entry: {MINE})
     board.run("HEAD~1", [], entry=shape.new_entry())
     assert [r["number"] for r in board.candidates()] == [2]
     board.stocktakes.clear()
     board.run("HEAD~1", [], [MINE], shape.new_entry())
-    assert [r["number"] for r in board.candidates()] == [MINE]  # #2 は前の回に見たまま変わっていない
+    assert [r["number"] for r in board.candidates()] == [MINE, 2]  # #2 は前の回に見たままでも、差分のパスに当たるので残る
 
 
 def test_運用の_Issue_のラベルがある候補は_操作だけかの見分けから外す(board: Board, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(operation, "HANDS_OVER", True)
-    board.add(MINE)
-    board.add(2)
+    board.add(MINE, TOUCHED)
+    board.add(2, TOUCHED)
     board.labels = {2: [operation.LABEL]}
     board.run("HEAD~1", [])
     assert "操作だけかを見分けない: 2\n" in f"{board.stocktakes[0]}\n"
@@ -209,7 +211,7 @@ def test_運用の_Issue_のラベルがある候補は_操作だけかの見分
 
 def test_マイルストーンが無ければ順位の手順を渡さず_返った見積のうち求めた正しいものだけを記録する(board: Board) -> None:
     for number in (MINE, 4, 7, 8):
-        board.add(number, created=OLD if number == 7 else NEW)
+        board.add(number, TOUCHED, created=OLD if number == 7 else NEW)
     board.tracker.writers = {**Issues.writers, 4: [ME], 7: [ME], 8: [ME]}
     board.answer = {"estimates": [_estimate(MINE), _estimate(4, ubv=20), _estimate(7)]}
     row = board.run("HEAD~1", [])
