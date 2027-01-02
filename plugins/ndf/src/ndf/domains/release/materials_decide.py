@@ -33,13 +33,14 @@ def material_lines(head: str, base: str, config: str) -> list[str]:
 
 class PullFact(NamedTuple):
     """含む PR 1 件の事実。`body` は PR の本文（変更点を組む材料。#4882）。
-    `files` は変えたファイルのパスで、全部を読めなければ None（#7803）。"""
+    `files` は変えたファイルのパスで、全部を読めなければ None（#7803）。`merge_sha` はマージのコミットで、読めなければ空（#8110）。"""
 
     number: int
     title: str
     tally: checks_decide.Tally
     body: str = ""
     files: Optional[tuple[str, ...]] = None
+    merge_sha: str = ""
 
 
 class Facts(NamedTuple):

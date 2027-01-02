@@ -709,10 +709,11 @@ def test_pull_without_a_record_is_read_from_its_issue(made: SimpleNamespace) -> 
         (["issues/3/design.md"], True, None, "fix"),  # 続きのページがあり、変えたファイルを読み切れない
         (None, False, None, "fix"),
         (["docs/a/design.md"], False, True, "approve"),  # 設計だけの回の記録がある（#7867）
+        (["docs/a/design.md", "docs/glossary/terms/a.json"], False, True, "approve"),  # 用語集のデータも足した（#8110）
         (["docs/a/design.md", "src/a.py"], False, True, "fix"),
         (["docs/a/design.md"], False, None, "fix"),
     ],
-    ids=["design", "with_code", "truncated", "unread", "drawn", "drawn_with_code", "not_drawn"],
+    ids=["design", "with_code", "truncated", "unread", "drawn", "drawn_with_data", "drawn_with_code", "not_drawn"],
 )
 def test_leftovers_of_a_design_only_pull_do_not_recommend_a_fix(
     made: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, paths: list[str] | None, more: bool, drawn: Any, choice: str, recorded: bool
@@ -724,7 +725,7 @@ def test_leftovers_of_a_design_only_pull_do_not_recommend_a_fix(
     if paths is not None:
         made.hub.files[6] = {"pageInfo": {"hasNextPage": more}, "nodes": [{"path": p} for p in paths]}
     monkeypatch.setattr(run_release.report, "issue_records", lambda *_: [{"issue": 3, "pr": 6, **left}] if recorded else [])
-    monkeypatch.setattr(run_release.record, "issue_turns", lambda *_: {3: [{"pr": 6, "drawing_design": drawn}, {"pr": 8}]})
+    monkeypatch.setattr(run_release.design_rows.record, "issue_turns", lambda *_: {3: [{"pr": 6, "drawing_design": drawn}, {"pr": 8}]})
     with pytest.raises(run_release.ApprovalWaiting) as waiting:
         run_release.release("patch", made.work)
     approval = waiting.value.approval

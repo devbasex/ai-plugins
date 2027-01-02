@@ -58,7 +58,6 @@ from collections.abc import Callable, Mapping, Sequence
 from dataclasses import replace
 from functools import partial
 from http import HTTPStatus
-from itertools import chain
 from pathlib import Path
 from typing import Any, NamedTuple, Optional, TypeVar
 
@@ -74,8 +73,8 @@ from ndf.domains.release import assemble, forms_decide, gather, included_decide,
 from ndf.domains.release import record_decide, trusted_steps, version_decide, version_store
 from ndf.domains.release.workspace import AssembleError
 from ndf.domains.run import (
+    arrived,
     check_waits,
-    design_ahead,
     deploys,
     design_judge,
     design_rows,
@@ -85,7 +84,6 @@ from ndf.domains.run import (
     lock,
     on_github,
     pull_marks,
-    record,
     release_approval,
     release_channel,
     release_checks,
@@ -808,28 +806,16 @@ def _release_material(run: Run, version: str, landing: gate.Landing, records: Se
     """`version` を本番へ出す承認の材料。含む PR は `run.tip` までに入ったもの。`ndf supervisor` は、人の回答が挙げたバージョンを `version` と照らす。"""
     numbers = _pulls_since(run, run.store(run.git.workdir()))
     facts = gather.pull_facts(run.hub, numbers)
-    designs = _design_pulls(run, facts)
-    read = gate.IncludedPulls(_pull_checks(run, facts, records), designs)
-    material = gate.release_material("本番へのリリース", landing, run.hub.repo, numbers, records, read)
+    designs = design_rows.design_pulls(run.git.workdir(), facts)
     opened = step_settings.opened(run.git.workdir())
+    reaches = arrived.pull_reaches(run.git, opened, {f.number: f.merge_sha for f in facts if f.number not in designs})
+    read = gate.IncludedPulls(_pull_checks(run, facts, records), designs, reaches)
+    material = gate.release_material("本番へのリリース", landing, run.hub.repo, numbers, records, read)
     if opened.feature(design_judge.FEATURE):
         material |= design_rows.release_rows(run.hub.repo, landing.head, numbers, records)
     if step_settings.settled_on_staging(opened):
         material = gate.with_staging(material, _staged_issues(run, [f for f in facts if f.number not in designs]), tracker_of(run).ref)
     return {"version": version, **material, "confirmations": release_checks.confirmations_note(tracker_of(run), version)}
-
-
-def _design_pulls(run: Run, facts: Sequence[materials_decide.PullFact]) -> set[int]:
-    """含む PR `facts` のうち、設計だけが入る PR の番号。
-
-    変えたファイルの場所で決まらない PR は、設計だけの回の記録で見分ける（#7867）。後の実装の回が Issue の最後の記録を置き換えるので、
-    回ごとの記録を読む。全部の回を読むので、場所で決まらない文書だけの PR があるときだけ読む。"""
-    found = {f.number for f in facts if design_ahead.only_design(f.files)}
-    unsure = {f.number for f in facts if design_ahead.only_design(f.files, drawn=True)} - found
-    if not unsure:
-        return found
-    turns = record.issue_turns(places.resolve("ndf-run", run.git.workdir()))
-    return found | unsure & design_ahead.drawn_pulls(chain.from_iterable(turns.values()))
 
 
 def _issues_closed_by(run: Run, facts: Sequence[materials_decide.PullFact]) -> dict[int, list[dict[str, Any]]]:

@@ -20,15 +20,16 @@ from typing import Any, NamedTuple, Optional
 
 from ndf.adapters import git as git_mod
 from ndf.adapters.github import GitHub, text_of
+from ndf.adapters.github_pulls import merge_commit_of
 from ndf.domains.release import changes_decide, checks_decide, included_decide, materials_decide, names_decide, since_decide, version_decide
 from ndf.domains.release import record, record_decide
 from ndf.domains.release import version_store as store_mod
 from ndf.domains.release.ndf_settings import NdfSettings
 from ndf.domains.release.since_decide import SpanKind
 
-# 含む PR から読む項目（題と本文と、最後のコミットのチェックの結論）
+# 含む PR から読む項目（題と本文とマージのコミットと、最後のコミットのチェックの結論）
 PULL_SELECTION = (
-    "number title body commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {"
+    "number title body mergeCommit { oid } commits(last: 1) { nodes { commit { statusCheckRollup { contexts(first: 100) { pageInfo { hasNextPage } nodes {"
     " __typename ... on CheckRun { name status conclusion startedAt } ... on StatusContext { context state } } } } } } }"
     " files(first: 100) { pageInfo { hasNextPage } nodes { path } }"
 )
@@ -146,7 +147,14 @@ def pull_facts(hub: GitHub, numbers: Sequence[int]) -> list[materials_decide.Pul
         return []
     got: dict[int, Any] = hub.nodes(numbers, "pullRequest", PULL_SELECTION, batch="github.graphql-batch-checks")
     return [
-        materials_decide.PullFact(n, text_of(raw["title"]), checks_decide.tally(_contexts(raw)), text_of(raw.get("body")), _pull_paths(raw))
+        materials_decide.PullFact(
+            n,
+            text_of(raw["title"]),
+            checks_decide.tally(_contexts(raw)),
+            text_of(raw.get("body")),
+            _pull_paths(raw),
+            text_of(merge_commit_of(raw)),
+        )
         for n, raw in sorted(got.items())
         if raw
     ]

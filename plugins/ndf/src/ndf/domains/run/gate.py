@@ -28,6 +28,7 @@ from ndf.domains.ask import brief
 from ndf.domains.release.checks_decide import Tally
 from ndf.domains.run import (
     approval_hold,
+    arrived,
     design_ahead,
     design_docs,
     design_rows,
@@ -54,6 +55,12 @@ from ndf.testing import means
 # 危険が 1 つも無いときも、空の欄にせず何を確かめたかを書く
 NO_RISK = "未検証の危険: 残したレビューの指摘・満たしていない受け入れ条件・クラウド検証環境で確かめていない変更のどれも無い"
 NO_DEPLOY = "クラウド検証環境で確かめた結果は無い（理由は risks）"
+# 環境に届いたかを読むリポジトリ（`verify.arrival` が `commit_header`）のリリースの材料で、上の 2 つの代わりに書く。届いたことを、確かめたこととしない（#8110）
+NO_LATE = (
+    "未検証の危険: 満たしていない受け入れ条件・環境に届いていない変更のどちらも無い。届いた変更を環境で確かめたかは、ここでは見ていない"
+)
+NO_DEPLOY_RECORD = "デプロイが通った記録は無い（変更が環境に届いたかは arrivals）"
+ARRIVALS_NOTE = "環境で動いているコミットに変更が入っているかだけを表す。受け入れ条件を確かめたことではない"
 # 効かない指定のことを書く Issue の本文の見出し。`## ndf run` で始め、人の書き換えと見分ける（`leftover.NDF_HEADINGS`）
 UNHEEDED_HEADING = "## ndf run からの知らせ（承認の指定）"
 
@@ -85,9 +92,10 @@ def _named(lines: list[str], absent: str) -> list[str]:
     return [absent]
 
 
-def _landing_items(head: str, base: str, deploys: list[str], risks: list[str]) -> dict[str, Any]:
-    """Issue の PR と版上げの PR に共通の材料: 承認する先頭・マージ先・確かめの結果・未検証の危険。"""
-    return {"head": head, "into": into(base), "deploys_checked": _named(deploys, NO_DEPLOY), "risks": _named(risks, NO_RISK)}
+def _landing_items(head: str, base: str, deploys: list[str], risks: list[str], reached: bool = False) -> dict[str, Any]:
+    """Issue の PR と版上げの PR に共通の材料: 承認する先頭・マージ先・確かめの結果・未検証の危険。`reached` は、環境に届いたかを別に書く材料か。"""
+    no_deploy, no_risk = (NO_DEPLOY_RECORD, NO_LATE) if reached else (NO_DEPLOY, NO_RISK)
+    return {"head": head, "into": into(base), "deploys_checked": _named(deploys, no_deploy), "risks": _named(risks, no_risk)}
 
 
 def merge_material(job_data: Mapping[str, Any], repo: str, what: str, head: str, targets: Sequence[str]) -> dict[str, Any]:
@@ -157,10 +165,12 @@ class Unrecorded(NamedTuple):
 
 
 class IncludedPulls(NamedTuple):
-    """含む PR を管理先から読んだ材料: `ndf run` の記録の無い PR の検証の状態と、変更が設計書と画面モックだけの PR の番号（#7803）。"""
+    """含む PR を管理先から読んだ材料: `ndf run` の記録の無い PR の検証の状態と、変更が設計書と画面モックだけの PR の番号（#7803）・
+    ほかの PR の変更が環境に届いたか（#8110。`verify.arrival` が `commit_header` でなければ None）。"""
 
     unrecorded: Mapping[int, Unrecorded]
     designs: Collection[int] = ()
+    reaches: Optional[Mapping[int, arrived.Reach]] = None
 
 
 NOTHING_READ = IncludedPulls({})
@@ -224,7 +234,7 @@ def _staging_items(rows: StagingRows) -> dict[str, list[str]]:
     }
 
 
-def _recommend(risks: Sequence[str], fixes: Sequence[str]) -> dict[str, Any]:
+def _recommend(risks: Sequence[str], fixes: Sequence[str], reached: bool = False) -> dict[str, Any]:
     """承認してよいか（`approve`）、直すべきか（`fix`。`fixes` に直す中身）の推奨と理由。"""
     if fixes:
         return {"choice": "fix", "reason": f"含む PR に直すコードが {len(fixes)} 件ある", "fixes": list(fixes)}
@@ -233,7 +243,7 @@ def _recommend(risks: Sequence[str], fixes: Sequence[str]) -> dict[str, Any]:
             "choice": "approve",
             "reason": f"直すコードは無い。人の確かめが {len(risks)} 件残る（risks）。出してよいかはその結果で決める",
         }
-    return {"choice": "approve", "reason": "直すコードも、確かめていない変更も無い"}
+    return {"choice": "approve", "reason": f"直すコードも、{'環境に届いていない' if reached else '確かめていない'}変更も無い"}
 
 
 class Landing(NamedTuple):
@@ -263,17 +273,29 @@ def _pull_items(number: int, data: Optional[Mapping[str, Any]], read: IncludedPu
         return PullItems([], risks + more, fixes + fix)
     if data is None:
         return PullItems([], [f"#{number}: ndf run の記録が無いので、クラウド検証環境で確かめたかが分からない"], [])
-    return _recorded_items(number, data)
+    return _recorded_items(number, data, read.reaches is not None and number in read.reaches)
 
 
-def _recorded_items(number: int, data: Mapping[str, Any]) -> PullItems:
-    """`ndf run` の記録 `data` のある PR `number` の行。"""
+def _arrival_items(reaches: Mapping[int, arrived.Reach]) -> tuple[dict[str, Any], list[str]]:
+    """PR ごとの届き方 `reaches` の (材料の `arrivals`, 未検証の危険)。環境を読めない理由はどの PR も同じことが多いので、理由ごとに 1 行にまとめる。"""
+    lines = [f"#{n}: {r.state.value}{f'（{r.note}）' if r.note else ''}" for n, r in reaches.items()]
+    risks = [f"#{n}: 変更が環境に{r.state.value}（{r.note}）" for n, r in reaches.items() if r.state is arrived.State.LATE]
+    unread: dict[str, list[str]] = {}
+    for n, r in reaches.items():
+        if r.state is arrived.State.UNREAD:
+            unread.setdefault(r.note, []).append(f"#{n}")
+    risks += [f"{'・'.join(names)}: 変更が環境に{arrived.State.UNREAD.value}（{note}）" for note, names in unread.items()]
+    return {"note": ARRIVALS_NOTE, "pulls": lines}, risks
+
+
+def _recorded_items(number: int, data: Mapping[str, Any], reached: bool = False) -> PullItems:
+    """`ndf run` の記録 `data` のある PR `number` の行。`reached` なら環境に届いたかを別に書くので、デプロイの記録が無いことを危険に出さない。"""
     unmet = _listed(data, "unmet")
     urls = [v["deploy"] for v in _verify_rows(data).values() if v.get("deploy")]
     return PullItems(
         [f"#{number}: デプロイが通った {', '.join(urls)}"] if urls else [],
         [
-            *([] if urls else [f"#{number}: クラウド検証環境のデプロイの記録が無い"]),
+            *([] if urls or reached else [f"#{number}: クラウド検証環境のデプロイの記録が無い"]),
             *(f"#{number} の満たしていない受け入れ条件: {u}" for u in unmet),
         ],
         [f"#{number}: 残りにコードの作業がある。Issue の続きを ndf run で流す"] if unmet and leftover.code_left(data) else [],
@@ -292,6 +314,7 @@ def release_material(
 
     記録の無い PR は、`read.unrecorded` の PR と Issue から検証の状態を読み（#6422）、読めなかった PR だけを記録が無いと書く。
     変更が設計書と画面モックだけの PR（`read.designs`）は、作りを別の PR で出すので、残りの条件もデプロイも危険と直す中身に入れず、`design_only` に 1 行で書く（#7803）。
+    環境に届いたかを読むリポジトリ（`read.reaches`）では、PR ごとの届き方を `arrivals` に書き、届いていない変更と読めなかった変更を危険に出す（#8110）。
     材料の `recommend` は、承認してよいか直すべきかの推奨と理由である。"""
     by_pr = {r["pr"]: r for r in records if r.get("pr") is not None}
     deploys: list[str] = []
@@ -302,14 +325,17 @@ def release_material(
         deploys += found.deploys
         risks += found.risks
         fixes += found.fixes
+    arrivals, late = _arrival_items(read.reaches) if read.reaches else ({}, [])
+    risks += late
     only = [f"#{n}: 設計だけが入る。作りは別の Pull Request で出す" for n in numbers if n in read.designs]
     return {
         "what": what,
         "pr": landing.pr,
         "pulls": _named([pull_url(repo, n) for n in numbers], "含む PR は見つからなかった（版上げのコミットだけ）"),
         **({"design_only": only} if only else {}),
-        **_landing_items(landing.head, landing.base, deploys, risks),
-        "recommend": _recommend(risks, fixes),
+        **({"arrivals": arrivals} if arrivals else {}),
+        **_landing_items(landing.head, landing.base, deploys, risks, bool(arrivals)),
+        "recommend": _recommend(risks, fixes, bool(arrivals)),
     }
 
 
@@ -317,10 +343,14 @@ def with_staging(material: Mapping[str, Any], issues: Sequence[Mapping[str, Any]
     """版上げの PR の承認の材料 `material` に、クラウド検証環境で確かめたら済みとするリポジトリの確認の証跡（含む PR が閉じる Issue `issues` の
     `staging_rows`）を `staging_checks` として足し、残った行を未検証の危険にも出す（#6454）。危険に同じ行が既にあれば重ねない。"""
     rows = staging_rows(issues, ref)
-    known = [r for r in material["risks"] if r != NO_RISK]
-    risks = known + [f"クラウド検証環境で確かめていない: {r}" for r in rows.left if not any(r.split(": ", 1)[1] in k for k in known)]
+    known = [r for r in material["risks"] if r not in (NO_RISK, NO_LATE)]
+    more = [f"クラウド検証環境で確かめていない: {r}" for r in rows.left if not any(r.split(": ", 1)[1] in k for k in known)]
+    shown = {**material, "staging_checks": _staging_items(rows)}
+    if not more:
+        return shown
+    risks = known + more
     recommend = material["recommend"] if material["recommend"]["choice"] == "fix" else _recommend(risks, [])
-    return {**material, "risks": _named(risks, NO_RISK), "staging_checks": _staging_items(rows), "recommend": recommend}
+    return {**shown, "risks": risks, "recommend": recommend}
 
 
 def hold_draft(job: Job) -> None:

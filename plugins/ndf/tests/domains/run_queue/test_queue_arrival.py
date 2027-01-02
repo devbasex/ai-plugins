@@ -13,9 +13,10 @@ from filelock import FileLock
 from ndf import identity
 from ndf.adapters import git, github, http
 from ndf.core import settings
-from ndf.domains.queue import arrival, arrival_world, deploy_paths, plan, shape, start_waits, status, verify_cycle, verify_plan
+from ndf.domains.queue import arrival, arrival_world, plan, shape, start_waits, status, verify_cycle, verify_plan
 from ndf.domains.queue.world import World
 from ndf.domains.relay import registry, signals
+from ndf.domains.run import deploy_paths
 from ndf.domains.run.issues import GitHubIssues
 from git_sandbox import isolate_git, sh
 from strategy_fixture import section
