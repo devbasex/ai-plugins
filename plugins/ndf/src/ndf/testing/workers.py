@@ -174,24 +174,36 @@ def _inside_container(words: Sequence[str]) -> int | None:
 def _edits_after_runner(words: list[_Word], row: Mapping[str, Any], cpus: int, in_container: bool, can_add: bool) -> list[_Edit]:
     """実行器の語から始まる `words` の書き換え。書いた数が無く、環境変数も届かなければ引数を足す。"""
     args = words[1:]
-    values = [word.value for word in args]
-    # pest の `-p` は並列にするフラグで、数は `-p8` と続けたときだけ読む。単独のフラグは、数の引数とみなさない
-    numbered = [word for word in args if "parallel" not in row or word.value not in row["parallel"]]
-    in_subcommand = "add_after" not in row or values[:1] == [row["add_after"]]
-    parallel = next((word for word in args if "parallel" in row and _flag_of(word.value, row["parallel"])), None)
-    if "parallel" in row and (parallel is None or not in_subcommand):
+    makes_parallel = _runner_flags(row, "parallel")
+    in_subcommand = _in_subcommand(args, row)
+    parallel = next((word for word in args if _flag_of(word.value, makes_parallel)), None)
+    if makes_parallel and (parallel is None or not in_subcommand):
         return []  # 並列にしていない
+    # pest の `-p` は並列にするフラグで、数は `-p8` と続けたときだけ読む。単独のフラグは、数の引数とみなさない
+    numbered = [word for word in args if word.value not in makes_parallel]
     hidden = in_container or "env" not in row  # 環境変数で渡せない
-    edits = list(_number_edits(numbered, row["flags"], cpus, everything=hidden))
-    if "add" not in row or not hidden or not can_add or any(_flag_of(word.value, row["flags"]) for word in numbered):
-        return edits
-    if "serial" in row and any(value.split("=")[0] in row["serial"] for value in values):
-        return edits
-    if not in_subcommand:
-        return edits
-    # artisan は `--without-tty` がサブコマンドのすぐ後ろに無いと落ちるので、並列の引数があればその後ろへ足す
-    after = parallel or (args[0] if "add_after" in row else words[0])
-    return [_Edit(after.end, after.end, f" {row['add']}={cpus}")]
+    if hidden and can_add and in_subcommand and _lacks_number(args, numbered, row):
+        # artisan は `--without-tty` がサブコマンドのすぐ後ろに無いと落ちるので、並列の引数があればその後ろへ足す
+        after = parallel or (args[0] if "add_after" in row else words[0])
+        return [_Edit(after.end, after.end, f" {row['add']}={cpus}")]
+    return list(_number_edits(numbered, row["flags"], cpus, everything=hidden))
+
+
+def _runner_flags(row: Mapping[str, Any], key: str) -> Sequence[str]:
+    """表の行の、実行器によっては無い引数の並び。"""
+    return row[key] if key in row else ()
+
+
+def _in_subcommand(args: Sequence[_Word], row: Mapping[str, Any]) -> bool:
+    """並列の引数を取るサブコマンド（`add_after`）か。サブコマンドの無い実行器は、いつも取る。"""
+    return "add_after" not in row or (len(args) > 0 and args[0].value == row["add_after"])
+
+
+def _lacks_number(args: Sequence[_Word], numbered: Sequence[_Word], row: Mapping[str, Any]) -> bool:
+    """引数（`add`）を足せる実行器で、並列の数も、直列にする引数（`serial`）も書いていないか。"""
+    if "add" not in row or any(_flag_of(word.value, row["flags"]) for word in numbered):
+        return False
+    return not any(word.value.split("=")[0] in _runner_flags(row, "serial") for word in args)
 
 
 def _number_edits(words: Sequence[_Word], flags: Sequence[str], cpus: int, everything: bool) -> Iterator[_Edit]:
