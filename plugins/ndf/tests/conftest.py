@@ -40,6 +40,7 @@ from ndf.domains.hooks import phase_watch, training_watch
 from ndf.domains.hooks.guards import login
 from ndf.domains.project import phase_start
 from ndf.domains.queue import first_read_call
+from ndf.testing import machine
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 # 形の誤った結果 JSON をわざと作るテストのマーカー
@@ -91,6 +92,12 @@ def phase_checks(monkeypatch) -> list[Path]:
     monkeypatch.setattr(phase_watch, "start_judging", lambda main, env: started.append(main))
     monkeypatch.setattr(phase_start, "settle_for_plan", lambda main: [])
     return started
+
+
+@pytest.fixture(autouse=True)
+def _no_outside_load(monkeypatch) -> None:
+    """検査の待機（#8210）に、テストを流すマシンの負荷を見せない。負荷で合否と時間が変わり、測る間だけ本当に待つためである。"""
+    monkeypatch.setattr(machine, "cpu_use", lambda: None)
 
 
 def pytest_configure(config: pytest.Config) -> None:

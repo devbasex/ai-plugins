@@ -109,7 +109,7 @@ def _run(command: str, wait_limit: int | None, light: bool = False) -> int:
     started: list[subprocess.Popen] = []
     # 待つ間はマーカーを置き、呼び手（`ndf run`）が待ちを AI の時間の上限に数えず、`--status` で見せられるようにする（#6374）
     with _forwarding_signals(lambda: started[-1] if started else None) as interrupted, wait_marks.marking() as mark:
-        options = slots.GateOptions(kind=kind, limits=limits, interrupted=lambda: bool(interrupted))
+        options = slots.GateOptions(kind=kind, limits=limits, interrupted=lambda: bool(interrupted), on_wait=mark.because)
         try:
             with slots.gate(command, cwd, options=options) as held:
                 mark.done(held.waited_seconds)
@@ -130,12 +130,14 @@ def _run_child(command: str, held: slots.Held, interrupted: list[int], started: 
     """スロットの下で子を起動して終わりを待つ。起動した子は `started` へ足す（シグナルの転送先）。"""
     if interrupted:
         raise KeyboardInterrupt
-    proc = subprocess.Popen(["bash", "-c", command], env={**os.environ, **held.env}, start_new_session=True, preexec_fn=held.preexec)
+    argv = ["bash", "-c", held.command or command]
+    proc = process_group.MeasuredPopen(argv, env={**os.environ, **held.env}, start_new_session=True, preexec_fn=held.preexec)
     started.append(proc)
     if interrupted:
         process_group.signal_group(proc.pid, interrupted[0])  # 起動している間に受けたシグナルは転送されていない
     held.watch(proc)
     code = _wait(proc)
+    held.cpu_seconds = proc.cpu_seconds
     if interrupted:
         # SIGTERM を無視する子孫が残っていれば、終わるまで（猶予の後は SIGKILL で）スロットを持ち続ける
         process_group.stop_group(proc, grace_key=slots.STOP_TEST, send_first=False)
@@ -179,7 +181,7 @@ def _parser() -> argparse.ArgumentParser:
         help="軽いテストとして数える（AI の Bash の hook が、軽いテストとほかのコマンドをつないだものに付ける）",
     )
     run.add_argument("command", nargs=argparse.REMAINDER, help="-- の後ろにシェルのコマンド 1 つ")
-    rep = sub.add_parser("report", help="待った・止めた・諦めた回数と OOM Killer の増分を読む")
+    rep = sub.add_parser("report", help="種類と suite ごとの本数・使った CPU・待ちと、待った・止めた・諦めた回数を読む")
     rep.add_argument("--since", default="7d", help="期間（既定 7d）")
     return parser
 

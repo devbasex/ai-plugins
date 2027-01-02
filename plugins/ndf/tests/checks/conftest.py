@@ -15,6 +15,7 @@ import pytest
 from ndf.checks import child_deps, ratchet, run, spec_docs, spec_model
 from ndf.checks.model import Finding, Scope, load_rules, walk
 from ndf.checks.spec_model import SpecModel
+from ndf.testing import slots
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[2]
 # 仮のディレクトリ名とプラグイン名。I1 が `identity.FINAL_NAME`（`ndf`）と別に `plugin.json` の `name` と
@@ -23,6 +24,12 @@ DIR = "ndf-dev"
 NAME = "ndfdev"
 # 規約の規則のテストが見るディレクトリ（書き換えるテストは一時の保存先へ写し、読むだけのテストは実物を読む）
 COPIED = ("contracts", "docs", "bin", "skills", "agents", "manifests")
+
+
+@pytest.fixture(autouse=True)
+def _in_a_slot(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`ndf check` を、`ndf test-slot run` の中で流したのと同じにする（本物の順番に並ばない）。並ぶ振る舞いは `test_run_slot.py` が見る。"""
+    monkeypatch.setenv(slots.HELD_ENV, "slot-0")
 
 
 @dataclass

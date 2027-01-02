@@ -15,8 +15,6 @@ from ndf.values import is_int
 
 # 明示して流した（`ndf test-slot run`）、重いテストか重さの分からないコマンド
 DIRECT = "direct"
-# 検査の種類 → スロットの種類。ほかはどれも重いテストとして数える
-_SLOT_KINDS = {records.LIGHT: slot_pool.LIGHT_KIND, slot_pool.LINT_KIND: slot_pool.LINT_KIND}
 
 Suites = Sequence[Mapping[str, object]]
 
@@ -46,18 +44,21 @@ def demand_of(
     command: str | Sequence[str], cwd: Path, kind: str, budget: cpu_budget.Budget, suites: Suites | None = None
 ) -> cpu_budget.Demand:
     """種類 `kind` と分かっているコマンドの、CPU の割り当て。"""
-    held = declared.all_suites(cwd) if suites is None else suites
-    slot_kind = _slot_kind(kind)
+    slot_kind = records.slot_kind(kind)
     default = budget.default_cpus(slot_kind)
+    matched = suites_run_by(command, cwd, kind, suites)
     if slot_kind == slot_pool.LINT_KIND:
-        return budget.demand(slot_kind, declared=_most_cpus([s for s in held if _lint_kind(command, cwd, [s])], default))
-    tests = [s for s in held if _test_kind(command, cwd, [s], scoped=True)]
-    written = weight.parallel_count(command, tests, declared.composer_scripts(cwd))
-    return budget.demand(slot_kind, written, _most_cpus(tests, default))
+        return budget.demand(slot_kind, declared=_most_cpus(matched, default))
+    written = weight.parallel_count(command, matched, declared.composer_scripts(cwd))
+    return budget.demand(slot_kind, written, _most_cpus(matched, default))
 
 
-def _slot_kind(kind: str) -> str:
-    return _SLOT_KINDS[kind] if kind in _SLOT_KINDS else slot_pool.TEST_KIND
+def suites_run_by(command: str | Sequence[str], cwd: Path, kind: str, suites: Suites | None = None) -> Suites:
+    """種類 `kind` と分かっているコマンドが流す、設定の suite。"""
+    held = declared.all_suites(cwd) if suites is None else suites
+    if records.slot_kind(kind) == slot_pool.LINT_KIND:
+        return [s for s in held if _lint_kind(command, cwd, [s])]
+    return [s for s in held if _test_kind(command, cwd, [s], scoped=True)]
 
 
 def _most_cpus(suites: Suites, default: int) -> int | None:

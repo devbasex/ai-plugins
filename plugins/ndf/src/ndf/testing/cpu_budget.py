@@ -12,6 +12,7 @@ from typing import NamedTuple
 
 from ndf import slot_pool
 from ndf.testing import check_waits
+from ndf.testing.outside_load import Free
 from ndf.values import is_int
 
 # 割り当ての上限の最小。1 にすると、重いテストと軽い検査を同時に流せない
@@ -49,14 +50,31 @@ class Running(NamedTuple):
     def cpus(self, big: bool) -> int:
         return sum(check.cpus for check in self.checks if check.is_big == big)
 
+    def assigned(self) -> int:
+        """今の割り当ての合計。記述を読めない実行は 1 CPU と数える。"""
+        return self.cpus(big=True) + self.cpus(big=False) + self.unreadable
+
+
+class Verdict(NamedTuple):
+    """始めてよいかの判定。`is_outside` は、CPU の割り当ては足りていて、外の負荷だけが高いか。"""
+
+    starts: bool
+    is_outside: bool
+
 
 @dataclass(frozen=True)
 class Budget:
-    """割り当ての上限 `total`・重いテスト 1 本の割り当て `test_cpus`・同時に流す重いテストの本数 `max_runs`。"""
+    """割り当ての上限 `total`・重いテスト 1 本の割り当て `test_cpus`・同時に流す重いテストの本数 `max_runs`。
+
+    `free_percent` は始めるのに要る空いている CPU（割り当てに対する割合。0 なら外の負荷を見ない）、`outside_wait_seconds` は
+    外の負荷だけを理由に待たせる上限の秒。
+    """
 
     total: int
     test_cpus: int
     max_runs: int
+    free_percent: int
+    outside_wait_seconds: int
 
     def default_cpus(self, kind: str) -> int:
         """suite に `cpus` が無いときの割り当て。"""
@@ -97,10 +115,22 @@ class Budget:
         if not running.checks:
             return True  # 読めない記述だけが残っていても、検査を待たせ続けない
         big, small = running.cpus(big=True), running.cpus(big=False)
-        if big + small + running.unreadable + mine.cpus > self.total:
+        if running.assigned() + mine.cpus > self.total:
             return False
         if mine.is_big:
             heavy = sum(check.kind == slot_pool.TEST_KIND for check in running.checks)
             return big + mine.cpus <= self.total - 1 and (mine.kind != slot_pool.TEST_KIND or heavy < self.max_runs)
         first = min((one for one in queue if one.is_big), key=lambda one: one.since, default=None)
         return first is None or small + mine.cpus <= self.total - min(first.cpus, self.total - 1)
+
+    def verdict(
+        self, mine: Demand, running: Running, waiting: Iterable[check_waits.Waiter], since: float, free: Free | None, outside_waited: float
+    ) -> Verdict:
+        """`admits` に、外の負荷の判定を重ねる（#8210）。`free` は空いている CPU（測れなければ None で、見ずに始める）。
+
+        `outside_waited` は、外の負荷だけを理由に待った秒。上限を超えたら、ほかに流れている検査が無いときに限り始める。
+        先に待つ検査の番を待つ分も「外の負荷だけ」に数える。数えないと、先の検査が始まるたびに、次の検査が上限まで待ち直す。
+        """
+        is_outside = free is not None and not free.has_room(mine.cpus, self.free_percent) and self.admits(mine, running, (), since)
+        is_overdue = outside_waited >= self.outside_wait_seconds and not running.checks
+        return Verdict((not is_outside or is_overdue) and self.admits(mine, running, waiting, since), is_outside)

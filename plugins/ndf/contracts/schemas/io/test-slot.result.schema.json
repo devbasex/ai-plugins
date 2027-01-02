@@ -51,6 +51,93 @@
         "oom_kill_increase": {
           "type": "integer",
           "description": "OOM Killer の回数の増分（report）"
+        },
+        "kinds": {
+          "type": "array",
+          "description": "種類ごとの集計（report）",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "runs",
+              "cpu_seconds",
+              "unmeasured_runs",
+              "waited_seconds"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "description": "スロットの種類。test-run は重いテスト、light-test は軽いテスト、lint は静的解析",
+                "enum": [
+                  "test-run",
+                  "light-test",
+                  "lint"
+                ]
+              },
+              "runs": {
+                "type": "integer",
+                "description": "本数"
+              },
+              "cpu_seconds": {
+                "type": "number",
+                "description": "使った CPU の秒の合計。測れなかった検査の分は入らない"
+              },
+              "unmeasured_runs": {
+                "type": "integer",
+                "description": "使った CPU を測れなかった本数（コンテナの中で動いたもの・流れなかったもの・前のバージョンの記録）"
+              },
+              "waited_seconds": {
+                "type": "number",
+                "description": "待った秒の合計"
+              }
+            }
+          }
+        },
+        "suites": {
+          "type": "array",
+          "description": "suite の名前ごとの集計（report）。1 本のコマンドが suite をいくつも流せば、それぞれに数える",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "suite",
+              "runs",
+              "cpu_seconds",
+              "unmeasured_runs",
+              "waited_seconds"
+            ],
+            "properties": {
+              "suite": {
+                "type": "string",
+                "description": "設定 test.suites の suite の名前。suite に無い ndf check は「ndf check」"
+              },
+              "runs": {
+                "type": "integer",
+                "description": "本数"
+              },
+              "cpu_seconds": {
+                "type": "number",
+                "description": "使った CPU の秒の合計。測れなかった検査の分は入らない"
+              },
+              "unmeasured_runs": {
+                "type": "integer",
+                "description": "使った CPU を測れなかった本数（コンテナの中で動いたもの・流れなかったもの・前のバージョンの記録）"
+              },
+              "waited_seconds": {
+                "type": "number",
+                "description": "待った秒の合計"
+              }
+            }
+          }
+        },
+        "full_ratio": {
+          "type": "number",
+          "description": "期間のうち、検査の CPU の割り当ての合計が上限に達していた時間の割合（report。0 から 1）"
+        },
+        "waiting_ratio": {
+          "type": "number",
+          "description": "期間のうち、空きを待つ検査があった時間の割合（report。0 から 1）"
         }
       }
     },

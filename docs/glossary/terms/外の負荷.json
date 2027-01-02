@@ -1,0 +1,7 @@
+{
+  "term": "外の負荷",
+  "context": "ndf-ci-test",
+  "meaning": "マシンで使われている CPU のうち、手元の検査の割り当てに入らない分。直近 1 分の平均から求め、空いている CPU が割り当てに足りなければ新しい検査を始めない",
+  "code": "outside_load",
+  "source": "docs/ndf/detail/ci.md"
+}

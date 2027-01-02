@@ -65,7 +65,7 @@ _HEREDOC = re.compile(r"""(?<!<)<<-?[ \t]*(['"]?)(\w+)\1([^\n]*)\n.*?^\t*\2$""",
 
 # 引用と `\` を含む語の部品と、語（2 文字目からは `#` も入る）か、語の先頭の `#` から改行の手前までのコメント
 _WORD_PART = r"""\\[^\n]|'[^']*'|"(?:\\.|[^"\\])*"|[^\s;&|()<>\\'"#]"""
-_WORD_OR_COMMENT = re.compile(rf"((?:{_WORD_PART})(?:{_WORD_PART}|#)*)|#[^\n]*", re.DOTALL)
+WORD_OR_COMMENT = re.compile(rf"((?:{_WORD_PART})(?:{_WORD_PART}|#)*)|#[^\n]*", re.DOTALL)
 
 WHOLE = "whole"
 SCOPE = "scope"
@@ -73,7 +73,7 @@ SCOPE = "scope"
 
 def _tokens(text: str) -> list[str] | None:
     # `shlex` のコメントの扱いは、行末の改行と、語の途中の `#` の後ろまで捨てるので使わない（#8152）
-    text = _WORD_OR_COMMENT.sub(r"\1", text)
+    text = WORD_OR_COMMENT.sub(r"\1", text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars="();<>|&\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True
@@ -211,7 +211,7 @@ def runner_position(words: Sequence[str], runner: str) -> int | None:
     return None
 
 
-def _in_container(words: Sequence[str]) -> bool:
+def is_container(words: Sequence[str]) -> bool:
     """コンテナの実行系で起動するコマンドか。先頭の語（環境変数の代入と、ラッパーとその選択肢・数の値を除く）で見る。"""
     for word in words:
         name = _basename(word)
@@ -220,6 +220,11 @@ def _in_container(words: Sequence[str]) -> bool:
         if not (name in WRAPPERS or "=" in word or word.startswith("-") or word[:1].isdigit()):
             return False
     return False
+
+
+def has_container(command: str | Sequence[str]) -> bool:
+    """コンテナの実行系で起動する単純コマンドがあるか。"""
+    return any(is_container(words) for words in _simple_commands(command))
 
 
 def _has_parallel(args: Sequence[str]) -> bool:
@@ -250,7 +255,7 @@ def _test_args(words: list[str], suites: Iterable[Mapping[str, object]]) -> list
         args = _runner_args(words, suite)
         if args is not None:
             return [args]
-        added = _declared_args(words, suite)
+        added = declared_args(words, suite)
         if added is not None:
             declared = [*split_commands(_declared_command(suite))[-1], *added]
     return [] if declared is None else [declared]
@@ -364,13 +369,13 @@ def _expanded_commands(command: str | Sequence[str], scripts: ScriptReader | Non
     """
     directory = "."
     for words in _simple_commands(command):
-        in_container = _in_container(words)
+        in_container = is_container(words)
         yield directory, in_container, words
         if len(words) == 2 and words[0] == "cd":
             directory = str(PurePosixPath(directory, words[1]))
         if scripts is not None:
             for script_directory, line in _composer_commands(words, directory, scripts, frozenset()):
-                yield script_directory, in_container or _in_container(line), line
+                yield script_directory, in_container or is_container(line), line
 
 
 def _composer_commands(
@@ -445,10 +450,10 @@ def _runs_lint(words: Sequence[str], suite: Mapping[str, object]) -> bool:
 
 
 def _classify_words(words: list[str], suites: list[Mapping[str, object]], scoped: bool, folders: FolderCheck) -> str | None:
-    if any(_declared_args(words, s) == [] for s in suites):
+    if any(declared_args(words, s) == [] for s in suites):
         return WHOLE
     for suite in suites:
-        runner, added = suite.get("runner"), _declared_args(words, suite)
+        runner, added = suite.get("runner"), declared_args(words, suite)
         for args in (added, _runner_args(words, suite)):
             kind = None if args is None else _classify_args(args, runner, scoped, folders)
             if kind:
@@ -470,7 +475,7 @@ def _equals_declared(command: str, suite: Mapping[str, object]) -> bool:
     return bool(declared) and command.strip() == declared.strip()
 
 
-def _declared_args(words: list[str], suite: Mapping[str, object]) -> list[str] | None:
+def declared_args(words: list[str], suite: Mapping[str, object]) -> list[str] | None:
     """設定の `command` の最後の単純コマンドがあれば、その後ろに足した語（一致すれば空）。無ければ None（#8106）。
 
     設定のコマンドは、先頭か、環境変数の代入の後ろか、ラッパー（`WRAPPERS`）の後ろから探す（#8152）。

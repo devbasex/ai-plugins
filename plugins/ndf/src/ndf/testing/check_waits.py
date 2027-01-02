@@ -19,8 +19,8 @@ from ndf import slot_pool
 from ndf.values import is_int
 
 PREFIX = "check-wait-"
-# 待つ理由: CPU の割り当ての空きを待つ・使えるメモリが下限に戻るのを待つ（スロットは取ってある）
-CPU, MEMORY = "cpu", "memory"
+# 待つ理由: CPU の割り当ての空きを待つ・外の負荷が下がるのを待つ・使えるメモリが下限に戻るのを待つ（スロットは取ってある）
+CPU, OUTSIDE, MEMORY = "cpu", "outside", "memory"
 
 
 class Waiter(NamedTuple):

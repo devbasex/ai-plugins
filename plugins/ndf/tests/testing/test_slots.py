@@ -34,7 +34,7 @@ def test_nested_and_ci_runs_take_no_slot(tmp_path, environ):
     with _gate(tmp_path, _limits(1)) as outer:
         with _gate(tmp_path, _limits(1, wait=1), environ={**environ, **outer.env}) as inner:
             assert inner.index is None
-    assert outer.env == {slots.HELD_ENV: str(tmp_path / "slot-0")}
+    assert outer.env[slots.HELD_ENV] == str(tmp_path / "slot-0")
 
 
 def test_three_tests_with_one_slot_run_one_by_one_and_two_are_counted_as_waited(tmp_path, monkeypatch):

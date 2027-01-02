@@ -1,0 +1,7 @@
+{
+  "summary": "直近の CPU の記録が無いときに、外の負荷をその場で測る長さの秒（#8210）",
+  "seconds": 2,
+  "read_by": [
+    "ndf.testing.outside_load"
+  ]
+}

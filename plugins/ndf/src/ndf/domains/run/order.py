@@ -469,7 +469,7 @@ def waiting_text(waiting: Mapping[str, Any], at: datetime, shown: Callable[[int]
     if waiting["kind"] == RESOLVE:
         return f"{_issue_list(waiting['issues'], shown)} が衝突を解き終えるのを待っている（先にマージすると、また衝突させる。{spent}）"
     if waiting["kind"] == slot_waits.KIND:  # 子のテストがテストのスロットを待っている（#6374）
-        return f"テストのスロットの待機（{spent}）" + (f"。使っている実行: {waiting['reason']}" if waiting["reason"] else "")
+        return f"テストのスロットの待機（{spent}）" + (f"。{waiting['reason']}" if waiting["reason"] else "")
     if waiting["kind"] == queue_slot.KIND:  # AI の工程へ戻る前に、返したスロットを取り直す（#6641）。空きの有無を分ける（#7000）
         return f"{_SLOT_TEXT[waiting.get(queue_slot.ROOM)]}（{spent}）"
     if waiting["kind"] == check_waits.KIND:  # マージを断った必須のチェックが終わるのを待っている（#6822）

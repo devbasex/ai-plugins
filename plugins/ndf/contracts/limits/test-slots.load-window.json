@@ -1,0 +1,7 @@
+{
+  "summary": "手元の検査を始める前に見る、外の負荷の平均を取る長さの秒（#8210）",
+  "seconds": 60,
+  "read_by": [
+    "ndf.testing.outside_load"
+  ]
+}
