@@ -601,9 +601,8 @@ def _no_rejudge(*_: object, **__: object) -> Optional[MergeOutcome]:
 
 
 def _github_stopped(exc: github_mod.GitHubError) -> dict:
-    """GitHub の要求の失敗で止まる結果。`retry_after` があれば打ち直せる `infra_wait`。"""
-    kind = "infra_wait" if exc.retry_after is not None else "unknown"
-    return result.stopped(TOOL, kind, str(exc), retry_after=exc.retry_after)
+    """GitHub の要求の失敗で止まる結果。"""
+    return result.stopped(TOOL, exc.stop_kind, str(exc), retry_after=exc.retry_after)
 
 
 def main(argv: list[str]) -> int:
