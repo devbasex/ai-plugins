@@ -1,0 +1,7 @@
+{
+  "term": "割り当ての上限",
+  "context": "ndf-ci-test",
+  "meaning": "マシンで同時に流す検査の、CPU の割り当ての合計の上限。既定は使えるコアの 70%（端数は切り捨て、最小は 2）",
+  "code": "cpu_percent",
+  "source": "docs/ndf/detail/ci.md"
+}

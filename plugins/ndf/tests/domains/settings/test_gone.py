@@ -268,7 +268,7 @@ EACH_KEY = [*(key for key in TAKEN if key != "review.limits"), *LIMITS]
 
 def test_外したのは全部で_44_個で_分け方の数も設計のとおり() -> None:
     """作り物の行を足す `world` を使わず、配る表だけを見る。"""
-    assert core.gone_keys().keys() == TAKEN.keys() and len(EACH_KEY) == 44
+    assert {key for key, row in core.gone_keys().items() if row.stops} == TAKEN.keys() and len(EACH_KEY) == 44
     reasons = [reason for reason, _then in TAKEN.values()]
     assert (reasons.count(INTERNAL), reasons.count(CONSTANT)) == (20, 15)
 
@@ -335,3 +335,17 @@ def test_対応の項目は_44_個を対象にし_ndf_supervisor_が止まった
         "`ndf settings upgrades --root <リポジトリ> --done gone-keys`",
     ):
         assert command in item.steps
+
+
+@pytest.mark.parametrize("scope", ["repo", "pc"])
+def test_止めない外したキーは_書いてあっても動き続け_消す案内だけが出る(world: World, scope: str) -> None:
+    left = {"lint_slots": {"max_runs": 1}, "test_slots": {"max_runs": 2, "scoped": True}}
+    path = world.root / ".ndf" / "resources.json" if scope == "repo" else world.path(scope)
+    write_settings(path, left if scope == "repo" else {"resources": left})
+    assert world.runs()
+    assert world.ndf("settings", "get", "resources.test_slots.max_runs", "--root", str(world.root))["items"][0]["value"] == 2
+    if scope == "repo":
+        _migrate(world)
+        assert json.loads(path.read_text(encoding="utf-8")) == {"version": 1, "test_slots": {"max_runs": 2}}
+    else:
+        assert world.ndf("settings", "unset", "resources.lint_slots", "--scope", scope)["items"][0]["changed"] is True

@@ -82,6 +82,8 @@ def test_rename_table_matches_the_schemas():
         "glossary-format",
         "glossary-max-lines",
         "review-fixer-sessions",
+        "resources-lint-slots",
+        "resources-test-slots-scoped",
     ]
     for r in rows:
         if r.new is None:

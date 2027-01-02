@@ -283,8 +283,8 @@ class Outside:
     def command(self, command: str, worktree: Path, seconds: float, env: Optional[Mapping[str, str]] = None) -> Optional[str]:
         """検査のコマンドを流す。`env` は今の環境へ重ねる値。通れば None、落ちれば出力の末尾。
 
-        テストは AI が打つテストと同じスロットで待つ（#6374）。静的解析も、設定の `lint_slots` があれば AI が打つものと同じ本数で待つ
-        （#6714）。待った時間は `seconds` に数えない。待ちを諦めた・メモリで止めたら、
+        テストは AI が打つテストと同じスロットで待つ（#6374）。軽いテストと静的解析も、
+        同じ CPU の上限で数える（#8176）。待った時間は `seconds` に数えない。待ちを諦めた・メモリで止めたら、
         落ちた検査でなく一時的な失敗（`Failed` の `transient`）にする。スロットの設定が壊れていれば、スロットを取らずに流す。"""
         pulse.seen(("command", None))  # 比べる元。スロットを長く待った後、コマンドを始めたことを動きに数える（#7594）
         marks = {**os.environ, **slot_waits.marks_env()}

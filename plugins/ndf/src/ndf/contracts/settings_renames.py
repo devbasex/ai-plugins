@@ -45,7 +45,7 @@ def rows(error_type: type[contracts.ContractError], rel: str = TABLE) -> list:
 class Rename:
     """同じファイルの中で扱う改名表の 1 行。`new` が None なら消す行。`values` は旧い値 → 新しい値（無ければ空）。
     `when` は消す行の条件（JSON Pointer → 値。全部が一致する中身だけを消す。無ければ空）。
-    `stops` が偽の消す行は、前のバージョンが必須にしていたキーで、残っていても止めずに除いて読む。"""
+    `stops` が偽の消す行は、残っていても止めずに除いて読む（前のバージョンが必須にしていたキーか、読まなくても困らないキー）。"""
 
     id: str
     file: str

@@ -360,7 +360,7 @@ def _refuse_gone(data: dict[str, Any]) -> None:
             present, value = core.value_at(data, key.split("."))
         except core.SettingsError as exc:
             raise Refused("invalid", f"受け取った中身の {exc}") from exc
-        if present:
+        if present and row.stops:
             lines.append(scopes.gone_line(row, value))
     if lines:
         head = "受け取った中身に、公開の設定から外したキーがあるので受け取らない。前のコピーは変えていない"

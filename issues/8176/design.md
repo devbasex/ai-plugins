@@ -120,7 +120,7 @@ graph TD
 | 割り当ての上限 | 使えるコア × 70% の端数を切り捨てた数。最小は 2 |
 | 重いテスト（全体・フォルダー・5 つ以上のファイル・並列の指定があるもの・重さの分からないもの） | 4。コマンドに並列の数が書いてあり、それより少なければその数 |
 | 軽いテスト・静的解析・`ndf check` | 1 |
-| suite に `cpus` を書いたもの | その数。並列に動く型検査などに使う |
+| suite に `cpus` を書いたもの | その数。並列に動く型検査などに使う。重いテストでは、コマンドに書いた並列の数の方が少なければ、その数。軽いテストには当てない |
 | どの検査も | 「上限 − 1」を超えない |
 
 | 使えるコア | 割り当ての上限 | 重いテスト 1 本 | 重いテストが流れている間に軽い検査が使える CPU |
@@ -135,7 +135,7 @@ graph TD
 
 ### 始めてよいかの判定
 
-割り当てが 2 以上の検査を「大きい検査」、1 の検査を「小さい検査」と呼びます。次のすべてを満たしたときに始めます。
+重いテストと、割り当てが 2 以上の静的解析を「大きい検査」、ほかを「小さい検査」と呼びます。重いテストは、小さいマシンで割り当てが 1 になっても大きい検査に数えます。次のすべてを満たしたときに始めます。
 
 1. 流れている検査の割り当ての合計に自分の分を足して、上限を超えない
 2. 大きい検査なら、大きい検査の合計が「上限 − 1」を超えない。重いテストなら、本数が `test_slots.max_runs` も超えない
@@ -143,6 +143,8 @@ graph TD
 4. 大きい検査どうし・小さい検査どうしでは、先に待ち始めたものから始める
 5. 外の負荷が境を超えていない（次の節）
 6. 使えるメモリが下限を割っていない（今のまま）
+
+ほかに流れている検査が無ければ、1〜3 は見ずに始めます。読めない記録だけが残っていても、検査を待たせ続けないためです。
 
 2 があるので、軽い検査は重いテストの終わりを待ちません。3 があるので、軽い検査が次々に来ても重いテストの番が来ます。
 
@@ -177,8 +179,8 @@ graph TD
 
 | ファイル | 足すもの | 壊れているとき |
 | --- | --- | --- |
-| `slot-<番号>.json` | 割り当て `cpus`、suite の名前 | ロックが生きていれば 1 本として、種類の既定の割り当てで数える |
-| `check-wait-<pid>-<乱数>.json` と `.lock`（新設） | 待ち始めた時刻・割り当て・待つ理由（`cpu`・`outside`・`memory`） | 待っていないとみなす。プロセスが落ちればロックが解ける |
+| `slot-<番号>.json` | 割り当て `cpus`、suite の名前 | ロックが生きていれば 1 CPU と数える。割り当てだけが無い記述（前の版が書いたもの）は、種類の既定の割り当てで数える |
+| `check-wait-<pid>-<乱数>.json` と `.lock`（新設） | 待ち始めた時刻・割り当て・大きい検査か・待つ理由（`cpu`・`outside`・`memory`） | 待っていないとみなす。プロセスが落ちればロックが解ける |
 | `cpu.json`（新設） | 直近 1 分あまりの、使われた CPU の秒と割り当ての合計 | 捨てて測り直す |
 | `events.jsonl` | 割り当て・上限・流れた秒・使った CPU の秒・suite の名前 | 読めない行を飛ばす（今のまま） |
 
@@ -203,19 +205,19 @@ graph TD
 - `while_working` はリポジトリの値、ほかは PC の値を優先します
 - `.ndf/project.json` の `test.suites[]` に、割り当てを決める `cpus`（書かなくてよい）を足します
 - `test_slots.max_runs` は、重いテストの本数と AI の起動の数の上限として残します。`memory_floor_mib`・`wait_limit_seconds` も残し、すべての検査に使います
-- `test_slots.scoped` と `lint_slots` は外します。すべての検査を数えるので、要らなくなります
+- `test_slots.scoped` と `lint_slots` は外します。すべての検査を数えるので、要らなくなります。設定に残っていても、止めずに読み飛ばします
 
 ### コマンド
 
 | コマンド | 変わること |
 | --- | --- |
-| `ndf test-slot run` | 軽いテストと静的解析も順番を待つ。終了コードと出力は変えない |
+| `ndf test-slot run` | 軽いテストと静的解析も順番を待つ。軽いテストとして数えさせる `--light` を足す（AI の Bash の hook が使う）。終了コードと出力は変えない |
 | `ndf test-slot report` | 種類ごと・suite ごとに、本数・使った CPU の時間・待った時間を返す。割り当てが上限に達していた時間の割合と、空きを待つ検査があった時間の割合も返す。今ある項目は残す |
 | `ndf check` | 自分で割り当てを取る。`ndf test-slot run` の中では取らない |
 | `ndf run --status` | 待つ理由に「外の負荷が高い」を足す |
 | `ndf supervisor --status` | 新しい Issue を始めない理由（検査の順番待ちが何分続いているか）を出す |
 
-AI の Bash の hook は、重いテストに加えて軽いテストと静的解析も包みます。軽いものは、前に別のコマンドが並んでいても断らずに全体を包みます。断ると、AI が打ち直す分だけ費用が増えるためです。
+AI の Bash の hook は、重いテストに加えて軽いテストと静的解析も包みます。軽いものは、前に別のコマンドが並んでいても断らずに全体を包みます。断ると、AI が打ち直す分だけ費用が増えるためです。軽いテストには `--light` を付けて包みます。付けないと、つないだコマンドの重さが分からず、重いテストとして長く待つためです。
 
 ## 新しい `ndf run` を始めない条件
 
@@ -306,7 +308,7 @@ graph LR
 
 | 危険 | 扱い |
 | --- | --- |
-| `lint_slots`・`scoped` を書いたリポジトリ（nd-factory は `lint_slots` を使用）では、新しい版にすると、外した設定を消すまで NDF が止まる | 今ある「外したキー」の案内で、消す設定を名指しする。ai-plugins には書いていない |
+| `lint_slots`・`scoped` を書いたリポジトリ（nd-factory は `lint_slots` を使用）では、書いた本数が新しい版で効かなくなる | 残っていても NDF は止めず、読み飛ばす。止めると、消すまでそのリポジトリの作業がすべて止まるためである。今ある「外したキー」の案内で、消す設定を名指しする。ai-plugins には書いていない |
 | 軽いテストも待つようになり、遅くなる | 待ちの前後の値を nd-factory で比べる。1 本ごとに、包むコマンドの起動も増える（混んだマシンで CPU 時間が約 1 秒） |
 | 30 分待って諦める検査に、軽いテストと静的解析も加わる | 今のテストと同じく、落ちた検査でなく一時的な失敗として工程を繰り返す |
 | 新旧の版が同時に動く間は、数え方が混ざる | 割り当ての無い記述は、種類の既定の数で数える。古い版の軽い検査は外の負荷に入る |
@@ -330,7 +332,7 @@ graph LR
 | --- | --- | --- |
 | CPU の割り当て | 手元の検査 1 本が使ってよい CPU の数 | 追加（実装の PR） |
 | 割り当ての上限 | マシンで同時に流す検査の、CPU の割り当ての合計の上限 | 追加（実装の PR） |
-| 外の負荷 | マシンで使われている CPU のうち、検査の割り当てに入らない分 | 追加（実装の PR） |
+| 外の負荷 | マシンで使われている CPU のうち、検査の割り当てに入らない分 | 追加（外の負荷を作る #8210 の PR） |
 | 軽いテスト | 「スロットを取らずに流れる」を「1 CPU を割り当てて流れる」へ変える | 意味の変更（実装の PR） |
 
 ## テスト設計
@@ -370,15 +372,14 @@ nd-factory での確かめ（30 分の間の CPU の平均と、待ちの合計�
 
 ## 設計の結果
 
-#8176 を、次の順に 3 つの PR で実装します。どれも単独でマージして働きます。
-
-1. 割り当て・始めてよいかの判定・ワーカーの数・外の負荷・報告
-2. 工程ごとに流す検査
-3. 待ちが続く間、新しい Issue を始めない
+実装は次の 4 つの Issue に分けます。最初の #8176 がマージされた後は、残りの 3 つを並べて流せます。設定のキーは、後の範囲の分も #8176 で足します。
 
 | Issue | 扱い | 統合先 | 触るファイル |
 | --- | --- | --- | --- |
-| #8176 | 実装する | — | `plugins/ndf/src/ndf/testing/cpu_budget.py`（新設）、`plugins/ndf/src/ndf/testing/check_waits.py`（新設）、`plugins/ndf/src/ndf/testing/workers.py`（新設）、`plugins/ndf/src/ndf/testing/slots.py`、`plugins/ndf/src/ndf/testing/limits.py`、`plugins/ndf/src/ndf/testing/machine.py`、`plugins/ndf/src/ndf/testing/bash_gate.py`、`plugins/ndf/src/ndf/testing/command.py`、`plugins/ndf/src/ndf/testing/records.py`、`plugins/ndf/src/ndf/testing/weight.py`、`plugins/ndf/src/ndf/testing/means.py`、`plugins/ndf/src/ndf/testing/passed.py`、`plugins/ndf/src/ndf/slot_pool.py`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/src/ndf/domains/run/check_suites.py`、`plugins/ndf/src/ndf/domains/run/steps.py`、`plugins/ndf/src/ndf/domains/run/outside.py`、`plugins/ndf/src/ndf/domains/run/slot_waits.py`、`plugins/ndf/src/ndf/domains/run/cross/work.py`、`plugins/ndf/src/ndf/domains/queue/observe.py`、`plugins/ndf/src/ndf/domains/queue/starts.py`、`plugins/ndf/src/ndf/domains/queue/status.py`、`plugins/ndf/contracts/schemas/ndf-settings/resources.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/contracts/schemas/io/test-slot.result.schema.json`、`plugins/ndf/contracts/domains/check-runners.json`（新設）、`plugins/ndf/contracts/limits/`（記録の行数と平均の長さ）、`plugins/ndf/contracts/workflow/run/`（`build.md`・`fix.md`・`test.md`）、`plugins/ndf/README.md`、`docs/ndf/fragments/detail/`（ci・run・settings の断片）、`docs/glossary/terms/` と、それぞれのテスト |
+| #8176 | 割り当て・始めてよいかの判定（外の負荷を除く）・設定 | — | `plugins/ndf/src/ndf/testing/check_kinds.py`（新設）、`plugins/ndf/src/ndf/testing/cpu_budget.py`（新設）、`plugins/ndf/src/ndf/testing/check_waits.py`（新設）、`plugins/ndf/src/ndf/testing/slots.py`、`plugins/ndf/src/ndf/testing/limits.py`、`plugins/ndf/src/ndf/testing/bash_gate.py`、`plugins/ndf/src/ndf/testing/command.py`、`plugins/ndf/src/ndf/testing/declared.py`、`plugins/ndf/src/ndf/testing/records.py`、`plugins/ndf/src/ndf/testing/weight.py`、`plugins/ndf/src/ndf/slot_pool.py`、`plugins/ndf/src/ndf/core/settings.py`、`plugins/ndf/src/ndf/domains/settings/scopes.py`、`plugins/ndf/src/ndf/domains/settings/write.py`、`plugins/ndf/contracts/data/ndf-settings-renames.json`、`plugins/ndf/contracts/schemas/ndf-settings/resources.schema.json`、`plugins/ndf/contracts/schemas/ndf-settings/project.schema.json`、`plugins/ndf/contracts/schemas/io/test-slot.args.schema.json`、`plugins/ndf/contracts/schemas/io/test-slot.result.schema.json`、`plugins/ndf/README.md`、`docs/ndf/fragments/`（要求と、詳細の ci・run・settings）、`docs/glossary/terms/` と、それぞれのテスト |
+| #8210 | ワーカーの数・外の負荷・報告・`ndf check` の割り当て | — | `plugins/ndf/src/ndf/testing/workers.py`（新設）、`plugins/ndf/src/ndf/testing/slots.py`、`plugins/ndf/src/ndf/testing/machine.py`、`plugins/ndf/src/ndf/testing/records.py`、`plugins/ndf/src/ndf/checks/run.py`、`plugins/ndf/src/ndf/domains/run/slot_waits.py`、`plugins/ndf/contracts/domains/check-runners.json`（新設）、`plugins/ndf/contracts/limits/`（記録の行数と平均の長さ） |
+| #8211 | 工程ごとに流す検査 | — | `plugins/ndf/src/ndf/testing/means.py`、`plugins/ndf/src/ndf/testing/passed.py`、`plugins/ndf/src/ndf/domains/run/check_suites.py`、`plugins/ndf/src/ndf/domains/run/steps.py`、`plugins/ndf/src/ndf/domains/run/cross/work.py`、`plugins/ndf/contracts/workflow/run/`（`build.md`・`fix.md`・`test.md`） |
+| #8212 | 待ちが続く間、新しい Issue を始めない | — | `plugins/ndf/src/ndf/domains/queue/observe.py`、`plugins/ndf/src/ndf/domains/queue/starts.py`、`plugins/ndf/src/ndf/domains/queue/status.py` |
 
 ## 未確認のまま残ること
 

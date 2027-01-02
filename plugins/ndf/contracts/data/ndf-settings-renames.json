@@ -1,5 +1,5 @@
 {
-  "summary": "設定の項目の削除の表（#4882・#5120・#6247・#7719）。列は id・file（ndf-files の ID）・old（JSON Pointer）・new（null）。公開の設定から外したキーの行は reason（internal・constant・unused）と then（外した時点の既定。無かったキーには書かない）も持つ。when（JSON Pointer → 値）を持つ行は、全部の値が一致する中身だけを消す。stops が false の行は、前のバージョンが必須にしていたキーで、残っていても止めずに除いて読む。ndf settings migrate と設定を読む側の止める検査が読み、親のキーの行を子のキーの行より先に置く",
+  "summary": "設定の項目の削除の表（#4882・#5120・#6247・#7719）。列は id・file（ndf-files の ID）・old（JSON Pointer）・new（null）。公開の設定から外したキーの行は reason（internal・constant・unused）と then（外した時点の既定。無かったキーには書かない）も持つ。when（JSON Pointer → 値）を持つ行は、全部の値が一致する中身だけを消す。stops が false の行は、残っていても止めずに除いて読む（前のバージョンが必須にしていたキーか、読まなくても困らないキー）。ndf settings migrate と設定を読む側の止める検査が読み、親のキーの行を子のキーの行より先に置く",
   "rows": [
     {
       "id": "release-changelog",
@@ -466,6 +466,25 @@
       "issue": 7719,
       "reason": "unused",
       "then": false
+    },
+    {
+      "id": "resources-lint-slots",
+      "file": "resources",
+      "old": "/lint_slots",
+      "new": null,
+      "issue": 8176,
+      "reason": "internal",
+      "stops": false
+    },
+    {
+      "id": "resources-test-slots-scoped",
+      "file": "resources",
+      "old": "/test_slots/scoped",
+      "new": null,
+      "issue": 8176,
+      "reason": "internal",
+      "then": false,
+      "stops": false
     }
   ]
 }

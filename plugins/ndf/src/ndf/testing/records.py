@@ -1,4 +1,4 @@
-"""テストのスロットの記録（#2711）。重い処理 1 本の終わりと、待たせない軽いテスト 1 本に `events.jsonl` へ 1 行を足し、期間で集計する。
+"""テストのスロットの記録（#2711）。検査 1 本の終わりに `events.jsonl` へ 1 行を足し、期間で集計する。
 
 スロットのロックには依存しない（`slots` がこのモジュールを使い、逆向きの読み込みは無い）。
 """
@@ -27,9 +27,8 @@ FINISHED = "finished"
 GAVE_UP = "gave_up"
 MEMORY_STOPPED = "memory_stopped"
 INTERRUPTED = "interrupted"
-# 順番を待たせない軽いテストの行（種類と結果。始める前に書くので、終わり方は持たない。#7784）
+# 軽いテストの行の種類（#7784）。前のバージョンが書いた行は、待たずに流したもので、結果が not_queued である
 LIGHT = "light"
-NOT_QUEUED = "not_queued"
 
 
 def now_iso(now: float) -> str:
@@ -98,19 +97,19 @@ def read_events(directory: Path) -> list[dict[str, object]]:
 
 
 def report(directory: Path, since_seconds: float, now: float | None = None, current_oom: int | None = None) -> dict[str, int | float]:
-    """期間の中で待った・止めた・諦めた回数と秒、待たせなかった軽いテストの数、OOM Killer の回数の増分を返す。"""
+    """期間の中で待った・止めた・諦めた回数と秒、軽いテストの数、OOM Killer の回数の増分を返す。`runs` は軽いテストを除いた本数。"""
     now = time.time() if now is None else now
-    found = _rows_since(directory, since_seconds, now)
-    rows = [row for row in found if row.get("kind") != LIGHT]
+    rows = _rows_since(directory, since_seconds, now)
+    light = sum(1 for row in rows if row.get("kind") == LIGHT)
     waited = [_waited_seconds(row) for row in rows]
     return {
-        "runs": len(rows),
-        "light_runs": len(found) - len(rows),
+        "runs": len(rows) - light,
+        "light_runs": light,
         "waited_runs": sum(1 for w in waited if w > 0),
         "waited_seconds": round(sum(waited), 1),
         "memory_stopped": sum(1 for row in rows if row.get("result") == MEMORY_STOPPED),
         "gave_up": sum(1 for row in rows if row.get("result") == GAVE_UP),
-        "oom_kill_increase": _oom_increase([row.get("oom_kill") for row in found] + [current_oom]),
+        "oom_kill_increase": _oom_increase([row.get("oom_kill") for row in rows] + [current_oom]),
     }
 
 

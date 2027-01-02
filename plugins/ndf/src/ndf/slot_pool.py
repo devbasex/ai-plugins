@@ -8,7 +8,7 @@
 `pool.lock` の中で行い、2 つの起動が同じ空きを数えない。
 
 スロットを持つ起動（LLM の CLI）の子孫は、環境変数 `NDF_LAUNCH_SLOT_PARENT` で親のスロットを受け継ぐ。テストは CLI の中で動くかに
-関わらず、CLI の持つ分で待たず、ほかのテストの分だけで待つ（`take` の `uncounted`。#6374）。
+関わらず、CLI の持つ分で待たず、ほかの検査の分だけで待つ（`take_when`。#6374）。
 
     taken = slot_pool.take(directory, capacity_mib, slot_pool.weight_mib("llm-cli"), {"pid": os.getpid()})
     if taken is not None:          # 空きが無ければ None（呼び手が待つ）
@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import os
 import threading
-from collections.abc import Collection, Mapping
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -39,14 +39,16 @@ WEIGHT_POLICY = "launch.weight."
 POOL_LOCK_POLICY = "launch.slot-lock"
 # スロットを持つ起動の子孫が受け継ぐ環境変数。値は親のスロットのパスの頭（`slot-<番号>`）
 PARENT_ENV = "NDF_LAUNCH_SLOT_PARENT"
-# LLM の CLI の起動の種類（記述の `kind`）。テストは CLI の分を数えずに取る（`take` の `uncounted`。#6374）
+# LLM の CLI の起動の種類（記述の `kind`）。検査は CLI の分を、CLI は検査の分を数えずに取る（#6374・#7737）
 CLI_KIND = "llm-cli"
-# テストと静的解析の種類。静的解析はテストと別の本数で数える（#6714）
+# 手元の検査の種類（重いテスト・軽いテスト・静的解析）。どれも同じ CPU の上限で数える（#8176。`ndf.testing.cpu_budget`）
 TEST_KIND = "test-run"
+LIGHT_KIND = "light-test"
 LINT_KIND = "lint"
 # 人が読む文に、実行を 1 件ずつ書く種類の名前
-_KIND_NAMES = {TEST_KIND: "テスト", LINT_KIND: "静的解析"}
-KINDS = frozenset({CLI_KIND, TEST_KIND, LINT_KIND})
+_KIND_NAMES = {TEST_KIND: "テスト", LIGHT_KIND: "軽いテスト", LINT_KIND: "静的解析"}
+CHECK_KINDS = frozenset(_KIND_NAMES)
+KINDS = frozenset({CLI_KIND}) | CHECK_KINDS
 
 
 def weight_mib(kind: str) -> int:
@@ -164,13 +166,9 @@ def _weight(description: Mapping[str, object]) -> int:
     return value if is_int(value) else 0
 
 
-def _counted(owners: Mapping[int, Mapping[str, object]], uncounted: Collection[str]) -> list[Mapping[str, object]]:
-    """取る判定で数えるオーナーの記述。種類（`kind`）が `uncounted` のオーナーは数えない。
-
-    テストが CLI の分で待つと、CLI の配下のテストが自分の親やほかの CLI を待ち合って止まり、`max_runs` が 1 なら CLI が 1 本でも
-    動く間は検査の工程のテストが流れない（#6374）。
-    """
-    return [description for description in owners.values() if description.get("kind") not in uncounted]
+def _counted(owners: Collection[Mapping[str, object]], uncounted: Collection[str]) -> list[Mapping[str, object]]:
+    """取る判定で数えるオーナーの記述。種類（`kind`）が `uncounted` のオーナーは数えない。"""
+    return [description for description in owners if description.get("kind") not in uncounted]
 
 
 def holders_text(directory: Path) -> str:
@@ -200,14 +198,32 @@ def take(
     """重み `weight`（MiB）のスロットを取る。生きたオーナーの重みと足して容量を超えれば None。
 
     オーナーが 1 つも無ければ容量を超える重みでも取る（重い起動 1 本が永く待たない）。`uncounted` は数えない種類（`kind`）で、
-    テストは CLI の分で待たない（#6374）。「オーナーが無ければ取る」も数えるオーナーだけで見る。
+    「オーナーが無ければ取る」も数えるオーナーだけで見る。`lock_seconds` と送る例外は `take_when` と同じ。
+    """
+
+    def fits(owners: Collection[Mapping[str, object]]) -> bool:
+        counted = _counted(owners, uncounted)
+        return not counted or sum(_weight(description) for description in counted) + weight <= capacity_mib
+
+    return take_when(directory, fits, weight, owner, lock_seconds=lock_seconds)
+
+
+def take_when(
+    directory: Path,
+    fits: Callable[[Collection[Mapping[str, object]]], bool],
+    weight: int,
+    owner: Mapping[str, object],
+    *,
+    lock_seconds: float | None = None,
+) -> Taken | None:
+    """生きたオーナーの記述を `fits` へ渡し、真ならスロットを取る。偽なら None。判定から記述を書くまでを、保存先の排他の中で行う。
+
     `lock_seconds` は排他を待つ上限の秒（0 なら待たない。省けば設定の上限）。
     排他を待ちきれないときは `filelock.Timeout`、保存先へ書けないときは `OSError` を送る。
     """
     with lock(directory / POOL_LOCK).acquire(timeout=pool_lock_seconds() if lock_seconds is None else lock_seconds):
         owners = _live_owners(directory)
-        counted = _counted(owners, uncounted)
-        if counted and sum(_weight(description) for description in counted) + weight > capacity_mib:
+        if not fits(owners.values()):
             return None
         index, held = _lock_free_index(directory, set(owners))
         taken = Taken(directory, index, weight, held)
