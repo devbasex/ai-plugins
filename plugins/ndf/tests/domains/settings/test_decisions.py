@@ -117,6 +117,31 @@ def test_決めなくてよいキーは理由を返し_状態で絞っても数�
     assert _kind(place.decide("project.analysis")) == "refused"
 
 
+def _rows(got: dict[str, Any]) -> list[dict[str, Any]]:
+    return [item for item in got["items"] if item["kind"] == "setting-decision"]
+
+
+@pytest.mark.parametrize(("name", "scope"), [(WRITTEN, "repo"), ("backlog", "repo"), ("queue.concurrency", "pc"), ("queue", "pc")])
+def test_キーか区分を渡すと_当たるキーの行だけになり_数は変わらない(place: Place, name: str, scope: str) -> None:
+    every, got = place.run("decisions", "--scope", scope), place.run("decisions", name, "--scope", scope)
+    wanted = [row for row in _rows(every) if name in (row["key"], row["key"].partition(".")[0])]
+    assert _rows(got) == wanted and 0 < len(wanted) < len(_rows(every))
+    assert got["metrics"] == every["metrics"]
+
+
+def test_区分を渡すと_知らないキーの行もその区分のものだけになる(place: Place) -> None:
+    place.put("backlog.json", {"version": 1, "capacity": 20, "capasity": 5})
+    shown = {name: [i["key"] for i in place.run("decisions", name)["items"]] for name in ("backlog", WRITTEN, "queue")}
+    assert {name for name, keys in shown.items() if "backlog.capasity" in keys} == {"backlog"}
+
+
+def test_知らない名前を渡すと_schema_と同じ誤りで止まる(place: Place) -> None:
+    got = place.run("decisions", "backlog.capasity")
+    assert _kind(got) == "invalid" and WRITTEN in got["summary"]
+    assert cli.main(["schema", "backlog.capasity"]) != 0
+    assert json.loads(place.capsys.readouterr().out.splitlines()[-1])["summary"] == got["summary"]
+
+
 def test_人が決めるキーは守りの区分と_注釈を付けた_16_個である() -> None:
     definitions = settings.definitions()
     marked = {key for key, d in definitions.items() if d.rules.decider is not None}

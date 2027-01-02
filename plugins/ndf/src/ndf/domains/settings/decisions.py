@@ -208,12 +208,13 @@ def _with_findings(item: dict[str, Any], rows: Mapping[str, list[dict[str, Any]]
     return {**item, "findings": rows[item["key"]]} if item["key"] in rows else item
 
 
-def decision_list(root: Path, scope: str, state: Optional[str], look: Look) -> dict[str, Any]:
-    """`scope`（リポジトリか PC。PC は個人設定を含む）のキーの一覧と数。数は `state` で絞る前のもの。
+def decision_list(root: Path, scope: str, state: Optional[str], look: Look, name: Optional[str] = None) -> dict[str, Any]:
+    """`scope`（リポジトリか PC。PC は個人設定を含む）のキーの一覧と数。数は `state` と `name`（キーの名前か区分）で絞る前のもの。
 
     `look` が見つけたことは、そのキーの行に載せる。定義に無い名前（旧いキー・知らないキーなど）は状態を持たないので、`state` で絞らない
-    ときだけ、別の種類の行にして後ろへ足す。"""
+    ときだけ、別の種類の行にして後ろへ足す。`name` があれば、その下の名前だけを足す。"""
     try:
+        wanted = settings.definitions() if name is None else {one.key for one in settings.definitions_of(name)}
         survey = Survey(root)
         of_repo = scope == settings.REPO
         looked = {key: rows for key, seen in look(survey, of_repo).items() if (rows := _finding_rows(seen))}
@@ -226,8 +227,10 @@ def decision_list(root: Path, scope: str, state: Optional[str], look: Look) -> d
         f"{'リポジトリ' if of_repo else 'PC と個人'}の設定のキーは {metrics['total']} 個: 決めた {metrics[core.DECIDED]}・"
         f"まだ決めていない {metrics[core.UNDECIDED]}・決めなくてよい {metrics[core.NOT_NEEDED]}"
     )
-    items = [_with_findings(decision_item(one), looked) for one in found if state in (None, one.state)]
+    items = [_with_findings(decision_item(one), looked) for one in found if one.key in wanted and state in (None, one.state)]
     if state is None:
-        names = looked.keys() - settings.definitions().keys()
-        items += [{"kind": "setting-finding", "key": name, "findings": looked[name]} for name in sorted(names)]
+        unknown = [key for key in looked.keys() - settings.definitions().keys() if name is None or key.startswith(f"{name}.")]
+        items += [{"kind": "setting-finding", "key": key, "findings": looked[key]} for key in sorted(unknown)]
+    if name is not None:
+        summary += f"。{name} に当たる行は {len(items)} 個"
     return result.result(scopes.TOOL, result.OK, summary, items, {**scopes.stamp(), **metrics, **setup})
