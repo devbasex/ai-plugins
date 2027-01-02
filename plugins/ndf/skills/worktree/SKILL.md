@@ -223,12 +223,16 @@ Pull Request がマージされた後の削除は手順 5 の `ndf worktree swee
 
 ## 5. マージの後に片付ける
 
-**消すのはスクリプト（`ndf worktree sweep`）だけで、この Skill は消す手順を持たない。** `ndf run` は始めに毎回同じ片付けを
+**消すのはスクリプト（`ndf worktree merged`・`sweep`）だけで、この Skill は消す手順を持たない。** `ndf run` は始めに毎回同じ片付けを
 行うので、手で打つのは `ndf run` を使わずにマージしたときだけでよい。
 
 ```bash
-ndf worktree --cwd "$main_dir" sweep
+ndf worktree --cwd "$main_dir" merged [PR番号...]   # メインディレクトリへベースブランチを fast-forward でマージし、指定の PR の worktree とブランチ・テスト環境を片付ける
+ndf worktree --cwd "$main_dir" sweep                # マージ済み・閉じた PR の残りをまとめて片付ける
 ```
+
+`merged` の PR 番号は省いてよい（省いてもメインディレクトリのマージとテスト環境の見回りは行う）。結果で `kind` が `main_dir` の行が
+`kept`（未コミットの変更が塞いだ・fetch の失敗）か `stopped`（fast-forward できない）なら、`reason` をそのまま報告する。
 
 何を・いつ消すかは `ndf worktree sweep` が決める（決まりの SSOT は `docs/development-guideline.md` の片付けの決まり）。
 
@@ -243,7 +247,7 @@ ndf worktree --cwd "$main_dir" sweep
 報告へそのまま写し、コミットして push するか捨てるかを利用者に任せる。`git branch -D`・`git worktree remove --force`・
 `git push --delete` を手で打たない。
 
-出力は 1 行の JSON（`status` と終了コードの区分は [exit-codes.md](../../docs/contracts/exit-codes.md)）。
+`sweep` の出力は 1 行の JSON（`status` と終了コードの区分は [exit-codes.md](../../docs/contracts/exit-codes.md)）。
 
 | 終了コード | 次にすること |
 | --- | --- |
