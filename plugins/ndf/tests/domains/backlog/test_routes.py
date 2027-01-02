@@ -1,4 +1,4 @@
-"""候補の経路 diff-identifier・sub-issue・closed-milestone と、親 → 子の辺を順位の依存に入れる処理。"""
+"""候補の経路 diff-identifier・sub-issue・no-milestone・closed-milestone と、親 → 子の辺を順位の依存に入れる処理。"""
 
 from __future__ import annotations
 
@@ -61,6 +61,32 @@ def test_diff_candidates_do_not_take_the_closed_milestone_route(repo_dir, git_in
     fake.issue(6, milestone="M", state="closed", closed_at=AFTER)
     got = run_issues("candidates", "--repo", "acme/widgets", "--since-ref", base)
     assert got["metrics"]["by_route"]["closed-milestone"] == 0
+
+
+@pytest.mark.parametrize(("depth", "picked"), [("diff", []), ("review", [1])])
+def test_only_a_review_picks_issues_for_having_no_milestone(repo_dir, git_in, fake, run_issues, depth, picked):
+    """差分の棚卸しは、ほかの経路に当たらないマイルストーンの無い Issue を候補にしない（#8187）。"""
+    base = _since(repo_dir, git_in)
+    fake.issue(1)
+    fake.issue(2, milestone="M")
+    got = run_issues("candidates", "--repo", "acme/widgets", "--since-ref", base, "--depth", depth)
+    assert [i["number"] for i in got["items"] if "no-milestone" in i["routes"]] == picked
+    assert [i["number"] for i in got["items"]] == ([1, 2] if depth == "review" else [])
+
+
+def test_diff_candidates_keep_issues_without_a_milestone_found_by_other_routes(repo_dir: Path, git_in):
+    """差分・件名・`--add`・起点の後に作られて見積の無いことで当たった Issue は、マイルストーンが無くても残る（#8187）。"""
+    base = _since(repo_dir, git_in)
+    git_in(repo_dir, "commit", "-q", "--allow-empty", "-m", "直す （#3）")
+
+    def issue(n: int, body: str = "", created_at: str = BEFORE) -> dict:
+        return {"number": n, "title": f"Issue {n}", "body": body, "milestone": None, "labels": [], "state": "open", "parent": None,
+                "created_at": created_at, "updated_at": created_at}  # fmt: skip
+
+    issues = [issue(1, "lib.py を直す"), issue(2, "old_helper を消す"), issue(3), issue(4), issue(5, created_at=AFTER), issue(6)]
+    ask = collect.Ask(base, [4], [], collect.model.DIFF, since="2500-01-01T00:00:00Z")
+    found = collect.collect(issues, repo_dir, ask, {"99": {"number": 99}})
+    assert found.routes == {1: {"diff-path"}, 2: {"diff-identifier"}, 3: {"commit-subject"}, 4: {"manual"}, 5: {"unscored"}}
 
 
 def test_rank_counts_an_open_child_as_released_by_its_open_parent(repo_dir, fake, run_issues, tmp_path):

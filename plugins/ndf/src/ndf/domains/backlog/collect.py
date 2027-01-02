@@ -8,7 +8,7 @@
 | `diff-path` | 起点から HEAD までに変わったファイルのパスを本文に持つ課題 |
 | `diff-identifier` | 起点から HEAD までに消え、HEAD のどこにも残らない識別子を題か本文に持つ課題 |
 | `sub-issue` | 起点の後に閉じた課題を親に持つ課題（親の欄か、本文の「親 … #番号」） |
-| `no-milestone` | マイルストーンの無い課題 |
+| `no-milestone` | 見直しの回の、マイルストーンの無い課題 |
 | `closed-milestone` | 見直しの回の、起点の後に閉じた課題と同じマイルストーンの課題 |
 | `unscored` | 見積の記録が無い・見積の後に書き換わった課題（差分の棚卸しは、起点の時刻より後に作られた課題だけ） |
 | `all` | 見直しの回の open の全件 |
@@ -151,11 +151,11 @@ def collect(issues: list[dict[str, Any]], cwd: Path, ask: Ask, stored: Mapping[s
         found.notes.append("--add のうち open でないか、見る範囲の外の Issue は外した: " + " ".join(map(tracker.ref_in(cwd), missing)))
     found.add(ask.manual, sel.MANUAL)
     found.add(ask.carried, sel.CARRIED)
-    found.add((i["number"] for i in issues if i["milestone"] is None), sel.NO_MILESTONE)
     found.add(_unscored(issues, found.open, stored, ask), sel.UNSCORED)
     found.add(sub_issue_of_closed(issues, {c["number"] for c in ask.closed}), sel.SUB_ISSUE)
     if ask.depth == model.REVIEW:
         found.add(found.open, sel.ALL)
+        found.add((i["number"] for i in issues if i["milestone"] is None), sel.NO_MILESTONE)
         found.add(in_closed_milestones(issues, ask.closed), sel.CLOSED_MILESTONE)
     if ask.since_ref:
         git = Git(cwd)

@@ -29,7 +29,7 @@ def test_carry_of_unscored_issues_does_not_start_the_next_review(repo_dir, fake,
     assert got["status"] == "stopped" and got["cause"]["kind"] == "not_applicable" and got["metrics"]["values"]["carry"] == 0
     for n in range(1, 6):
         fake.issue(n)
-    run_issues("candidates", "--repo", "acme/widgets", "--limit", "1")
+    run_issues("candidates", "--repo", "acme/widgets", "--limit", "1", "--depth", "review")
     started = run_issues("due", "review", "--repo", "acme/widgets")
     assert started["status"] == "ok" and started["metrics"]["trigger"] == ["carry"]
 
